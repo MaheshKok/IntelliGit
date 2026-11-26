@@ -972,6 +972,7 @@ describe("runCiBisect job identity and coverage", () => {
 
     describe("cost of the join", () => {
         const hashes = Array.from({ length: 20 }, (_, index) => h(String.fromCharCode(97 + index)));
+        const ITEMS = 200;
         interface Counter {
             reads: number;
             limit: number;
@@ -998,18 +999,23 @@ describe("runCiBisect job identity and coverage", () => {
                 hash,
                 state: "success",
                 summary: "",
-                items: Array.from({ length: 200 }, (_, index) => counted(`job-${index}`, counter)),
+                items: Array.from({ length: ITEMS }, (_, index) =>
+                    counted(`job-${index}`, counter),
+                ),
             }),
         });
 
-        it("reads each item a bounded number of times, not once per pair of commits", async () => {
+        it("a lookup reads the names of its own bucket, never a commit's whole check list", async () => {
             const counter: Counter = { reads: 0, limit: -1, hit: () => {} };
             const commits = chain(...hashes);
             const result = await runCiBisect(sourceOf(counter), commits, commits, ...quiet());
-            expect(result?.jobs).toHaveLength(200);
-            expect(counter.reads, "name reads for 20 commits of 200 checks").toBeLessThan(
-                1_000_000,
-            );
+            expect(result?.jobs).toHaveLength(ITEMS);
+            const lookups = (hashes.length * (hashes.length - 1) * ITEMS) / 2;
+            // A scan per lookup reads about ITEMS names each; a bucket holds one item of the name.
+            expect(
+                counter.reads / lookups,
+                `name reads per pairwise lookup (a list scan would read about ${ITEMS})`,
+            ).toBeLessThan(ITEMS / 10);
         });
 
         it("stops joining once cancelled instead of running to the end", async () => {
