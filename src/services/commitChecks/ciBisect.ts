@@ -383,7 +383,9 @@ export async function runCiBisect(
                 items: !snapshot || snapshot.state === "unavailable" ? null : snapshot.items,
                 partial: snapshot?.partial === true,
                 attempts: attempts ?? [],
-                attemptsFailed: attempts === null,
+                // A history read in part (a page bound) is as incomplete as an unreadable one.
+                attemptsFailed:
+                    attempts === null || attempts.some(({ coverage }) => coverage !== "full"),
             };
         },
     );

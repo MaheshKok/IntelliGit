@@ -667,6 +667,47 @@ describe("runCiBisect", () => {
         expect(await only).toBeNull();
         expect(attemptReads).toEqual([]);
     });
+
+    /** The send guards each remembered attempt read still holds. */
+    const guardCounts = (coordinator: CommitChecksCoordinator): number[] =>
+        [
+            ...(
+                coordinator as unknown as {
+                    attemptReads: Map<string, { guards: Set<() => boolean> }>;
+                }
+            ).attemptReads.values(),
+        ].map((entry) => entry.guards.size);
+
+    it("a settled attempt read keeps no send guards, and a cache hit on it adds none", async () => {
+        const [a] = [h("a")];
+        const { coordinator } = harness({}, { attempts: { [a]: [] } });
+        await coordinator.attemptHistory(a, () => true);
+        expect(guardCounts(coordinator), "the read settled: its guards are released").toEqual([0]);
+        await coordinator.attemptHistory(a, () => true);
+        expect(guardCounts(coordinator), "a settled cache hit adds no guard").toEqual([0]);
+    });
+
+    it("a partial attempt history is not reused: the next read asks the provider again", async () => {
+        const [a] = [h("a")];
+        const partial = {
+            runId: "1",
+            logicalId: "job\0W\0unit",
+            coverage: { reason: "pageBound", shown: 1 },
+            attempts: [{ executionId: "1", attempt: 1, state: "failure" }],
+        } as CiAttemptHistory;
+        const { coordinator, attemptReads } = harness({}, { attempts: { [a]: [partial] } });
+        await coordinator.attemptHistory(a, () => true);
+        await coordinator.attemptHistory(a, () => true);
+        expect(attemptReads, "a Retry must read the partial history again").toEqual([a, a]);
+    });
+
+    it("a full attempt history is still reused within its time to live", async () => {
+        const [a] = [h("a")];
+        const { coordinator, attemptReads } = harness({}, { attempts: { [a]: [] } });
+        await coordinator.attemptHistory(a, () => true);
+        await coordinator.attemptHistory(a, () => true);
+        expect(attemptReads, "the control: a full read is kept").toEqual([a]);
+    });
 });
 
 describe("runCiBisect job identity and coverage", () => {
@@ -787,6 +828,40 @@ describe("runCiBisect job identity and coverage", () => {
             m: 1,
             attemptsCounted: true,
         });
+    });
+
+    it("a page-bounded attempt history is an incomplete read that still keeps the attempts it proves", async () => {
+        const [a, b] = ["a", "b"].map(h);
+        const commits = chain(a, b);
+        const partial = {
+            runId: "77",
+            logicalId: "job\0CI\0unit",
+            coverage: { reason: "pageBound", shown: 2 },
+            attempts: [
+                { executionId: "9", attempt: 1, state: "failure" },
+                { executionId: "10", attempt: 2, state: "success" },
+            ],
+        } as CiAttemptHistory;
+        const full = { ...partial, coverage: "full" } as CiAttemptHistory;
+        const items: Items = {
+            [a]: [check("unit", "success", "job\0CI\0unit")],
+            [b]: [check("unit", "success", "job\0CI\0unit")],
+        };
+        const bounded = await runCiBisect(
+            stub(items, {}, [partial]),
+            commits,
+            commits,
+            ...quiet(),
+        );
+        expect(bounded?.failedReads, "both commits' histories were read only in part").toBe(2);
+        expect(bounded?.jobs[0].flaky, "the failed-then-passed it did show still counts").toEqual({
+            n: 2,
+            m: 2,
+            attemptsCounted: false,
+        });
+        const complete = await runCiBisect(stub(items, {}, [full]), commits, commits, ...quiet());
+        expect(complete?.failedReads, "the control: a full history is a complete read").toBeUndefined();
+        expect(complete?.jobs[0].flaky?.attemptsCounted).toBe(true);
     });
 
     it("a name shared by two workflows' jobs is not resolved to either's re-runs", async () => {

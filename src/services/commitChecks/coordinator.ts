@@ -380,8 +380,10 @@ export class CommitChecksCoordinator {
             const now = this.now();
             const kept = this.attemptReads.get(key);
             let entry = kept && now - kept.at < ATTEMPT_HISTORY_TTL_MS ? kept : undefined;
+            // Guards matter only while the read is pending; settling empties the set, so a
+            // settled hit (an empty set) adds none and a never-revisited commit holds no closure.
             if (entry) {
-                entry.guards.add(sendGuard);
+                if (entry.guards.size > 0) entry.guards.add(sendGuard);
             } else {
                 const guards = new Set([sendGuard]);
                 const fresh = withSendGuard(
@@ -390,9 +392,15 @@ export class CommitChecksCoordinator {
                 );
                 entry = { at: now, read: fresh, guards };
                 this.attemptReads.set(key, entry);
-                fresh.catch(() => {
-                    if (this.attemptReads.get(key)?.read === fresh) this.attemptReads.delete(key);
-                });
+                const settle = (histories?: CiAttemptHistory[]): void => {
+                    guards.clear();
+                    // A failed or partial read is not remembered: a Retry must read it again.
+                    const complete = histories?.every(({ coverage }) => coverage === "full");
+                    if (!complete && this.attemptReads.get(key)?.read === fresh) {
+                        this.attemptReads.delete(key);
+                    }
+                };
+                fresh.then(settle, () => settle());
             }
             const answer = await entry.read;
             return providerGeneration === this.providerGeneration ? answer : null;
