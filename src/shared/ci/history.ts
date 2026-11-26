@@ -212,11 +212,12 @@ function failedThenPassed(logicalId: string, attempts: readonly CiAttemptHistory
 /**
  * Per commit of `line` (newest first), whether its red is isolated: the nearest newer and older
  * commits with a result are both green, with no unread commit between. An unread commit may hold
- * a red, so it stays as a neighbour; only a commit that read "no result" drops out.
+ * a red, and so may a running one, so both stay as neighbours; only a commit that read "no
+ * result" drops out.
  */
 export function isolatedReds(line: readonly CiFlakyCommit[]): boolean[] {
     const known = line.flatMap((commit, at) =>
-        commit.unread || isComplete(commit.state) ? [{ commit, at }] : [],
+        commit.unread || commit.state !== null ? [{ commit, at }] : [],
     );
     const isolated = line.map(() => false);
     known.forEach(({ commit, at }, index) => {
