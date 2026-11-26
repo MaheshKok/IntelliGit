@@ -903,6 +903,44 @@ describe("runCiBisect job identity and coverage", () => {
         ]);
     });
 
+    it("an unlabelled middle check that fits two identities proves neither's baseline", async () => {
+        const [a, b, c] = ["a", "b", "c"].map(h);
+        const commits = chain(a, b, c);
+        const unitX = "job\0W1\0unit";
+        const lintY = "job\0W2\0lint";
+        const source = stub({
+            [a]: [check("unit", "failure", unitX), check("lint", "success", lintY)],
+            [b]: [check("unit", "success")],
+            // The job later named lint was called unit here: the middle `unit` fits both.
+            [c]: [check("unit", "success", lintY)],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        const unit = result?.jobs.find((job) => job.checkName === "unit");
+        expect(unit?.brokeAt, "the ambiguous green cannot prove X broke on the newest commit").toBe(
+            null,
+        );
+        expect(unit?.states, "the middle state stays unknown").toEqual([null, null, "failure"]);
+    });
+
+    it("a result matched under an earlier job name is kept after the job is renamed", async () => {
+        const [a, b, c] = ["a", "b", "c"].map(h);
+        const commits = chain(a, b, c);
+        const id = "job\0W\0test";
+        const source = stub({
+            [a]: [check("test-v2", "failure", id)],
+            [b]: [check("test", "failure", id)],
+            [c]: [check("test", "success")],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        expect(result?.jobs, "one job across the rename").toHaveLength(1);
+        expect(result?.jobs[0].states, "the oldest commit's success is not discarded").toEqual([
+            "success",
+            "failure",
+            "failure",
+        ]);
+        expect(result?.jobs[0].brokeAt).toBe(b);
+    });
+
     it("reports the commits whose checks could not be read", async () => {
         const [a, b, c] = ["a", "b", "c"].map(h);
         const commits = chain(a, b, c);

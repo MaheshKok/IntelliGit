@@ -127,6 +127,12 @@ function slicer(live: () => boolean): (steps: number) => Promise<boolean> {
 /** One job of the bisect for the join; `status` = every item of it is a flat commit status. */
 interface JobRow extends CiHistoryCheck {
     status: boolean;
+    /**
+     * Per read, the one item of that commit the join put in this job (so a match made under an
+     * earlier name survives a rename), or `"ambiguous"` when it put several there or the item also
+     * fits another identity. `undefined` = the join put none there.
+     */
+    members: (CommitCheckItem | "ambiguous" | undefined)[];
 }
 
 /**
@@ -178,6 +184,8 @@ async function jobsOf(
         while (root[index] !== index) index = root[index] = root[root[index]];
         return index;
     };
+    // Unlabelled items that matched two groups of different known identities: they fit both.
+    const contested = new Set<CommitCheckItem>();
     const union = (a: number, b: number): void => {
         const [rootA, rootB] = [find(a), find(b)];
         if (rootA === rootB) return;
@@ -186,6 +194,9 @@ async function jobsOf(
             known[rootB] !== undefined &&
             known[rootA] !== known[rootB]
         ) {
+            for (const { item } of [nodes[a], nodes[b]]) {
+                if (item.logicalId === undefined) contested.add(item);
+            }
             return;
         }
         root[rootA] = rootB;
@@ -207,20 +218,26 @@ async function jobsOf(
         }
         if (!(await tick(items.length * (reads.length - at)))) return undefined;
     }
-    const groups = new Map<number, CommitCheckItem[]>();
-    nodes.forEach(({ item }, index) => {
+    const groups = new Map<number, { item: CommitCheckItem; at: number }[]>();
+    nodes.forEach((node, index) => {
         const key = find(index);
         const group = groups.get(key);
-        if (group) group.push(item);
-        else groups.set(key, [item]);
+        if (group) group.push(node);
+        else groups.set(key, [node]);
     });
-    return [...groups.values()].map((items): JobRow => {
+    return [...groups.values()].map((group): JobRow => {
+        const items = group.map(({ item }) => item);
         const named = items.find((item) => item.logicalId !== undefined) ?? items[0];
+        const members: JobRow["members"] = [];
+        for (const { item, at } of group) {
+            members[at] = members[at] === undefined && !contested.has(item) ? item : "ambiguous";
+        }
         return {
             ...(named.logicalId === undefined ? {} : { logicalId: named.logicalId }),
             name: named.name,
             state: "unknown",
             status: items.every((item) => item.source === "status"),
+            members,
         };
     });
 }
@@ -283,7 +300,12 @@ function jobOf(job: JobRow, context: JobContext): CiBisectJob {
     const line = reads.map((read, at): CiFlakyCommit & { hash: string } => {
         const index = context.readIndexes[at];
         const kind = job.status ? "status" : "other";
-        const found = index ? matchIndexed(job, context.jobs[kind], index[kind]) : "ambiguous";
+        const joined = index ? matchIndexed(job, context.jobs[kind], index[kind]) : "ambiguous";
+        // The join's own grouping decides what the job's name alone cannot: a competing match
+        // stays unknown, and an item matched under an earlier name is not lost to a rename.
+        const member = job.members[at];
+        const found =
+            member === "ambiguous" ? member : joined === "none" ? (member ?? joined) : joined;
         // A list read in part proves only an identity match (as `flakyLineOf` has it).
         const usable =
             typeof found === "object" &&
