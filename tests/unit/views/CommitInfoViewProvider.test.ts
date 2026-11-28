@@ -1020,12 +1020,24 @@ describe("CommitInfoViewProvider Find where CI broke", () => {
 
         provider.startCiBisect([commit]);
         expect(starts(), "posted before the webview listens").toEqual([]);
-        await view.receiveMessage({ type: "ready" });
+        await view.receiveMessage({ type: "ready", pageId: "page-1" });
         expect(starts()).toEqual([
-            { type: "startCiBisectInChecks", repoKey: "/repo", commits: [commit] },
+            {
+                type: "startCiBisectInChecks",
+                relayId: expect.any(Number),
+                repoKey: "/repo",
+                commits: [commit],
+            },
         ]);
-        await view.receiveMessage({ type: "ready" });
-        expect(starts(), "a reload does not start the bisect again").toHaveLength(1);
+        await view.receiveMessage({
+            type: "ciBisectRelayReceived",
+            relayId: (starts()[0] as { relayId: number }).relayId,
+            pageId: "page-1",
+        });
+        await view.receiveMessage({ type: "ready", pageId: "page-2" });
+        expect(starts(), "a reload does not start the bisect the page answered again").toHaveLength(
+            1,
+        );
     });
 
     it("a webview reload stops the bisect it was running", async () => {

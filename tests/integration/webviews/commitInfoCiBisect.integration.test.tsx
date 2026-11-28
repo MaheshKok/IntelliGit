@@ -55,8 +55,16 @@ it("starts the sidebar graph's bisect in the Checks tab and shows its progress",
         });
 
     send({ type: "setCommitDetail", detail, ciRepoKey: REPO, commitChecksEnabled: true });
-    send({ type: "startCiBisectInChecks", repoKey: REPO, commits });
+    send({ type: "startCiBisectInChecks", relayId: 7, repoKey: REPO, commits });
 
+    const ready = mockVscodeApi.postMessage.mock.calls
+        .map(([message]) => message as { type: string; pageId?: unknown })
+        .find((message) => message.type === "ready");
+    expect(ready?.pageId, "ready names this page").toEqual(expect.any(String));
+    expect(
+        mockVscodeApi.postMessage,
+        "the page answers the relay, naming it and itself, so the host stops holding the click",
+    ).toHaveBeenCalledWith({ type: "ciBisectRelayReceived", relayId: 7, pageId: ready?.pageId });
     expect(mockVscodeApi.postMessage).toHaveBeenCalledWith({
         type: "startCiBisect",
         requestId: expect.any(Number),
@@ -71,4 +79,44 @@ it("starts the sidebar graph's bisect in the Checks tab and shows its progress",
         host.querySelector('[data-testid="ci-bisect-cancel"]'),
         "progress with Cancel",
     ).not.toBeNull();
+
+    // The host sends one click again, under the same relay id, when a reload races its answer.
+    send({ type: "startCiBisectInChecks", relayId: 7, repoKey: REPO, commits });
+    const posted = mockVscodeApi.postMessage.mock.calls.map(([message]) => message as Msg);
+    expect(
+        posted.filter(({ type }) => type === "ciBisectRelayReceived"),
+        "the page answers every copy of the click",
+    ).toHaveLength(2);
+    expect(
+        posted.filter(({ type }) => type === "startCiBisect"),
+        "a second copy of one click starts no second bisect",
+    ).toHaveLength(1);
 });
+
+it("a page served outside a secure context still names itself", async () => {
+    // `crypto.randomUUID` exists only in secure contexts; the visual harness serves the page
+    // over plain http, where only `getRandomValues` is there.
+    const { getRandomValues } = crypto;
+    vi.stubGlobal("crypto", { getRandomValues: getRandomValues.bind(crypto) });
+    try {
+        installWebviewI18n();
+        const root = document.createElement("div");
+        root.id = "root";
+        document.body.appendChild(root);
+        mockVscodeApi.postMessage.mockClear();
+        vi.resetModules();
+        await act(async () => {
+            await import("../../../src/webviews/react/CommitInfoApp");
+        });
+        const ready = mockVscodeApi.postMessage.mock.calls
+            .map(([message]) => message as { type: string; pageId?: unknown })
+            .find((message) => message.type === "ready");
+        expect(ready?.pageId, "ready names this page without crypto.randomUUID").toEqual(
+            expect.any(String),
+        );
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});
+
+type Msg = { type: string };

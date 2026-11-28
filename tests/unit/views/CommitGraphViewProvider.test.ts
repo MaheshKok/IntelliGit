@@ -1277,6 +1277,29 @@ describe("CommitGraphViewProvider Checks tab history after a webview reload", ()
         ).toEqual([rows]);
     });
 
+    it("a compact click queued in a replaced view is not relayed as a current action", async () => {
+        const {
+            provider,
+            receiveMessage: retiredReceive,
+            relayed,
+        } = await compactRelayHarness({
+            current: "/A",
+        });
+        const rows = [{ hash: "d".repeat(40), parents: [] }];
+        loadRows(provider, rows);
+        const current = createInspectableFakeCommitGraphWebviewView();
+        provider.resolveWebviewView(current.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await current.receiveMessage({ type: "ready" });
+        const click = { type: "findCiBreakInChecks", commits: rows, repoKey: "/A" };
+
+        await current.receiveMessage(click);
+        expect(relayed, "the control: the current view's click relays").toEqual([rows]);
+
+        relayed.length = 0;
+        await retiredReceive(click);
+        expect(relayed, "the retired view's queued click is dropped").toEqual([]);
+    });
+
     it("the compact graph's pages name their repository for the relay", async () => {
         const { posted } = await compactRelayHarness({ current: "/A" });
         await vi.waitFor(() => {

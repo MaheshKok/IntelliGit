@@ -1517,7 +1517,10 @@ describe("CommitInfoApp integration", () => {
 
         await import("../../../src/webviews/react/CommitInfoApp");
         await flush();
-        expect(vscode.postMessage).toHaveBeenCalledWith({ type: "ready" });
+        expect(vscode.postMessage).toHaveBeenCalledWith({
+            type: "ready",
+            pageId: expect.any(String),
+        });
 
         act(() => {
             window.dispatchEvent(
