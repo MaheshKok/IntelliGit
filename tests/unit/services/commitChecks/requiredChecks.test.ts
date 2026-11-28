@@ -223,17 +223,14 @@ describe("GitHubProvider.getRequiredChecks (C2)", () => {
     it.each([
         ["enabled: false", branchBody(false, "off", [])],
         ["enforcement_level: off", branchBody(true, "off", ["ci/legacy"])],
-    ])(
-        "Get a branch with %s adds nothing and keeps the rule known (#427)",
-        async (_, branch) => {
-            const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, branch);
+    ])("Get a branch with %s adds nothing and keeps the rule known (#427)", async (_, branch) => {
+        const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, branch);
 
-            await expect(
-                gh.provider.getRequiredChecks(ghRef, "trunk"),
-                "classic protection that is off adds no names and hides none",
-            ).resolves.toEqual({ status: "known", names: ["build"] });
-        },
-    );
+        await expect(
+            gh.provider.getRequiredChecks(ghRef, "trunk"),
+            "classic protection that is off adds no names and hides none",
+        ).resolves.toEqual({ status: "known", names: ["build"] });
+    });
 
     it("union of rules and protection", async () => {
         const gh = fakeGitHub(
@@ -755,10 +752,7 @@ describe("a rate-limited protection read (owner's decision B, 2026-11-14)", () =
         expect(gh.requests.length - asked, "the saved partial answer is used for the hour").toBe(0);
         gh.advance(1);
         await gh.detail();
-        expect(
-            gh.requests.length - asked,
-            "the hour's end reads both endpoints, and Get a branch after the refusal, again",
-        ).toBe(3);
+        expect(gh.requests.length - asked, "the hour's end reads both endpoints again").toBe(2);
     });
 
     it("a secondary rate limit that comes back right after its pause gets a longer pause (#432)", async () => {

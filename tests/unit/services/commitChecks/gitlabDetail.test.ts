@@ -377,6 +377,11 @@ describe("GitLabProvider.getDetail", () => {
         expect(detail.runs[0].jobs.map((j) => j.state)).toEqual(cases.map(([, s]) => s));
         expect(detail.complete).toBe(false);
         expect(detail.outcome).toBe("failure");
+        // Safe only while "manual" is the one status above that maps to neutral (#433).
+        expect(
+            provider(gl).capabilities.neutralBlocksMerge,
+            "a required manual job must block the merge, so GitLab declares neutral as blocking",
+        ).toBe(true);
     });
 
     it("a pipeline whose jobs all finished is complete; a running job keeps it incomplete", async () => {

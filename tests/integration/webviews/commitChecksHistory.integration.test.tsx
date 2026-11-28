@@ -375,7 +375,12 @@ describe("Checks tab history tags", () => {
                     ...base,
                     provider,
                     outcome: "neutral",
-                    capabilities: { ...base.capabilities, requiredChecks: true },
+                    capabilities: {
+                        ...base.capabilities,
+                        requiredChecks: true,
+                        // Only GitLab declares it; GitHub leaves it unset.
+                        ...(provider === "gitlab" ? { neutralBlocksMerge: true } : {}),
+                    },
                     requiredStatus: "known",
                     defaultBranch: "trunk",
                     runs: [

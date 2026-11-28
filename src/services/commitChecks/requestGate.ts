@@ -34,6 +34,12 @@ const MAX_RESET_HORIZON_MS = 24 * 60 * 60 * 1000;
 const MAX_CONCURRENT_REQUESTS = 4;
 const MIN_PRIMARY_RESERVE = 100;
 const PRIMARY_RESERVE_RATIO = 0.1;
+// GitHub: with no usable wait time, "wait for at least one minute before retrying".
+const FALLBACK_COOLDOWN_MS = 60_000;
+// GitHub documents only that the message says the request "exceeded a secondary rate limit". If
+// that wording changes, such a 403 gets no pause and the merge-rule read keeps it for the hour as
+// a refusal: the side that does not ask again (#432).
+const SECONDARY_RATE_LIMIT = /secondary rate limit/i;
 
 /**
  * Registry of provider and API-origin request gates.
@@ -315,6 +321,9 @@ class ProviderRequestGate {
     private readonly waiters: Array<() => void> = [];
     private cooldownUntil = 0;
     private cooldownError = "";
+    // The last pause a throttle without a usable wait time got, and when it ends.
+    private fallbackMs = 0;
+    private fallbackEnd = 0;
     private readonly startedAt: number[] = [];
     private generation = 0;
     private rateLimit = 0;
@@ -453,6 +462,8 @@ class ProviderRequestGate {
         this.hasObservedQuota = false;
         this.cooldownUntil = 0;
         this.cooldownError = "";
+        this.fallbackMs = 0;
+        this.fallbackEnd = 0;
     }
 
     /** The cooldown end in epoch milliseconds, or 0 when the bucket is not cooling down. */
@@ -555,12 +566,30 @@ class ProviderRequestGate {
 
     private rememberCooldown(reason: unknown): void {
         if (!isCooldownError(reason, this.providerId)) return;
-        const until = readCooldownUntil(reason, this.providerId, this.now());
+        const now = this.now();
+        let until = readServerCooldownUntil(reason, this.providerId, now);
+        if (until === 0 && isRateLimited(reason, this.providerId)) until = this.fallbackUntil(now);
         if (until < this.cooldownUntil || (until === this.cooldownUntil && this.cooldownError)) {
             return;
         }
         this.cooldownUntil = until;
         this.cooldownError = getErrorMessage(reason);
+    }
+
+    /**
+     * The end of the pause for a throttle that gave no usable wait time. GitHub asks for at least
+     * a minute, then exponential backoff while the limit continues: a throttle that comes back
+     * within one pause length of the last pause ending doubles it, up to one request window. A
+     * throttle answered while that pause runs (a request already in flight) keeps the same end.
+     */
+    private fallbackUntil(now: number): number {
+        if (now < this.fallbackEnd) return this.fallbackEnd;
+        this.fallbackMs =
+            now - this.fallbackEnd <= this.fallbackMs
+                ? Math.min(this.fallbackMs * 2, REQUEST_WINDOW_MS)
+                : FALLBACK_COOLDOWN_MS;
+        this.fallbackEnd = now + this.fallbackMs;
+        return this.fallbackEnd;
     }
 
     private pruneStartedAt(): void {
@@ -619,7 +648,39 @@ function isCooldownError(reason: unknown, providerId: ProviderId): reason is Htt
     );
 }
 
+/**
+ * Whether GitHub answered "slow down" rather than "no access": a 429, or a 403 with a
+ * `retry-after`, no quota left, or a body that names a secondary rate limit.
+ */
+export function isGitHubRateLimit(
+    error: Pick<HttpError, "statusCode" | "headers" | "message">,
+): boolean {
+    if (error.statusCode === 429) return true;
+    return (
+        error.statusCode === 403 &&
+        (headerValue(error.headers, "retry-after") !== undefined ||
+            headerValue(error.headers, "x-ratelimit-remaining") === "0" ||
+            SECONDARY_RATE_LIMIT.test(error.message))
+    );
+}
+
+/** Whether `error` asks this bucket to slow down, so it gets a pause even with no wait time. */
+function isRateLimited(error: HttpError, providerId: ProviderId): boolean {
+    return error.statusCode === 429 || (providerId === "github" && isGitHubRateLimit(error));
+}
+
 function readCooldownUntil(
+    metadata: Pick<HttpResponseMetadata, "statusCode" | "headers">,
+    providerId: ProviderId,
+    now: number,
+): number {
+    const until = readServerCooldownUntil(metadata, providerId, now);
+    if (until > 0) return until;
+    return metadata.statusCode === 429 ? now + FALLBACK_COOLDOWN_MS : 0;
+}
+
+/** The pause the server asked for (`retry-after`, or a reset once no quota is left), or 0. */
+function readServerCooldownUntil(
     metadata: Pick<HttpResponseMetadata, "statusCode" | "headers">,
     providerId: ProviderId,
     now: number,
@@ -638,7 +699,7 @@ function readCooldownUntil(
     ) {
         return resetAt;
     }
-    return metadata.statusCode === 429 ? now + 60_000 : 0;
+    return 0;
 }
 
 /**
