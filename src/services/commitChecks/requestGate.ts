@@ -37,8 +37,9 @@ const PRIMARY_RESERVE_RATIO = 0.1;
 // GitHub: with no usable wait time, "wait for at least one minute before retrying".
 const FALLBACK_COOLDOWN_MS = 60_000;
 // GitHub documents only that the message says the request "exceeded a secondary rate limit". If
-// that wording changes, such a 403 gets no pause and the merge-rule read keeps it for the hour as
-// a refusal: the side that does not ask again (#432).
+// that wording changes, or the phrase falls past the 200 characters of body an HttpError keeps,
+// such a 403 gets no pause and the merge-rule read keeps it for the hour as a refusal: the side
+// that does not ask again (#432).
 const SECONDARY_RATE_LIMIT = /secondary rate limit/i;
 
 /**
@@ -428,7 +429,10 @@ class ProviderRequestGate {
     observeResponse(metadata: HttpResponseMetadata, generation?: number): void {
         if (generation !== undefined && generation !== this.generation) return;
         if (metadata.statusCode === 429) {
-            this.activateGenericCooldown(readCooldownUntil(metadata, this.providerId, this.now()));
+            const now = this.now();
+            const until = readServerCooldownUntil(metadata, this.providerId, now);
+            // The same pause the failed request's error records, so the end does not move.
+            this.activateGenericCooldown(until > 0 ? until : this.fallbackUntil(now));
             return;
         }
         if (metadata.statusCode === 403 && this.providerId !== "github") return;
@@ -577,17 +581,20 @@ class ProviderRequestGate {
     }
 
     /**
-     * The end of the pause for a throttle that gave no usable wait time. GitHub asks for at least
-     * a minute, then exponential backoff while the limit continues: a throttle that comes back
+     * The end of the pause for a throttle that gave no usable wait time: one minute. GitHub asks
+     * for exponential backoff while the limit continues, so there a throttle that comes back
      * within one pause length of the last pause ending doubles it, up to one request window. A
      * throttle answered while that pause runs (a request already in flight) keeps the same end.
      */
     private fallbackUntil(now: number): number {
         if (now < this.fallbackEnd) return this.fallbackEnd;
-        this.fallbackMs =
-            now - this.fallbackEnd <= this.fallbackMs
-                ? Math.min(this.fallbackMs * 2, REQUEST_WINDOW_MS)
-                : FALLBACK_COOLDOWN_MS;
+        const continues =
+            this.providerId === "github" &&
+            this.fallbackMs > 0 &&
+            now - this.fallbackEnd <= this.fallbackMs;
+        this.fallbackMs = continues
+            ? Math.min(this.fallbackMs * 2, REQUEST_WINDOW_MS)
+            : FALLBACK_COOLDOWN_MS;
         this.fallbackEnd = now + this.fallbackMs;
         return this.fallbackEnd;
     }
@@ -669,17 +676,10 @@ function isRateLimited(error: HttpError, providerId: ProviderId): boolean {
     return error.statusCode === 429 || (providerId === "github" && isGitHubRateLimit(error));
 }
 
-function readCooldownUntil(
-    metadata: Pick<HttpResponseMetadata, "statusCode" | "headers">,
-    providerId: ProviderId,
-    now: number,
-): number {
-    const until = readServerCooldownUntil(metadata, providerId, now);
-    if (until > 0) return until;
-    return metadata.statusCode === 429 ? now + FALLBACK_COOLDOWN_MS : 0;
-}
-
-/** The pause the server asked for (`retry-after`, or a reset once no quota is left), or 0. */
+/**
+ * The pause the server asked for (`retry-after`, or a reset once no quota is left), or 0. A
+ * GitHub 429 with quota left is a secondary limit, whose reset time says nothing about it.
+ */
 function readServerCooldownUntil(
     metadata: Pick<HttpResponseMetadata, "statusCode" | "headers">,
     providerId: ProviderId,
@@ -694,7 +694,7 @@ function readServerCooldownUntil(
     const resetAt = clampCooldown(readProviderResetAt(metadata.headers, providerId), now);
     if (
         resetAt > now &&
-        (metadata.statusCode === 429 ||
+        ((metadata.statusCode === 429 && providerId !== "github") ||
             headerValue(metadata.headers, "x-ratelimit-remaining") === "0")
     ) {
         return resetAt;

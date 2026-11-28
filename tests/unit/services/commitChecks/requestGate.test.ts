@@ -1201,3 +1201,153 @@ describe("CommitChecksRequestGateRegistry", () => {
         expect(task).toHaveBeenCalledTimes(300);
     });
 });
+
+describe("a throttle without a usable wait time (#432)", () => {
+    const GITLAB_URL = "https://gitlab.example.test/api/v4/projects/1/pipelines";
+    const secondary = (url: string) =>
+        new HttpError(
+            403,
+            'HTTP 403: {"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}',
+            {},
+            url,
+        );
+    const setup = (start = 1_000_000) => {
+        let clock = start;
+        const registry = new CommitChecksRequestGateRegistry(COOLDOWN_MESSAGE, () => clock);
+        return {
+            registry,
+            now: () => clock,
+            advance: (ms: number) => {
+                clock += ms;
+            },
+            fail: (provider: "github" | "gitlab", url: string, error: HttpError) =>
+                registry
+                    .run(provider, url, async () => {
+                        throw error;
+                    })
+                    .catch(() => undefined),
+            /** A request admitted now whose answer arrives when `answer` is called. */
+            inFlight: (provider: "github" | "gitlab", url: string) => {
+                let answer!: (error: HttpError) => void;
+                const settled = registry
+                    .run(
+                        provider,
+                        url,
+                        () =>
+                            new Promise<never>((_, reject) => {
+                                answer = reject;
+                            }),
+                    )
+                    .catch(() => undefined);
+                const started = () => vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+                return {
+                    started,
+                    answer: async (error: HttpError) => {
+                        await started();
+                        answer(error);
+                        await settled;
+                    },
+                };
+            },
+        };
+    };
+
+    it("pauses one minute, doubling each time it comes straight back, up to an hour", async () => {
+        const gate = setup();
+        const pauses: number[] = [];
+        for (let index = 0; index < 8; index += 1) {
+            await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+            const end = gate.registry.cooldownEnd("github", GITHUB_API_URL);
+            pauses.push((end - gate.now()) / 1000);
+            gate.advance(end - gate.now());
+        }
+        expect(pauses, "1 min, then doubling while the limit continues, capped at 1 h").toEqual([
+            60, 120, 240, 480, 960, 1920, 3600, 3600,
+        ]);
+    });
+
+    it("starts again at one minute when the limit returns after a quiet pause length", async () => {
+        const gate = setup();
+        await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+        gate.advance(120_001);
+        await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+        expect(
+            gate.registry.cooldownEnd("github", GITHUB_API_URL) - gate.now(),
+            "a throttle after a quiet minute is a new limit",
+        ).toBe(60_000);
+    });
+
+    it("keeps one end for a throttle seen by the observer and by its error, and for one in flight", async () => {
+        const gate = setup();
+        const first = gate.inFlight("github", GITHUB_API_URL);
+        const second = gate.inFlight("github", GITHUB_API_URL);
+        await first.started();
+        await second.started();
+        const start = gate.now();
+        gate.registry.observeResponse("github", {
+            url: GITHUB_API_URL,
+            statusCode: 429,
+            headers: {},
+        });
+        gate.advance(5_000);
+        await first.answer(new HttpError(429, "HTTP 429: slow down", {}, GITHUB_API_URL));
+        gate.advance(5_000);
+        await second.answer(secondary(GITHUB_API_URL));
+        expect(
+            gate.registry.cooldownEnd("github", GITHUB_API_URL),
+            "the pause must end one minute after the throttle, however late its answers land",
+        ).toBe(start + 60_000);
+    });
+
+    it("forgets the doubling when the sign-in is reset", async () => {
+        const gate = setup();
+        await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+        gate.advance(60_000);
+        // A request still running keeps the bucket, and its state, through the reset.
+        const held = gate.inFlight("github", GITHUB_API_URL);
+        gate.registry.reset();
+        await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+        expect(
+            gate.registry.cooldownEnd("github", GITHUB_API_URL) - gate.now(),
+            "a new sign-in starts at one minute",
+        ).toBe(60_000);
+        await held.answer(secondary(GITHUB_API_URL));
+    });
+
+    it("pauses one minute for the first throttle on a clock that starts at zero", async () => {
+        const gate = setup(0);
+        await gate.fail("github", GITHUB_API_URL, secondary(GITHUB_API_URL));
+        expect(
+            gate.registry.cooldownEnd("github", GITHUB_API_URL),
+            "no earlier pause exists to double, so the first one is one minute",
+        ).toBe(60_000);
+    });
+
+    it("keeps GitLab at one minute when its limit comes straight back", async () => {
+        const gate = setup();
+        const limited = new HttpError(429, "HTTP 429: Retry later", {}, GITLAB_URL);
+        await gate.fail("gitlab", GITLAB_URL, limited);
+        gate.advance(gate.registry.cooldownEnd("gitlab", GITLAB_URL) - gate.now());
+        await gate.fail("gitlab", GITLAB_URL, limited);
+        expect(
+            gate.registry.cooldownEnd("gitlab", GITLAB_URL) - gate.now(),
+            "only GitHub asks for exponential backoff",
+        ).toBe(60_000);
+    });
+
+    it("waits a minute for a GitHub 429 with quota left, not for its reset", () => {
+        const gate = setup();
+        gate.registry.observeResponse("github", {
+            url: GITHUB_API_URL,
+            statusCode: 429,
+            headers: {
+                "x-ratelimit-remaining": "4000",
+                "x-ratelimit-reset": String((gate.now() + 10_000) / 1000),
+            },
+        });
+        expect(
+            gate.registry.cooldownEnd("github", GITHUB_API_URL) - gate.now(),
+            "a secondary 429 waits at least a minute",
+        ).toBe(60_000);
+    });
+});

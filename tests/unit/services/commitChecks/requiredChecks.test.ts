@@ -221,7 +221,8 @@ describe("GitHubProvider.getRequiredChecks (C2)", () => {
     );
 
     it.each([
-        ["enabled: false", branchBody(false, "off", [])],
+        // The list is populated, so only `enabled: false` can empty it.
+        ["enabled: false", branchBody(false, "everyone", ["ci/legacy"])],
         ["enforcement_level: off", branchBody(true, "off", ["ci/legacy"])],
     ])("Get a branch with %s adds nothing and keeps the rule known (#427)", async (_, branch) => {
         const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, branch);
@@ -230,6 +231,63 @@ describe("GitHubProvider.getRequiredChecks (C2)", () => {
             gh.provider.getRequiredChecks(ghRef, "trunk"),
             "classic protection that is off adds no names and hides none",
         ).resolves.toEqual({ status: "known", names: ["build"] });
+    });
+
+    it("Get a branch with no enabled flag beside a populated list adds its checks (#427)", async () => {
+        const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, {
+            name: "trunk",
+            protected: true,
+            protection: {
+                required_status_checks: {
+                    enforcement_level: "non_admins",
+                    contexts: ["ci/legacy"],
+                },
+            },
+        });
+
+        await expect(
+            gh.provider.getRequiredChecks(ghRef, "trunk"),
+            "GitHub's examples omit enabled; the listed checks are still required",
+        ).resolves.toEqual({ status: "known", names: ["build", "ci/legacy"] });
+    });
+
+    it.each([
+        ["no protection", { name: "trunk", protected: true }],
+        ["no required_status_checks", { name: "trunk", protection: { enabled: true } }],
+        [
+            "required_status_checks with no list",
+            {
+                name: "trunk",
+                protection: {
+                    enabled: true,
+                    required_status_checks: { enforcement_level: "everyone" },
+                },
+            },
+        ],
+    ])("Get a branch with %s leaves the rule not known (#427)", async (_, branch) => {
+        const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, branch);
+
+        await expect(
+            gh.provider.getRequiredChecks(ghRef, "trunk"),
+            "a body that lists no checks must not mark unread checks as not required",
+        ).resolves.toEqual({ status: "partial", names: ["build"] });
+    });
+
+    it("a rate-limited Get a branch rejects, so the hour cache does not keep it (#432)", async () => {
+        const gh = fakeGitHub(
+            [[statusRule("build")]],
+            FORBIDDEN,
+            new HttpError(
+                403,
+                'HTTP 403: {"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}',
+                {},
+            ),
+        );
+
+        await expect(
+            gh.provider.getRequiredChecks(ghRef, "trunk"),
+            "a throttled Get a branch is not a refusal",
+        ).rejects.toThrow(/secondary rate limit/);
     });
 
     it("union of rules and protection", async () => {

@@ -1499,18 +1499,31 @@ function readProtectionNames(body: unknown): string[] {
 
 /**
  * The required checks in a Get a branch body's `protection`: none when protection or its
- * status checks are off, undefined when the body does not say (the rule stays unknown).
+ * status checks are off, undefined when the body lists no checks (the rule stays unknown).
+ * GitHub's examples omit `enabled` beside a populated list, so only `false` turns it off.
  */
 function readBranchProtectionNames(body: unknown): string[] | undefined {
     const protection = (body as { protection?: unknown } | null)?.protection;
     if (!protection || typeof protection !== "object") return undefined;
-    const { enabled, required_status_checks: checks } = protection as {
+    const { enabled, required_status_checks: required } = protection as {
         enabled?: unknown;
         required_status_checks?: unknown;
     };
-    if (enabled !== true) return enabled === false ? [] : undefined;
-    const level = (checks as { enforcement_level?: unknown } | null)?.enforcement_level;
-    return level === "off" ? [] : readProtectionNames(checks);
+    if (enabled === false) return [];
+    if (!required || typeof required !== "object") return undefined;
+    const {
+        enforcement_level: level,
+        contexts,
+        checks,
+    } = required as {
+        enforcement_level?: unknown;
+        contexts?: unknown;
+        checks?: unknown;
+    };
+    if (level === "off") return [];
+    return Array.isArray(contexts) || Array.isArray(checks)
+        ? readProtectionNames(required)
+        : undefined;
 }
 
 function readContext(check: unknown): string[] {
