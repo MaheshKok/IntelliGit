@@ -1380,6 +1380,70 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         };
     }
 
+    it("W7: a replacement that carries a scan leaves it running and posts nothing early", async () => {
+        const confirmation = deferred<void>();
+        const confirm = vi.fn(async () => {});
+        const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
+        const second = deferred<object>();
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        f.page.mockResolvedValueOnce(terminal).mockReturnValueOnce(second.promise);
+        const a = view(f.source);
+        void a.ask();
+        await settle();
+        f.fetch.mockResolvedValueOnce(failed());
+        await a.ask(true);
+        await settle();
+        const states = () => a.last()?.runs.map((run) => run.failedScan?.state);
+        expect(states(), "setup: run 1 done, run 2 running").toEqual(["done", "running"]);
+        // Run 1 has a new attempt (its done scan is displaced); run 2's scan is carried.
+        vi.setSystemTime(Date.now() + 5_000);
+        confirm.mockReturnValueOnce(confirmation.promise);
+        const next = twoRuns();
+        f.fetch.mockResolvedValueOnce({
+            ...next,
+            runs: [{ ...next.runs[0]!, attempt: 2 }, next.runs[1]!],
+            scanCursors: [{ ...cursor, runAttempt: 2 }, next.scanCursors[1]!],
+        });
+        const posts = a.post.mock.calls.length;
+        const b = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm);
+        await settle();
+        expect(confirm, "setup: the replacement is confirming its save").toHaveBeenCalledTimes(2);
+        expect(
+            [a.post.mock.calls.length - posts, states()],
+            "nothing is retired while the replacement confirms",
+        ).toEqual([0, ["done", "running"]]);
+        confirmation.resolve();
+        await b;
+        second.resolve(terminal);
+        await settle();
+    });
+
+    it("W8: a paused run resuming with no requester retires only itself", async () => {
+        const f = fixture();
+        const first = deferred<object>();
+        const second = deferred<object>();
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        f.page.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const a = await openAndFail(f);
+        let open = true;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => open,
+        } as never);
+        first.resolve({ pausedUntil: Date.now() + 1_000, next: cursor });
+        await settle();
+        const states = () => a.last()?.runs.map((run) => run.failedScan?.state);
+        expect(states(), "setup: run 1 paused, run 2 reading").toEqual(["paused", "running"]);
+        open = false;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(states(), "only the resumed run with no requester is stopped").toEqual([
+            "stopped",
+            "running",
+        ]);
+        second.resolve(terminal);
+        await settle();
+    });
+
     it("W1: retiring one run's scan leaves a sibling that can still deliver", async () => {
         const f = fixture();
         const first = deferred<object>();
