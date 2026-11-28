@@ -88,8 +88,34 @@ function protection(contexts: string[], checks: string[] = contexts): Record<str
     };
 }
 
-/** GitHub's two required-check endpoints; each page of rules is one answer. */
-function fakeGitHub(rules: Answer[], protectionAnswer: Answer) {
+/** The 200 body of "Get a branch" (`branches/{branch}`), as a reader who is not an admin gets it. */
+function branchBody(
+    enabled: boolean,
+    enforcementLevel: string,
+    contexts: string[],
+    checks: string[] = contexts,
+): Record<string, unknown> {
+    return {
+        name: "trunk",
+        commit: { sha: "t1" },
+        protected: true,
+        protection: {
+            enabled,
+            required_status_checks: {
+                enforcement_level: enforcementLevel,
+                contexts,
+                checks: checks.map((context) => ({ context, app_id: null })),
+            },
+        },
+        protection_url: `${GH_REPO}/branches/trunk/protection`,
+    };
+}
+
+/**
+ * GitHub's two required-check endpoints, plus "Get a branch" (refused unless `branchAnswer` is
+ * given); each page of rules is one answer.
+ */
+function fakeGitHub(rules: Answer[], protectionAnswer: Answer, branchAnswer: Answer = NOT_FOUND) {
     const log: string[] = [];
     const answer = (value: Answer) => {
         if (value instanceof Error) throw value;
@@ -111,8 +137,10 @@ function fakeGitHub(rules: Answer[], protectionAnswer: Answer) {
     });
     const fetchJson: FetchJson = vi.fn(async (url: string) => {
         log.push(url);
-        if (!new URL(url).pathname.endsWith("/protection/required_status_checks")) throw NOT_FOUND;
-        return answer(protectionAnswer);
+        const path = new URL(url).pathname;
+        if (path.endsWith("/protection/required_status_checks")) return answer(protectionAnswer);
+        if (path.startsWith("/repos/octo/app/branches/")) return answer(branchAnswer);
+        throw NOT_FOUND;
     });
     return { log, provider: new GitHubProvider(fetchJson, undefined, fetchWithMeta) };
 }
@@ -169,6 +197,43 @@ describe("GitHubProvider.getRequiredChecks (C2)", () => {
             names: [],
         });
     });
+
+    it.each([
+        ["404 Not Found", NOT_FOUND],
+        ["403", FORBIDDEN],
+    ])(
+        "a reader who is not an admin, whose protection read answers %s, gets the required checks from Get a branch (#427)",
+        async (_, refused) => {
+            const gh = fakeGitHub(
+                [[statusRule("build")]],
+                refused,
+                branchBody(true, "everyone", ["ci/legacy"], ["ci/legacy", "app-check"]),
+            );
+
+            const rc = await gh.provider.getRequiredChecks(ghRef, "trunk");
+
+            expect(sorted(rc), "Get a branch's required checks must make the rule known").toEqual({
+                status: "known",
+                names: ["app-check", "build", "ci/legacy"],
+            });
+            expect(gh.log).toContain(`${GH_REPO}/branches/trunk`);
+        },
+    );
+
+    it.each([
+        ["enabled: false", branchBody(false, "off", [])],
+        ["enforcement_level: off", branchBody(true, "off", ["ci/legacy"])],
+    ])(
+        "Get a branch with %s adds nothing and keeps the rule known (#427)",
+        async (_, branch) => {
+            const gh = fakeGitHub([[statusRule("build")]], NOT_FOUND, branch);
+
+            await expect(
+                gh.provider.getRequiredChecks(ghRef, "trunk"),
+                "classic protection that is off adds no names and hides none",
+            ).resolves.toEqual({ status: "known", names: ["build"] });
+        },
+    );
 
     it("union of rules and protection", async () => {
         const gh = fakeGitHub(
@@ -564,6 +629,8 @@ function gatedGitHub(protectionAnswers: Answer[]) {
     const fetchJson: FetchJson = (url) =>
         registry.run("github", url, async () => {
             requests.push(url);
+            // "Get a branch" refuses as well, like a token that may not read protection (#427).
+            if (!url.endsWith("/protection/required_status_checks")) throw NOT_FOUND;
             const answer =
                 protectionAnswers[Math.min(protectionReads++, protectionAnswers.length - 1)];
             if (answer instanceof Error) throw answer;
@@ -621,6 +688,27 @@ describe("a rate-limited protection read (owner's decision B, 2026-11-14)", () =
                 "x-ratelimit-reset": "1060",
             }),
         ],
+        [
+            "a headerless 403 secondary rate limit with quota left (#432)",
+            new HttpError(
+                403,
+                'HTTP 403: {"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again. If you reach out to GitHub Support for help, please include the request ID 0000:',
+                { "x-ratelimit-remaining": "4999" },
+            ),
+        ],
+        [
+            "a 403 with no quota left and no reset time (#432)",
+            new HttpError(403, "HTTP 403: API rate limit exceeded", {
+                "x-ratelimit-remaining": "0",
+            }),
+        ],
+        [
+            "a 403 with no quota left and a reset time already past (#432)",
+            new HttpError(403, "HTTP 403: API rate limit exceeded", {
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": "900",
+            }),
+        ],
     ])(
         "%s is not saved, and GitHub is not asked again until the pause ends",
         async (_, limited) => {
@@ -667,7 +755,37 @@ describe("a rate-limited protection read (owner's decision B, 2026-11-14)", () =
         expect(gh.requests.length - asked, "the saved partial answer is used for the hour").toBe(0);
         gh.advance(1);
         await gh.detail();
-        expect(gh.requests.length - asked, "the hour's end reads both endpoints again").toBe(2);
+        expect(
+            gh.requests.length - asked,
+            "the hour's end reads both endpoints, and Get a branch after the refusal, again",
+        ).toBe(3);
+    });
+
+    it("a secondary rate limit that comes back right after its pause gets a longer pause (#432)", async () => {
+        const secondary = new HttpError(
+            403,
+            'HTTP 403: {"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}',
+            {},
+        );
+        const gh = gatedGitHub([secondary, secondary, protection(["deploy"])]);
+
+        await gh.detail();
+        gh.advance(61_000);
+        const beforeRepeat = gh.requests.length;
+        await gh.detail();
+        expect(gh.requests.length - beforeRepeat, "the first pause ends after one minute").toBe(2);
+
+        gh.advance(61_000);
+        const asked = gh.requests.length;
+        await gh.detail();
+        expect(
+            gh.requests.length - asked,
+            "a limit that repeats right after its pause must pause longer than one minute",
+        ).toBe(0);
+
+        gh.advance(60_000);
+        const after = await gh.detail();
+        expect(after?.requiredStatus, "the doubled pause ends after two minutes").toBe("known");
     });
 });
 
