@@ -933,12 +933,12 @@ describe("runCiBisect job identity and coverage", () => {
         });
         const result = await runCiBisect(source, commits, commits, ...quiet());
         expect(result?.jobs, "one job across the rename").toHaveLength(1);
+        expect(result?.jobs[0].brokeAt, "the green under the old name dates the break").toBe(b);
         expect(result?.jobs[0].states, "the oldest commit's success is not discarded").toEqual([
             "success",
             "failure",
             "failure",
         ]);
-        expect(result?.jobs[0].brokeAt).toBe(b);
     });
 
     it("reports the commits whose checks could not be read", async () => {

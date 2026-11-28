@@ -722,16 +722,26 @@ describe("flaky (§9, O3)", () => {
         expect(flaky(UNIT, line.map(plain), true)).toEqual({ n: 1, m: 6, attemptsCounted: true });
     });
 
-    it("an isolated red looks past commits with no result", () => {
-        const line = [plain("success"), plain(null), plain("failure"), plain(null), plain("success")];
+    it("an isolated red looks past finished commits with no pass or failure", () => {
+        const line = [
+            plain("success"),
+            plain(null),
+            plain("failure"),
+            plain("skipped"),
+            plain("cancelled"),
+            plain("success"),
+        ];
         expect(flaky(UNIT, line, true)).toEqual({ n: 1, m: 3, attemptsCounted: true });
     });
 
-    it("a running commit between a red and the older green keeps the red from being isolated", () => {
-        // The running check can still fail, so the older success does not bound the red.
-        const line = [plain("success"), plain("failure"), plain("running"), plain("success")];
-        expect(flaky(UNIT, line, true)).toBeNull();
-    });
+    it.each(["running", "queued"] as const)(
+        "a %s commit between a red and the older green keeps the red from being isolated",
+        (unfinished) => {
+            // The unfinished check can still fail, so the older success does not bound the red.
+            const line = [plain("success"), plain("failure"), plain(unfinished), plain("success")];
+            expect(flaky(UNIT, line, true), `a ${unfinished} neighbour is not a green`).toBeNull();
+        },
+    );
 
     it("a red at either end of the loaded line is not isolated", () => {
         expect(flaky(UNIT, [plain("failure"), plain("success")], true)).toBeNull();
