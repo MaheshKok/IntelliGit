@@ -542,6 +542,64 @@ describe("BitbucketCloudProvider.getDetail", () => {
     });
 });
 
+describe("#460 Bitbucket Cloud re-run between two step pages", () => {
+    /** 150 steps (two pages) at run 1; `onPage1` runs once step page 1 has been answered. */
+    function twoPages(onPage1: (st: FakeBitbucket) => void) {
+        const st = state({
+            pipelines: [pipeline({ state: completed("FAILED"), run_number: 1 })],
+            stepsByPipeline: new Map([[PIPE, [step(1, "FAILED"), ...steps(149, "SUCCESSFUL", 2)]]]),
+        });
+        const bb = fakeBitbucket(st);
+        const fetchWithMeta: FetchJsonWithMeta = async (url, headers) => {
+            const response = await bb.fetchWithMeta(url, headers);
+            const parsed = new URL(url);
+            if (
+                parsed.pathname.endsWith("/steps/") &&
+                (parsed.searchParams.get("page") ?? "1") === "1"
+            ) {
+                onPage1(st);
+            }
+            return response;
+        };
+        return provider(bb, { fetchWithMeta });
+    }
+
+    it("#460 (c) a re-run between pages that leaves every read step at run 1 leaves no tree", async () => {
+        const bitbucket = twoPages((st) => {
+            st.pipelines = [pipeline({ state: { name: "IN_PROGRESS" }, run_number: 2 })];
+        });
+
+        const detail = await bitbucket.getDetail(ref, SHA);
+
+        expect(detail.outcome, "page 1 is attempt 1, the pipeline is now attempt 2").toBe(
+            "unavailable",
+        );
+        expect(detail.runs).toEqual([]);
+    });
+
+    it("#460 (c) guard: a later page holding a step above the listed attempt leaves no tree", async () => {
+        const bitbucket = twoPages((st) => {
+            const all = st.stepsByPipeline.get(PIPE)!;
+            all[120] = step(121, "", { state: { name: "PENDING" }, run_number: 2 });
+        });
+
+        const detail = await bitbucket.getDetail(ref, SHA);
+
+        expect(detail.outcome, "a step re-run after the pipeline was listed").toBe("unavailable");
+    });
+});
+
+describe("#460 Bitbucket Cloud Stop needs the attempt", () => {
+    it("#460 (b) the provider says Stop needs the run's attempt number", () => {
+        const bitbucket = provider(fakeBitbucket(state()));
+
+        expect(
+            bitbucket.capabilities.cancelNeedsAttempt,
+            "runAction refuses a Stop without an attempt, so the header must not offer one",
+        ).toBe(true);
+    });
+});
+
 describe("Bitbucket Cloud failed-step overflow scan", () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -729,6 +787,32 @@ describe("Bitbucket Cloud failed-step overflow scan", () => {
             runChanged: true,
             error: "Remote data changed. Reload and try again.",
         });
+    });
+
+    it("#460 carryScans: a pipeline without run_number re-run between two reads starts its scan again", async () => {
+        const st = state({
+            pipelines: [pipeline({ state: completed("FAILED"), run_number: undefined })],
+            // Attempt 1: 50 failed steps past the first 1 000.
+            stepsByPipeline: new Map([[PIPE, [...steps(1000), ...steps(50, "FAILED", 1001)]]]),
+        });
+        const bb = fakeBitbucket(st);
+        const { get, last } = scanning(provider(bb));
+        await get();
+        await vi.waitFor(() => expect(last()?.runs[0].failedScan?.state).toBe("done"));
+        expect(failedNames(last())).toContain("step 1001");
+
+        // Re-run before the next read: every step is now attempt 2; one in the first 1 000 failed,
+        // the ones past it passed.
+        st.stepsByPipeline.set(PIPE, [
+            step(1, "FAILED", { run_number: 2 }),
+            ...Array.from({ length: 1049 }, (_, i) => step(i + 2, "SUCCESSFUL", { run_number: 2 })),
+        ]);
+        const refreshed = await get(true);
+
+        expect(
+            failedNames(refreshed),
+            "attempt 1's scanned failures must not be shown under attempt 2",
+        ).not.toContain("step 1001");
     });
 });
 
