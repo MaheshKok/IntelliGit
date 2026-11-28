@@ -141,6 +141,9 @@ export class CommitCiDetailService {
     // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
     // later page of the key reaches them too, even after a newer requester takes the hooks.
     private readonly failedRefreshHooks = new Map<string, CiFailedScanHooks[]>();
+    // The copy the listed hooks last got, so a drop retires the scans they were shown, whatever
+    // entry the cache holds by then; kept only while it shows a scan still running or paused.
+    private readonly failedRefreshShown = new Map<string, ServedDetailData>();
     // Grows by one entry per invalidated key (a write action), never per fetch.
     private readonly keyGenerations = new Map<string, number>();
     // Keys whose saved copy invalidate() failed to delete: not read again until a window
@@ -213,20 +216,23 @@ export class CommitCiDetailService {
         if (scan && data.refreshError !== undefined) {
             // A page may have landed since the failed reply was built, before these hooks were
             // listed: a reply of the entry still cached is rebuilt from it in this same step.
-            // A reply whose entry was cleared or replaced meanwhile lists nothing for the key.
+            // A reply whose entry was cleared or replaced meanwhile lists nothing for the key,
+            // and shows its scans stopped: no page of that entry will reach it.
             const entry = this.cache.get(key);
             if (entry && data[ENTRY] === entry) {
-                data = {
-                    ...served(entry),
+                data = failedRefreshCopy(entry, {
                     refreshError: data.refreshError,
                     ...(data.signInHost !== undefined && { signInHost: data.signInHost }),
-                };
-                if (data.runs.some((run) => isScanning(run.failedScan?.state))) {
+                });
+                if (showsScanning(data)) {
                     const live = (this.failedRefreshHooks.get(key) ?? []).filter((each) =>
                         each.isCurrent(),
                     );
                     this.failedRefreshHooks.set(key, [...live, scan]);
+                    this.failedRefreshShown.set(key, data);
                 }
+            } else {
+                data = stopScans(data);
             }
         }
         return attach(data, serve, this.fences?.fenceFor(serve.repoKey, data.hash));
@@ -331,6 +337,7 @@ export class CommitCiDetailService {
                         scans: carryScans(data, scanCursors, previous),
                     };
                     this.cache.set(key, entry);
+                    this.retireDisplacedScans(key, entry);
                     this.evictOldest();
                     this.traceOutcome(
                         isCompleteDetail(data) ? "fetched" : "incomplete",
@@ -357,22 +364,7 @@ export class CommitCiDetailService {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
                         this.startScans(key, entry, generation);
-                        // The newest requester gets this entry as its reply; a failed Refresh's
-                        // hooks would otherwise keep showing the entry this one replaced.
-                        // The same served copy is the reply: a view that gets both drops one.
-                        // A failed normal read holds no data, so it must not blank their tree;
-                        // the list stays for the next entry that does hold data.
-                        const reply = served(entry);
-                        if (this.failedRefreshHooks.has(key) && data.outcome !== "unavailable") {
-                            this.updateFailedRefreshHooks(
-                                key,
-                                entry,
-                                serve,
-                                this.scanHooks.get(key)?.hooks,
-                                reply,
-                            );
-                        }
-                        return reply;
+                        return this.fanOutFetched(key, entry, data, serve);
                     }
                 }
                 this.traceOutcome("discarded-generation", data, serve);
@@ -386,6 +378,30 @@ export class CommitCiDetailService {
             });
         this.inflight.set(key, request);
         return request;
+    }
+
+    /**
+     * The reply of a fetch whose entry is now cached, after the listed hooks of failed Refreshes
+     * are told. A failed Refresh's hooks would otherwise keep showing the entry this one replaced.
+     * None is skipped: the newest requester may never have joined this fetch. The same served copy
+     * is the reply, so a view that gets both drops one.
+     * A failed normal read holds no data, so it must not blank their tree; they get their tree
+     * with its orphaned scan stopped, and the list stays for the next entry that does hold data.
+     */
+    private fanOutFetched(
+        key: string,
+        entry: DetailEntry,
+        data: CommitCiDetailData,
+        serve: CiDetailServeContext,
+    ): ServedDetailData {
+        if (!this.failedRefreshHooks.has(key)) return served(entry);
+        if (data.outcome === "unavailable") {
+            this.retireFailedRefreshHooks(key);
+            return served(entry);
+        }
+        const reply = failedRefreshCopy(entry);
+        this.updateFailedRefreshHooks(key, reply, serve, undefined);
+        return reply;
     }
 
     /**
@@ -411,10 +427,12 @@ export class CommitCiDetailService {
      */
     async invalidate(key: string): Promise<void> {
         this.keyGenerations.set(key, (this.keyGenerations.get(key) ?? 0) + 1);
+        this.retireFailedRefreshHooks(key);
         this.cache.delete(key);
         this.inflight.delete(key);
         this.scanHooks.delete(key);
         this.failedRefreshHooks.delete(key);
+        this.failedRefreshShown.delete(key);
         try {
             await this.persistentCache?.delete(key);
         } catch (error) {
@@ -430,6 +448,7 @@ export class CommitCiDetailService {
         this.inflight.clear();
         this.scanHooks.clear();
         this.failedRefreshHooks.clear();
+        this.failedRefreshShown.clear();
         this.usualDurations.clear();
         const clear = this.persistentCache?.clear();
         if (clear) {
@@ -501,6 +520,9 @@ export class CommitCiDetailService {
     /** Keeps an entry read from the store in L1, unless a refresh running for it fills L1. */
     private keepStoredRead(key: string, entry: DetailEntry): void {
         if (this.inflight.has(key)) return;
+        // The stored copy replaces the entry the listed hooks were shown.
+        const current = this.cache.get(key);
+        if (current && current !== entry) this.retireFailedRefreshHooks(key);
         this.cache.set(key, entry);
         this.evictOldest();
     }
@@ -525,8 +547,10 @@ export class CommitCiDetailService {
         while (this.cache.size > this.maxEntries) {
             const oldest = this.cache.keys().next().value;
             if (!oldest) return;
+            this.retireFailedRefreshHooks(oldest);
             this.cache.delete(oldest);
             this.failedRefreshHooks.delete(oldest);
+            this.failedRefreshShown.delete(oldest);
         }
     }
 
@@ -610,7 +634,11 @@ export class CommitCiDetailService {
         try {
             while (scan.state === "running") {
                 const requester = this.scanHooks.get(key);
-                if (!requester?.hooks.isCurrent() || !this.isScanLive(key, scan, generation)) {
+                const live = this.isScanLive(key, scan, generation);
+                if (!requester?.hooks.isCurrent() || !live) {
+                    // Nothing reads the next page until another view asks, and failed Refreshes
+                    // never re-read: the listed views must not wait for it.
+                    if (live) this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
                     return;
                 }
                 // Serial by design: the gate paces the scan one page at a time (plan §3).
@@ -620,77 +648,154 @@ export class CommitCiDetailService {
                 const latest = this.scanHooks.get(key) ?? requester;
                 // A stale requester's page is dropped; the cursor stays for the next request
                 // but keeps the budget the page froze, so a later page cannot raise it.
-                if (!latest.hooks.isCurrent() || !this.isScanLive(key, scan, generation)) {
+                const liveAfter = this.isScanLive(key, scan, generation);
+                if (!latest.hooks.isCurrent() || !liveAfter) {
                     const frozen = "next" in page ? page.next?.jobsTotal : undefined;
                     if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
                         scan.cursor = { ...scan.cursor, jobsTotal: frozen };
                     }
+                    // Nothing reads the next page until another view asks, and failed Refreshes
+                    // never re-read: the listed views must not wait for it.
+                    if (liveAfter) this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
                     return;
                 }
+                // A page the replaced requester could not deliver (its sign-in changed, say) is
+                // read again under the newer one from the same cursor, not shown as a failure.
+                if (latest !== requester && "error" in page && !("runChanged" in page)) continue;
                 const entry = this.cache.get(key) as DetailEntry;
+                let outcome: CiTraceOutcome;
                 if ("runChanged" in page) {
                     // No automatic refetch, which a run re-run before every page would repeat
                     // without bound; the detail stays incomplete, so its next read starts over.
                     scan.state = "stopped";
                     scan.error = page.error;
                     scan.remoteChanged = true;
-                    this.traceScan("failed", entry.data, requester.serve);
+                    outcome = "failed";
                 } else if ("pausedUntil" in page) {
-                    if (page.next) scan.cursor = page.next;
-                    scan.state = "paused";
-                    setTimeout(
-                        () => {
-                            if (
-                                scan.state !== "paused" ||
-                                !this.isScanLive(key, scan, generation)
-                            ) {
-                                return;
-                            }
-                            scan.state = "running";
-                            void this.runScan(key, scan, generation);
-                        },
-                        Math.max(0, page.pausedUntil - this.now()),
-                    );
-                    this.traceScan("paused", entry.data, requester.serve);
+                    this.pauseScan(key, scan, generation, page);
+                    outcome = "paused";
                 } else {
-                    this.traceScan(applyPage(scan, page), entry.data, requester.serve);
+                    outcome = applyPage(scan, page);
                 }
-                // Built before the optional call: a newest read without onUpdate (a log or
-                // action read) would otherwise skip the listed hooks and their cleanup.
-                const update = this.updateFailedRefreshHooks(
-                    key,
-                    entry,
-                    latest.serve,
-                    latest.hooks,
-                );
-                latest.hooks.onUpdate?.(update);
+                this.publishScanPage(key, entry, latest.hooks, latest.serve);
+                // After the updates: a trace sink may invalidate the key synchronously.
+                this.traceScan(outcome, entry.data, requester.serve);
             }
         } finally {
             scan.active = false;
         }
     }
 
+    /** A gate cooldown: the scan pauses, then resumes while it is still live. */
+    private pauseScan(
+        key: string,
+        scan: ScanState,
+        generation: Generation,
+        page: Extract<CiFailedScanPage, { pausedUntil: number }>,
+    ): void {
+        if (page.next) scan.cursor = page.next;
+        scan.state = "paused";
+        setTimeout(
+            () => {
+                if (scan.state !== "paused" || !this.isScanLive(key, scan, generation)) return;
+                scan.state = "running";
+                void this.runScan(key, scan, generation);
+            },
+            Math.max(0, page.pausedUntil - this.now()),
+        );
+    }
+
+    /** Posts a scan page's entry to the listed hooks of failed Refreshes and the newest requester. */
+    private publishScanPage(
+        key: string,
+        entry: DetailEntry,
+        hooks: CiFailedScanHooks,
+        serve: CiDetailServeContext,
+    ): void {
+        // Read before the update, which may drop the list.
+        const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
+        // Built before the optional call: a newest read without onUpdate (a log or action read)
+        // would otherwise skip the listed hooks and their cleanup.
+        const copy = failedRefreshCopy(entry);
+        const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
+        if (listed) {
+            hooks.onUpdate?.(update);
+            return;
+        }
+        // Only a failed-Refresh requester is shown the failed-Refresh copy. The plain one shares
+        // its snapshot, so a view that also holds a listed hook keeps the copy it was posted
+        // first and drops this one.
+        const plain = { ...served(entry), [SNAPSHOT]: copy[SNAPSHOT] };
+        hooks.onUpdate?.(
+            attach(plain, serve, this.fences?.fenceFor(serve.repoKey, entry.data.hash)),
+        );
+    }
+
     /**
-     * Builds the served update of `entry`, hands it to the listed hooks of failed Refreshes
-     * except `skip` (whoever gets it another way), and drops that list once no scan of the entry
-     * can send another page. Returns the update for the caller's own requester. `data` is the
-     * served copy of `entry` when the caller also returns it as a reply, so both share one snapshot.
+     * Hands `data`, a failed-Refresh copy, to the listed hooks of failed Refreshes except `skip`
+     * (whoever gets it another way), and drops that list once the copy shows no scan that can
+     * send another page. Returns the update for the caller's own requester, so both share one
+     * snapshot.
      */
     private updateFailedRefreshHooks(
         key: string,
-        entry: DetailEntry,
+        data: ServedDetailData,
         serve: CiDetailServeContext,
         skip: CiFailedScanHooks | undefined,
-        data: ServedDetailData = served(entry),
     ): CommitCiDetail {
-        const update = attach(data, serve, this.fences?.fenceFor(serve.repoKey, entry.data.hash));
+        const update = attach(data, serve, this.fences?.fenceFor(serve.repoKey, data.hash));
         for (const hooks of this.failedRefreshHooks.get(key) ?? []) {
             if (hooks !== skip && hooks.isCurrent()) hooks.onUpdate?.(update);
         }
-        if (![...(entry.scans?.values() ?? [])].some((each) => isScanning(each.state))) {
+        if (!showsScanning(data)) {
             this.failedRefreshHooks.delete(key);
+            this.failedRefreshShown.delete(key);
+        } else if (this.failedRefreshHooks.has(key)) {
+            this.failedRefreshShown.set(key, data);
         }
         return update;
+    }
+
+    /**
+     * The entry the listed hooks of failed Refreshes were last shown is leaving the cache, or no
+     * page of it (or of the runs in `runIds`) will be read, with a scan they were shown still
+     * running or paused: they never re-read on their own. They get the tree they were shown
+     * with those scans stopped, which a Refresh resumes, once: a later drop posts nothing. The
+     * list itself stays as the caller leaves it.
+     */
+    private retireFailedRefreshHooks(key: string, runIds?: ReadonlySet<string>): void {
+        const listed = this.failedRefreshHooks.get(key);
+        const shown = this.failedRefreshShown.get(key);
+        const serve = this.scanHooks.get(key)?.serve;
+        if (!listed || !shown || !serve) return;
+        const stops = (run: ServedDetailData["runs"][number]): boolean =>
+            isScanning(run.failedScan?.state) && (!runIds || runIds.has(run.id));
+        if (!shown.runs.some(stops)) return;
+        // Each view keeps its own Refresh outcome, so the shown one's is not passed on. A new
+        // snapshot: the view drops a post no newer than the copy it already holds.
+        const data: ServedDetailData = { ...stopScans(shown, runIds), [SNAPSHOT]: ++snapshots };
+        delete data.refreshError;
+        delete data.signInHost;
+        const update = attach(data, serve, this.fences?.fenceFor(serve.repoKey, shown.hash));
+        for (const hooks of listed) {
+            if (hooks.isCurrent()) hooks.onUpdate?.(update);
+        }
+        if (showsScanning(data)) this.failedRefreshShown.set(key, data);
+        else this.failedRefreshShown.delete(key);
+    }
+
+    /**
+     * The new entry for `key` does not carry some scans the listed views were shown: their page
+     * loops can no longer publish, so the views see them stopped now, not after the new entry's
+     * save is confirmed (which may never happen).
+     */
+    private retireDisplacedScans(key: string, entry: DetailEntry): void {
+        const old = this.failedRefreshShown.get(key)?.[ENTRY];
+        if (!old?.scans || old === entry) return;
+        const displaced = [...old.scans]
+            .filter(([runId, scan]) => entry.scans?.get(runId) !== scan)
+            .map(([runId]) => runId);
+        if (displaced.length > 0) this.retireFailedRefreshHooks(key, new Set(displaced));
     }
 
     /** The scan still belongs to the current entry for the key, under the same generation. */
@@ -837,9 +942,42 @@ function served(entry: DetailEntry): ServedDetailData {
     };
 }
 
+/** The served detail with each scan still running or paused (of `runIds`, if given) shown as stopped. */
+function stopScans(data: ServedDetailData, runIds?: ReadonlySet<string>): ServedDetailData {
+    const runs = data.runs.map((run) =>
+        run.failedScan && isScanning(run.failedScan.state) && (!runIds || runIds.has(run.id))
+            ? { ...run, failedScan: { ...run.failedScan, state: "stopped" as const } }
+            : run,
+    );
+    return { ...data, runs };
+}
+
+/**
+ * The copy of `entry` every failed-Refresh view is shown, and the only builder of one: a scan
+ * marked running with no page loop shows stopped, since no page of it will reach them. The
+ * cached scan keeps its state, so a later read restarts it.
+ */
+function failedRefreshCopy(
+    entry: DetailEntry,
+    extra: Pick<ServedDetailData, "refreshError" | "signInHost"> = {},
+): ServedDetailData {
+    const data = { ...served(entry), ...extra };
+    const runs = data.runs.map((run) =>
+        run.failedScan?.state === "running" && entry.scans?.get(run.id)?.active === false
+            ? { ...run, failedScan: { ...run.failedScan, state: "stopped" as const } }
+            : run,
+    );
+    return { ...data, runs };
+}
+
 /** Whether an overflow scan in this state may still send pages. */
 function isScanning(state: CiFailedScan["state"] | undefined): boolean {
     return state === "running" || state === "paused";
+}
+
+/** Whether a served copy shows a scan that may still send pages. */
+function showsScanning(data: CommitCiDetailData): boolean {
+    return data.runs.some((run) => isScanning(run.failedScan?.state));
 }
 
 /**
