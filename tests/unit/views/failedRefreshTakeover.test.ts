@@ -1781,4 +1781,35 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(state(a), "a rejected replacement leaves no scan running on A").toBe("stopped");
     });
+
+    it("X6: a newest requester that is not a failed Refresh gets the scan's end held during the confirmation", async () => {
+        const confirmation = deferred<void>();
+        const confirm = vi.fn(async () => {});
+        const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
+        const inFlight = deferred<object>();
+        f.page.mockReturnValueOnce(inFlight.promise);
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const first = await f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm, {
+            continueScan: f.page,
+            isCurrent: () => true,
+            onUpdate,
+        } as never);
+        expect(first.runs[0]?.failedScan?.state, "setup: R's scan is running").toBe("running");
+        vi.setSystemTime(Date.now() + 5_000);
+        confirm.mockReturnValueOnce(confirmation.promise);
+        // A read without scan hooks (a log or action read) leaves R the newest requester.
+        f.fetch.mockResolvedValueOnce(fetched());
+        const b = f.service.getOrFetch(KEY, f.fetch, serve, { force: true }, confirm);
+        await settle();
+        expect(confirm, "setup: the replacement is confirming its save").toHaveBeenCalledTimes(2);
+        inFlight.resolve(terminal);
+        await settle();
+        confirmation.resolve();
+        await b;
+        await settle();
+        expect(
+            onUpdate.mock.calls.at(-1)?.[0].runs[0]?.failedScan?.state,
+            "R is shown the scan's end that landed while the save confirmed",
+        ).toBe("done");
+    });
 });
