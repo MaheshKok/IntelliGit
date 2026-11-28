@@ -1642,4 +1642,49 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             "the scan finishes for the newer requester",
         ).toBe("done");
     });
+
+    // Issue #469 cases 4 and 5: a replacement that carries the running scan is still
+    // confirming its save when that scan's page lands, or its confirmation is rejected.
+    async function carryWhileConfirming() {
+        const confirmation = deferred<void>();
+        const confirm = vi.fn(async () => {});
+        const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
+        const inFlight = deferred<object>();
+        f.page.mockReturnValueOnce(inFlight.promise).mockReturnValue(new Promise(() => {}));
+        const a = await openAndFail(f);
+        vi.setSystemTime(Date.now() + 5_000);
+        confirm.mockReturnValueOnce(confirmation.promise);
+        // The same attempt, so the replacement carries the running scan as the same object.
+        f.fetch.mockResolvedValueOnce(fetched());
+        const b = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm);
+        await settle();
+        expect(confirm, "setup: the replacement is confirming its save").toHaveBeenCalledTimes(2);
+        return { a, b, confirmation, inFlight };
+    }
+
+    it("X1: a carried scan's page waits for the replacement's confirmation, then reaches A once", async () => {
+        const { a, b, confirmation, inFlight } = await carryWhileConfirming();
+        const before = a.post.mock.calls.length;
+        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await settle();
+        const whileConfirming = a.post.mock.calls.length - before;
+        confirmation.resolve();
+        await b;
+        await settle();
+        expect(
+            [whileConfirming, a.post.mock.calls.length - before, state(a)],
+            "A gets the replacement once, after its save is confirmed",
+        ).toEqual([0, 1, "running"]);
+    });
+
+    it("X2: a rejected confirmation of a replacement that carried the scan stops A's scan", async () => {
+        const { a, b, confirmation, inFlight } = await carryWhileConfirming();
+        confirmation.resolve(Promise.reject(new Error("account changed")) as never);
+        await expect(b, "setup: the replacement's confirmation is rejected").rejects.toThrow(
+            "account changed",
+        );
+        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(state(a), "a rejected replacement leaves no scan running on A").toBe("stopped");
+    });
 });
