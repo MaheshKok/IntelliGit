@@ -93,4 +93,30 @@ it("starts the sidebar graph's bisect in the Checks tab and shows its progress",
     ).toHaveLength(1);
 });
 
+it("a page served outside a secure context still names itself", async () => {
+    // `crypto.randomUUID` exists only in secure contexts; the visual harness serves the page
+    // over plain http, where only `getRandomValues` is there.
+    const { getRandomValues } = crypto;
+    vi.stubGlobal("crypto", { getRandomValues: getRandomValues.bind(crypto) });
+    try {
+        installWebviewI18n();
+        const root = document.createElement("div");
+        root.id = "root";
+        document.body.appendChild(root);
+        mockVscodeApi.postMessage.mockClear();
+        vi.resetModules();
+        await act(async () => {
+            await import("../../../src/webviews/react/CommitInfoApp");
+        });
+        const ready = mockVscodeApi.postMessage.mock.calls
+            .map(([message]) => message as { type: string; pageId?: unknown })
+            .find((message) => message.type === "ready");
+        expect(ready?.pageId, "ready names this page without crypto.randomUUID").toEqual(
+            expect.any(String),
+        );
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});
+
 type Msg = { type: string };

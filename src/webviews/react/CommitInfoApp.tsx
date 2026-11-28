@@ -11,8 +11,11 @@ import { retireCiBisect, startCiBisect } from "./commit-info/checks/ciBisect";
 import { ThemeIconFontFaces } from "./shared/components/ThemeIconFontFaces";
 
 const vscode = getVsCodeApi<CommitInfoOutbound, unknown>();
-// One per page load: a reload runs this module again and gets a new id.
-const PAGE_ID = crypto.randomUUID();
+// One per page load: a reload runs this module again and gets a new id. `getRandomValues`, not
+// `randomUUID`: the latter exists only in secure contexts, and the visual harness is plain http.
+const PAGE_ID = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16)).join(
+    "-",
+);
 // The host sends one click again, under its relay id, when a reload races this page's answer.
 let startedRelayId: number | undefined;
 
