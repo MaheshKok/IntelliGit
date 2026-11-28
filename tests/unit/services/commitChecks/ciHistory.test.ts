@@ -734,7 +734,7 @@ describe("flaky (§9, O3)", () => {
         expect(flaky(UNIT, line, true)).toEqual({ n: 1, m: 3, attemptsCounted: true });
     });
 
-    it.each(["running", "queued"] as const)(
+    it.each(["running", "queued", "pending"] as const)(
         "a %s commit between a red and the older green keeps the red from being isolated",
         (unfinished) => {
             // The unfinished check can still fail, so the older success does not bound the red.

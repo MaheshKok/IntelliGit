@@ -520,6 +520,10 @@ export class GitHubProvider implements CommitChecksProvider {
         const fetch = (url: string) => this.fetchWithMeta(url, githubHeaders(session));
         try {
             const { runsPage, repositoryId } = await this.listRuns(fetch, gitHubRef, hash);
+            // A run past the cut may be the re-run; an empty answer would claim there is none.
+            if (runsPage.coverage !== "full") {
+                throw new Error("The commit's workflow runs were read in part.");
+            }
             const runs = runsPage.items.flatMap((run) => {
                 const runId = readId(run.id);
                 if (runId === undefined) return [];

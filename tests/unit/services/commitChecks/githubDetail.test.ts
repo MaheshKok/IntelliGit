@@ -351,6 +351,27 @@ describe("GitHubProvider.getDetail", () => {
         expect(gh.log).toEqual([]);
     });
 
+    it("getAttemptHistory rejects when the commit's workflow run list is cut off", async () => {
+        // Every page links a next one, so the read stops at its page bound: a re-run on a page
+        // past the bound is never seen, and an empty answer would read as "no re-runs".
+        const gh = fakeGitHub(
+            state({
+                nextLink: (url, page) => {
+                    if (!url.includes("/actions/runs?")) return undefined;
+                    const next = new URL(url);
+                    next.searchParams.set("page", String(page + 1));
+                    return next.toString();
+                },
+            }),
+        );
+        const provider = new GitHubProvider(gh.fetchJson, undefined, gh.fetchWithMeta);
+
+        await expect(
+            provider.getAttemptHistory(ref, SHA),
+            "a cut-off run list is a failed read, not an empty history",
+        ).rejects.toThrow();
+    });
+
     it("a first-attempt run asks for no attempt history", async () => {
         const gh = fakeGitHub(state());
         const provider = new GitHubProvider(gh.fetchJson, undefined, gh.fetchWithMeta);

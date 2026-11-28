@@ -920,6 +920,67 @@ describe("runCiBisect job identity and coverage", () => {
         expect(unit?.states, "the middle state stays unknown").toEqual([null, null, "failure"]);
     });
 
+    it("a check one job's join took is unknown to the other job its name also fits", async () => {
+        const [z, a, b, c] = ["z", "a", "b", "c"].map(h);
+        const commits = chain(z, a, b, c);
+        const unitX = "job\0W1\0unit";
+        const lintY = "job\0W2\0lint";
+        const source = stub({
+            [z]: [check("lint", "success", lintY)],
+            [a]: [check("unit", "success", lintY)],
+            [b]: [check("unit", "failure", unitX)],
+            // Joins Y (named unit at a) first; it fits X by name too.
+            [c]: [check("unit", "success")],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        const unit = result?.jobs.find((job) => job.checkName === "unit");
+        expect(unit?.brokeAt, "Y's green at c cannot date X's break").toBe(null);
+    });
+
+    it("a contested green does not date the break of the job its name also fits", async () => {
+        const [a, b, c, d] = ["a", "b", "c", "d"].map(h);
+        const commits = chain(a, b, c, d);
+        const x = "job\0W1\0unit";
+        const y = "job\0W2\0unit";
+        const source = stub({
+            [a]: [check("new", "failure", x)],
+            [b]: [check("unit", "failure", x)],
+            [c]: [check("unit", "failure", y)],
+            [d]: [check("unit", "success")],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        const unit = result?.jobs.find((job) => job.checkName === "unit");
+        expect(unit?.brokeAt, "d fits X and Y, so it is no baseline for Y").toBe(null);
+    });
+
+    it("an exact logical id match outranks a second item the join put in the job", async () => {
+        const [a, b] = ["a", "b"].map(h);
+        const commits = chain(a, b);
+        const x = "job\0W\0test";
+        const source = stub({
+            [a]: [check("test", "failure", x), check("old", "success")],
+            [b]: [check("old", "success", x)],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        const test = result?.jobs.find((job) => job.checkName === "test");
+        expect(test?.brokeAt, "a's own X is red over b's green X").toBe(a);
+    });
+
+    it("the join's match under an earlier name outranks a display name two jobs share", async () => {
+        const [a, b, c] = ["a", "b", "c"].map(h);
+        const commits = chain(a, b, c);
+        const x = "job\0W1\0x";
+        const y = "job\0W2\0y";
+        const source = stub({
+            [a]: [check("new", "failure", x), check("new", "success", y)],
+            [b]: [check("old", "failure", x)],
+            [c]: [check("old", "success"), check("new", "success")],
+        });
+        const result = await runCiBisect(source, commits, commits, ...quiet());
+        const jobX = result?.jobs.find((job) => job.states.at(-1) === "failure");
+        expect(jobX?.brokeAt, "X was green as old at c, red as old at b").toBe(b);
+    });
+
     it("a result matched under an earlier job name is kept after the job is renamed", async () => {
         const [a, b, c] = ["a", "b", "c"].map(h);
         const commits = chain(a, b, c);
@@ -997,8 +1058,10 @@ describe("runCiBisect job identity and coverage", () => {
                 hash,
                 state: "success",
                 summary: "",
+                // Half the names every commit shares, half only this commit has: the lookups
+                // of the second half miss, so a scan on a miss is counted too.
                 items: Array.from({ length: ITEMS }, (_, index) =>
-                    counted(`job-${index}`, counter),
+                    counted(index < ITEMS / 2 ? `job-${index}` : `job-${hash}-${index}`, counter),
                 ),
             }),
         });
@@ -1007,7 +1070,7 @@ describe("runCiBisect job identity and coverage", () => {
             const counter: Counter = { reads: 0, limit: -1, hit: () => {} };
             const commits = chain(...hashes);
             const result = await runCiBisect(sourceOf(counter), commits, commits, ...quiet());
-            expect(result?.jobs).toHaveLength(ITEMS);
+            expect(result?.jobs).toHaveLength(ITEMS / 2 + (hashes.length * ITEMS) / 2);
             const lookups = (hashes.length * (hashes.length - 1) * ITEMS) / 2;
             // A scan per lookup reads about ITEMS names each; a bucket holds one item of the name.
             expect(

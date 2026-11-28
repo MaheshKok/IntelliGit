@@ -168,7 +168,7 @@ const isStatusItem = (item: CommitCheckItem): boolean => item.source === "status
 async function jobsOf(
     reads: readonly CommitRead[],
     tick: (steps: number) => Promise<boolean>,
-): Promise<JobRow[] | undefined> {
+): Promise<{ rows: JobRow[]; contested: ReadonlySet<CommitCheckItem> } | undefined> {
     const indexes = reads.map((read) => read.items && indexByKind(read.items, isStatusItem));
     const nodes = reads.flatMap((read, at) => (read.items ?? []).map((item) => ({ item, at })));
     const start: number[] = [];
@@ -225,7 +225,7 @@ async function jobsOf(
         if (group) group.push(node);
         else groups.set(key, [node]);
     });
-    return [...groups.values()].map((group): JobRow => {
+    const rows = [...groups.values()].map((group): JobRow => {
         const items = group.map(({ item }) => item);
         const named = items.find((item) => item.logicalId !== undefined) ?? items[0];
         const members: JobRow["members"] = [];
@@ -240,6 +240,7 @@ async function jobsOf(
             members,
         };
     });
+    return { rows, contested };
 }
 
 /**
@@ -265,6 +266,8 @@ interface JobContext {
     reads: readonly CommitRead[];
     jobs: KindIndex<CiHistoryCheck>;
     readIndexes: readonly (KindIndex<CommitCheckItem> | null)[];
+    /** Unlabelled items the join found fitting two jobs (`jobsOf`). */
+    contested: ReadonlySet<CommitCheckItem>;
     attemptIds: ReadonlyMap<string, ReadonlySet<string>>;
     linear: boolean;
     attemptsCounted: boolean;
@@ -301,11 +304,22 @@ function jobOf(job: JobRow, context: JobContext): CiBisectJob {
         const index = context.readIndexes[at];
         const kind = job.status ? "status" : "other";
         const joined = index ? matchIndexed(job, context.jobs[kind], index[kind]) : "ambiguous";
-        // The join's own grouping decides what the job's name alone cannot: a competing match
-        // stays unknown, and an item matched under an earlier name is not lost to a rename.
+        // An exact logical id match is the job's own item. Otherwise the join's grouping decides
+        // what the job's name alone cannot: a competing match stays unknown, an item matched under
+        // an earlier name is not lost to a rename, and an item the join found fitting two jobs
+        // proves neither.
         const member = job.members[at];
-        const found =
-            member === "ambiguous" ? member : joined === "none" ? (member ?? joined) : joined;
+        const exact =
+            typeof joined === "object" &&
+            job.logicalId !== undefined &&
+            joined.logicalId === job.logicalId;
+        const found = exact
+            ? joined
+            : member !== undefined
+              ? member
+              : typeof joined === "object" && context.contested.has(joined)
+                ? "ambiguous"
+                : joined;
         // A list read in part proves only an identity match (as `flakyLineOf` has it).
         const usable =
             typeof found === "object" &&
@@ -414,12 +428,14 @@ export async function runCiBisect(
     if (!live()) return undefined;
     const known = reads.filter((read): read is CommitRead => read !== undefined);
     const tick = slicer(live);
-    const rows = await jobsOf(known, tick);
-    if (!rows) return undefined;
+    const joined = await jobsOf(known, tick);
+    if (!joined) return undefined;
+    const { rows, contested } = joined;
     const context: JobContext = {
         reads: known,
         jobs: indexByKind(rows, (row) => row.status),
         readIndexes: known.map((read) => read.items && indexByKind(read.items, isStatusItem)),
+        contested,
         attemptIds: attemptIdsByName(known),
         linear: chain !== null,
         // A re-run history that could not be read leaves the flaky tag an estimate.
