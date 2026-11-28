@@ -1645,10 +1645,14 @@ describe("failed Refresh during a running scan: fix round 1", () => {
 
     // Issue #469 cases 4 and 5: a replacement that carries the running scan is still
     // confirming its save when that scan's page lands, or its confirmation is rejected.
-    async function carryWhileConfirming() {
+    async function carryWhileConfirming(
+        options: CommitCiDetailServiceOptions = {},
+        replacementHooks?: object,
+        beforeReplacement?: () => void,
+    ) {
         const confirmation = deferred<void>();
         const confirm = vi.fn(async () => {});
-        const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
+        const f = fixture({ ttlMs: 1_000, ...options }, undefined, confirm);
         const inFlight = deferred<object>();
         const next = deferred<object>();
         f.page
@@ -1658,18 +1662,19 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const a = await openAndFail(f);
         vi.setSystemTime(Date.now() + 5_000);
         confirm.mockReturnValueOnce(confirmation.promise);
+        beforeReplacement?.();
         // The same attempt, so the replacement carries the running scan as the same object.
         f.fetch.mockResolvedValueOnce(fetched());
-        const b = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm);
+        const b = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm, replacementHooks as never);
         await settle();
         expect(confirm, "setup: the replacement is confirming its save").toHaveBeenCalledTimes(2);
-        return { a, b, confirmation, inFlight, next };
+        return { f, a, b, confirm, confirmation, inFlight, next };
     }
 
     it("X1: a carried scan's page waits for the replacement's confirmation, then reaches A once", async () => {
-        const { a, b, confirmation, inFlight, next } = await carryWhileConfirming();
+        const { f, a, b, confirmation, inFlight, next } = await carryWhileConfirming();
         const before = a.post.mock.calls.length;
-        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12", jobsTotal: 7 } });
         await settle();
         const whileConfirming = a.post.mock.calls.length - before;
         confirmation.resolve();
@@ -1682,6 +1687,88 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             [whileConfirming, ...confirmed, state(a)],
             "A gets the replacement once, after its save is confirmed, then the later pages",
         ).toEqual([0, 1, "running", "done"]);
+        expect(
+            f.page.mock.calls.at(-1)?.[0],
+            "the page held during the confirmation still moved the scan on",
+        ).toMatchObject({ url: "page-12", jobsTotal: 7 });
+    });
+
+    it("X3: a carried scan's page that lands while the confirmed save is still being marked reaches A once", async () => {
+        const written = deferred<void>();
+        const persistentCache = {
+            get: vi.fn(async () => undefined),
+            set: vi.fn(async () => {}),
+            delete: vi.fn(async () => {}),
+            confirmWrite: vi.fn(async () => {}),
+            generation: () => undefined,
+        };
+        const { a, b, confirmation, inFlight } = await carryWhileConfirming(
+            { persistentCache: persistentCache as never },
+            undefined,
+            () => persistentCache.confirmWrite.mockReturnValueOnce(written.promise),
+        );
+        const before = a.post.mock.calls.length;
+        confirmation.resolve();
+        await settle();
+        expect(
+            persistentCache.confirmWrite,
+            "setup: the save is being marked",
+        ).toHaveBeenCalledTimes(2);
+        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await settle();
+        const whileMarking = a.post.mock.calls.length - before;
+        written.resolve();
+        await b;
+        await settle();
+        expect(
+            [whileMarking, a.post.mock.calls.length - before],
+            "A gets the confirmed replacement once, not the page and then the replacement",
+        ).toEqual([0, 1]);
+    });
+
+    it("X4: a newest requester that is not a failed Refresh is not shown an unconfirmed replacement", async () => {
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const page = vi.fn(async (_cursor: typeof cursor): Promise<object> => terminal);
+        const { b, confirmation, inFlight } = await carryWhileConfirming(
+            {},
+            {
+                continueScan: page,
+                isCurrent: () => true,
+                onUpdate,
+            },
+        );
+        inFlight.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await settle();
+        const whileConfirming = onUpdate.mock.calls.length;
+        confirmation.resolve(Promise.reject(new Error("account changed")) as never);
+        await expect(b, "setup: the replacement's confirmation is rejected").rejects.toThrow(
+            "account changed",
+        );
+        expect(whileConfirming, "B's view sees nothing of a save still confirming").toBe(0);
+    });
+
+    it("X5: a read while the replacement confirms waits for it instead of serving it early", async () => {
+        const { f, b, confirm, confirmation } = await carryWhileConfirming();
+        let early = false;
+        const c = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm);
+        void c.then(
+            () => (early = true),
+            () => {},
+        );
+        await settle();
+        const servedEarly = early;
+        confirmation.resolve(Promise.reject(new Error("account changed")) as never);
+        await expect(b, "setup: the replacement's confirmation is rejected").rejects.toThrow(
+            "account changed",
+        );
+        const outcome = await c.then(
+            () => "served",
+            () => "rejected",
+        );
+        expect(
+            [servedEarly, outcome],
+            "a read during the confirmation gets its outcome, never the unconfirmed entry",
+        ).toEqual([false, "rejected"]);
     });
 
     it("X2: a rejected confirmation of a replacement that carried the scan stops A's scan", async () => {
