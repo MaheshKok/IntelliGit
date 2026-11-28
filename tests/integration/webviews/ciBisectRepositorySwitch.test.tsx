@@ -38,9 +38,12 @@ const send = (data: unknown): void =>
 const show = (repoKey: string): void =>
     send({ type: "setCommitDetail", detail, ciRepoKey: repoKey, commitChecksEnabled: true });
 
+// Each sidebar click has its own relay id, as the host numbers them.
+let relayId = 0;
 function startInChecks(repoKey: string): number {
     api.postMessage.mockClear();
-    send({ type: "startCiBisectInChecks", repoKey, commits: RANGE });
+    relayId += 1;
+    send({ type: "startCiBisectInChecks", relayId, repoKey, commits: RANGE });
     const start = api.postMessage.mock.calls
         .map(([message]) => message as { type: string; requestId: number })
         .find(({ type }) => type === "startCiBisect");
