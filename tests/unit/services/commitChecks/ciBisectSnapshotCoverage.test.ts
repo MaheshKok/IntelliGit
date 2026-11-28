@@ -90,6 +90,44 @@ it("counts a GitLab pipeline job's failed-then-passed re-run from its real snaps
     });
 });
 
+it("rejects a GitLab attempt read whose pipeline list is cut off by the page bound", async () => {
+    // Every pipelines page links a next one: the pipelines past the bound are never read, so
+    // the histories of the first page's pipeline cannot be the commit's whole re-run record.
+    const fetchHistory: FetchJsonWithMeta = async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        if (pathname.endsWith("/pipelines")) {
+            const page = Number(searchParams.get("page") ?? "1");
+            return {
+                body: page === 1 ? [{ id: 21 }] : [],
+                headers: { "x-next-page": String(page + 1) },
+                statusCode: 200,
+            };
+        }
+        if (pathname.endsWith("/pipelines/21")) {
+            return { body: { id: 21, name: "Build pipeline" }, headers: {}, statusCode: 200 };
+        }
+        return {
+            body: [
+                {
+                    id: 31,
+                    name: "unit-tests",
+                    status: "success",
+                    created_at: "2026-11-07T15:00:00Z",
+                },
+            ],
+            headers: {},
+            statusCode: 200,
+        };
+    };
+    const credentials = { get: vi.fn(async () => "fixture-token") } as unknown as CredentialStore;
+    const provider = new GitLabProvider(async () => [], credentials, /unit-tests/, fetchHistory);
+
+    await expect(
+        provider.getAttemptHistory({ host: "gitlab.com", owner: "o", repo: "r" }, hash),
+        "a cut-off pipeline list is a failed read, not the commit's whole history",
+    ).rejects.toThrow();
+});
+
 it.each([
     ["99", "unit-tests", "an outside status whose id is no execution of the history"],
     ["31", "lint", "a status of another name whose id happens to be the job's"],

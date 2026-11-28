@@ -561,6 +561,10 @@ export class GitLabProvider implements CommitChecksProvider {
                 `${base}/pipelines?sha=${encodeURIComponent(hash)}&per_page=${CI_PAGE_SIZE}`,
                 readArray<GitLabPipeline>,
             );
+            // A pipeline past the cut may hold the re-run; the histories read so far are not all.
+            if (pipelines.coverage !== "full") {
+                throw new Error("The commit's pipelines were read in part.");
+            }
             const attemptRuns: CiAttemptRun[] = [];
             for (const listed of pipelines.items) {
                 const runId = readId(listed.id);
