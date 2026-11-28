@@ -123,7 +123,8 @@ export interface CiBisectProgressMessage {
  */
 export interface StartCiBisectInChecksMessage {
     type: "startCiBisectInChecks";
-    /** This relay's number, which the page's answer repeats; a later relay gets a higher one. */
+    /** The click's number, which the page's answer repeats; a later click gets a higher one, and
+     * a copy of one click sent again after a reload keeps it, so the page starts it once. */
     relayId: number;
     repoKey: string;
     commits: CiLoadedCommit[];

@@ -13,6 +13,8 @@ import { ThemeIconFontFaces } from "./shared/components/ThemeIconFontFaces";
 const vscode = getVsCodeApi<CommitInfoOutbound, unknown>();
 // One per page load: a reload runs this module again and gets a new id.
 const PAGE_ID = crypto.randomUUID();
+// The host sends one click again, under its relay id, when a reload races this page's answer.
+let startedRelayId: number | undefined;
 
 interface CommitInfoState {
     detail: CommitDetail | null;
@@ -118,6 +120,8 @@ function App(): React.ReactElement {
                         relayId: msg.relayId,
                         pageId: PAGE_ID,
                     });
+                    if (msg.relayId === startedRelayId) return;
+                    startedRelayId = msg.relayId;
                     startCiBisect(msg.repoKey, msg.commits);
                     return;
                 case "commitCiDetail":

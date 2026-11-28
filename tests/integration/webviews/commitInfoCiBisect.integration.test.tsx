@@ -79,4 +79,18 @@ it("starts the sidebar graph's bisect in the Checks tab and shows its progress",
         host.querySelector('[data-testid="ci-bisect-cancel"]'),
         "progress with Cancel",
     ).not.toBeNull();
+
+    // The host sends one click again, under the same relay id, when a reload races its answer.
+    send({ type: "startCiBisectInChecks", relayId: 7, repoKey: REPO, commits });
+    const posted = mockVscodeApi.postMessage.mock.calls.map(([message]) => message as Msg);
+    expect(
+        posted.filter(({ type }) => type === "ciBisectRelayReceived"),
+        "the page answers every copy of the click",
+    ).toHaveLength(2);
+    expect(
+        posted.filter(({ type }) => type === "startCiBisect"),
+        "a second copy of one click starts no second bisect",
+    ).toHaveLength(1);
 });
+
+type Msg = { type: string };

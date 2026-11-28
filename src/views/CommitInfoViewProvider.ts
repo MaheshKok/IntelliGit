@@ -69,12 +69,13 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
     /** "Open in Checks" asked for before the webview could receive it, with the repository it
      * was asked in: a repository switch before the view is ready must not re-key it. */
     private pendingChecks?: { repoKey: string; hash: string };
-    /** A sidebar graph range for "Find where CI broke", held until the webview is ready. */
-    private pendingBisect?: { repoKey: string; commits: CiLoadedCommit[] };
-    /** The `pendingBisect` last posted, the webview generation it was posted to, and its relay id. */
-    private postedBisect?: { repoKey: string; commits: CiLoadedCommit[] };
+    /** A sidebar graph range for "Find where CI broke", held until the current page answers it;
+     * every copy of one click carries the click's relay id. */
+    private pendingBisect?: { relayId: number; repoKey: string; commits: CiLoadedCommit[] };
+    private lastRelayId = 0;
+    /** The `pendingBisect` last posted, and the webview generation it was posted to. */
+    private postedBisect?: CommitInfoViewProvider["pendingBisect"];
     private postedGeneration = 0;
-    private postedRelayId = 0;
     private readonly ciDetailLoops = new CommitCiDetailLoops();
     private readonly ciBisectRuns = new CommitCiDetailLoops();
     /** Repository of the last bisect this view started; a switch away from it ends that run. */
@@ -115,7 +116,6 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
         this.view = webviewView;
         this.ready = false;
         this.lastPostedPayload = undefined;
-        this.pageId = undefined;
 
         webviewView.webview.options = {
             enableScripts: true,
@@ -171,8 +171,7 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
                         this.view === webviewView &&
                         typeof msg.pageId === "string" &&
                         msg.pageId === this.pageId &&
-                        msg.relayId === this.postedRelayId &&
-                        this.pendingBisect === this.postedBisect
+                        msg.relayId === this.pendingBisect?.relayId
                     ) {
                         this.pendingBisect = undefined;
                     }
@@ -278,7 +277,9 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
     startCiBisect(commits: readonly LoadedCommit[]): void {
         // Held until the webview is ready: the view may be collapsed, unresolved or still loading.
         if (!this.ciSource) return;
+        this.lastRelayId += 1;
         this.pendingBisect = {
+            relayId: this.lastRelayId,
             repoKey: this.ciSource.repoKey(),
             commits: commits.map(({ hash, parents }) => ({ hash, parents: [...parents] })),
         };
@@ -294,15 +295,10 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
             return;
         this.postedBisect = pending;
         this.postedGeneration = this.webviewGeneration;
-        this.postedRelayId += 1;
         // Held until the page answers `ciBisectRelayReceived`: VS Code resolves `true` once the
         // message is handed over, even when the page is torn down before its listener runs, so
         // the click goes again on the next page's `ready`.
-        const relay: CommitInfoInbound = {
-            type: "startCiBisectInChecks",
-            relayId: this.postedRelayId,
-            ...pending,
-        };
+        const relay: CommitInfoInbound = { type: "startCiBisectInChecks", ...pending };
         postWebviewMessage(view.webview, relay, "Commit info");
     }
 

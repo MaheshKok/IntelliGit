@@ -229,6 +229,10 @@ describe("CommitInfoViewProvider sidebar relay", () => {
                 relays().map(commitsOf),
                 "the click page-1 never received is relayed to page-2",
             ).toEqual([first, first]);
+            expect(
+                relayIdOf(relays()[1]),
+                "the click keeps its relay id, so a page given both copies starts it once",
+            ).toBe(relayIdOf(relays()[0]));
 
             // The control: once the page that is current answers, the click is not sent again.
             await receive({
@@ -290,6 +294,82 @@ describe("CommitInfoViewProvider sidebar relay", () => {
             expect(relays(), "one page's second ready does not send the click again").toHaveLength(
                 1,
             );
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("a late answer to an earlier click does not settle a newer click", async () => {
+        const { provider, receive, relays } = heldRelay();
+        try {
+            await receive({ type: "ready", pageId: "page-1" });
+            provider.startCiBisect(first);
+            provider.startCiBisect(second);
+            await receive({
+                type: "ciBisectRelayReceived",
+                relayId: relayIdOf(relays()[0]),
+                pageId: "page-1",
+            });
+            await receive({ type: "ready", pageId: "page-2" });
+            expect(
+                relays().map(commitsOf),
+                "the second click, which no page answered, goes to the reloaded page",
+            ).toEqual([first, second, second]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("a replaced view's answer does not settle the click", async () => {
+        setE2eControlChannelActive(true);
+        const provider = new CommitInfoViewProvider(createFakeExtensionUri());
+        const delivery = vi.fn(async (_message: { type: string }) => true);
+        const resolve = () => {
+            let receive!: (message: unknown) => Promise<unknown>;
+            provider.resolveWebviewView(
+                {
+                    webview: {
+                        options: {},
+                        html: "",
+                        cspSource: "vscode-webview://fake",
+                        asWebviewUri: (uri: vscode.Uri) => uri,
+                        onDidReceiveMessage: (listener: typeof receive) => {
+                            receive = listener;
+                            return { dispose(): void {} };
+                        },
+                        postMessage: delivery,
+                    },
+                    onDidDispose: () => ({ dispose(): void {} }),
+                } as unknown as vscode.WebviewView,
+                {} as never,
+                {} as never,
+            );
+            return (msg: unknown) => receive(msg);
+        };
+        provider.setCiSource({
+            enabled: true,
+            repoKey: () => "/A",
+            getDetail: vi.fn(),
+            bisect: { source: {}, loaded: () => [] },
+        } as never);
+        const relays = () =>
+            delivery.mock.calls.flat().filter((msg) => msg.type === "startCiBisectInChecks");
+        try {
+            const oldView = resolve();
+            await oldView({ type: "ready", pageId: "page-1" });
+            provider.startCiBisect(first);
+            const newView = resolve();
+            // The old view's page answers after VS Code has already replaced the view.
+            await oldView({
+                type: "ciBisectRelayReceived",
+                relayId: relayIdOf(relays()[0]),
+                pageId: "page-1",
+            });
+            await newView({ type: "ready", pageId: "page-2" });
+            expect(
+                relays().map(commitsOf),
+                "the new view gets the click the replaced view answered",
+            ).toEqual([first, first]);
         } finally {
             provider.dispose();
         }
