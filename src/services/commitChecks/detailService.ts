@@ -248,7 +248,14 @@ export class CommitCiDetailService {
         confirm: (() => Promise<void>) | undefined,
     ): Promise<ServedDetailData> {
         const cached = this.cache.get(key);
-        if (!options.force && cached && this.isFresh(cached) && this.isServable(cached)) {
+        // An entry still confirming its save is joined below, never served before it passes.
+        if (
+            !options.force &&
+            cached &&
+            !cached.confirming &&
+            this.isFresh(cached) &&
+            this.isServable(cached)
+        ) {
             this.touch(key, cached);
             this.traceOutcome("hit-l1", cached.data, serve);
             this.startScans(key, cached, this.captureGeneration(key));
@@ -363,6 +370,9 @@ export class CommitCiDetailService {
                         sessionOnly,
                     );
                     await this.confirmSaved(key, entry, confirm, writeId, storageFailed);
+                    // Cleared in the same step as the fan-out below, so no scan page posts the
+                    // entry in between and then the fan-out posts it again.
+                    delete entry.confirming;
                     if (isCurrent(data)) {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
@@ -616,7 +626,6 @@ export class CommitCiDetailService {
             }
             throw error;
         }
-        delete entry.confirming;
         try {
             await this.persistentCache?.confirmWrite(key, writeId);
         } catch {
@@ -721,20 +730,17 @@ export class CommitCiDetailService {
         hooks: CiFailedScanHooks,
         serve: CiDetailServeContext,
     ): void {
+        // A carried scan's page of a save still confirming: the fetch's reply and fan-out carry
+        // the entry once it passes, and a rejection must leave no view on it.
+        if (entry.confirming) return;
         // Read before the update, which may drop the list.
         const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
         // Built before the optional call: a newest read without onUpdate (a log or action read)
         // would otherwise skip the listed hooks and their cleanup.
         const copy = failedRefreshCopy(entry);
-        if (!entry.confirming) {
-            const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
-            if (listed) {
-                hooks.onUpdate?.(update);
-                return;
-            }
-        } else if (listed) {
-            // A carried scan's page of a save still confirming: the confirmation posts the entry
-            // to the listed views once, and a rejection must not leave them on it.
+        const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
+        if (listed) {
+            hooks.onUpdate?.(update);
             return;
         }
         // Only a failed-Refresh requester is shown the failed-Refresh copy. The plain one shares

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Groundwork for the coming Checks tab: after a failed Refresh, the tab no longer shows new results before they are confirmed to belong to your current account, and shows them once rather than twice. If they turn out not to, a scan for failed jobs no longer keeps showing as running with nothing left to update it. Nothing changes in the extension yet.
+- Groundwork for the coming Checks tab: the tab no longer shows new results before they are confirmed to belong to your current account, and after a failed Refresh it shows them once rather than twice. If they turn out not to, a scan for failed jobs no longer keeps showing as running with nothing left to update it. Nothing changes in the extension yet.
 
 ## [0.43.27] - 2026-11-28
 
