@@ -372,6 +372,38 @@ describe("GitHubProvider.getDetail", () => {
         ).rejects.toThrow();
     });
 
+    it("a rerun added during attempt history read cannot leave a complete old tree (#443 gap 2)", async () => {
+        const rid = String(runFixture.id);
+        const old = job(500, "failure", { run_attempt: 2 });
+        const next = job(501, "success", { run_attempt: 3 });
+        const st = state({
+            runs: [run({ run_attempt: 2, conclusion: "failure" })],
+            jobsByRun: new Map([[rid, [old]]]),
+            allJobsByRun: new Map([[rid, [old, next]]]),
+        });
+        let triggered = 0;
+        st.onRequest = (url) => {
+            // Attempt 3 starts while every attempt's jobs are being read.
+            if (url.includes("filter=all") && triggered++ === 0) {
+                st.runs = [run({ run_attempt: 3, conclusion: "success" })];
+                st.jobsByRun = new Map([[rid, [next]]]);
+            }
+        };
+        const gh = fakeGitHub(st);
+
+        const detail = await new GitHubProvider(
+            gh.fetchJson,
+            undefined,
+            gh.fetchWithMeta,
+        ).getDetail(ref, SHA);
+
+        expect(triggered, "the re-run started during the attempt read").toBeGreaterThan(0);
+        expect(
+            detail.complete && detail.runs[0]?.attempt === 2,
+            "old tree must be restarted or marked incomplete after newer attempts appear",
+        ).toBe(false);
+    });
+
     it("a first-attempt run asks for no attempt history", async () => {
         const gh = fakeGitHub(state());
         const provider = new GitHubProvider(gh.fetchJson, undefined, gh.fetchWithMeta);
