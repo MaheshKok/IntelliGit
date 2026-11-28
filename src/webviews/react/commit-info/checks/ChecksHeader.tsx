@@ -142,7 +142,10 @@ function HeaderActions({
     const run = onAction ? actionRun : undefined;
     if (!run || !capabilities) return null;
     const canRerun = run.state === "failure" && capabilities.rerunFailed;
-    const canCancel = (run.state === "queued" || run.state === "running") && capabilities.cancel;
+    const canCancel =
+        (run.state === "queued" || run.state === "running") &&
+        capabilities.cancel &&
+        (run.attempt !== undefined || !capabilities.cancelNeedsAttempt);
     // A new attempt keeps the run id, so the confirmation belongs to the attempt the user saw.
     const confirmKey = JSON.stringify([run.id, run.attempt ?? null]);
     const confirmingCancel = canCancel && confirming === confirmKey;

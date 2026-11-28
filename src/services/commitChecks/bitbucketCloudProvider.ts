@@ -166,6 +166,7 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
         logs: true,
         failureSummary: true,
         cancel: true,
+        cancelNeedsAttempt: true,
         usualDuration: true,
         writeScopeHelp: "commit.checks.tab.writeScopeHelpBitbucketCloud",
     });
@@ -422,12 +423,14 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
             if (!runId) continue;
             // The first page's `size` is the step count the overflow scan is budgeted by.
             let size: number | null | undefined;
+            let pagesRead = 0;
             // Serial, so one commit's many pipelines never take every gate slot at once.
             // react-doctor-disable-next-line react-doctor/async-await-in-loop
             const stepsPage = await this.pages(
                 ref,
                 async (url) => {
                     const response = await fetch(url);
+                    pagesRead += 1;
                     if (size === undefined) size = sizeOf(response.body);
                     return response;
                 },
@@ -435,21 +438,27 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
                 valuesOf<BitbucketStep>,
                 (url) => this.allowStepsNext(ref, runId, url),
             );
-            // A re-run between pages leaves steps of two attempts; no tree is built from them.
             const attempts = new Set(stepsPage.items.map((s) => optionalNumber(s.run_number)));
             attempts.delete(undefined);
-            // The listed pipeline's attempt must be the steps' attempt: a re-run before the steps
-            // were read leaves a complete tree of the newer attempt under the older pipeline.
+            // After "re-run failed steps" the steps that passed keep their run_number and the
+            // re-run ones take the pipeline's new one (#460), so the steps mix numbers up to the
+            // pipeline's. A step above it was re-run after the pipeline was listed. Without a
+            // pipeline attempt, mixed steps have no attempt to show.
             const pipelineAttempt = optionalNumber(pipeline.run_number);
             if (
-                attempts.size > 1 ||
-                (pipelineAttempt !== undefined && [...attempts].some((a) => a !== pipelineAttempt))
+                pipelineAttempt === undefined
+                    ? attempts.size > 1
+                    : [...attempts].some((a) => a > pipelineAttempt)
             ) {
                 throw new Error(vscode.l10n.t("Remote data changed. Reload and try again."));
             }
-            // A step that names no attempt cannot show it belongs to the listed one: the pipeline
+            // A step that names no attempt cannot show it belongs to the listed one, and a re-run
+            // between two step pages can leave every step read at an older number: the pipeline
             // is read again, and a re-run since it was listed leaves no tree.
-            if (stepsPage.items.some((s) => optionalNumber(s.run_number) === undefined)) {
+            if (
+                pagesRead > 1 ||
+                stepsPage.items.some((s) => optionalNumber(s.run_number) === undefined)
+            ) {
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
                 const fresh = (await fetch(`${base}/pipelines/${encodeURIComponent(runId)}`))
                     .body as BitbucketPipeline | null;
@@ -547,14 +556,15 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
             const pipeline = await current();
             if (!pipeline || runChanged(pipeline)) return changed;
             const items = valuesOf<BitbucketStep>(response.body);
-            // Unchanged before and after the page, yet a row may still name another attempt.
+            // Unchanged before and after the page, yet a row may still name another attempt. A
+            // step the re-run did not touch keeps an older number than the pipeline's (#460).
             if (
                 items.some((step) => {
                     const attempt = optionalNumber(step.run_number);
-                    return (
-                        attempt !== undefined &&
-                        attempt !== (cursor.runAttempt ?? cursor.stepAttempt)
-                    );
+                    if (attempt === undefined) return false;
+                    return cursor.runAttempt === undefined
+                        ? attempt !== cursor.stepAttempt
+                        : attempt > cursor.runAttempt;
                 })
             ) {
                 return changed;
