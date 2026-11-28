@@ -22,6 +22,8 @@ interface DetailEntry {
     storeGeneration: string | undefined;
     /** Failed-job overflow scans by run id; in memory only, never persisted. */
     scans?: Map<string, ScanState>;
+    /** Set while the save's confirmation runs: the listed failed-Refresh views wait for it. */
+    confirming?: true;
 }
 
 /** Progress of one run's overflow scan; carried across refetches of the same run attempt. */
@@ -335,6 +337,7 @@ export class CommitCiDetailService {
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
                         scans: carryScans(data, scanCursors, previous),
+                        ...(confirm && { confirming: true as const }),
                     };
                     this.cache.set(key, entry);
                     this.retireDisplacedScans(key, entry);
@@ -600,7 +603,12 @@ export class CommitCiDetailService {
         try {
             await confirm();
         } catch (error) {
-            if (this.cache.get(key) === entry) this.cache.delete(key);
+            if (this.cache.get(key) === entry) {
+                // A scan this entry carried may still be running on the listed views, and no page
+                // of it will reach them once the entry is gone.
+                this.retireFailedRefreshHooks(key);
+                this.cache.delete(key);
+            }
             try {
                 await this.persistentCache?.delete(key, writeId);
             } catch {
@@ -608,6 +616,7 @@ export class CommitCiDetailService {
             }
             throw error;
         }
+        delete entry.confirming;
         try {
             await this.persistentCache?.confirmWrite(key, writeId);
         } catch {
@@ -717,9 +726,15 @@ export class CommitCiDetailService {
         // Built before the optional call: a newest read without onUpdate (a log or action read)
         // would otherwise skip the listed hooks and their cleanup.
         const copy = failedRefreshCopy(entry);
-        const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
-        if (listed) {
-            hooks.onUpdate?.(update);
+        if (!entry.confirming) {
+            const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
+            if (listed) {
+                hooks.onUpdate?.(update);
+                return;
+            }
+        } else if (listed) {
+            // A carried scan's page of a save still confirming: the confirmation posts the entry
+            // to the listed views once, and a rejection must not leave them on it.
             return;
         }
         // Only a failed-Refresh requester is shown the failed-Refresh copy. The plain one shares
