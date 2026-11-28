@@ -492,8 +492,14 @@ describe("createCommitChecksProviders", () => {
             ) as BitbucketCloudProvider;
         }
 
-        /** The pipeline read answers 200 with `headers`; the POST is never stubbed. */
-        function answerPipelineRead(headers: Record<string, string>) {
+        /**
+         * The pipeline read answers 200 with `headers` (or the headers for read n, from 1); the
+         * POST is never stubbed.
+         */
+        function answerPipelineRead(
+            headers: Record<string, string> | ((read: number) => Record<string, string>),
+        ) {
+            let reads = 0;
             mocks.httpsGet.mockImplementation(((
                 _url: string,
                 _options: unknown,
@@ -503,9 +509,10 @@ describe("createCommitChecksProviders", () => {
                     setTimeout: vi.fn(),
                     destroy: vi.fn(),
                 });
+                reads += 1;
                 const response = Object.assign(new EventEmitter(), {
                     statusCode: 200,
-                    headers,
+                    headers: typeof headers === "function" ? headers(reads) : headers,
                     destroy: vi.fn(),
                 });
                 queueMicrotask(() => {
@@ -569,6 +576,34 @@ describe("createCommitChecksProviders", () => {
                     "cooldown started by the read must stop the POST",
                 ).not.toHaveBeenCalled();
                 expect(begin, "no fence for a Stop the cooldown stopped").not.toHaveBeenCalled();
+            } finally {
+                if (oldGet) mocks.httpsGet.mockImplementation(oldGet);
+                else mocks.httpsGet.mockReset();
+            }
+        });
+
+        it("#460 (a) a Stop sends no write if only its last read is near the rate limit", async () => {
+            mocks.httpsRequest.mockClear();
+            const registry = new CommitChecksRequestGateRegistry("paused");
+            const cloud = cloudWriter(registry);
+            const oldGet = mocks.httpsGet.getMockImplementation();
+            // The read before the fence is clean; the read after it says the limit is near.
+            answerPipelineRead((read) => (read >= 2 ? { "x-ratelimit-nearlimit": "true" } : {}));
+            const begin = vi.fn(async () => {});
+            try {
+                const error = await cloud
+                    .runAction(cloudRef, { action: "cancel", runId: "1", attempt: 1 }, begin)
+                    .catch((reason: unknown) => reason);
+
+                expect(begin, "the clean first read lets the fence be written").toHaveBeenCalled();
+                expect(registry.cooldownEnd("bitbucket-cloud", CLOUD)).toBeGreaterThan(0);
+                expect(
+                    mocks.httpsRequest,
+                    "a near-limit answer on the last read must stop the POST",
+                ).not.toHaveBeenCalled();
+                expect(error, "nothing was sent, so the fence can be removed").toMatchObject({
+                    name: "RequestNotSentError",
+                });
             } finally {
                 if (oldGet) mocks.httpsGet.mockImplementation(oldGet);
                 else mocks.httpsGet.mockReset();

@@ -213,6 +213,43 @@ describe("Checks tab write actions", () => {
         expect(posted("runCiAction")).toHaveLength(0);
     });
 
+    it("#460 (b) a run without an attempt offers no Stop when the provider needs one", () => {
+        const running = runningDetail();
+        const noAttempt = { ...running.runs[0]!, attempt: undefined };
+        const { container } = openPane({
+            ...running,
+            provider: "bitbucket-cloud",
+            capabilities: { ...WRITE_CAPABILITIES, cancelNeedsAttempt: true },
+            runs: [noAttempt],
+        });
+
+        expect(
+            button(container, "Cancel run"),
+            "a Stop the provider always refuses must not be offered",
+        ).toBeUndefined();
+
+        // The same run with its attempt is still stoppable.
+        replyDetail({
+            ...running,
+            provider: "bitbucket-cloud",
+            capabilities: { ...WRITE_CAPABILITIES, cancelNeedsAttempt: true },
+        });
+        expect(button(container, "Cancel run")).toBeDefined();
+    });
+
+    it("#460 (b) a provider that needs no attempt keeps Stop on a run without one", () => {
+        const running = runningDetail();
+        const { container } = openPane({
+            ...running,
+            runs: [{ ...running.runs[0]!, attempt: undefined }],
+        });
+
+        expect(
+            button(container, "Cancel run"),
+            "a provider whose Stop takes no attempt keeps the button",
+        ).toBeDefined();
+    });
+
     it("a refresh of the same attempt keeps the open cancel confirmation", () => {
         const { container } = openPane(runningDetail());
         click(button(container, "Cancel run"));

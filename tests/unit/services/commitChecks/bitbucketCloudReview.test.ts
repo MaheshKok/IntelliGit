@@ -517,6 +517,61 @@ describe("Bitbucket Cloud review fixes, round 2", () => {
         expect(detail.runs).toEqual([]);
     });
 
+    it("#460 (c) keeps a partly re-run pipeline whose steps carry run numbers 1 and 2", async () => {
+        // Shape recorded from atlassian/aws-s3-deploy build 184 (pipeline run_number 2): the steps
+        // that passed keep run 1, the re-run one carries run 2.
+        const bb = fakeBitbucket({
+            pipelines: [{ ...pipelineFixture, run_number: 2 }],
+            steps: [
+                step(1, "SUCCESSFUL", { run_number: 1 }),
+                step(2, "SUCCESSFUL", { run_number: 1 }),
+                step(3, "SUCCESSFUL", { run_number: 2 }),
+            ],
+        });
+
+        const detail = await provider(bb).getDetail(ref, SHA);
+
+        expect(detail.outcome, "a re-run of failed steps is a normal pipeline").not.toBe(
+            "unavailable",
+        );
+        expect(detail.runs[0]?.attempt, "the run shows the pipeline's own attempt").toBe(2);
+        expect(detail.runs[0]?.jobs.map((job) => job.attempt)).toEqual([1, 1, 2]);
+        expect(
+            bb.log.filter((url) => new URL(url).pathname.endsWith(encodeURIComponent(PIPE))),
+            "one finished step page needs no second pipeline read",
+        ).toEqual([]);
+    });
+
+    it("#460 (c) a re-run before the step page whose waiting step keeps run 1 leaves no tree", async () => {
+        // Listed as attempt 1, failed; re-run before its steps are read. The re-queued step still
+        // says run 1 (atlassian/bitbucket-upload-file builds 92 and 94: pending steps at run 1).
+        const bb = fakeBitbucket({
+            pipelines: [{ ...FAILED, run_number: 1 }],
+            steps: [
+                step(1, "SUCCESSFUL", { run_number: 1 }),
+                step(2, "", { state: { name: "PENDING" }, run_number: 1 }),
+            ],
+        });
+        const bitbucket = provider({
+            ...bb,
+            fetchWithMeta: (url, headers) =>
+                new URL(url).pathname.endsWith(`/pipelines/${encodeURIComponent(PIPE)}`)
+                    ? Promise.resolve({
+                          statusCode: 200,
+                          headers: {},
+                          body: { ...FAILED, run_number: 2, state: { name: "IN_PROGRESS" } },
+                      })
+                    : bb.fetchWithMeta(url, headers),
+        });
+
+        const detail = await bitbucket.getDetail(ref, SHA);
+
+        expect(
+            detail.outcome,
+            "a re-queued step must not show as a manual step under the old failed attempt",
+        ).toBe("unavailable");
+    });
+
     it("still accepts steps that carry the pipeline's own attempt", async () => {
         const bb = fakeBitbucket({
             pipelines: [{ ...pipelineFixture, run_number: 3 }],
@@ -882,6 +937,26 @@ describe("Bitbucket Cloud review fixes, takeover", () => {
 
         expect(page, "attempt 2 overflow must never merge into attempt 1").toHaveProperty("error");
         expect(page.failed).toBeUndefined();
+    });
+
+    it("#460 (c) the overflow scan keeps a failed step the re-run left at run 1", async () => {
+        // atlassian/aws-s3-deploy build 163: pipeline run 2, its failed "Test" step still at run 1.
+        const bb = fakeBitbucket({
+            pipelines: [{ ...FAILED, run_number: 2 }],
+            steps: [step(1, "FAILED", { run_number: 1 }), step(2, "SUCCESSFUL", { run_number: 2 })],
+        });
+
+        const page = await provider(bb).continueFailedScan(ref, {
+            runId: PIPE,
+            runAttempt: 2,
+            runName: "main",
+            url: `${REPO_API}/pipelines/${encodeURIComponent(PIPE)}/steps/?pagelen=100`,
+        });
+
+        expect(page, "a lower step number is the same pipeline attempt").not.toHaveProperty(
+            "error",
+        );
+        expect(page.failed?.map((job) => job.name)).toEqual(["step 1"]);
     });
 });
 

@@ -27,6 +27,8 @@ export interface ProviderCiCapabilities {
     readonly rerunJob: boolean;
     /** Cancel a running run. */
     readonly cancel: boolean;
+    /** Cancel acts only on the attempt the user saw, so a run without one offers no Stop (#460). */
+    readonly cancelNeedsAttempt?: boolean;
     /** The provider can say which checks are required. */
     readonly requiredChecks: boolean;
     /** The provider marks allowed-to-fail jobs. */
