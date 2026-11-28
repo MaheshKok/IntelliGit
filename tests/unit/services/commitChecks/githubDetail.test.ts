@@ -404,6 +404,27 @@ describe("GitHubProvider.getDetail", () => {
         ).toBe(false);
     });
 
+    it("a re-run whose every-attempt list reads whole and empty keeps an empty history", async () => {
+        const rid = String(runFixture.id);
+        const gh = fakeGitHub(
+            state({
+                runs: [run({ run_attempt: 2, conclusion: "success" })],
+                jobsByRun: new Map([[rid, [job(1, "success", { run_attempt: 2 })]]]),
+                allJobsByRun: new Map([[rid, []]]),
+            }),
+        );
+
+        const detail = await new GitHubProvider(
+            gh.fetchJson,
+            undefined,
+            gh.fetchWithMeta,
+        ).getDetail(ref, SHA);
+
+        expect(detail.attemptHistory, "a read that found no attempts is not an unread one").toEqual(
+            [],
+        );
+    });
+
     it("a first-attempt run asks for no attempt history", async () => {
         const gh = fakeGitHub(state());
         const provider = new GitHubProvider(gh.fetchJson, undefined, gh.fetchWithMeta);
