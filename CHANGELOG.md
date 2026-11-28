@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.28] - 2026-11-28
+## [0.43.29] - 2026-11-28
 
 ### Fixed
 
 - Groundwork for the coming Checks tab: when GitHub says "slow down" without saying for how long, IntelliGit now waits at least a minute before asking again, and longer each time the limit comes straight back, instead of asking again at once or remembering the answer as "no access" for an hour. People who are not repository admins now see which checks are required to merge. A GitLab manual job that must run before merging is now marked "blocks merge". Nothing changes in the extension yet.
+
+## [0.43.28] - 2026-11-28
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the tab no longer shows new results before they are confirmed to belong to your current account, and after a failed Refresh it shows them once rather than twice. If they turn out not to, a scan for failed jobs no longer keeps showing as running with nothing left to update it. Nothing changes in the extension yet.
 
 ## [0.43.27] - 2026-11-28
 

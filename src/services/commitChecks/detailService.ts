@@ -22,6 +22,11 @@ interface DetailEntry {
     storeGeneration: string | undefined;
     /** Failed-job overflow scans by run id; in memory only, never persisted. */
     scans?: Map<string, ScanState>;
+    /**
+     * Set while the save's confirmation runs: every view waits for it. `"held"` once a scan page
+     * arrived meanwhile and was not posted.
+     */
+    confirming?: true | "held";
 }
 
 /** Progress of one run's overflow scan; carried across refetches of the same run attempt. */
@@ -246,7 +251,14 @@ export class CommitCiDetailService {
         confirm: (() => Promise<void>) | undefined,
     ): Promise<ServedDetailData> {
         const cached = this.cache.get(key);
-        if (!options.force && cached && this.isFresh(cached) && this.isServable(cached)) {
+        // An entry still confirming its save is joined below, never served before it passes.
+        if (
+            !options.force &&
+            cached &&
+            !cached.confirming &&
+            this.isFresh(cached) &&
+            this.isServable(cached)
+        ) {
             this.touch(key, cached);
             this.traceOutcome("hit-l1", cached.data, serve);
             this.startScans(key, cached, this.captureGeneration(key));
@@ -335,6 +347,7 @@ export class CommitCiDetailService {
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
                         scans: carryScans(data, scanCursors, previous),
+                        ...(confirm && { confirming: true as const }),
                     };
                     this.cache.set(key, entry);
                     this.retireDisplacedScans(key, entry);
@@ -360,11 +373,33 @@ export class CommitCiDetailService {
                         sessionOnly,
                     );
                     await this.confirmSaved(key, entry, confirm, writeId, storageFailed);
+                    // Cleared in the same step as the fan-out below, so no scan page posts the
+                    // entry in between and then the fan-out posts it again.
+                    const held = entry.confirming === "held";
+                    delete entry.confirming;
                     if (isCurrent(data)) {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
                         this.startScans(key, entry, generation);
-                        return this.fanOutFetched(key, entry, data, serve);
+                        // The newest requester outside the failed-Refresh list missed the held
+                        // pages; a finished scan sends it none later. Read before the fan-out,
+                        // which may drop the list.
+                        const newest = held ? this.scanHooks.get(key) : undefined;
+                        const missed =
+                            newest?.hooks.isCurrent() &&
+                            !this.failedRefreshHooks.get(key)?.includes(newest.hooks)
+                                ? newest
+                                : undefined;
+                        const reply = this.fanOutFetched(key, entry, data, serve);
+                        // The reply's snapshot, so a view that also gets the reply drops one.
+                        missed?.hooks.onUpdate?.(
+                            attach(
+                                { ...served(entry), [SNAPSHOT]: reply[SNAPSHOT] },
+                                missed.serve,
+                                this.fences?.fenceFor(missed.serve.repoKey, data.hash),
+                            ),
+                        );
+                        return reply;
                     }
                 }
                 this.traceOutcome("discarded-generation", data, serve);
@@ -600,7 +635,12 @@ export class CommitCiDetailService {
         try {
             await confirm();
         } catch (error) {
-            if (this.cache.get(key) === entry) this.cache.delete(key);
+            if (this.cache.get(key) === entry) {
+                // A scan this entry carried may still be running on the listed views, and no page
+                // of it will reach them once the entry is gone.
+                this.retireFailedRefreshHooks(key);
+                this.cache.delete(key);
+            }
             try {
                 await this.persistentCache?.delete(key, writeId);
             } catch {
@@ -712,6 +752,12 @@ export class CommitCiDetailService {
         hooks: CiFailedScanHooks,
         serve: CiDetailServeContext,
     ): void {
+        // A carried scan's page of a save still confirming: the fetch's reply and fan-out carry
+        // the entry once it passes, and a rejection must leave no view on it.
+        if (entry.confirming) {
+            entry.confirming = "held";
+            return;
+        }
         // Read before the update, which may drop the list.
         const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
         // Built before the optional call: a newest read without onUpdate (a log or action read)
