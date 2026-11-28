@@ -530,8 +530,7 @@ export class GitHubProvider implements CommitChecksProvider {
                 const runName = readString(run.name) || readString(run.display_title);
                 return [toRun(run, runId, runName, [], "full")];
             });
-            const read = await this.readAttemptHistory(fetch, gitHubRef, runs, repositoryId);
-            return read.attemptHistory ?? [];
+            return await this.readAttemptHistory(fetch, gitHubRef, runs, repositoryId);
         } catch (err) {
             throw redactError(err, session.accessToken);
         }
@@ -604,7 +603,7 @@ export class GitHubProvider implements CommitChecksProvider {
         // Every run as read, hidden jobs included, so a hidden job's check run is no flat check.
         const readRuns: CiRun[] = [];
         const scanCursors: CiFailedScanCursor[] = [];
-        const consistentRuns: CiRun[] = [];
+        const attemptHistory: CiAttemptHistory[] = [];
         for (const run of runsPage.items) {
             const runId = readId(run.id);
             if (runId === undefined) continue;
@@ -625,6 +624,15 @@ export class GitHubProvider implements CommitChecksProvider {
                 CI_MAX_PAGES,
                 (url) => this.allowNext(ref, url, repositoryId),
             );
+            // Every attempt's jobs are read before the run again, so a re-run that starts during
+            // that read shows as a changed attempt too (#443).
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop
+            const attempts = await this.readAttemptHistory(
+                fetch,
+                ref,
+                [toRun(run, runId, runName, [], "full")],
+                repositoryId,
+            );
             // react-doctor-disable-next-line react-doctor/async-await-in-loop
             const current = await this.currentRun(ref, runId, session, conditional);
             // react-doctor-disable-next-line react-doctor/async-await-in-loop
@@ -635,7 +643,7 @@ export class GitHubProvider implements CommitChecksProvider {
                 session,
                 conditional,
             );
-            if (!known.complete) summaryMissed = true;
+            summaryMissed ||= !known.complete;
             const jobs = jobsPage.items.map((job) => withFailureSummary(job, known.summaries));
             const ciRun = toRun(run, runId, runName, jobs, jobsPage.coverage);
             const missing = ciRun.jobs.flatMap((job) =>
@@ -658,7 +666,7 @@ export class GitHubProvider implements CommitChecksProvider {
             const next = ciRun.state === "failure" ? jobsPage.next : undefined;
             if (consistent) {
                 runs.push(ciRun);
-                consistentRuns.push(ciRun);
+                attemptHistory.push(...attempts);
                 if (next) {
                     scanCursors.push({
                         runId,
@@ -696,7 +704,7 @@ export class GitHubProvider implements CommitChecksProvider {
             // A missed failure text is read again later rather than saved missing.
             ...((rerun || summaryMissed) && { complete: false }),
             ...(scanCursors.length > 0 && { scanCursors }),
-            ...(await this.readAttemptHistory(fetch, ref, consistentRuns, repositoryId)),
+            ...(attemptHistory.length > 0 && { attemptHistory }),
         };
     }
 
@@ -709,7 +717,7 @@ export class GitHubProvider implements CommitChecksProvider {
         ref: GitHubRepoRef,
         runs: readonly CiRun[],
         repositoryId: string | undefined,
-    ): Promise<{ attemptHistory?: CiAttemptHistory[] }> {
+    ): Promise<CiAttemptHistory[]> {
         const attemptRuns: CiAttemptRun[] = [];
         for (const run of runs.filter((candidate) => (candidate.attempt ?? 1) > 1)) {
             // Serial, like every other pager of this read.
@@ -725,9 +733,7 @@ export class GitHubProvider implements CommitChecksProvider {
             );
             attemptRuns.push({ runId: run.id, coverage: attempts.coverage, jobs: attempts.items });
         }
-        return attemptRuns.length > 0
-            ? { attemptHistory: attemptHistories(attemptRuns, "runAttempt") }
-            : {};
+        return attemptRuns.length > 0 ? attemptHistories(attemptRuns, "runAttempt") : [];
     }
 
     /**
@@ -1386,6 +1392,7 @@ async function fetchAllCheckRuns(
             `${base}/check-runs?per_page=${GITHUB_PAGE_SIZE}&filter=latest&page=${page}`,
             headers,
         );
+        assertListPage(response, "check_runs");
         checkRuns.push(...readCheckRuns(response));
     }
     return { check_runs: checkRuns };
@@ -1421,9 +1428,23 @@ async function fetchAllStatuses(
             `${base}/status?per_page=${GITHUB_PAGE_SIZE}&page=${page}`,
             headers,
         );
+        assertListPage(response, "statuses");
         statuses.push(...readStatuses(response));
     }
     return { statuses };
+}
+
+/**
+ * A page after the first must carry its list: one that does not is no proof the list ended, so
+ * the endpoint's read fails rather than keep the pages before it as the whole list (#438).
+ */
+function assertListPage(response: unknown, key: "check_runs" | "statuses"): void {
+    const list = Array.isArray(response)
+        ? key === "statuses" && response
+        : (response as Record<string, unknown> | null)?.[key];
+    if (!Array.isArray(list)) {
+        throw new Error(vscode.l10n.t("GitHub returned a page of checks that could not be read."));
+    }
 }
 
 /**

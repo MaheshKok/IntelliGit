@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.32] - 2026-11-28
+
+### Fixed
+
+- When GitHub or Bitbucket Server sends a broken later page of a long check list, a commit's checks badge no longer keeps the first page as the whole list; it reads the list again later instead. Groundwork for the coming Checks tab: the "flaky" count, a job's tree and "changed since last passing" no longer trust lists that were cut short or changed while loading, and a job from another workflow with the same name is no longer taken as the last passing one. Nothing else changes in the extension yet.
+
 ## [0.43.31] - 2026-11-28
 
 ### Fixed

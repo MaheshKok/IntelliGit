@@ -283,12 +283,13 @@ export class BitbucketServerProvider implements CommitChecksProvider {
                 : await this.fetchJson(url, headers);
             if (!isStatusPage(raw)) break;
             rows.push(...raw.values);
-            if (raw.isLastPage !== false) {
+            if (raw.isLastPage === true) {
                 start = undefined;
-            } else if (typeof raw.nextPageStart === "number") {
+            } else if (raw.isLastPage === false && typeof raw.nextPageStart === "number") {
                 start = raw.nextPageStart;
             } else {
-                // A page that is not the last but names no next start leaves the rest unread.
+                // A page that is not the last but names no next start, or whose last-page marker
+                // is not true or false, leaves the rest unread (#438).
                 return { rows, truncated: true };
             }
         }

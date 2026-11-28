@@ -569,6 +569,7 @@
     "GitHub authentication failed: {message}": "GitHub authentication failed: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.",
     "GitHub clone failed": "GitHub clone failed",
+    "GitHub returned a page of checks that could not be read.": "GitHub returned a page of checks that could not be read.",
     "GitLab clone failed": "GitLab clone failed",
     "If no keys are listed, add yours with `ssh-add ~/.ssh/id_ed25519` (or `~/.ssh/id_rsa`).": "If no keys are listed, add yours with `ssh-add ~/.ssh/id_ed25519` (or `~/.ssh/id_rsa`).",
     "If the repository is private, choose \"Browse My Repositories\" to sign in to GitHub.": "If the repository is private, choose \"Browse My Repositories\" to sign in to GitHub.",

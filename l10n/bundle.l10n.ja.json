@@ -1007,5 +1007,6 @@
     "Open log": "ログを開く",
     "Re-run failed": "失敗したジョブを再実行",
     "Your sign-in cannot re-run this CI run.": "現在のサインインでは、この CI 実行を再実行できません。",
-    "CI unavailable": "CI は利用できません"
+    "CI unavailable": "CI は利用できません",
+    "GitHub returned a page of checks that could not be read.": "GitHub から読み取れないチェックのページが返されました。"
 }
