@@ -835,7 +835,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         pending.resolve(terminal);
         await vi.advanceTimersByTimeAsync(120_000);
         expect(a.last()?.refreshError, "P1a: error still shown").toBe("HTTP 502");
-        expect(state(a), "P1a: A's last post scan state after invalidate").not.toBe("running");
+        expect(state(a), "P1a: A's last post scan state after invalidate").toBe("stopped");
     });
 
     it("P1b: eviction leaves A on a running scan", async () => {
@@ -847,7 +847,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         pending.resolve(terminal);
         await vi.advanceTimersByTimeAsync(120_000);
         expect(a.last()?.refreshError, "P1b: error still shown").toBe("HTTP 502");
-        expect(state(a), "P1b: A's last post scan state after eviction").not.toBe("running");
+        expect(state(a), "P1b: A's last post scan state after eviction").toBe("stopped");
     });
 
     it("P2: Y's L2-awaiting read supersedes A, A never joined", async () => {
@@ -1367,5 +1367,215 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             reply.runs[0]?.failedScan?.state,
             "absent a failed Refresh the fetch replies with the cached scan state",
         ).toBe("running");
+    });
+
+    // PR #468 review (Codex probes I1, I2, I4 and CodeRabbit): what a failed-Refresh view is
+    // shown when one of several scans ends, an entry is replaced, or a fence ends.
+    function twoRuns() {
+        const detail = fetched();
+        return {
+            ...detail,
+            runs: [detail.runs[0]!, { ...detail.runs[0]!, id: "2" }],
+            scanCursors: [cursor, { ...cursor, runId: "2", url: "page-21" }],
+        };
+    }
+
+    it("W1: retiring one run's scan leaves a sibling that can still deliver", async () => {
+        const f = fixture();
+        const first = deferred<object>();
+        const second = deferred<object>();
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        f.page.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const a = await openAndFail(f);
+        let open = true;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => open,
+        } as never);
+        open = false;
+        first.resolve(terminal);
+        await settle();
+        const afterFirst = a.last()?.runs.map((run) => run.failedScan?.state);
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => true,
+        } as never);
+        second.resolve(terminal);
+        await settle();
+        expect(afterFirst, "only the run whose page loop exited is stopped").toEqual([
+            "stopped",
+            "running",
+        ]);
+        expect(a.last()?.runs[1]?.failedScan?.state, "the sibling's page reaches A").toBe("done");
+    });
+
+    it("W2: an ordinary requester's page keeps the cached scan states", async () => {
+        const f = fixture({ ttlMs: 1_000 });
+        const first = deferred<object>();
+        const second = deferred<object>();
+        const replacement = deferred<ReturnType<typeof fetched>>();
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        f.page.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        let open = true;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => open,
+        } as never);
+        open = false;
+        first.resolve(terminal);
+        await settle();
+        vi.setSystemTime(Date.now() + 5_000);
+        f.fetch.mockReturnValueOnce(replacement.promise);
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const ordinary = f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => true,
+            onUpdate,
+        } as never);
+        await settle();
+        expect(f.retained().has(KEY), "setup: no failed Refresh is listed").toBe(false);
+        second.resolve(terminal);
+        await settle();
+        expect(
+            onUpdate,
+            "setup: the ordinary requester got the sibling page",
+        ).toHaveBeenCalledTimes(1);
+        const states = onUpdate.mock.calls[0]?.[0].runs.map((run) => run.failedScan?.state);
+        replacement.resolve(fetched(2, false));
+        await ordinary;
+        expect(states, "an ordinary page keeps the raw cached scan states").toEqual([
+            "running",
+            "done",
+        ]);
+    });
+
+    it("W3: a replaced scan is shown stopped while the replacement still confirms", async () => {
+        const confirmation = deferred<void>();
+        const confirm = vi.fn(async () => {});
+        const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
+        const oldPage = deferred<object>();
+        const newPage = deferred<object>();
+        f.page.mockReturnValueOnce(oldPage.promise).mockReturnValueOnce(newPage.promise);
+        const a = await openAndFail(f);
+        vi.setSystemTime(Date.now() + 5_000);
+        confirm.mockReturnValueOnce(confirmation.promise);
+        f.fetch.mockResolvedValueOnce(fetched(2));
+        const b = f.service.getOrFetch(KEY, f.fetch, serve, {}, confirm, {
+            continueScan: f.page,
+            isCurrent: () => true,
+        } as never);
+        await settle();
+        expect(confirm, "setup: the replacement is confirming its save").toHaveBeenCalledTimes(2);
+        oldPage.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        const waiting = [a.last()?.runs[0]?.attempt, state(a), f.page.mock.calls.length];
+        confirmation.resolve();
+        await b;
+        expect(
+            [a.last()?.runs[0]?.attempt, state(a)],
+            "the replacement after confirmation",
+        ).toEqual([2, "running"]);
+        newPage.resolve(terminal);
+        await settle();
+        expect(waiting, "the old run is shown stopped while the replacement confirms").toEqual([
+            1,
+            "stopped",
+            1,
+        ]);
+    });
+
+    it("W4: retirement keeps the error the view was shown", async () => {
+        const confirmation = deferred<void>();
+        const confirm = vi.fn(async () => {});
+        const f = fixture({}, undefined, confirm);
+        const second = deferred<object>();
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        f.page
+            .mockResolvedValueOnce({ failed: [], error: "boom" })
+            .mockReturnValueOnce(second.promise);
+        const a = view(f.source);
+        void a.ask();
+        await settle();
+        f.fetch.mockResolvedValueOnce(failed());
+        await a.ask(true);
+        await settle();
+        const shown = (v: typeof a) =>
+            v.last()?.runs.map((run) => [run.failedScan?.state, run.failedScan?.error]);
+        expect(shown(a), "setup: run 1 stopped with its error, run 2 running").toEqual([
+            ["stopped", "boom"],
+            ["running", undefined],
+        ]);
+        // A replacement carrying both scans resets run 1 before its save is confirmed.
+        confirm.mockReturnValueOnce(confirmation.promise);
+        f.fetch.mockResolvedValueOnce(twoRuns());
+        void f.service.getOrFetch(KEY, f.fetch, serve, { force: true }, confirm);
+        await settle();
+        await f.service.invalidate(KEY);
+        expect(shown(a), "the retirement keeps run 1's error").toEqual([
+            ["stopped", "boom"],
+            ["stopped", undefined],
+        ]);
+        confirmation.resolve();
+        second.resolve(terminal);
+        await settle();
+    });
+
+    it("W5: a fence end re-reads a failed-Refresh view instead of leaving its scan running", async () => {
+        const fences = new CiActionFenceStore(
+            { get: () => undefined, keys: () => [], update: async () => {} },
+            () => Date.now(),
+        );
+        try {
+            const f = fixture({}, fences);
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            const a = await openAndFail(f);
+            await fences.begin({
+                repoKey: "/repo",
+                hash: HASH,
+                provider: "github",
+                action: "rerunFailed",
+                targetId: "1",
+                runId: "1",
+                before: { attempt: 1, state: "failure" },
+                evidence: "runAttempt",
+            });
+            // Another view's read shows the re-run took effect, which ends the fence.
+            expect(await fences.resolve("/repo", HASH, fetched(2) as never), "setup").toBe(true);
+            pending.resolve(terminal);
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(
+                [f.fetch.mock.calls.length, state(a), a.last()?.refreshError],
+                "the fence end re-reads A, so its scan cannot stay running",
+            ).toEqual([3, "done", undefined]);
+        } finally {
+            fences.dispose();
+        }
+    });
+
+    it("W6: a newer requester rereads a page the replaced one could not deliver", async () => {
+        const f = fixture();
+        const oldPage = deferred<object>();
+        f.page.mockReturnValueOnce(oldPage.promise);
+        const a = view(f.source);
+        void a.ask();
+        await settle();
+        const newPage = vi.fn(async (_cursor: typeof cursor): Promise<object> => terminal);
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: newPage,
+            isCurrent: () => true,
+            onUpdate,
+        } as never);
+        // The old requester's page was read under a sign-in that has since changed.
+        oldPage.resolve({ error: "The signed-in account changed during the request." });
+        await settle();
+        expect(newPage, "the newer requester reads the same cursor again").toHaveBeenCalledWith(
+            cursor,
+        );
+        expect(
+            onUpdate.mock.calls.at(-1)?.[0].runs[0]?.failedScan?.state,
+            "the scan finishes for the newer requester",
+        ).toBe("done");
     });
 });
