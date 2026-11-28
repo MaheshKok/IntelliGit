@@ -117,11 +117,29 @@ export interface CiBisectProgressMessage {
     stopped?: true;
 }
 
-/** Host tells the Changed Files view to find where CI broke over a range the sidebar graph sent. */
+/**
+ * Host tells the Changed Files view to find where CI broke over a range the sidebar graph sent.
+ * The host keeps the click until the page answers with a {@link CiBisectRelayReceivedMessage}.
+ */
 export interface StartCiBisectInChecksMessage {
     type: "startCiBisectInChecks";
+    /** The click's number, which the page's answer repeats; a later click gets a higher one, and
+     * a copy of one click sent again after a reload keeps it, so the page starts it once. */
+    relayId: number;
     repoKey: string;
     commits: CiLoadedCommit[];
+}
+
+/**
+ * The Changed Files page's answer to a {@link StartCiBisectInChecksMessage}: its listener ran.
+ * `postMessage` resolving `true` does not prove that, so only this answer settles the click.
+ */
+export interface CiBisectRelayReceivedMessage {
+    type: "ciBisectRelayReceived";
+    /** The `relayId` of the relay received. */
+    relayId: number;
+    /** The answering page's id (the one its `ready` sent): an answer from a replaced page is ignored. */
+    pageId: string;
 }
 
 /**

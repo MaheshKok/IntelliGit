@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Groundwork for the coming Checks tab: a Bitbucket Cloud pipeline where you re-ran only the failed steps now shows its steps instead of "Remote data changed. Reload and try again." every time. If a pipeline is re-run while its steps are still loading, you are asked to reload instead of seeing a mix of old and new results, and the search for failed steps starts over instead of showing the old run's failures. The Stop button no longer appears on a Bitbucket Cloud pipeline it could never stop. Nothing changes in the extension yet.
+- Groundwork for the coming Checks tab: "Find where CI broke" no longer names the wrong commit when a job was renamed, or when an unlabelled check could belong to two different jobs. A check that is still running or queued no longer lets a nearby failure be counted as flaky, and a re-run history that was only partly read now counts as unfinished and is read again on Retry. Clicking "Find where CI broke" in the sidebar Git Log now starts it exactly once, even if the Changed Files view reloads at that moment. Nothing changes in the extension yet.
 
 ## [0.43.29] - 2026-11-28
 

@@ -59,17 +59,22 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
      * resolved or the cache is cleared, so a redundant-looking repost after either is never
      * wrongly suppressed. */
     private lastPostedPayload: string | undefined;
-    /** Advances on every `ready`; a reload keeps this webview object, so a reply is told apart by it. */
+    /** Advances on every page's first `ready`; a reload keeps this webview object, so a reply is
+     * told apart by it. */
     private webviewGeneration = 0;
+    /** The page that last said `ready`: a second `ready` from it is not a reload. */
+    private pageId?: string;
     private ciSource?: CommitInfoCiSource;
     private readonly rangeDiffGrant = new CiRangeDiffGrant();
     /** "Open in Checks" asked for before the webview could receive it, with the repository it
      * was asked in: a repository switch before the view is ready must not re-key it. */
     private pendingChecks?: { repoKey: string; hash: string };
-    /** A sidebar graph range for "Find where CI broke", held until the webview is ready. */
-    private pendingBisect?: { repoKey: string; commits: CiLoadedCommit[] };
+    /** A sidebar graph range for "Find where CI broke", held until the current page answers it;
+     * every copy of one click carries the click's relay id. */
+    private pendingBisect?: { relayId: number; repoKey: string; commits: CiLoadedCommit[] };
+    private lastRelayId = 0;
     /** The `pendingBisect` last posted, and the webview generation it was posted to. */
-    private postedBisect?: { repoKey: string; commits: CiLoadedCommit[] };
+    private postedBisect?: CommitInfoViewProvider["pendingBisect"];
     private postedGeneration = 0;
     private readonly ciDetailLoops = new CommitCiDetailLoops();
     private readonly ciBisectRuns = new CommitCiDetailLoops();
@@ -136,8 +141,13 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
                     // reintroducing the duplicate post this guard exists to remove.
                     this.lastPostedPayload = undefined;
                     // A reload ends the old scan loop and orphans a history reply asked before it;
-                    // a replaced view's late ready must do neither to its successor.
-                    if (this.view === webviewView) {
+                    // a replaced view's late ready must do neither to its successor, and a page's
+                    // second ready is no reload (it would let a relay in flight go twice).
+                    if (
+                        this.view === webviewView &&
+                        (typeof msg.pageId !== "string" || msg.pageId !== this.pageId)
+                    ) {
+                        this.pageId = typeof msg.pageId === "string" ? msg.pageId : undefined;
                         this.webviewGeneration += 1;
                         this.ciDetailLoops.dispose();
                         this.ciBisectRuns.dispose();
@@ -154,6 +164,17 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
                     this.postCurrentState();
                     this.postPendingChecksTab();
                     this.postPendingBisect();
+                    break;
+                case "ciBisectRelayReceived":
+                    // Only the current page's answer proves the click reached a live listener.
+                    if (
+                        this.view === webviewView &&
+                        typeof msg.pageId === "string" &&
+                        msg.pageId === this.pageId &&
+                        msg.relayId === this.pendingBisect?.relayId
+                    ) {
+                        this.pendingBisect = undefined;
+                    }
                     break;
                 case "openCommitFileDiff":
                     try {
@@ -256,7 +277,9 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
     startCiBisect(commits: readonly LoadedCommit[]): void {
         // Held until the webview is ready: the view may be collapsed, unresolved or still loading.
         if (!this.ciSource) return;
+        this.lastRelayId += 1;
         this.pendingBisect = {
+            relayId: this.lastRelayId,
             repoKey: this.ciSource.repoKey(),
             commits: commits.map(({ hash, parents }) => ({ hash, parents: [...parents] })),
         };
@@ -272,15 +295,11 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
             return;
         this.postedBisect = pending;
         this.postedGeneration = this.webviewGeneration;
-        // Held until the webview reports it received: a refused relay goes again on its next `ready`.
-        postWebviewMessage(
-            view.webview,
-            { type: "startCiBisectInChecks", ...pending },
-            "Commit info",
-            () => {
-                if (this.pendingBisect === pending) this.pendingBisect = undefined;
-            },
-        );
+        // Held until the page answers `ciBisectRelayReceived`: VS Code resolves `true` once the
+        // message is handed over, even when the page is torn down before its listener runs, so
+        // the click goes again on the next page's `ready`.
+        const relay: CommitInfoInbound = { type: "startCiBisectInChecks", ...pending };
+        postWebviewMessage(view.webview, relay, "Commit info");
     }
 
     /**

@@ -650,7 +650,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         this._onOpenCommitInChecks.fire(this.assertGitHash(msg.hash, "hash"));
                         break;
                     case "findCiBreakInChecks":
-                        this.relayFindCiBreak(msg.commits, msg.repoKey);
+                        this.relayFindCiBreak(webviewView, msg.commits, msg.repoKey);
                         break;
                     case "fetch":
                     case "pull":
@@ -679,13 +679,18 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      * validating, so a disabled range posts not even an error. Only a click naming the current
      * repository relays, so one queued before a switch cannot start a bisect for the new
      * repository, even over shared history. The range goes on whole: the bisect caps it to the
-     * loaded rows and says so.
+     * loaded rows and says so. A late click from a replaced webview is not the current action.
      *
+     * @param webviewView - The view the message came from.
      * @param commits - The selected rows, unvalidated from the webview.
      * @param repoKey - The repository of the page the rows came from, unvalidated.
      */
-    private relayFindCiBreak(commits: unknown, repoKey: unknown): void {
-        if (!isE2eControlChannelActive()) return;
+    private relayFindCiBreak(
+        webviewView: vscode.WebviewView,
+        commits: unknown,
+        repoKey: unknown,
+    ): void {
+        if (!isE2eControlChannelActive() || this.view !== webviewView) return;
         const current = this.options.relayRepoKey;
         if (!current || typeof repoKey !== "string" || repoKey !== current()) return;
         this._onFindCiBreakInChecks.fire(readLoadedCommits(commits));

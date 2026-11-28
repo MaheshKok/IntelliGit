@@ -7,6 +7,7 @@ import type {
     CancelCommitCiDetailMessage,
     CiActionResultMessage,
     CiBisectProgressMessage,
+    CiBisectRelayReceivedMessage,
     CiBisectResultMessage,
     ChangedSinceGreenMessage,
     CiHistoryMessage,
@@ -39,7 +40,13 @@ export type CommitInfoOutbound =
     | {
           /** Lifecycle event requesting the host's current commit detail snapshot. */
           type: "ready";
+          /**
+           * Made once per page load: a second `ready` with the same id is the same page, not a
+           * reload, so the host does not send it a relay already in flight again.
+           */
+          pageId: string;
       }
+    | CiBisectRelayReceivedMessage
     | {
           /** Command asking the host to open a committed file diff. */
           type: "openCommitFileDiff";
