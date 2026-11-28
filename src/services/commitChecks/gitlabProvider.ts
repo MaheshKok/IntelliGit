@@ -246,6 +246,8 @@ export class GitLabProvider implements CommitChecksProvider {
         cancel: true,
         requiredChecks: true,
         optionalJobs: true,
+        // "manual" is the only status mapped to neutral: a job that waits for someone to run it.
+        neutralBlocksMerge: true,
         usualDuration: true,
         attemptHistory: true,
         writeScopeHelp: "commit.checks.tab.writeScopeHelpGitlab",

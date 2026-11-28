@@ -53,7 +53,7 @@ import {
     paginate,
     type PaginateResult,
 } from "./paginate";
-import { RequestGateCooldownError } from "./requestGate";
+import { isGitHubRateLimit, RequestGateCooldownError } from "./requestGate";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
 import { UNKNOWN_REQUIRED, type RequiredChecks } from "./requiredChecks";
 import { spanMs, uniqueJobDurations, type UsualDuration } from "./ciTiming";
@@ -346,8 +346,9 @@ export class GitHubProvider implements CommitChecksProvider {
      * C2: the union of the branch's ruleset `required_status_checks` and its branch
      * protection's `contexts`/`checks`. Both are read every time. Protection answering 404
      * "Branch not protected" adds nothing and keeps the result known; any other refusal of
-     * either read leaves `partial` (some names were read) or `unknown`. A server error, a
-     * network failure or a rate-limited read of either endpoint rejects.
+     * protection falls back to Get a branch (#427). A refusal of the rulesets, or of both
+     * protection reads, leaves `partial` (some names were read) or `unknown`. A server error, a
+     * network failure or a rate-limited read of any endpoint rejects.
      */
     async getRequiredChecks(ref: ProviderRepoRef, branch: string): Promise<RequiredChecks> {
         const session = await openSession("");
@@ -382,14 +383,22 @@ export class GitHubProvider implements CommitChecksProvider {
         if (protection.status === "fulfilled") {
             readProtectionNames(protection.value).forEach((item) => names.add(item));
         } else if (!isNotProtected(protection.reason)) {
-            // A 403 that says "slow down" (retry-after, or no quota left) rejects so the hour
-            // cache drops it; any other 403 is a refusal. The request gate pauses only when
-            // GitHub gives a usable wait time: a no-quota 403 with no usable reset gets no pause
-            // yet (#432).
+            // A 403 that says "slow down" rejects so the hour cache drops it, and the request
+            // gate pauses that origin (#432); any other 403 is a refusal.
             if (!isRefusal(protection.reason)) {
                 throw redactError(protection.reason, session.accessToken);
             }
-            known = false;
+            // The protection endpoint needs admin rights; Get a branch shows the same required
+            // checks to anyone who can read the repository (#427).
+            const fromBranch = await this.fetchJson(`${base}/branches/${name}`, headers).then(
+                readBranchProtectionNames,
+                (reason: unknown) => {
+                    if (!isRefusal(reason)) throw redactError(reason, session.accessToken);
+                    return undefined;
+                },
+            );
+            if (fromBranch === undefined) known = false;
+            else fromBranch.forEach((item) => names.add(item));
         }
         const status = known ? "known" : names.size > 0 ? "partial" : "unknown";
         return { status, names: [...names] };
@@ -1458,15 +1467,13 @@ function isNotProtected(reason: unknown): boolean {
 }
 
 /**
- * The API would not share the rule: 401, 404, or a 403 that is not an exhausted quota. A
- * rate limit is transient, so it is not cached as "unknown" for an hour.
+ * The API would not share the rule: 401, 404, or a 403 that is not a rate limit. A rate limit
+ * is transient, so it is not cached as "unknown" for an hour.
  */
 function isRefusal(reason: unknown): boolean {
     if (!(reason instanceof HttpError)) return false;
     if (reason.statusCode === 401 || reason.statusCode === 404) return true;
-    return (
-        reason.statusCode === 403 && isCredentialRejection(reason) && !reason.headers["retry-after"]
-    );
+    return reason.statusCode === 403 && !isGitHubRateLimit(reason);
 }
 
 /** The status-check contexts of a `rules/branches/{branch}` page's `required_status_checks` rules. */
@@ -1488,6 +1495,35 @@ function readProtectionNames(body: unknown): string[] {
         ...(Array.isArray(contexts) ? contexts.filter((c) => typeof c === "string") : []),
         ...(Array.isArray(checks) ? checks.flatMap(readContext) : []),
     ];
+}
+
+/**
+ * The required checks in a Get a branch body's `protection`: none when protection or its
+ * status checks are off, undefined when the body lists no checks (the rule stays unknown).
+ * GitHub's examples omit `enabled` beside a populated list, so only `false` turns it off.
+ */
+function readBranchProtectionNames(body: unknown): string[] | undefined {
+    const protection = (body as { protection?: unknown } | null)?.protection;
+    if (!protection || typeof protection !== "object") return undefined;
+    const { enabled, required_status_checks: required } = protection as {
+        enabled?: unknown;
+        required_status_checks?: unknown;
+    };
+    if (enabled === false) return [];
+    if (!required || typeof required !== "object") return undefined;
+    const {
+        enforcement_level: level,
+        contexts,
+        checks,
+    } = required as {
+        enforcement_level?: unknown;
+        contexts?: unknown;
+        checks?: unknown;
+    };
+    if (level === "off") return [];
+    return Array.isArray(contexts) || Array.isArray(checks)
+        ? readProtectionNames(required)
+        : undefined;
 }
 
 function readContext(check: unknown): string[] {

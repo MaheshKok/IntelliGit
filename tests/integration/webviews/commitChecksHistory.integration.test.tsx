@@ -359,6 +359,48 @@ describe("Checks tab history tags", () => {
         ).toBeUndefined();
     });
 
+    it.each([
+        ["gitlab", 1],
+        ["github", 0],
+    ] as const)(
+        "a required %s job in the neutral state gets %i blocks-merge tag (#433)",
+        (provider, tags) => {
+            const { container } = mount(
+                <CommitInfoPane detail={commit(HASH)} ciRepoKey="/repo" commitChecksEnabled />,
+            );
+            // GitLab's manual job (waiting for a person) is neutral; GitHub's neutral is a pass.
+            showDetail(container, (hash) => {
+                const base = detail(hash);
+                return {
+                    ...base,
+                    provider,
+                    outcome: "neutral",
+                    capabilities: {
+                        ...base.capabilities,
+                        requiredChecks: true,
+                        // Only GitLab declares it; GitHub leaves it unset.
+                        ...(provider === "gitlab" ? { neutralBlocksMerge: true } : {}),
+                    },
+                    requiredStatus: "known",
+                    defaultBranch: "trunk",
+                    runs: [
+                        {
+                            ...base.runs[0],
+                            state: "neutral",
+                            jobs: [{ ...job("deploy", "neutral"), required: "yes" }],
+                        },
+                    ],
+                };
+            });
+            expect(
+                container.querySelectorAll('[data-testid="ci-tag-blocks-merge"]').length,
+                provider === "gitlab"
+                    ? "a required GitLab manual job that has not run must block the merge"
+                    : "a required GitHub neutral check counts as a pass",
+            ).toBe(tags);
+        },
+    );
+
     it("a replacement detail never commits the previous history answer's tags", () => {
         let host: HTMLElement | null = null;
         const frames: string[][] = [];

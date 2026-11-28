@@ -60,7 +60,8 @@ export function CheckTree({
     // A history answer with no default branch, or another one than the detail's, leaves required
     // status unknown (§8): no blocks-merge tags.
     const blocks: typeof blocksMerge = (required, state) =>
-        !defaultBranchUnknown && blocksMerge(required, state);
+        !defaultBranchUnknown &&
+        blocksMerge(required, state, detail.capabilities.neutralBlocksMerge);
     // A name is proven unique in the commit only when every population the join counts is whole.
     const complete =
         detail.runsCoverage === "full" &&

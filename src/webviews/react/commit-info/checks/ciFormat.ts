@@ -90,12 +90,18 @@ const BLOCKING_STATES: ReadonlySet<CiState | CommitCheckState> = new Set([
  *
  * @param required - The job's or check's required mark; only "yes" can block.
  * @param state - Its execution or badge state.
+ * @param neutralBlocks - The detail's `neutralBlocksMerge` capability: neutral means waiting
+ *   for a person (GitLab's manual job) rather than a pass (#433).
  */
 export function blocksMerge(
     required: "yes" | "no" | "unknown" | undefined,
     state: CiState | CommitCheckState,
+    neutralBlocks?: boolean,
 ): boolean {
-    return required === "yes" && BLOCKING_STATES.has(state);
+    return (
+        required === "yes" &&
+        (BLOCKING_STATES.has(state) || (neutralBlocks === true && state === "neutral"))
+    );
 }
 
 /**

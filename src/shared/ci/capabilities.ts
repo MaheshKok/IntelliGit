@@ -31,6 +31,11 @@ export interface ProviderCiCapabilities {
     readonly requiredChecks: boolean;
     /** The provider marks allowed-to-fail jobs. */
     readonly optionalJobs: boolean;
+    /**
+     * A neutral job is one waiting for a person (GitLab's manual job), so a required one keeps
+     * the merge blocked; unset = neutral is a pass, as on GitHub (#433).
+     */
+    readonly neutralBlocksMerge?: boolean;
     /** A previous successful run can be queried. */
     readonly usualDuration: boolean;
     /** The provider lists re-run attempts of a job on one commit. */
