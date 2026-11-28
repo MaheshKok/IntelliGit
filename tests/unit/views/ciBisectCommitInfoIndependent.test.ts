@@ -252,6 +252,36 @@ describe("CommitInfoViewProvider sidebar relay", () => {
         }
     });
 
+    it("the replaced page's answer, arriving while the reloaded page gets ready, does not settle the click", async () => {
+        const { provider, receive, relays } = heldRelay();
+        try {
+            await receive({ type: "ready", pageId: "page-1" });
+            provider.startCiBisect(first);
+            let initDone!: () => void;
+            const iconTheme = (provider as unknown as { iconTheme: object }).iconTheme as {
+                initIconThemeData(): Promise<void>;
+            };
+            vi.spyOn(iconTheme, "initIconThemeData").mockImplementationOnce(
+                () => new Promise<void>((resolve) => (initDone = resolve)),
+            );
+            const reload = receive({ type: "ready", pageId: "page-2" });
+            // page-1 answers the relay it got, but the reload has already ended its bisect.
+            await receive({
+                type: "ciBisectRelayReceived",
+                relayId: relayIdOf(relays()[0]),
+                pageId: "page-1",
+            });
+            initDone();
+            await reload;
+            expect(
+                relays().map(commitsOf),
+                "page-2 still gets the click page-1 answered",
+            ).toEqual([first, first]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
     it("two overlapping ready messages from one page relay one click once", async () => {
         const { provider, receive, relays } = heldRelay();
         try {
