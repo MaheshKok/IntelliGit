@@ -210,6 +210,77 @@ describe("undocked repository selector", () => {
         });
     });
 
+    // Proof of safety (#456 item 3): the undocked clear names no repository, and needs none. The
+    // switch that precedes it retires the old repository's bisect and empties its rows, so a reply
+    // of the old run arriving between the clear and the next page shows nowhere.
+    it("a bisect reply of the old repository shows nowhere between the clear and the next page", async () => {
+        vi.doMock("../../../src/webviews/react/shared/vscodeApi", () => ({
+            getVsCodeApi: () => ({ postMessage, getState: vi.fn(), setState: vi.fn() }),
+        }));
+        const { useUnifiedMessages } =
+            await import("../../../src/webviews/react/undocked/useUnifiedMessages");
+        const { startCiBisect, useCiBisect } =
+            await import("../../../src/webviews/react/commit-info/checks/ciBisect");
+        const graphDispatch = vi.fn();
+        const params = {
+            graphDispatch,
+            cpDispatch: vi.fn(),
+            applyCommitPanelAction: vi.fn(),
+            cpStateRef: { current: {} as never },
+            loadingMore: { current: false },
+            setRepositories: vi.fn(),
+            setSelectedRepositoryRoot: vi.fn(),
+            markWidthsHydrated: vi.fn(),
+            setSectionWidths: vi.fn(),
+            layoutRef: { current: null },
+            setCommitPanelPosition: vi.fn(),
+            setViewVisible: vi.fn(),
+            onShowRebaseDialog: vi.fn(),
+        };
+        const shown: Record<string, string | undefined> = {};
+        function Probe({ repoKey }: { repoKey: string }): null {
+            shown[repoKey] = useCiBisect(repoKey)?.status;
+            return null;
+        }
+        function Harness(): React.ReactElement {
+            useUnifiedMessages({ ...params, selectedHash: null, selectedRepositoryRoot: "/repo-a" });
+            return (
+                <>
+                    <Probe repoKey="/repo-a" />
+                    <Probe repoKey="/repo-b" />
+                </>
+            );
+        }
+        const send = (data: unknown): void =>
+            act(() => {
+                window.dispatchEvent(new MessageEvent("message", { data }));
+            });
+        await render(<Harness />);
+        act(() => startCiBisect("/repo-a", [{ hash: "a".repeat(40), parents: [] }]));
+        const requestId = (postMessage.mock.calls.at(-1)?.[0] as { requestId: number }).requestId;
+        const progress = { type: "ciBisectProgress", requestId, repoKey: "/repo-a", done: 1 };
+        send({ ...progress, total: 2 });
+        expect(shown["/repo-a"], "the control: A's run shows A's replies").toBe("running");
+
+        const repositories = [
+            { root: "/repo-a", label: "A" },
+            { root: "/repo-b", label: "B" },
+        ];
+        send({ type: "repositories", repositories, selectedRepositoryRoot: "/repo-b" });
+        send({ type: "clearCommitDetail", loading: true });
+        send({ ...progress, total: 1, stopped: true });
+
+        expect(shown, "no pane shows the old repository's run after the clear").toEqual({
+            "/repo-a": undefined,
+            "/repo-b": undefined,
+        });
+        const actions = graphDispatch.mock.calls.map(([action]) => action as { type: string });
+        expect(
+            actions.map(({ type }) => type),
+            "the switch emptied the old rows before the clear",
+        ).toEqual(["resetRepository", "clearCommitDetail"]);
+    });
+
     it("renders a Dock action in the existing transport row only when requested", async () => {
         installWebviewI18n();
         const onDock = vi.fn();
