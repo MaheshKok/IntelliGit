@@ -11,6 +11,8 @@ import { retireCiBisect, startCiBisect } from "./commit-info/checks/ciBisect";
 import { ThemeIconFontFaces } from "./shared/components/ThemeIconFontFaces";
 
 const vscode = getVsCodeApi<CommitInfoOutbound, unknown>();
+// One per page load: a reload runs this module again and gets a new id.
+const PAGE_ID = crypto.randomUUID();
 
 interface CommitInfoState {
     detail: CommitDetail | null;
@@ -110,6 +112,12 @@ function App(): React.ReactElement {
                     return;
                 case "startCiBisectInChecks":
                     // The sidebar graph's "Find where CI broke": this view's Checks tab runs it.
+                    // The answer tells the host this page's listener ran, so it stops holding it.
+                    vscode.postMessage({
+                        type: "ciBisectRelayReceived",
+                        relayId: msg.relayId,
+                        pageId: PAGE_ID,
+                    });
                     startCiBisect(msg.repoKey, msg.commits);
                     return;
                 case "commitCiDetail":
@@ -134,7 +142,7 @@ function App(): React.ReactElement {
         };
 
         window.addEventListener("message", handler);
-        vscode.postMessage({ type: "ready" });
+        vscode.postMessage({ type: "ready", pageId: PAGE_ID });
         return () => window.removeEventListener("message", handler);
     }, []);
 

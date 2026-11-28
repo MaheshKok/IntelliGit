@@ -55,8 +55,16 @@ it("starts the sidebar graph's bisect in the Checks tab and shows its progress",
         });
 
     send({ type: "setCommitDetail", detail, ciRepoKey: REPO, commitChecksEnabled: true });
-    send({ type: "startCiBisectInChecks", repoKey: REPO, commits });
+    send({ type: "startCiBisectInChecks", relayId: 7, repoKey: REPO, commits });
 
+    const ready = mockVscodeApi.postMessage.mock.calls
+        .map(([message]) => message as { type: string; pageId?: unknown })
+        .find((message) => message.type === "ready");
+    expect(ready?.pageId, "ready names this page").toEqual(expect.any(String));
+    expect(
+        mockVscodeApi.postMessage,
+        "the page answers the relay, naming it and itself, so the host stops holding the click",
+    ).toHaveBeenCalledWith({ type: "ciBisectRelayReceived", relayId: 7, pageId: ready?.pageId });
     expect(mockVscodeApi.postMessage).toHaveBeenCalledWith({
         type: "startCiBisect",
         requestId: expect.any(Number),
