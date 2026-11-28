@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.30] - 2026-11-28
+
+### Fixed
+
+- Groundwork for the coming Checks tab: "Find where CI broke" no longer names the wrong commit when a job was renamed, or when an unlabelled check could belong to two different jobs. A check that is still running or queued no longer lets a nearby failure be counted as flaky, and a re-run history that was only partly read now counts as unfinished and is read again on Retry. Clicking "Find where CI broke" in the sidebar Git Log now starts it exactly once, even if the Changed Files view reloads at that moment. Nothing changes in the extension yet.
+
 ## [0.43.29] - 2026-11-28
 
 ### Fixed

@@ -243,7 +243,11 @@ describe("undocked repository selector", () => {
             return null;
         }
         function Harness(): React.ReactElement {
-            useUnifiedMessages({ ...params, selectedHash: null, selectedRepositoryRoot: "/repo-a" });
+            useUnifiedMessages({
+                ...params,
+                selectedHash: null,
+                selectedRepositoryRoot: "/repo-a",
+            });
             return (
                 <>
                     <Probe repoKey="/repo-a" />

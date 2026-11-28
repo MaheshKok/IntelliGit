@@ -847,12 +847,7 @@ describe("runCiBisect job identity and coverage", () => {
             [a]: [check("unit", "success", "job\0CI\0unit")],
             [b]: [check("unit", "success", "job\0CI\0unit")],
         };
-        const bounded = await runCiBisect(
-            stub(items, {}, [partial]),
-            commits,
-            commits,
-            ...quiet(),
-        );
+        const bounded = await runCiBisect(stub(items, {}, [partial]), commits, commits, ...quiet());
         expect(bounded?.failedReads, "both commits' histories were read only in part").toBe(2);
         expect(bounded?.jobs[0].flaky, "the failed-then-passed it did show still counts").toEqual({
             n: 2,
@@ -860,7 +855,10 @@ describe("runCiBisect job identity and coverage", () => {
             attemptsCounted: false,
         });
         const complete = await runCiBisect(stub(items, {}, [full]), commits, commits, ...quiet());
-        expect(complete?.failedReads, "the control: a full history is a complete read").toBeUndefined();
+        expect(
+            complete?.failedReads,
+            "the control: a full history is a complete read",
+        ).toBeUndefined();
         expect(complete?.jobs[0].flaky?.attemptsCounted).toBe(true);
     });
 

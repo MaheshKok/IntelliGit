@@ -1278,7 +1278,11 @@ describe("CommitGraphViewProvider Checks tab history after a webview reload", ()
     });
 
     it("a compact click queued in a replaced view is not relayed as a current action", async () => {
-        const { provider, receiveMessage: retiredReceive, relayed } = await compactRelayHarness({
+        const {
+            provider,
+            receiveMessage: retiredReceive,
+            relayed,
+        } = await compactRelayHarness({
             current: "/A",
         });
         const rows = [{ hash: "d".repeat(40), parents: [] }];

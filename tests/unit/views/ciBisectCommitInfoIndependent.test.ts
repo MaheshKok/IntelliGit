@@ -244,9 +244,7 @@ describe("CommitInfoViewProvider sidebar relay", () => {
                 pageId: "page-3",
             });
             await receive({ type: "ready", pageId: "page-4" });
-            expect(relays(), "a click the current page answered is not sent again").toHaveLength(
-                3,
-            );
+            expect(relays(), "a click the current page answered is not sent again").toHaveLength(3);
         } finally {
             provider.dispose();
         }
@@ -273,10 +271,10 @@ describe("CommitInfoViewProvider sidebar relay", () => {
             });
             initDone();
             await reload;
-            expect(
-                relays().map(commitsOf),
-                "page-2 still gets the click page-1 answered",
-            ).toEqual([first, first]);
+            expect(relays().map(commitsOf), "page-2 still gets the click page-1 answered").toEqual([
+                first,
+                first,
+            ]);
         } finally {
             provider.dispose();
         }
