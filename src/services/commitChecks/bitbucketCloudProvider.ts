@@ -448,16 +448,23 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
             if (
                 pipelineAttempt === undefined
                     ? attempts.size > 1
-                    : [...attempts].some((a) => a > pipelineAttempt)
+                    : [...attempts].some((a) => a !== undefined && a > pipelineAttempt)
             ) {
                 throw new Error(vscode.l10n.t("Remote data changed. Reload and try again."));
             }
-            // A step that names no attempt cannot show it belongs to the listed one, and a re-run
-            // between two step pages can leave every step read at an older number: the pipeline
-            // is read again, and a re-run since it was listed leaves no tree.
+            // A step that names no attempt cannot show it belongs to the listed one; a re-run
+            // between two step pages can leave every step read at an older number; and a step a
+            // re-run queued again keeps its old number while it waits, which a finished pipeline
+            // would show as a manual step nobody started. The pipeline is read again, and a
+            // re-run since it was listed leaves no tree.
+            const finished = readString(pipeline.state?.name).toUpperCase() === "COMPLETED";
             if (
                 pagesRead > 1 ||
-                stepsPage.items.some((s) => optionalNumber(s.run_number) === undefined)
+                stepsPage.items.some(
+                    (s) =>
+                        optionalNumber(s.run_number) === undefined ||
+                        (finished && mapBitbucketCiState(s.state) === "queued"),
+                )
             ) {
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
                 const fresh = (await fetch(`${base}/pipelines/${encodeURIComponent(runId)}`))

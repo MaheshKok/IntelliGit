@@ -920,12 +920,13 @@ function carryScans(
             carried &&
             !carried.remoteChanged &&
             carried.cursor.runAttempt === cursor.runAttempt &&
-            // A Bitbucket Cloud pipeline without run_number: its steps' attempt tells a re-run.
-            carried.cursor.stepAttempt === cursor.stepAttempt &&
             carried.cursor.runVersion === cursor.runVersion &&
             // A GitLab pipeline has no attempt, so without its version a retry cannot be told
             // apart and the scan starts again.
-            (data.provider !== "gitlab" || cursor.runVersion !== undefined)
+            (data.provider !== "gitlab" || cursor.runVersion !== undefined) &&
+            // Nor can a re-run of a Bitbucket Cloud pipeline without run_number: only the steps
+            // first read name an attempt, and a re-run past them changes none of those (#460).
+            (data.provider !== "bitbucket-cloud" || cursor.runAttempt !== undefined)
         ) {
             if (carried.state === "stopped") {
                 carried.state = "running";

@@ -244,7 +244,10 @@ describe("Checks tab write actions", () => {
             runs: [{ ...running.runs[0]!, attempt: undefined }],
         });
 
-        expect(button(container, "Cancel run")).toBeDefined();
+        expect(
+            button(container, "Cancel run"),
+            "a provider whose Stop takes no attempt keeps the button",
+        ).toBeDefined();
     });
 
     it("a refresh of the same attempt keeps the open cancel confirmation", () => {

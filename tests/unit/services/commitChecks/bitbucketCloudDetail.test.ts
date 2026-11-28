@@ -813,6 +813,61 @@ describe("Bitbucket Cloud failed-step overflow scan", () => {
             failedNames(refreshed),
             "attempt 1's scanned failures must not be shown under attempt 2",
         ).not.toContain("step 1001");
+        expect(refreshed.runs[0].failedScan, "attempt 2 is scanned afresh").toBeDefined();
+    });
+
+    it("#460 carryScans: a pipeline without run_number re-run only past the first 1 000 steps keeps no old failure", async () => {
+        const st = state({
+            pipelines: [pipeline({ state: completed("FAILED"), run_number: undefined })],
+            stepsByPipeline: new Map([
+                [
+                    PIPE,
+                    [
+                        step(1, "FAILED"),
+                        ...steps(999, "SUCCESSFUL", 2),
+                        ...steps(2, "FAILED", 1001),
+                    ],
+                ],
+            ]),
+        });
+        const bb = fakeBitbucket(st);
+        const { get, last } = scanning(provider(bb));
+        await get();
+        await vi.waitFor(() => expect(last()?.runs[0].failedScan?.state).toBe("done"));
+        expect(failedNames(last())).toContain("step 1001");
+
+        // Only the steps past the first 1 000 re-ran: step 1001 now passes at run 2.
+        const all = st.stepsByPipeline.get(PIPE)!;
+        all[1000] = step(1001, "SUCCESSFUL", { run_number: 2 });
+        all[1001] = step(1002, "FAILED", { run_number: 2 });
+        const refreshed = await get(true);
+
+        expect(
+            failedNames(refreshed),
+            "the first 1 000 steps cannot show the re-run, so the old scan must not be kept",
+        ).not.toContain("step 1001");
+        expect(refreshed.runs[0].failedScan, "the scan starts again").toBeDefined();
+    });
+
+    it("#460 a pipeline without run_number stops its scan at a step below the attempt first read", async () => {
+        const bb = fakeBitbucket(
+            state({
+                pipelines: [pipeline({ state: completed("FAILED"), run_number: undefined })],
+                stepsByPipeline: new Map([[PIPE, [step(1, "FAILED", { run_number: 1 })]]]),
+            }),
+        );
+
+        const page = await provider(bb).continueFailedScan(ref, {
+            runId: PIPE,
+            stepAttempt: 2,
+            runName: "main",
+            url: `${REPO_API}/pipelines/${encodeURIComponent(PIPE)}/steps/?pagelen=100&page=1`,
+        });
+
+        expect(page, "without a pipeline attempt, mixed steps have no attempt to show").toEqual({
+            runChanged: true,
+            error: "Remote data changed. Reload and try again.",
+        });
     });
 });
 
