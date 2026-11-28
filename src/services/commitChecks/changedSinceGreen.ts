@@ -8,7 +8,6 @@ import { historyChecksOf, matchCheck, type CiHistoryCheck } from "../../shared/c
 import type {
     CiChangedFile,
     CiRangeDiffFile,
-    CommitCheckItem,
     CommitChecksSnapshot,
     CommitCiDetailData,
     CommitFile,
@@ -146,15 +145,20 @@ function readWhole(detail: CommitCiDetailData): boolean {
     );
 }
 
-/** A saved detail's checks as check items; a job keeps the logical id naming its workflow. */
-function detailItems(detail: CommitCiDetailData): CommitCheckItem[] {
-    return historyChecksOf(detail).map(({ logicalId, name, state }) => ({
-        name,
-        description: "",
-        state: state === "queued" || state === "running" ? "pending" : state,
-        source: "check-run" as const,
-        ...(logicalId !== undefined && { logicalId }),
-    }));
+/**
+ * The names an ancestor's saved detail, read whole and complete, shows only as other jobs than
+ * this one. A check list names no workflow, so such a name in it is never this job (#443). The
+ * detail only rules names out: its states may be older than the check list's.
+ */
+function otherJobNames(
+    saved: CommitCiDetailData | undefined,
+    hash: string,
+    logicalId: string,
+): Set<string> {
+    if (saved?.hash !== hash || saved.complete === false || !readWhole(saved)) return new Set();
+    const checks = historyChecksOf(saved);
+    const own = new Set(checks.filter((c) => c.logicalId === logicalId).map((c) => c.name));
+    return new Set(checks.flatMap((c) => (own.has(c.name) ? [] : [c.name])));
 }
 
 /**
@@ -186,13 +190,13 @@ export async function changedSinceGreen(
         // A GitHub check list names no workflow, so its same-named job of another workflow would
         // pass for this one; a saved detail read whole names each job's workflow (#443).
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
-        const saved = await deps.cachedDetail(hash);
-        const items =
-            saved?.hash === hash && readWhole(saved) ? detailItems(saved) : snapshot.items;
+        const others = otherJobNames(await deps.cachedDetail(hash), hash, request.logicalCheckId);
         // A check whose known identity is another job's (another workflow's same-named job) is
         // not this job: it can neither match nor make a name match ambiguous.
-        const candidates = items.filter(
-            (item) => item.logicalId === undefined || item.logicalId === request.logicalCheckId,
+        const candidates = snapshot.items.filter((item) =>
+            item.logicalId === undefined
+                ? !others.has(item.name)
+                : item.logicalId === request.logicalCheckId,
         );
         const match = matchCheck(check, current, candidates);
         if (match === "ambiguous")
