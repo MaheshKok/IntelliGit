@@ -211,7 +211,13 @@ describe("createCiDiagnostics", () => {
 describe("registerHeadChecks commands", () => {
     function register(
         fences?: unknown,
-        extra: { storage?: string; workspaceState?: unknown; source?: unknown } = {},
+        extra: {
+            storage?: string;
+            workspaceState?: unknown;
+            source?: unknown;
+            executor?: unknown;
+            repoRoot?: () => string;
+        } = {},
     ) {
         vscodeMock.commands.clear();
         vscodeMock.executeCommand.mockClear();
@@ -238,8 +244,8 @@ describe("registerHeadChecks commands", () => {
             } as never,
             commitGraph: commitGraph as never,
             gitOps: { getUnpushedCommitHashes: async () => [] } as never,
-            executor: { run: async () => `${HASH}\n` } as never,
-            repoRoot: () => "/repo",
+            executor: (extra.executor ?? { run: async () => `${HASH}\n` }) as never,
+            repoRoot: extra.repoRoot ?? (() => "/repo"),
             generations: new CiGenerations(),
             requestGates: new CommitChecksRequestGateRegistry("cooling down"),
             fences: fences as never,
@@ -345,6 +351,118 @@ describe("registerHeadChecks commands", () => {
         await vscodeMock.commands.get(REFRESH_HEAD_CHECKS_COMMAND)?.();
         expect(refresh, "Refresh HEAD checks runs the refresh").toHaveBeenCalledTimes(1);
         monitor?.dispose();
+    });
+
+    describe("a repository switch during a wait (#449)", () => {
+        const HASH_A = "1".repeat(40);
+        const HASH_B = "2".repeat(40);
+
+        /**
+         * A Git executor whose first HEAD lookup waits until `release`, answering for the
+         * repository it started in, as `GitExecutor.run` does after `setRoot` moves it.
+         */
+        function switchingRepository() {
+            let root = "/repo-a";
+            let release: () => void = () => undefined;
+            let held: Promise<void> | undefined = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            const run = vi.fn(async () => {
+                const startedIn = root;
+                const wait = held;
+                held = undefined;
+                if (wait) await wait;
+                return `${startedIn === "/repo-a" ? HASH_A : HASH_B}\n`;
+            });
+            return {
+                executor: { run },
+                repoRoot: () => root,
+                switchTo: (next: string) => {
+                    root = next;
+                },
+                release: () => release(),
+            };
+        }
+
+        it.each(["onRepositoryChanged", "restart"] as const)(
+            "%s does not poll the new repository with the old repository's HEAD (item 1)",
+            async (method) => {
+                const repo = switchingRepository();
+                const { checks, monitor } = register(undefined, {
+                    executor: repo.executor,
+                    repoRoot: repo.repoRoot,
+                });
+                checks.capabilities.mockResolvedValue({ runs: true, jobs: true });
+                checks.getChecks.mockImplementation(async (hash: string) => ({
+                    hash,
+                    state: "success",
+                    summary: "",
+                    items: [],
+                }));
+                const lookup = monitor![method]();
+                repo.switchTo("/repo-b");
+                repo.release();
+                await lookup;
+                for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+                const polled = checks.getChecks.mock.calls.map((call) => call[0]);
+                expect(polled, `${method} must not poll /repo-b with /repo-a's HEAD`).not.toContain(
+                    HASH_A,
+                );
+                expect(polled, `${method} must poll /repo-b's own HEAD`).toContain(HASH_B);
+                monitor?.dispose();
+            },
+        );
+
+        it("reads HEAD again until a lookup ends in the repository it started in (item 1)", async () => {
+            const HASH_C = "3".repeat(40);
+            const hashes: Record<string, string> = {
+                "/repo-a": HASH_A,
+                "/repo-b": HASH_B,
+                "/repo-c": HASH_C,
+            };
+            let root = "/repo-a";
+            // The first lookup and its re-read each see a switch before they answer.
+            const switches = ["/repo-b", "/repo-c"];
+            const run = vi.fn(async () => {
+                const startedIn = root;
+                const next = switches.shift();
+                if (next) root = next;
+                return `${hashes[startedIn]}\n`;
+            });
+            const { checks, monitor } = register(undefined, {
+                executor: { run },
+                repoRoot: () => root,
+            });
+            checks.capabilities.mockResolvedValue({ runs: true, jobs: true });
+            checks.getChecks.mockImplementation(async (hash: string) => ({
+                hash,
+                state: "success",
+                summary: "",
+                items: [],
+            }));
+            await monitor?.onRepositoryChanged();
+            for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+            const polled = checks.getChecks.mock.calls.map((call) => call[0]);
+            expect(polled, "no HEAD read before the last switch may be polled").not.toContain(
+                HASH_B,
+            );
+            expect(polled, "the HEAD of the repository shown now must be polled").toContain(HASH_C);
+            monitor?.dispose();
+        });
+
+        it("Show HEAD checks drops the request when the repository changes while the Git Log opens (item 2)", async () => {
+            let root = "/repo-a";
+            const { commitGraph, monitor } = register(undefined, { repoRoot: () => root });
+            vscodeMock.executeCommand.mockImplementationOnce(async () => {
+                root = "/repo-b";
+            });
+            await vscodeMock.commands.get(SHOW_HEAD_CHECKS_COMMAND)?.();
+            expect(
+                commitGraph.openChecksTab,
+                "a HEAD hash read in /repo-a must not open the Checks tab of /repo-b",
+            ).not.toHaveBeenCalled();
+            monitor?.dispose();
+        });
     });
 
     describe("forge text in error notifications", () => {

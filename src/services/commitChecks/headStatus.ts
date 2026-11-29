@@ -102,6 +102,7 @@ export interface HeadStatusMemento {
 }
 
 type MkdirFn = (target: string, options?: { recursive?: boolean }) => Promise<unknown>;
+type RmdirFn = (target: string) => Promise<unknown>;
 
 /** What the status bar shows. */
 export type HeadStatusView =
@@ -315,15 +316,16 @@ export class PendingObservedSet {
 
     /** Adds the commit; resolves once the write is stored, rejects when it fails. */
     async add(repoKey: string, hash: string): Promise<void> {
-        if (!this.unsaved.has(`${repoKey}\0${hash}`)) {
-            this.unsaved.set(`${repoKey}\0${hash}`, this.now());
-        }
-        await this.write((entries) =>
-            entries.some((entry) => entry.repoKey === repoKey && entry.hash === hash)
-                ? entries
-                : [...entries, { repoKey, hash, observedAt: this.now() }],
-        );
-        this.unsaved.delete(`${repoKey}\0${hash}`);
+        // Every sighting re-dates the entry: the 7 days count from the latest one.
+        const key = `${repoKey}\0${hash}`;
+        const observedAt = this.now();
+        this.unsaved.set(key, observedAt);
+        await this.write((entries) => [
+            ...entries.filter((entry) => entry.repoKey !== repoKey || entry.hash !== hash),
+            { repoKey, hash, observedAt },
+        ]);
+        // A newer sighting made meanwhile keeps its own fallback until its own write lands.
+        if (this.unsaved.get(key) === observedAt) this.unsaved.delete(key);
     }
 
     /** Removes the commit; resolves once the write is stored. */
@@ -381,6 +383,7 @@ export interface HeadSettleToastDeps {
     /** `<globalStorageUri>/ci-toast-claims`. */
     claimDir: string;
     mkdir?: MkdirFn;
+    rmdir?: RmdirFn;
     focused(): boolean;
     showInformationMessage(message: string, ...buttons: string[]): Thenable<string | undefined>;
     openChecks(hash: string): unknown;
@@ -397,7 +400,7 @@ export class HeadSettleToast {
     private readonly running = new Set<string>();
     // Commits with a claim in flight, holding the newest event offered meanwhile.
     private readonly claims = new Map<string, HeadSettledEvent | undefined>();
-    // Commits this window claimed but did not show, because the offering poll went stale.
+    // Commits whose claim directory this window holds and has not shown yet.
     private readonly claimedUnshown = new Set<string>();
 
     /**
@@ -410,6 +413,11 @@ export class HeadSettleToast {
             deps.workspaceState,
             () => deps.now?.() ?? Date.now(),
         );
+    }
+
+    /** Whether the commit still waits for its notification: recorded, or its claim in flight. */
+    has(repoKey: string, hash: string): boolean {
+        return this.claims.has(`${repoKey}\0${hash}`) || this.pendingObserved.has(repoKey, hash);
     }
 
     /**
@@ -429,30 +437,46 @@ export class HeadSettleToast {
             this.claims.set(key, event);
             return undefined;
         }
-        if (this.running.has(key)) return undefined;
-        if (!this.pendingObserved.has(repoKey, hash) || !event.isCurrent()) return undefined;
+        if (
+            this.running.has(key) ||
+            !this.pendingObserved.has(repoKey, hash) ||
+            !event.isCurrent()
+        ) {
+            return undefined;
+        }
         if (!this.deps.focused()) return "unfocused";
         this.running.add(key);
         this.claims.set(key, undefined);
         try {
-            if (!this.claimedUnshown.has(key)) {
-                const failed = await this.claim(event, key);
-                if (failed) return failed === "failed" ? "retry" : undefined;
-            }
-            if (!this.liveOwner(event, key)) return this.keepUnshown(key);
-            // Section 10: remove the commit from the set, then show the notification.
-            await this.pendingObserved
-                .remove(repoKey, hash)
-                .catch(() => this.traceStorageFailure(repoKey, hash));
-            const owner = this.liveOwner(event, key);
-            if (!owner) {
+            // Each pass re-reads the owner after an await: a newer poll may have queued meanwhile.
+            for (;;) {
+                if (!this.claimedUnshown.has(key)) {
+                    const failed = await this.claim(event, key);
+                    if (failed === "failed") return "retry";
+                    if (failed) {
+                        if (this.stopAfterMiss(failed, event, key)) return undefined;
+                        continue;
+                    }
+                    this.claimedUnshown.add(key);
+                }
+                if (!this.liveOwner(event, key)) {
+                    await this.giveBack(key);
+                    if (this.ended(event, key)) return undefined;
+                    continue;
+                }
+                // Section 10: remove the commit from the set, then show the notification.
+                await this.pendingObserved
+                    .remove(repoKey, hash)
+                    .catch(() => this.traceStorageFailure(repoKey, hash));
+                const owner = this.liveOwner(event, key);
+                if (owner) {
+                    this.claimedUnshown.delete(key);
+                    this.show(owner);
+                    return undefined;
+                }
                 // Stale during the removal: the observation goes back for the next confirming poll.
                 await this.pendingObserved.add(repoKey, hash).catch(() => undefined);
-                return this.keepUnshown(key);
             }
-            this.claimedUnshown.delete(key);
-            this.show(owner);
-            return undefined;
         } finally {
             this.claims.delete(key);
         }
@@ -465,13 +489,49 @@ export class HeadSettleToast {
     }
 
     /**
-     * The offering poll went stale and no newer one has confirmed yet: the claim is kept, and
-     * the next poll that confirms the settlement shows the notification.
+     * Ends the run when no event may publish; false when a newer poll queued meanwhile and the
+     * caller goes on for it. Synchronous, and called in the same step as the caller's return, so
+     * no poll can queue between this check and the end of the run.
      */
-    private keepUnshown(key: string): undefined {
-        this.claimedUnshown.add(key);
+    private ended(event: HeadSettledEvent, key: string): boolean {
+        if (this.liveOwner(event, key)) return false;
         this.running.delete(key);
-        return undefined;
+        return true;
+    }
+
+    /** A claim not taken: true ends the run; false goes on for a newer poll queued meanwhile. */
+    private stopAfterMiss(
+        failed: "exists" | "stale",
+        event: HeadSettledEvent,
+        key: string,
+    ): boolean {
+        return failed === "exists" || this.ended(event, key);
+    }
+
+    /**
+     * The offering poll went stale: gives the claim back, so the next confirming poll, in this
+     * window or in a later one, can claim and show it.
+     */
+    private async giveBack(key: string): Promise<void> {
+        if (await this.release(key)) this.claimedUnshown.delete(key);
+    }
+
+    /**
+     * Removes this window's own unshown claim directory; false when that fails, and the
+     * window keeps the claim for its next confirming poll.
+     */
+    private async release(key: string): Promise<boolean> {
+        const rmdir = this.deps.rmdir ?? ((target) => fs.rmdir(target));
+        try {
+            await rmdir(this.claimPath(key));
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    private claimPath(key: string): string {
+        return path.join(this.deps.claimDir, createHash("sha256").update(key).digest("hex"));
     }
 
     /**
@@ -485,18 +545,15 @@ export class HeadSettleToast {
     ): Promise<"exists" | "failed" | "stale" | undefined> {
         const { repoKey, hash } = event;
         const mkdir = this.deps.mkdir ?? ((target, options) => fs.mkdir(target, options));
-        const claim = path.join(this.deps.claimDir, createHash("sha256").update(key).digest("hex"));
+        const claim = this.claimPath(key);
         try {
             await mkdir(this.deps.claimDir, { recursive: true });
         } catch {
             // Only the claim's own non-recursive mkdir proves another window toasted.
             return this.claimFailed(repoKey, hash, key);
         }
-        if (!this.liveOwner(event, key)) {
-            // Nothing claimed: the commit stays in the set for the next confirming poll.
-            this.running.delete(key);
-            return "stale";
-        }
+        // Nothing claimed: the commit stays in the set for the next confirming poll.
+        if (!this.liveOwner(event, key)) return "stale";
         try {
             await mkdir(claim);
             return undefined;
@@ -543,18 +600,33 @@ export class HeadSettleToast {
             ...(capabilities.logs && failedJobs.length > 0 ? [openLog] : []),
             ...(capabilities.rerunFailed && failedRunIds.length > 0 ? [rerun] : []),
         ];
-        // A provider without runs has no jobs: the failed check of the snapshot is named instead.
+        // The detail, read after settlement, outranks the snapshot read before it; a provider
+        // without runs has no detail, and the snapshot's checks are named instead.
+        const checks = detail ? detail.otherChecks : snapshot.items;
+        // A run can fail or stop with no failed or cancelled job (a Bitbucket pipeline that
+        // errors or is stopped before its steps run): the run itself is named last.
+        const runs = detail?.runs ?? [];
         const failedName =
             failedJobs[0]?.job.name ??
-            snapshot.items.find((item) => FAILED_STATES.has(item.state))?.name;
+            checks.find((check) => FAILED_STATES.has(check.state))?.name ??
+            runs.find((run) => run.state === "failure")?.name;
+        // A cancelled job did not pass: with no failure, the first cancelled one is named.
+        const cancelledName =
+            (detail ? detailJobs(detail) : []).find(({ job }) => job.state === "cancelled")?.job
+                .name ??
+            checks.find((check) => check.state === "cancelled")?.name ??
+            runs.find((run) => run.state === "cancelled")?.name;
+        const short = hash.slice(0, 7);
         const message =
-            failedName === undefined
-                ? vscode.l10n.t("CI passed on {0}", hash.slice(0, 7))
-                : vscode.l10n.t(
-                      "CI failed on {0}: {1}",
-                      hash.slice(0, 7),
-                      withoutLinkBrackets(failedName),
-                  );
+            failedName !== undefined
+                ? vscode.l10n.t("CI failed on {0}: {1}", short, withoutLinkBrackets(failedName))
+                : cancelledName !== undefined
+                  ? vscode.l10n.t(
+                        "CI cancelled on {0}: {1}",
+                        short,
+                        withoutLinkBrackets(cancelledName),
+                    )
+                  : vscode.l10n.t("CI passed on {0}", short);
         // Not awaited: the promise settles only when the user dismisses the notification.
         // Each button's handler reports its own errors.
         void Promise.resolve(this.deps.showInformationMessage(message, ...buttons))
@@ -775,7 +847,8 @@ export class HeadCiStatus {
     private async poll(run: number, options: HeadFetchOptions): Promise<void> {
         const hash = this.head;
         const repoKey = this.deps.repoKey();
-        if (run !== this.run || !hash || !repoKey) return;
+        // A repository switch whose `start` has not run yet: the old HEAD is not asked of the new one.
+        if (run !== this.run || !hash || !repoKey || repoKey !== this.headRepoKey) return;
         // A poll scheduled before the switch went off sends nothing and re-arms nothing.
         if (!this.deps.switchOn() || !this.active()) return this.bar.hide();
         const sequence = ++this.pollSequence;
@@ -880,12 +953,14 @@ export class HeadCiStatus {
             // Not awaited: the annotations never hold up the notification.
             void this.deps.diagnostics?.show({ repoKey, hash, ctx, detail: settlement.detail });
         }
-        if (settlement.state === "settled" && this.toast.pendingObserved.has(repoKey, hash)) {
+        if (settlement.state === "settled" && this.toast.has(repoKey, hash)) {
             await this.offerToast({
                 repoKey,
                 hash,
                 ctx,
-                isCurrent: current,
+                // A fence still held after the detail read, or begun while the claim runs, means
+                // a re-run's result is not in yet: no notification.
+                isCurrent: () => current() && !this.deps.isFenced(hash),
                 capabilities,
                 snapshot,
                 ...(settlement.detail && { detail: settlement.detail }),
@@ -920,8 +995,9 @@ export class HeadCiStatus {
         current: () => boolean,
         pollOptions: HeadFetchOptions,
     ): Promise<{ state: CiSettlement | "unavailable"; detail?: CommitCiDetail; error?: string }> {
-        if (!capabilities.runs) return { state: "settled" };
-        const transition = this.lastUnknown || this.toast.pendingObserved.has(repoKey, hash);
+        // Without runs the snapshot is the only evidence: a cut-short list may hide work.
+        if (!capabilities.runs) return { state: snapshot.partial ? "unknown" : "settled" };
+        const transition = this.lastUnknown || this.toast.has(repoKey, hash);
         // A fenced HEAD's detail is the evidence that clears the fence, whatever the outcome.
         if (!transition && snapshot.state !== "failure" && !this.deps.isFenced(hash)) {
             return { state: "settled" };
@@ -940,14 +1016,15 @@ export class HeadCiStatus {
             detail = await this.deps.detail(hash, options, ctx);
         } catch (error) {
             // A failed read is a provider failure: shown, and only the user's refresh retries.
-            this.lastUnknown = true;
+            // Only the current poll writes the flag; a stale one would change another HEAD's.
+            if (current()) this.lastUnknown = true;
             return { state: "unavailable", error: getErrorMessage(error) };
         }
         const error = detailFailure(detail, snapshot.summary);
         const state: CiSettlement | "unavailable" =
             error !== undefined ? "unavailable" : detail ? settlementOf(detail) : "unknown";
         // `unavailable` keeps the flag too, so the user's refresh fetches the detail afresh.
-        this.lastUnknown = state !== "settled";
+        if (current()) this.lastUnknown = state !== "settled";
         return { state, ...(detail && { detail }), ...(error !== undefined && { error }) };
     }
 
@@ -1007,6 +1084,11 @@ export class HeadCiStatus {
             counts: snapshotCounts(snapshot),
             summary: snapshot.summary,
         });
+        // A fenced HEAD, or a cut-short empty list, is polled on the pending ladder (K26) until
+        // the fence clears or the list is read in full.
+        if (this.deps.isFenced(hash) || snapshot.partial) {
+            return this.schedule(run, headMonitorDelayMs(this.attempt++));
+        }
         // A pushed HEAD whose checks are not registered yet: the short ladder, then stop.
         const delay = HEAD_NONE_CHECK_RETRY_DELAYS_MS[this.noneAttempt++];
         if (delay !== undefined) this.schedule(run, delay);

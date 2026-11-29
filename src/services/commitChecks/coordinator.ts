@@ -910,6 +910,8 @@ export class CommitChecksCoordinator {
         try {
             match = await this.resolveEnabledMatch();
         } catch (err) {
+            // A caller gone stale gets no badge, not the failure of a read it no longer needs.
+            if (options.isCurrent?.() === false) return this.noneSnapshot(hash);
             return unavailableSnapshot(hash, getErrorMessage(err));
         }
         if (!match) return this.noneSnapshot(hash);
@@ -923,7 +925,11 @@ export class CommitChecksCoordinator {
         }
         // The repository changed during the fetch, or the caller went stale: this answer
         // belongs to the old state, and is dropped the same way a stale provider resolution is.
-        if (!snapshot || providerGeneration !== this.providerGeneration) {
+        if (
+            !snapshot ||
+            providerGeneration !== this.providerGeneration ||
+            options.isCurrent?.() === false
+        ) {
             this.trace?.({
                 kind: "snapshot",
                 outcome: "discarded-generation",
