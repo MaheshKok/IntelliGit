@@ -39,6 +39,25 @@ import { rangeSnapshot } from "../changes/rangeMapping";
 /** The callback `fs.realpath` is Node's JavaScript resolver; `fs.promises.realpath` is native. */
 const portableRealpath = promisify(callbackRealpath);
 
+/**
+ * True when `directory` or one of its ancestors is the same on-disk folder as one of `targets`.
+ * File identity ignores spelling, so letter case and Windows short names (`RUNNER~1`) cannot
+ * hide Git metadata. A file index of 0 means the filesystem has no stable ids, so it never matches.
+ */
+async function isWithinDirectories(
+    directory: string,
+    targets: readonly string[],
+): Promise<boolean> {
+    const ids = await Promise.all(targets.map((entry) => stat(entry, { bigint: true })));
+    for (let current = directory; ; current = path.dirname(current)) {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- Ancestors are checked from the parent upward.
+        const id = await stat(current, { bigint: true });
+        if (id.ino !== 0n && ids.some((entry) => entry.dev === id.dev && entry.ino === id.ino))
+            return true;
+        if (path.dirname(current) === current) return false;
+    }
+}
+
 interface ChangeWorkflowDeps {
     root: string;
     extensionUri: vscode.Uri;
@@ -1377,26 +1396,20 @@ export class ChangeWorkflowHost {
             path.basename(destination.fsPath),
         );
         const source = path.join(snapshot.root, snapshot.view.path);
-        // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
-        // resolver still walks links there, so resolving both sides with it catches a folder
-        // alias into Git metadata.
-        const [physicalParent, ...physicalMetadata] = await Promise.all(
-            [path.dirname(target), snapshot.gitDir, snapshot.commonDir].map((entry) =>
-                portableRealpath(entry),
-            ),
-        );
-        const physicalTarget = path.join(physicalParent, path.basename(target));
+        const metadata = [snapshot.gitDir, snapshot.commonDir];
         // Case is ignored: the save dialog may spell a lexical path differently from Git (such
         // as a lowercase drive letter), and refusing a lookalike folder is harmless.
-        const insideMetadata = (file: string, directories: readonly string[]) =>
-            directories.some((directory) => {
-                const [candidate, metadata] = [file.toLowerCase(), directory.toLowerCase()];
-                return candidate === metadata || candidate.startsWith(`${metadata}${path.sep}`);
-            });
+        const lexicallyInside = metadata.some((directory) => {
+            const [candidate, parent] = [target.toLowerCase(), directory.toLowerCase()];
+            return candidate === parent || candidate.startsWith(`${parent}${path.sep}`);
+        });
         if (
             target === source ||
-            insideMetadata(target, [snapshot.gitDir, snapshot.commonDir]) ||
-            insideMetadata(physicalTarget, physicalMetadata)
+            lexicallyInside ||
+            // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
+            // resolver still walks links there, so a folder alias into Git metadata resolves to a
+            // real folder whose ancestors include it.
+            (await isWithinDirectories(await portableRealpath(path.dirname(target)), metadata))
         )
             throw new Error("Export to a separate patch file outside Git metadata.");
         const guard = (files: readonly string[]) => assertChangeBuffersSaved(this.deps.root, files);
