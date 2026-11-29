@@ -33,6 +33,10 @@ import { CiGenerations } from "../../../../src/services/commitChecks/ciGeneratio
 import { CommitChecksCoordinator } from "../../../../src/services/commitChecks/coordinator";
 import { GitHubProvider } from "../../../../src/services/commitChecks/githubProvider";
 import { GitLabProvider } from "../../../../src/services/commitChecks/gitlabProvider";
+import {
+    CommitChecksRequestGateRegistry,
+    gatedFetchWithMeta,
+} from "../../../../src/services/commitChecks/requestGate";
 
 const HASH = "d".repeat(40);
 const REPO = "/repo";
@@ -189,12 +193,44 @@ const CASES: Case[] = [
 
 const STALE = ["the repository closes", "HEAD changes"] as const;
 
-/** Reads a bound detail through the real coordinator; `during` runs inside the sign-in wait. */
-async function scan(c: Case, during: (go: { close(): void; moveHead(): void }) => void) {
+interface Go {
+    close(): void;
+    moveHead(): void;
+}
+
+/**
+ * Reads a bound detail through the real coordinator; `during` runs inside the sign-in wait,
+ * `afterFirstAnswer` once the forge answers the scan's first request. `gated` sends every request
+ * through the real request gate, as activation wires the providers.
+ */
+async function scan(
+    c: Case,
+    during: (go: Go) => void,
+    options: { gated?: boolean; afterFirstAnswer?: (go: Go) => void } = {},
+) {
     const signIn = deferred<void>();
     const entered = deferred<void>();
-    const json: FetchJson = vi.fn(async (url: string) => c.respond(url).body);
-    const meta: FetchJsonWithMeta = vi.fn(async (url: string) => c.respond(url));
+    const generations = new CiGenerations();
+    let headCurrent = true;
+    const go: Go = {
+        close: () => generations.bumpLifecycle(),
+        moveHead: () => (headCurrent = false),
+    };
+    let answered = 0;
+    // The forge: every request that reaches it is recorded here.
+    const requests = vi.fn(async (url: string): Promise<FetchResponse> => {
+        const response = c.respond(url);
+        if (answered++ === 0) options.afterFirstAnswer?.(go);
+        return response;
+    });
+    const meta: FetchJsonWithMeta = options.gated
+        ? gatedFetchWithMeta(
+              new CommitChecksRequestGateRegistry("cooling down"),
+              c.id,
+              (() => requests) as never,
+          )
+        : requests;
+    const json: FetchJson = async (url, headers) => (await meta(url, headers)).body;
     const real = c.make(signIn.promise, () => entered.resolve(), json, meta);
     const provider = {
         id: c.id,
@@ -209,7 +245,6 @@ async function scan(c: Case, during: (go: { close(): void; moveHead(): void }) =
         }),
         continueFailedScan: real.continueFailedScan?.bind(real),
     } as CommitChecksProvider;
-    const generations = new CiGenerations();
     const coordinator = new CommitChecksCoordinator(
         {
             getRemotes: async () => ["origin"],
@@ -219,7 +254,6 @@ async function scan(c: Case, during: (go: { close(): void; moveHead(): void }) =
         {},
         { generations },
     );
-    let headCurrent = true;
     const updates: CommitCiDetail[] = [];
 
     const detail = coordinator.getDetail(
@@ -229,26 +263,72 @@ async function scan(c: Case, during: (go: { close(): void; moveHead(): void }) =
         (update) => updates.push(update),
     );
     await entered.promise;
-    during({ close: () => generations.bumpLifecycle(), moveHead: () => (headCurrent = false) });
+    during(go);
     signIn.resolve();
     await detail;
     await flush();
-    return { json, meta, updates };
+    return { requests, updates };
 }
+
+const sentUrls = (requests: { mock: { calls: [string][] } }) =>
+    requests.mock.calls.map(([url]) => url);
 
 describe("failed-jobs overflow scan after the sign-in wait (#447 gap 2)", () => {
     it.each(CASES.flatMap((c) => STALE.map((how) => [c.id, how, c] as const)))(
         "%s sends no scan request when %s during the sign-in wait",
         async (_id, how, c) => {
-            const { json, meta } = await scan(c, (go) =>
+            const { requests } = await scan(c, (go) =>
                 how === "the repository closes" ? go.close() : go.moveHead(),
             );
 
-            const sent = [...vi.mocked(json).mock.calls, ...vi.mocked(meta).mock.calls];
             expect(
-                sent,
+                sentUrls(requests),
                 "a scan whose caller went stale during the sign-in wait sends no request",
             ).toEqual([]);
+        },
+    );
+
+    // The sign-in wait is not the only wait: each later request waits for the one before it and
+    // for a free slot at the request gate.
+    it.each(CASES.flatMap((c) => STALE.map((how) => [c.id, how, c] as const)))(
+        "%s sends no further scan request once %s while the first request is answered",
+        async (_id, how, c) => {
+            const { requests } = await scan(c, () => undefined, {
+                gated: true,
+                afterFirstAnswer: (go) =>
+                    how === "the repository closes" ? go.close() : go.moveHead(),
+            });
+
+            expect(
+                sentUrls(requests),
+                "a scan whose caller went stale sends nothing after the request in flight",
+            ).toHaveLength(1);
+        },
+    );
+
+    // An error page, not an empty `failed` list: detailService reads an error page again under a
+    // newer requester, while an empty list would mark the scan done with its jobs missing.
+    it.each(CASES.map((c) => [c.id, c] as const))(
+        "%s answers a caller gone stale during the sign-in wait with an error page that has no text",
+        async (_id, c) => {
+            const signIn = deferred<void>();
+            const json: FetchJson = vi.fn(async (url: string) => c.respond(url).body);
+            const meta: FetchJsonWithMeta = vi.fn(async (url: string) => c.respond(url));
+            const real = c.make(signIn.promise, () => undefined, json, meta);
+            let current = true;
+
+            const page = real.continueFailedScan?.(
+                c.ref,
+                c.cursor,
+                new CiGenerations().capture(REPO),
+                () => current,
+            );
+            current = false;
+            signIn.resolve();
+
+            expect(await page, "a stale caller's page is an error page with no text").toEqual({
+                error: "",
+            });
         },
     );
 
@@ -257,10 +337,10 @@ describe("failed-jobs overflow scan after the sign-in wait (#447 gap 2)", () => 
     it.each(CASES.map((c) => [c.id, c] as const))(
         "%s still reads the overflow page and shows its failed job while the caller stays current",
         async (_id, c) => {
-            const { meta, updates } = await scan(c, () => undefined);
+            const { requests, updates } = await scan(c, () => undefined, { gated: true });
 
             expect(
-                vi.mocked(meta).mock.calls.map(([url]) => url),
+                sentUrls(requests),
                 "a current caller's scan requests the overflow page",
             ).toContain(c.cursor.url);
             await vi.waitFor(() =>
