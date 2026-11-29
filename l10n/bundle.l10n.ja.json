@@ -1003,6 +1003,7 @@
     "CI paused": "CI 一時停止中",
     "CI passed on {0}": "{0} の CI が成功しました",
     "CI failed on {0}: {1}": "{0} の CI が失敗しました: {1}",
+    "CI cancelled on {0}: {1}": "{0} の CI がキャンセルされました: {1}",
     "Open Checks": "チェックを開く",
     "Open log": "ログを開く",
     "Re-run failed": "失敗したジョブを再実行",

@@ -1003,6 +1003,7 @@
     "CI paused": "CI 已暂停",
     "CI passed on {0}": "{0} 的 CI 已通过",
     "CI failed on {0}: {1}": "{0} 的 CI 失败：{1}",
+    "CI cancelled on {0}: {1}": "{0} 的 CI 已取消：{1}",
     "Open Checks": "打开检查",
     "Open log": "打开日志",
     "Re-run failed": "重新运行失败的作业",

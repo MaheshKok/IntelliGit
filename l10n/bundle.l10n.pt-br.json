@@ -1003,6 +1003,7 @@
     "CI paused": "CI pausado",
     "CI passed on {0}": "CI aprovada em {0}",
     "CI failed on {0}: {1}": "CI com falha em {0}: {1}",
+    "CI cancelled on {0}: {1}": "CI cancelada em {0}: {1}",
     "Open Checks": "Abrir verificações",
     "Open log": "Abrir log",
     "Re-run failed": "Executar novamente os que falharam",

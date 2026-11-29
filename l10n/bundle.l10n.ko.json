@@ -1003,6 +1003,7 @@
     "CI paused": "CI 일시 중지됨",
     "CI passed on {0}": "{0}의 CI 성공",
     "CI failed on {0}: {1}": "{0}의 CI 실패: {1}",
+    "CI cancelled on {0}: {1}": "{0}의 CI 취소됨: {1}",
     "Open Checks": "검사 열기",
     "Open log": "로그 열기",
     "Re-run failed": "실패한 작업 다시 실행",
