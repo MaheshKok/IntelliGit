@@ -6,6 +6,7 @@ import type {
     HostMap,
     ProviderRepoRef,
 } from "../../../../src/services/commitChecks/types";
+import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
 
 vi.mock("vscode", () => ({
     l10n: { t: (message: string) => message },
@@ -22,6 +23,7 @@ function coordinatorWith(getChecks: CommitChecksProvider["getChecks"]): CommitCh
     } as unknown as GitOps;
     const provider: CommitChecksProvider = {
         id: "github",
+        capabilities: NO_CI_CAPABILITIES,
         match: (_url: string, _hostMap: HostMap): ProviderRepoRef => ({ host: "github.com" }),
         keyFor: (ref: ProviderRepoRef) => `github:${ref.host}`,
         getChecks,
@@ -61,6 +63,7 @@ describe("CommitChecksCoordinator.getChecks caller liveness (#449 item 3)", () =
         const coordinator = new CommitChecksCoordinator(gitOps, [
             {
                 id: "github",
+                capabilities: NO_CI_CAPABILITIES,
                 match: () => ({ host: "github.com" }),
                 keyFor: () => "github:github.com",
                 getChecks: vi.fn(async () => success()),
@@ -85,6 +88,7 @@ describe("CommitChecksCoordinator.getChecks caller liveness (#449 item 3)", () =
         const coordinator = new CommitChecksCoordinator(gitOps, [
             {
                 id: "github",
+                capabilities: NO_CI_CAPABILITIES,
                 match: () => ({ host: "github.com" }),
                 keyFor: () => "github:github.com",
                 getChecks: vi.fn(async () => success()),
