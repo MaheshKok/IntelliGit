@@ -9,6 +9,7 @@ import {
     mkdir,
     link,
     realpath,
+    symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +19,14 @@ import {
     createCommitInfoVscodeDouble,
     createFakeExtensionUri,
 } from "../../visual/recorder/commitInfoVscodeDouble";
+const actualRealpath = vi.hoisted(() => ({
+    fn: undefined as unknown as typeof import("node:fs/promises").realpath,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    actualRealpath.fn = actual.realpath;
+    return { ...actual, realpath: vi.fn(actual.realpath) };
+});
 vi.mock("vscode", () => {
     const double = createCommitInfoVscodeDouble();
     Object.defineProperty(double, "ProgressLocation", {
@@ -929,6 +938,72 @@ describe("selected shelf host operations", () => {
                 await readFile(path.join(root, ".git/index")),
                 "export preserves exact index bytes",
             ).toEqual(index);
+        }
+    });
+
+    it("selected export refuses a folder alias into Git metadata when realpath reports an unrecognized volume", async () => {
+        const editor = await selectedShelfEditor();
+        const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-alias-"));
+        const alias = path.join(outside, "alias");
+        await symlink(path.join(root, ".git"), alias, "dir");
+        const configFile = path.join(root, ".git/config");
+        const config = await readFile(configFile);
+        vi.mocked(realpath).mockImplementation((async (target: string) => {
+            if (target === alias || target.startsWith(`${alias}${path.sep}`))
+                throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+            return actualRealpath.fn(target);
+        }) as typeof realpath);
+        Object.defineProperty(vscode.window, "showSaveDialog", {
+            configurable: true,
+            value: vi
+                .fn()
+                .mockResolvedValue({ scheme: "file", fsPath: path.join(alias, "config") }),
+        });
+        try {
+            await editor.panel.receiveMessage({
+                type: "exportSelection",
+                selection: editor.selection,
+            });
+            expect(
+                await readFile(configFile),
+                "export must not overwrite Git config through a lexical folder alias",
+            ).toEqual(config);
+            expect(editor.messages).toContainEqual(
+                expect.objectContaining({ type: "partialError" }),
+            );
+        } finally {
+            vi.mocked(realpath).mockImplementation(actualRealpath.fn);
+            await removeScratchDirectories(outside);
+        }
+    });
+
+    it("selected export refuses Git metadata spelled in another case when realpath reports an unrecognized volume", async () => {
+        const editor = await selectedShelfEditor();
+        const respelled = path.join(root, ".GIT");
+        const configFile = path.join(root, ".git/config");
+        const config = await readFile(configFile);
+        vi.mocked(realpath).mockImplementation((async (target: string) => {
+            if (target === respelled || target.startsWith(`${respelled}${path.sep}`))
+                throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+            return actualRealpath.fn(target);
+        }) as typeof realpath);
+        Object.defineProperty(vscode.window, "showSaveDialog", {
+            configurable: true,
+            value: vi
+                .fn()
+                .mockResolvedValue({ scheme: "file", fsPath: path.join(respelled, "config") }),
+        });
+        try {
+            await editor.panel.receiveMessage({
+                type: "exportSelection",
+                selection: editor.selection,
+            });
+            expect(
+                await readFile(configFile),
+                "export must not overwrite Git config through a respelled path",
+            ).toEqual(config);
+        } finally {
+            vi.mocked(realpath).mockImplementation(actualRealpath.fn);
         }
     });
 

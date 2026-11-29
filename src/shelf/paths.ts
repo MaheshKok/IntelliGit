@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
 
 /** Inputs for resolving one repository's private shelf storage. */
 export interface ResolveShelfPathsOptions {
@@ -76,7 +77,7 @@ async function resolveExistingPath(target: string): Promise<string> {
     let current = absolute;
     for (;;) {
         try {
-            const resolved = path.normalize(await realpath(current));
+            const resolved = path.normalize(await realpathOrResolve(current));
             return missing.length ? path.join(resolved, ...missing.reverse()) : resolved;
         } catch (error) {
             if (!isNotFound(error)) throw error;
@@ -196,7 +197,7 @@ async function verifyInternalParent(
     }
     // Revalidate the root before the direct-child fast path; it closes a symlink substitution window.
     // react-doctor-disable-next-line react-doctor/async-defer-await
-    const root = await realpath(rootPath);
+    const root = await realpathOrResolve(rootPath);
     if (relative === "") return;
     let current = root;
     for (const part of relative.split(path.sep)) {
@@ -214,7 +215,7 @@ async function verifyInternalParent(
         if (details.isSymbolicLink() || !details.isDirectory()) {
             throw new ShelfPathError(`Shelf artifact parent is not a real directory: ${candidate}`);
         }
-        current = await realpath(candidate);
+        current = await realpathOrResolve(candidate);
         assertContained(root, current);
     }
 }

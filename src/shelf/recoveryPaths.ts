@@ -66,6 +66,16 @@ export async function assertContainedParent(repositoryRoot: string, target: stri
         realpathOrResolve(path.dirname(target)),
     ]);
     assertContained(root, parent);
+    // A canonical parent has no links below the root, so this walk only rejects anything when
+    // realpath fell back to the lexical path on a volume Windows cannot canonicalize.
+    let current = root;
+    for (const component of path.relative(root, parent).split(path.sep).filter(Boolean)) {
+        current = path.join(current, component);
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- Each component is checked in order from the root.
+        if ((await lstat(current)).isSymbolicLink()) {
+            throw new RecoverySafetyError("Recovery write escaped the repository root.");
+        }
+    }
 }
 
 /** Checks all existing ancestors when the immediate parent has not yet been created. */

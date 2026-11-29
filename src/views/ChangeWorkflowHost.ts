@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
 import path from "node:path";
 import { open, stat } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, realpath as callbackRealpath } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import type { ShelfService } from "../services/shelfService";
 import type { SelectedShelfInput } from "../services/shelfSelectedCapture";
 import type { GitOps } from "../git/operations";
@@ -34,6 +35,9 @@ import type { ChangelistState } from "../webviews/protocol/changeSelection";
 import type { PartialFileSnapshot } from "../git/partialSnapshot";
 import { ChangeRangeTracker } from "../changes/changeRangeTracker";
 import { rangeSnapshot } from "../changes/rangeMapping";
+
+/** The callback `fs.realpath` is Node's JavaScript resolver; `fs.promises.realpath` is native. */
+const portableRealpath = promisify(callbackRealpath);
 
 interface ChangeWorkflowDeps {
     root: string;
@@ -1373,11 +1377,26 @@ export class ChangeWorkflowHost {
             path.basename(destination.fsPath),
         );
         const source = path.join(snapshot.root, snapshot.view.path);
+        // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
+        // resolver still walks links there, so resolving both sides with it catches a folder
+        // alias into Git metadata.
+        const [physicalParent, ...physicalMetadata] = await Promise.all(
+            [path.dirname(target), snapshot.gitDir, snapshot.commonDir].map((entry) =>
+                portableRealpath(entry),
+            ),
+        );
+        const physicalTarget = path.join(physicalParent, path.basename(target));
+        // Case is ignored: the save dialog may spell a lexical path differently from Git (such
+        // as a lowercase drive letter), and refusing a lookalike folder is harmless.
+        const insideMetadata = (file: string, directories: readonly string[]) =>
+            directories.some((directory) => {
+                const [candidate, metadata] = [file.toLowerCase(), directory.toLowerCase()];
+                return candidate === metadata || candidate.startsWith(`${metadata}${path.sep}`);
+            });
         if (
             target === source ||
-            [snapshot.gitDir, snapshot.commonDir].some(
-                (directory) => target === directory || target.startsWith(`${directory}${path.sep}`),
-            )
+            insideMetadata(target, [snapshot.gitDir, snapshot.commonDir]) ||
+            insideMetadata(physicalTarget, physicalMetadata)
         )
             throw new Error("Export to a separate patch file outside Git metadata.");
         const guard = (files: readonly string[]) => assertChangeBuffersSaved(this.deps.root, files);

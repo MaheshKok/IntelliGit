@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.36] - 2026-11-29
+
+### Fixed
+
+- IntelliGit now loads and works on repositories kept on WinFsp drives, such as an encrypted vault opened as a folder, instead of failing to start. Shelves, changelists and recovery work there too, including when your VS Code data folder sits behind a folder link, and one repository whose shelf cannot be set up no longer stops IntelliGit for your other repositories. On these drives IntelliGit still refuses to write through a folder link that leads outside your repository or into Git's own files, and never overwrites a file another program has just created.
+
 ## [0.43.35] - 2026-11-29
 
 ### Fixed

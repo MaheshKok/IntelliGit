@@ -1,38 +1,33 @@
-import { link, lstat, rename } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, link, open } from "node:fs/promises";
 
 /**
  * Publishes a fully written temporary file under a new name without replacing an existing file.
+ * The temporary file is left in place for the caller to remove.
  *
  * Hard links make the target appear atomically and are the primary path. Filesystems such as
- * WinFsp reject them with `ENOTSUP` while still supporting rename, so those volumes fall back to
- * an existence check followed by rename. Callers must serialize publication with their repository
- * metadata lock: that check and the rename are not atomic against unrelated writers.
- *
- * @returns `true` when the target was hard-linked and the temporary file still exists, `false`
- * when the temporary file was renamed into place.
+ * WinFsp reject them with `ENOTSUP`, so those volumes copy with `COPYFILE_EXCL` instead: the
+ * operating system refuses an existing target in the same step that creates it, so a file
+ * another writer created is never replaced. Node has no no-replace rename, so the copy is the
+ * price of that guarantee: it is not atomic, and a crash mid-copy can leave a partial target.
  */
-export async function linkOrRenameExclusive(temporary: string, target: string): Promise<boolean> {
+export async function linkOrCopyExclusive(temporary: string, target: string): Promise<void> {
     try {
         await link(temporary, target);
-        return true;
+        return;
     } catch (error) {
         if (!isHardLinkUnsupported(error)) throw error;
     }
+    await copyFile(temporary, target, constants.COPYFILE_EXCL);
+    const handle = await open(target, "r+");
     try {
-        await lstat(target);
-    } catch (error) {
-        if (!isNotFound(error)) throw error;
-        await rename(temporary, target);
-        return false;
+        await handle.sync();
+    } finally {
+        await handle.close();
     }
-    throw Object.assign(new Error(`File already exists: ${target}`), { code: "EEXIST" });
 }
 
 function isHardLinkUnsupported(error: unknown): boolean {
     const code = (error as NodeJS.ErrnoException)?.code;
     return code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "EPERM";
-}
-
-function isNotFound(error: unknown): boolean {
-    return (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }

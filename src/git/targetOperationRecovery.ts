@@ -14,7 +14,7 @@ import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realpathOrResolve } from "../utils/realpath";
-import { linkOrRenameExclusive } from "../utils/exclusiveFile";
+import { linkOrCopyExclusive } from "../utils/exclusiveFile";
 import type { ChangelistPersistence } from "../changes/changelistPersistence";
 import type { ChangelistStore, TargetOperationLease } from "../changes/changelistStore";
 import type {
@@ -602,7 +602,8 @@ async function installBefore(
             }
         }
         await safeParent(persistence.root, entry.path);
-        if (await linkOrRenameExclusive(temp, target)) await unlink(temp);
+        await linkOrCopyExclusive(temp, target);
+        await unlink(temp);
     }
     await syncParent(target);
 }
