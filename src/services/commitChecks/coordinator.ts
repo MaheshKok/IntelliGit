@@ -910,6 +910,8 @@ export class CommitChecksCoordinator {
         try {
             match = await this.resolveEnabledMatch();
         } catch (err) {
+            // A caller gone stale gets no badge, not the failure of a read it no longer needs.
+            if (options.isCurrent?.() === false) return this.noneSnapshot(hash);
             return unavailableSnapshot(hash, getErrorMessage(err));
         }
         if (!match) return this.noneSnapshot(hash);

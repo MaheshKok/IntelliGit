@@ -413,6 +413,43 @@ describe("registerHeadChecks commands", () => {
             },
         );
 
+        it("reads HEAD again until a lookup ends in the repository it started in (item 1)", async () => {
+            const HASH_C = "3".repeat(40);
+            const hashes: Record<string, string> = {
+                "/repo-a": HASH_A,
+                "/repo-b": HASH_B,
+                "/repo-c": HASH_C,
+            };
+            let root = "/repo-a";
+            // The first lookup and its re-read each see a switch before they answer.
+            const switches = ["/repo-b", "/repo-c"];
+            const run = vi.fn(async () => {
+                const startedIn = root;
+                const next = switches.shift();
+                if (next) root = next;
+                return `${hashes[startedIn]}\n`;
+            });
+            const { checks, monitor } = register(undefined, {
+                executor: { run },
+                repoRoot: () => root,
+            });
+            checks.capabilities.mockResolvedValue({ runs: true, jobs: true });
+            checks.getChecks.mockImplementation(async (hash: string) => ({
+                hash,
+                state: "success",
+                summary: "",
+                items: [],
+            }));
+            await monitor?.onRepositoryChanged();
+            for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+            const polled = checks.getChecks.mock.calls.map((call) => call[0]);
+            expect(polled, "no HEAD read before the last switch may be polled").not.toContain(
+                HASH_B,
+            );
+            expect(polled, "the HEAD of the repository shown now must be polled").toContain(HASH_C);
+            monitor?.dispose();
+        });
+
         it("Show HEAD checks drops the request when the repository changes while the Git Log opens (item 2)", async () => {
             let root = "/repo-a";
             const { commitGraph, monitor } = register(undefined, { repoRoot: () => root });

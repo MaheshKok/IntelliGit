@@ -622,6 +622,22 @@ describe("useCommitGraphMessages", () => {
             }
         });
 
+        it("a cleared detail that names no repository keeps a held request for the next detail", async () => {
+            const unmount = await mount();
+            try {
+                post({ type: "openChecksTab", repoKey: "/repo", hash: HEAD });
+                post({ type: "clearCommitDetail" });
+                post({ type: "setCommitDetail", detail: { hash: OLD }, ciRepoKey: "/repo" });
+
+                expect(
+                    checksTab.open,
+                    "a cleared detail with no repository must not drop the held request",
+                ).toHaveBeenCalledTimes(1);
+            } finally {
+                await unmount();
+            }
+        });
+
         it("keeps the repository check: a cleared detail for another repository does not open a held request", async () => {
             const unmount = await mount();
             try {

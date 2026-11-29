@@ -49,6 +49,55 @@ describe("CommitChecksCoordinator.getChecks caller liveness (#449 item 3)", () =
         ).toBe("none");
     });
 
+    it("returns the no-badge snapshot when the caller goes stale while the remotes fail to read", async () => {
+        let current = true;
+        const gitOps = {
+            getRemotes: vi.fn(async () => {
+                current = false;
+                throw new Error("git remote failed");
+            }),
+            getRemoteUrl: vi.fn(async () => null),
+        } as unknown as GitOps;
+        const coordinator = new CommitChecksCoordinator(gitOps, [
+            {
+                id: "github",
+                match: () => ({ host: "github.com" }),
+                keyFor: () => "github:github.com",
+                getChecks: vi.fn(async () => success()),
+            },
+        ]);
+
+        const result = await coordinator.getChecks(HASH, { isCurrent: () => current });
+
+        expect(
+            result.state,
+            "a caller that went stale while the remotes failed must get the no-badge snapshot",
+        ).toBe("none");
+    });
+
+    it("returns the error snapshot when the remotes fail to read for a current caller", async () => {
+        const gitOps = {
+            getRemotes: vi.fn(async () => {
+                throw new Error("git remote failed");
+            }),
+            getRemoteUrl: vi.fn(async () => null),
+        } as unknown as GitOps;
+        const coordinator = new CommitChecksCoordinator(gitOps, [
+            {
+                id: "github",
+                match: () => ({ host: "github.com" }),
+                keyFor: () => "github:github.com",
+                getChecks: vi.fn(async () => success()),
+            },
+        ]);
+
+        const result = await coordinator.getChecks(HASH, { isCurrent: () => true });
+
+        expect(result.state, "a current caller must see that the remotes failed").toBe(
+            "unavailable",
+        );
+    });
+
     it("returns the provider's snapshot while the caller stays current", async () => {
         const coordinator = coordinatorWith(async () => success());
 
