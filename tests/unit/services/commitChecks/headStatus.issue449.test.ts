@@ -447,8 +447,10 @@ describe("issue #449 item 5: a newer poll queued while the record is put back is
 describe("issue #449 item 6: a claim taken while the monitor shuts down is recovered", () => {
     it("a window that gave its claim back claims again, so another window's claim wins", async () => {
         let firstCurrent = true;
+        let claimTries = 0;
         const a = makeToast({
             mkdir: async (target, options) => {
+                if (!options?.recursive) claimTries += 1;
                 const made = await mkdir(target, options);
                 if (!options?.recursive) firstCurrent = false;
                 return made;
@@ -463,6 +465,7 @@ describe("issue #449 item 6: a claim taken while the monitor shuts down is recov
         // A's next confirming poll must find B's claim, not reuse the one it gave back.
         await a.toast.settled(settledEvent(() => true));
 
+        expect(claimTries).toBe(2);
         expect(a.show).not.toHaveBeenCalled();
     });
 
