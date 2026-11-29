@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.35] - 2026-11-29
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the "CI finished" notification now says "CI cancelled" instead of "CI passed" when a job or a whole run was cancelled, and "CI failed" for a run that failed before its jobs ran, waits for the result of a re-run you just started, and is no longer lost when the window closes, the repository changes, or a refresh comes in at the wrong moment. A commit is remembered as running from the last time it was seen running, and the status bar keeps checking a commit whose re-run is on its way, or whose list of checks was cut short, instead of stopping too early. Nothing else changes in the extension yet.
+
 ## [0.43.34] - 2026-11-29
 
 ### Fixed
