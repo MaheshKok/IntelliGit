@@ -3,7 +3,14 @@
 // one globalState, each with its own workspaceState (where its fences live).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CiJob, CiRun, CommitChecksSnapshot, CommitCiDetailData } from "../../../../src/types";
+import type {
+    CiJob,
+    CiRun,
+    CommitChecksSnapshot,
+    CommitCiDetail,
+    CommitCiDetailData,
+} from "../../../../src/types";
+import type { CiDetailFetch, CiFailedScanPage } from "../../../../src/services/commitChecks/types";
 import {
     COMMIT_STAMP_KEY_PREFIX,
     CiActionFenceStore,
@@ -527,15 +534,18 @@ describe("commit stamp cleanup and size limit", () => {
         const stamps = (): string[] =>
             [...global.values.keys()].filter((key) => key.startsWith(COMMIT_STAMP_KEY_PREFIX));
         await a.fences.begin(start());
-        await a.fences.begin({ ...start(), hash: OTHER_HASH });
 
         now += 10 * PERSISTED_MAX_AGE_MS;
-        expect(stamps(), "up to the limit, no stamp is deleted, however old").toHaveLength(2);
+        await a.fences.begin({ ...start(), hash: OTHER_HASH });
+        expect(stamps(), "up to the limit, no stamp is deleted, however old").toEqual([
+            STAMP_KEY,
+            `${COMMIT_STAMP_KEY_PREFIX}${OTHER_HASH}`,
+        ]);
         await a.fences.begin({ ...start(), hash: "0a0a0a0" });
         expect(
             stamps(),
-            "past the limit, the stamps older than twice the store's max age are deleted",
-        ).toEqual([`${COMMIT_STAMP_KEY_PREFIX}0a0a0a0`]);
+            "past the limit, only the stamps older than twice the store's max age are deleted",
+        ).toEqual([`${COMMIT_STAMP_KEY_PREFIX}${OTHER_HASH}`, `${COMMIT_STAMP_KEY_PREFIX}0a0a0a0`]);
     });
 });
 
@@ -865,5 +875,168 @@ describe("commit stamps: a save that waits in the store's queue", () => {
             (await restarted.details.getCached(DETAIL_KEY, SERVE))?.outcome,
             "the store must refuse B's detail save queued before A's re-run, keeping A's newer copy",
         ).toBe("success");
+    });
+});
+
+describe("commit stamps: the stamp write itself", () => {
+    it("an action whose stamp cannot be written is not started", async () => {
+        const global = memento();
+        const write = global.update;
+        global.update = vi.fn(async (key: string, value: unknown) => {
+            if (key.startsWith(COMMIT_STAMP_KEY_PREFIX)) throw new Error("storage full");
+            return write(key, value);
+        });
+        const a = track(openWindow(global));
+        const outcome = await a.fences.begin(start()).then(
+            () => "sent",
+            (error: Error) => error.message,
+        );
+        expect(outcome, "the action waits for its stamp write and is not sent when it fails").toBe(
+            "storage full",
+        );
+        expect(a.fences.isFenced(HASH), "the fence of an action never sent is removed").toBe(false);
+    });
+
+    it("a stamp that reached a window late is not deleted while that window's copy from before it is fresh", async () => {
+        let now = 0;
+        const global = delayedGlobal();
+        const a = track(openWindow(global.window(), memento(), { now: () => now, stampLimit: 1 }));
+        const b = track(openWindow(global.window(), memento(), { now: () => now }));
+        await rerunInWindow(a);
+        // B reads the commit two hours later, before A's stamp has reached it.
+        now = 2 * HOUR_MS;
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
+        global.landAll();
+
+        // Past the store's max age since A's stamp, but under it since B's read.
+        now = PERSISTED_MAX_AGE_MS + HOUR_MS;
+        await a.fences.begin({ ...start(), hash: OTHER_HASH });
+        global.landAll();
+        const shown = await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {
+            hash: HASH,
+        });
+        expect(
+            shown.state,
+            "window B must not serve the copy it read before A's stamp reached it",
+        ).toBe("success");
+    });
+});
+
+describe("commit stamps: review round (#425)", () => {
+    const flush = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+    it("a failed-job scan page that arrives after another window re-ran the commit is not posted", async () => {
+        const global = memento();
+        const a = track(openWindow(global));
+        const b = track(openWindow(global));
+        const capped = (): CiDetailFetch => ({
+            ...detail([run({ jobsCoverage: { reason: "pageBound", shown: 1000 } })]),
+            scanCursors: [{ runId: "77", runAttempt: 1, runName: "ci", url: "page-2" }],
+        });
+        let deliver!: (page: CiFailedScanPage) => void;
+        const page = new Promise<CiFailedScanPage>((done) => {
+            deliver = done;
+        });
+        const posts: CommitCiDetail[] = [];
+        await b.details.getOrFetch(
+            DETAIL_KEY,
+            async () => capped(),
+            SERVE,
+            { hash: HASH },
+            undefined,
+            {
+                continueScan: () => page,
+                isCurrent: () => true,
+                onUpdate: (served) => posts.push(served),
+            },
+        );
+
+        await rerunInWindow(a);
+        deliver({ failed: [job({ id: "1900", name: "job 1900" })] });
+        await flush();
+        expect(
+            posts,
+            "a scan page read for the old run must not be posted once another window re-ran the commit",
+        ).toEqual([]);
+    });
+
+    it.each(["snapshot", "detail"] as const)(
+        "%s: a fetch that ran longer than a stored copy may live is not kept, since its start stamp may have been deleted",
+        async (kind) => {
+            let now = 0;
+            const global = memento();
+            const a = track(openWindow(global, memento(), { now: () => now, stampLimit: 1 }));
+            const b = track(openWindow(global, memento(), { now: () => now }));
+            const gate = deferred();
+            const stalled = async <T>(value: T): Promise<T> => {
+                await gate.promise;
+                return value;
+            };
+            const read =
+                kind === "snapshot"
+                    ? b.snapshots
+                          .getOrFetch(
+                              SNAPSHOT_KEY,
+                              vi
+                                  .fn<() => Promise<CommitChecksSnapshot>>()
+                                  .mockImplementationOnce(() => stalled(oldSnapshot()))
+                                  .mockResolvedValue(newSnapshot()),
+                              { hash: HASH },
+                          )
+                          .then((shown) => shown.state)
+                    : b.details
+                          .getOrFetch(
+                              DETAIL_KEY,
+                              vi
+                                  .fn<() => Promise<CommitCiDetailData>>()
+                                  .mockImplementationOnce(() => stalled(OLD_DETAIL))
+                                  .mockResolvedValue(NEW_DETAIL),
+                              SERVE,
+                              { hash: HASH },
+                          )
+                          .then((shown) => shown.outcome);
+            await flush();
+            await rerunInWindow(a);
+            // Two days on, a second commit's action deletes the first commit's stamp.
+            now = 2 * PERSISTED_MAX_AGE_MS + HOUR_MS;
+            await a.fences.begin({ ...start(), hash: OTHER_HASH });
+            expect(global.values.has(STAMP_KEY), "the cleanup deleted the stamp").toBe(false);
+            gate.resolve();
+            expect(
+                await read,
+                `B's ${kind} read that started before A's re-run must not be kept after its stamp was deleted`,
+            ).toBe("success");
+        },
+    );
+
+    it("an action that fails before it ran still stamps the commit again", async () => {
+        const global = memento();
+        const a = track(openWindow(global));
+        const b = track(openWindow(global));
+        await a.fences.begin(start());
+        const fetchB = vi.fn(async () => oldSnapshot());
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetchB, { hash: HASH });
+        await a.fences.fail(REPO, HASH, "77");
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetchB, { hash: HASH });
+        expect(
+            fetchB,
+            "every fence end, a failed action's too, stamps the commit again, so B fetches again",
+        ).toHaveBeenCalledTimes(2);
+    });
+
+    it("a malformed stamp record makes an entry saved with no stamp a miss", async () => {
+        const global = memento();
+        const w = track(openWindow(global));
+        await w.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
+        await w.details.getOrFetch(DETAIL_KEY, async () => OLD_DETAIL, SERVE, { hash: HASH });
+        global.values.set(STAMP_KEY, "not a stamp record");
+        expect(
+            await w.snapshotStore.get(SNAPSHOT_KEY),
+            "an unreadable stamp must not match a snapshot saved with no stamp",
+        ).toBeUndefined();
+        expect(
+            await w.detailStore.get(DETAIL_KEY),
+            "an unreadable stamp must not match a detail saved with no stamp",
+        ).toBeUndefined();
     });
 });

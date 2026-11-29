@@ -415,8 +415,10 @@ can come back after a restart, until you press Refresh.
 After a re-run or cancel, the window you started it from waits for the new run and
 never shows the old result again. Every other VS Code window open on the same repository
 stops using its old copy too, the next time it looks that commit up, and no window
-brings an older copy back after a restart. A finished result is kept for up to a day,
-in memory and on disk, and then read again. A GitLab 403 is treated as a missing
+brings an older copy back after a restart. A finished result is kept on disk for up to
+a day; a copy read back from disk is kept in memory for up to a day from that read, and
+then read again. Either copy is still dropped as soon as any window re-runs or cancels
+that commit. A GitLab 403 is treated as a missing
 permission, never as a rate limit.
 Next-page links are followed only on the GitLab host under the project's own API path.
 

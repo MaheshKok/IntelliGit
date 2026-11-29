@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { ProviderCiCapabilities } from "../../shared/ci/capabilities";
 import { hasUnfinishedWork, isCompleteDetail } from "../../shared/ci/completion";
 import type { CiFailedScan, CiJob, CommitCiDetail, CommitCiDetailData } from "../../types";
-import type { CiActionFenceStore } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, type CiActionFenceStore } from "./ciActionFence";
 import { UsualDurationCache } from "./ciTiming";
 import type { CiTrace, CiTraceOutcome, CiTraceReason } from "./ciTrace";
 import type { CiDetailPersistentCache, StampedDetail } from "./detailPersistentCache";
@@ -322,12 +322,15 @@ export class CommitCiDetailService {
         let stamp = this.captureStamp(options);
         let fenceEnds = this.fenceEndCount;
         const fenceSequence = this.fences?.sequence();
+        const startedAt = this.now();
         // A fence that ended during the fetch, or a re-run or cancel in any window, means the
-        // answer may predate the action.
+        // answer may predate the action. A fetch older than a stored copy's lifetime is never
+        // kept: the stamp cleanup may have deleted a newer stamp so that "none" matches again.
         const isCurrent = (data: CommitCiDetailData): boolean =>
             this.isCurrentGeneration(key, generation) &&
             !this.fenceEndedSince(data.hash, fenceEnds) &&
-            this.stampOf(options.hash) === stamp;
+            this.stampOf(options.hash) === stamp &&
+            this.now() - startedAt <= PERSISTED_MAX_AGE_MS;
         const request = fetchDetail()
             .then(async ({ scanCursors, sessionOnly, ...data }): Promise<ServedDetailData> => {
                 if (isCurrent(data)) {
@@ -901,11 +904,16 @@ export class CommitCiDetailService {
         if (displaced.length > 0) this.retireFailedRefreshHooks(key, new Set(displaced));
     }
 
-    /** The scan still belongs to the current entry for the key, under the same generation. */
+    /**
+     * The scan still belongs to the current entry for the key, under the same generation, and
+     * no window re-ran or cancelled the commit since the entry was read.
+     */
     private isScanLive(key: string, scan: ScanState, generation: Generation): boolean {
+        const entry = this.cache.get(key);
         return (
             this.isCurrentGeneration(key, generation) &&
-            this.cache.get(key)?.scans?.get(scan.cursor.runId) === scan
+            entry?.scans?.get(scan.cursor.runId) === scan &&
+            this.isServable(entry)
         );
     }
 

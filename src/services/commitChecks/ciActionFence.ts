@@ -308,7 +308,9 @@ export class CiActionFenceStore implements CiActionFenceView {
         const id = fenceId({ repoKey, hash, targetId });
         const failed = this.fences.filter((fence) => fenceId(fence) === id);
         if (failed.length === 0) return;
-        // The action never ran, so nothing fetched meanwhile predates it: no end event.
+        // The action never ran, so nothing fetched meanwhile predates it: no end event. The
+        // commit is still stamped again, as at every fence end, so no save made under the
+        // begin stamp outlives the fence.
         for (const fence of failed) this.removing.add(fence);
         try {
             await Promise.all(failed.map((fence) => this.persist(fence)));
@@ -320,6 +322,7 @@ export class CiActionFenceStore implements CiActionFenceView {
         }
         for (const fence of failed) this.disarm(fence);
         this.fences = this.fences.filter((fence) => !failed.includes(fence));
+        this.renewStamp(hash).catch(() => this.traceFence("failed", failed[0]));
     }
 
     /**

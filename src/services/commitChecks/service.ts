@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { isCompleteSnapshot } from "../../shared/ci/completion";
 import type { CommitChecksSnapshot, ProviderId } from "../../types";
-import type { CiActionFenceStore } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, type CiActionFenceStore } from "./ciActionFence";
 import type { CiTrace, CiTraceOutcome } from "./ciTrace";
 import type {
     CommitChecksPersistentCache,
@@ -196,11 +196,13 @@ export class CommitChecksService {
         const fenceEnds = this.fenceEndCount;
         const startedAt = this.now();
         // A fence that ended during the fetch, or a re-run or cancel in any window, means the
-        // answer may predate the action.
+        // answer may predate the action. A fetch older than a stored copy's lifetime is never
+        // kept: the stamp cleanup may have deleted a newer stamp so that "none" matches again.
         const isCurrent = (snapshot: CommitChecksSnapshot): boolean =>
             this.isCurrentGeneration(key, generation) &&
             !this.fenceEndedSince(snapshot.hash, fenceEnds) &&
-            this.stampOf(options.hash) === stamp;
+            this.stampOf(options.hash) === stamp &&
+            this.now() - startedAt <= PERSISTED_MAX_AGE_MS;
         const request = fetchSnapshot()
             .then(async (snapshot): Promise<CommitChecksSnapshot> => {
                 const ms = this.now() - startedAt;
