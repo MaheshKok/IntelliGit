@@ -294,12 +294,12 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         // Lets a test hold a fan-out callback back, to see what a late callback does.
         let publish = (emit: () => void, _data: CommitCiDetail) => emit();
         const read = (
-            _hash: string,
+            hash: string,
             options: { force?: boolean },
             ctx: CiOperationContext,
             update?: (data: CommitCiDetail) => void,
         ) =>
-            service.getOrFetch(KEY, fetch, serve, options, confirm, {
+            service.getOrFetch(KEY, fetch, serve, { ...options, hash }, confirm, {
                 continueScan: page,
                 isCurrent: () => generations.isCurrent(ctx, "/repo"),
                 onUpdate: (data: CommitCiDetail) => {
@@ -487,6 +487,46 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(f.retained().get(KEY), "only the live request stays listed").toHaveLength(1);
         pending.resolve(terminal);
         await settle();
+    });
+
+    it("F4: another window's re-run retires the running scan a failed Refresh shows (#425)", async () => {
+        const values = new Map<string, unknown>();
+        const shared = {
+            get: (key: string) => values.get(key),
+            keys: () => [...values.keys()],
+            update: async (key: string, value: unknown) => {
+                if (value === undefined) values.delete(key);
+                else values.set(key, value);
+            },
+        };
+        const workspace = () => ({ get: () => undefined, keys: () => [], update: async () => {} });
+        const fences = new CiActionFenceStore(workspace(), { sharedState: shared as never });
+        const elsewhere = new CiActionFenceStore(workspace(), { sharedState: shared as never });
+        try {
+            const f = fixture({}, fences);
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            const a = await openAndFail(f);
+            await elsewhere.begin({
+                repoKey: "/repo",
+                hash: HASH,
+                provider: "github",
+                action: "rerunFailed",
+                targetId: "1",
+                runId: "1",
+                before: { attempt: 1, state: "failure" },
+                evidence: "runAttempt",
+            });
+            pending.resolve(terminal);
+            await settle();
+            expect(
+                ["running", "paused"],
+                "A must not keep showing a scan whose pages another window's re-run stopped",
+            ).not.toContain(state(a));
+        } finally {
+            fences.dispose();
+            elsewhere.dispose();
+        }
     });
 
     it("F5: a fence-end re-read and the listed Refresh hooks post one page once", async () => {

@@ -738,7 +738,9 @@ export class CommitCiDetailService {
                 if (!requester?.hooks.isCurrent() || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
-                    if (live) this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
+                    if (this.isScanOwned(key, scan, generation)) {
+                        this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
+                    }
                     return;
                 }
                 // Serial by design: the gate paces the scan one page at a time (plan §3).
@@ -756,7 +758,9 @@ export class CommitCiDetailService {
                     }
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
-                    if (liveAfter) this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
+                    if (this.isScanOwned(key, scan, generation)) {
+                        this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
+                    }
                     return;
                 }
                 // A page the replaced requester could not deliver (its sign-in changed, say) is
@@ -909,11 +913,20 @@ export class CommitCiDetailService {
      * no window re-ran or cancelled the commit since the entry was read.
      */
     private isScanLive(key: string, scan: ScanState, generation: Generation): boolean {
-        const entry = this.cache.get(key);
+        return (
+            this.isScanOwned(key, scan, generation) &&
+            this.isServable(this.cache.get(key) as DetailEntry)
+        );
+    }
+
+    /**
+     * The scan still belongs to the current entry for the key, under the same generation, even
+     * if that entry may no longer be served: its loop may still retire what the views show.
+     */
+    private isScanOwned(key: string, scan: ScanState, generation: Generation): boolean {
         return (
             this.isCurrentGeneration(key, generation) &&
-            entry?.scans?.get(scan.cursor.runId) === scan &&
-            this.isServable(entry)
+            this.cache.get(key)?.scans?.get(scan.cursor.runId) === scan
         );
     }
 

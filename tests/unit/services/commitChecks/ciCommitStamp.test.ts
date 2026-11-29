@@ -925,7 +925,10 @@ describe("commit stamps: the stamp write itself", () => {
 describe("commit stamps: review round (#425)", () => {
     const flush = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
-    it("a failed-job scan page that arrives after another window re-ran the commit is not posted", async () => {
+    it.each([
+        ["after another window re-ran the commit is not posted", true],
+        ["with the stamp unchanged is posted (control)", false],
+    ])("a failed-job scan page that arrives %s", async (_label, rerun) => {
         const global = memento();
         const a = track(openWindow(global));
         const b = track(openWindow(global));
@@ -938,6 +941,7 @@ describe("commit stamps: review round (#425)", () => {
             deliver = done;
         });
         const posts: CommitCiDetail[] = [];
+        const continueScan = vi.fn(() => page);
         await b.details.getOrFetch(
             DETAIL_KEY,
             async () => capped(),
@@ -945,19 +949,24 @@ describe("commit stamps: review round (#425)", () => {
             { hash: HASH },
             undefined,
             {
-                continueScan: () => page,
+                continueScan,
                 isCurrent: () => true,
                 onUpdate: (served) => posts.push(served),
             },
         );
+        await flush();
+        expect(continueScan, "setup: the scan asked for its next page").toHaveBeenCalledTimes(1);
 
-        await rerunInWindow(a);
+        if (rerun) await rerunInWindow(a);
         deliver({ failed: [job({ id: "1900", name: "job 1900" })] });
         await flush();
+        const posted = posts.flatMap((served) => served.runs.flatMap((each) => each.jobs));
         expect(
-            posts,
-            "a scan page read for the old run must not be posted once another window re-ran the commit",
-        ).toEqual([]);
+            posted.some((each) => each.id === "1900"),
+            rerun
+                ? "a scan page read for the old run must not be posted once another window re-ran the commit"
+                : "with the stamp unchanged the same page is posted",
+        ).toBe(!rerun);
     });
 
     it.each(["snapshot", "detail"] as const)(
