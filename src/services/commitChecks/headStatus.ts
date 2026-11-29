@@ -317,12 +317,15 @@ export class PendingObservedSet {
     /** Adds the commit; resolves once the write is stored, rejects when it fails. */
     async add(repoKey: string, hash: string): Promise<void> {
         // Every sighting re-dates the entry: the 7 days count from the latest one.
-        this.unsaved.set(`${repoKey}\0${hash}`, this.now());
+        const key = `${repoKey}\0${hash}`;
+        const observedAt = this.now();
+        this.unsaved.set(key, observedAt);
         await this.write((entries) => [
             ...entries.filter((entry) => entry.repoKey !== repoKey || entry.hash !== hash),
-            { repoKey, hash, observedAt: this.now() },
+            { repoKey, hash, observedAt },
         ]);
-        this.unsaved.delete(`${repoKey}\0${hash}`);
+        // A newer sighting made meanwhile keeps its own fallback until its own write lands.
+        if (this.unsaved.get(key) === observedAt) this.unsaved.delete(key);
     }
 
     /** Removes the commit; resolves once the write is stored. */
@@ -412,6 +415,11 @@ export class HeadSettleToast {
         );
     }
 
+    /** Whether the commit still waits for its notification: recorded, or its claim in flight. */
+    has(repoKey: string, hash: string): boolean {
+        return this.claims.has(`${repoKey}\0${hash}`) || this.pendingObserved.has(repoKey, hash);
+    }
+
     /**
      * Claims the commit and shows the notification. An unfocused window keeps the commit
      * in its pending-observed set and gets `"unfocused"`; the monitor calls this again on
@@ -429,8 +437,13 @@ export class HeadSettleToast {
             this.claims.set(key, event);
             return undefined;
         }
-        if (this.running.has(key)) return undefined;
-        if (!this.pendingObserved.has(repoKey, hash) || !event.isCurrent()) return undefined;
+        if (
+            this.running.has(key) ||
+            !this.pendingObserved.has(repoKey, hash) ||
+            !event.isCurrent()
+        ) {
+            return undefined;
+        }
         if (!this.deps.focused()) return "unfocused";
         this.running.add(key);
         this.claims.set(key, undefined);
@@ -439,12 +452,17 @@ export class HeadSettleToast {
             for (;;) {
                 if (!this.claimedUnshown.has(key)) {
                     const failed = await this.claim(event, key);
-                    if (failed) return failed === "failed" ? "retry" : undefined;
+                    if (failed === "failed") return "retry";
+                    if (failed) {
+                        if (this.stopAfterMiss(failed, event, key)) return undefined;
+                        continue;
+                    }
                     this.claimedUnshown.add(key);
                 }
                 if (!this.liveOwner(event, key)) {
-                    if (await this.giveBack(event, key)) continue;
-                    return undefined;
+                    await this.giveBack(key);
+                    if (this.ended(event, key)) return undefined;
+                    continue;
                 }
                 // Section 10: remove the commit from the set, then show the notification.
                 await this.pendingObserved
@@ -471,15 +489,31 @@ export class HeadSettleToast {
     }
 
     /**
-     * The offering poll went stale: gives the claim back, so the next confirming poll, in this
-     * window or in a later one, can claim and show it. True when a newer poll queued meanwhile
-     * and the caller goes on for it.
+     * Ends the run when no event may publish; false when a newer poll queued meanwhile and the
+     * caller goes on for it. Synchronous, and called in the same step as the caller's return, so
+     * no poll can queue between this check and the end of the run.
      */
-    private async giveBack(event: HeadSettledEvent, key: string): Promise<boolean> {
-        if (await this.release(key)) this.claimedUnshown.delete(key);
-        if (this.liveOwner(event, key)) return true;
+    private ended(event: HeadSettledEvent, key: string): boolean {
+        if (this.liveOwner(event, key)) return false;
         this.running.delete(key);
-        return false;
+        return true;
+    }
+
+    /** A claim not taken: true ends the run; false goes on for a newer poll queued meanwhile. */
+    private stopAfterMiss(
+        failed: "exists" | "stale",
+        event: HeadSettledEvent,
+        key: string,
+    ): boolean {
+        return failed === "exists" || this.ended(event, key);
+    }
+
+    /**
+     * The offering poll went stale: gives the claim back, so the next confirming poll, in this
+     * window or in a later one, can claim and show it.
+     */
+    private async giveBack(key: string): Promise<void> {
+        if (await this.release(key)) this.claimedUnshown.delete(key);
     }
 
     /**
@@ -518,11 +552,8 @@ export class HeadSettleToast {
             // Only the claim's own non-recursive mkdir proves another window toasted.
             return this.claimFailed(repoKey, hash, key);
         }
-        if (!this.liveOwner(event, key)) {
-            // Nothing claimed: the commit stays in the set for the next confirming poll.
-            this.running.delete(key);
-            return "stale";
-        }
+        // Nothing claimed: the commit stays in the set for the next confirming poll.
+        if (!this.liveOwner(event, key)) return "stale";
         try {
             await mkdir(claim);
             return undefined;
@@ -569,14 +600,15 @@ export class HeadSettleToast {
             ...(capabilities.logs && failedJobs.length > 0 ? [openLog] : []),
             ...(capabilities.rerunFailed && failedRunIds.length > 0 ? [rerun] : []),
         ];
-        // A provider without runs has no jobs: the failed check of the snapshot is named instead.
+        // The detail, read after settlement, outranks the snapshot read before it; a provider
+        // without runs has no detail, and the snapshot's checks are named instead.
+        const checks = detail ? detail.otherChecks : snapshot.items;
         const failedName =
-            failedJobs[0]?.job.name ??
-            snapshot.items.find((item) => FAILED_STATES.has(item.state))?.name;
+            failedJobs[0]?.job.name ?? checks.find((check) => FAILED_STATES.has(check.state))?.name;
         // A cancelled job did not pass: with no failure, the first cancelled one is named.
         const cancelledName =
             (detail ? detailJobs(detail) : []).find(({ job }) => job.state === "cancelled")?.job
-                .name ?? snapshot.items.find((item) => item.state === "cancelled")?.name;
+                .name ?? checks.find((check) => check.state === "cancelled")?.name;
         const short = hash.slice(0, 7);
         const message =
             failedName !== undefined
@@ -686,9 +718,10 @@ export class HeadCiStatus {
         // Ships hidden until Phase 18: no timer and no request while the switch is off.
         if (!this.deps.switchOn() || this.disposed) return;
         const lookup = ++this.lookup;
+        const repoKey = this.deps.repoKey();
         const head = await this.deps.headHash();
-        // A newer lookup or a dispose during the wait owns the schedule now.
-        if (lookup !== this.lookup || this.disposed) return;
+        // A newer lookup, a dispose or a repository switch during the wait owns the schedule now.
+        if (lookup !== this.lookup || this.disposed || this.deps.repoKey() !== repoKey) return;
         // Worktrees of one repository can share a HEAD commit, so the repository counts too.
         if (head !== undefined && head === this.head && this.deps.repoKey() === this.headRepoKey) {
             return;
@@ -700,8 +733,9 @@ export class HeadCiStatus {
     async restart(): Promise<void> {
         if (!this.deps.switchOn() || this.disposed) return;
         const lookup = ++this.lookup;
+        const repoKey = this.deps.repoKey();
         const head = await this.deps.headHash();
-        if (lookup !== this.lookup || this.disposed) return;
+        if (lookup !== this.lookup || this.disposed || this.deps.repoKey() !== repoKey) return;
         await this.start(head);
     }
 
@@ -914,17 +948,14 @@ export class HeadCiStatus {
             // Not awaited: the annotations never hold up the notification.
             void this.deps.diagnostics?.show({ repoKey, hash, ctx, detail: settlement.detail });
         }
-        // A fence still held after the detail read means a re-run's result is not in yet.
-        if (
-            settlement.state === "settled" &&
-            !this.deps.isFenced(hash) &&
-            this.toast.pendingObserved.has(repoKey, hash)
-        ) {
+        if (settlement.state === "settled" && this.toast.has(repoKey, hash)) {
             await this.offerToast({
                 repoKey,
                 hash,
                 ctx,
-                isCurrent: current,
+                // A fence still held after the detail read, or begun while the claim runs, means
+                // a re-run's result is not in yet: no notification.
+                isCurrent: () => current() && !this.deps.isFenced(hash),
                 capabilities,
                 snapshot,
                 ...(settlement.detail && { detail: settlement.detail }),
@@ -961,7 +992,7 @@ export class HeadCiStatus {
     ): Promise<{ state: CiSettlement | "unavailable"; detail?: CommitCiDetail; error?: string }> {
         // Without runs the snapshot is the only evidence: a cut-short list may hide work.
         if (!capabilities.runs) return { state: snapshot.partial ? "unknown" : "settled" };
-        const transition = this.lastUnknown || this.toast.pendingObserved.has(repoKey, hash);
+        const transition = this.lastUnknown || this.toast.has(repoKey, hash);
         // A fenced HEAD's detail is the evidence that clears the fence, whatever the outcome.
         if (!transition && snapshot.state !== "failure" && !this.deps.isFenced(hash)) {
             return { state: "settled" };
@@ -1048,11 +1079,14 @@ export class HeadCiStatus {
             counts: snapshotCounts(snapshot),
             summary: snapshot.summary,
         });
-        // A pushed HEAD whose checks are not registered yet: the short ladder, then stop,
-        // unless a fence holds; a fenced HEAD is polled until the fence clears (K26).
+        // A fenced HEAD, or a cut-short empty list, is polled on the pending ladder (K26) until
+        // the fence clears or the list is read in full.
+        if (this.deps.isFenced(hash) || snapshot.partial) {
+            return this.schedule(run, headMonitorDelayMs(this.attempt++));
+        }
+        // A pushed HEAD whose checks are not registered yet: the short ladder, then stop.
         const delay = HEAD_NONE_CHECK_RETRY_DELAYS_MS[this.noneAttempt++];
         if (delay !== undefined) this.schedule(run, delay);
-        else if (this.deps.isFenced(hash)) this.schedule(run, headMonitorDelayMs(this.attempt++));
     }
 
     private async offerToast(event: HeadSettledEvent): Promise<void> {

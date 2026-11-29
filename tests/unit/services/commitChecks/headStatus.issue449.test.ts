@@ -1,7 +1,7 @@
 // Issue #449 items 4-12: CodeRabbit's findings on the HEAD monitor (PR #448), each pinned by
 // a test that fails on the code before its fix.
 
-import { mkdtemp, mkdir, rmdir } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,10 @@ import {
     NO_CI_CAPABILITIES,
     type ProviderCiCapabilities,
 } from "../../../../src/shared/ci/capabilities";
-import { HEAD_NONE_CHECK_RETRY_DELAYS_MS } from "../../../../src/shared/ci/pollSchedule";
+import {
+    HEAD_NONE_CHECK_RETRY_DELAYS_MS,
+    headMonitorDelayMs,
+} from "../../../../src/shared/ci/pollSchedule";
 import type {
     CiState,
     CommitCheckItem,
@@ -33,6 +36,7 @@ import {
     PENDING_OBSERVED_KEY,
     PendingObservedSet,
     type HeadCiStatusDeps,
+    type HeadSettleToastDeps,
     type HeadSettledEvent,
     type HeadStatusMemento,
 } from "../../../../src/services/commitChecks/headStatus";
@@ -110,10 +114,14 @@ function detailOf(
 
 const passed = (hash = HASH) => detailOf([{ name: "job-0", state: "success" }], { hash });
 
-/** A memento over a map; `onUpdate` runs before each write is stored. */
+/**
+ * A memento over a map; `onUpdate` runs before each write is stored. With `storeFirst` the
+ * value is readable before the write resolves, as in VS Code's `Memento.update`.
+ */
 function memento(
     observed: { repoKey: string; hash: string }[] = [{ repoKey: REPO, hash: HASH }],
     onUpdate?: (call: number) => Promise<void> | void,
+    storeFirst = false,
 ): HeadStatusMemento & { store: Map<string, unknown> } {
     const store = new Map<string, unknown>([
         [PENDING_OBSERVED_KEY, observed.map((entry) => ({ ...entry, observedAt: Date.now() }))],
@@ -123,9 +131,40 @@ function memento(
         store,
         get: <T>(key: string) => store.get(key) as T | undefined,
         update: async (key: string, value: unknown): Promise<void> => {
+            if (storeFirst) store.set(key, value);
             await onUpdate?.(++calls);
             store.set(key, value);
         },
+    };
+}
+
+/** A notification over a seen-running record for HASH, with stub buttons. */
+function makeToast(overrides: Partial<HeadSettleToastDeps> = {}) {
+    const show = vi.fn(async (_message: string, ..._buttons: string[]) => undefined);
+    const toast = new HeadSettleToast({
+        switchOn: () => true,
+        settings: () => ({ statusBar: true, notifyOnSettle: true }),
+        workspaceState: memento(),
+        claimDir,
+        focused: () => true,
+        showInformationMessage: show,
+        openChecks: vi.fn(),
+        openLog: vi.fn(),
+        rerunFailed: vi.fn(),
+        ...overrides,
+    });
+    return { toast, show };
+}
+
+function settledEvent(isCurrent: () => boolean): HeadSettledEvent {
+    return {
+        repoKey: REPO,
+        hash: HASH,
+        ctx: new CiGenerations().capture(REPO),
+        isCurrent,
+        capabilities: RUNS_CAPS,
+        snapshot: snapshotOf("success"),
+        detail: passed(),
     };
 }
 
@@ -230,6 +269,31 @@ describe("issue #449 item 4: the seen-running record is dated by its latest sigh
 
         expect(set.has(REPO, HASH)).toBe(true);
     });
+
+    it("an older write that finishes late keeps the newer unsaved sighting", async () => {
+        let now = Date.UTC(2026, 10, 1);
+        const started = deferred<void>();
+        const gate = deferred<void>();
+        const state = memento([], async (call) => {
+            if (call === 1) {
+                started.resolve();
+                await gate.promise;
+            }
+            if (call === 2) throw new Error("memento disk full");
+        });
+        const set = new PendingObservedSet(state, () => now);
+
+        const first = set.add(REPO, HASH);
+        await started.promise;
+        now += 6 * DAY_MS;
+        const second = set.add(REPO, HASH);
+        gate.resolve();
+        await first;
+        await expect(second).rejects.toThrow("memento disk full");
+        now += 2 * DAY_MS;
+
+        expect(set.has(REPO, HASH)).toBe(true);
+    });
 });
 
 describe("issue #449 item 5: a newer poll queued while the record is put back is not lost", () => {
@@ -277,6 +341,94 @@ describe("issue #449 item 5: a newer poll queued while the record is put back is
         await settle();
 
         expect(show).toHaveBeenCalledTimes(1);
+    });
+
+    it("a newer poll during the record's removal still gets the notification", async () => {
+        const removeStarted = deferred<void>();
+        const gate = deferred<void>();
+        const state = memento(
+            undefined,
+            async (call) => {
+                if (call === 1) {
+                    removeStarted.resolve();
+                    await gate.promise;
+                }
+            },
+            true,
+        );
+        const s = setup({ workspaceState: state });
+        const status = track(new HeadCiStatus(s.deps));
+
+        const run = status.onRepositoryChanged();
+        await removeStarted.promise;
+        await status.refresh();
+        gate.resolve();
+        await run;
+        await settle();
+
+        expect(s.show).toHaveBeenCalledTimes(1);
+        // The newer poll read the settled detail afresh too, not a cached one.
+        expect(s.invalidate).toHaveBeenCalledTimes(2);
+    });
+
+    it("guard: a claimant gone stale during the removal puts the record back", async () => {
+        let current = true;
+        const t = makeToast({
+            workspaceState: memento(undefined, (call) => {
+                if (call === 1) current = false;
+            }),
+        });
+
+        await t.toast.settled(settledEvent(() => current));
+
+        expect(t.show).not.toHaveBeenCalled();
+        expect(t.toast.pendingObserved.has(REPO, HASH)).toBe(true);
+    });
+
+    /**
+     * The first event goes stale once the parent folder or the claim is made; a fresh event is
+     * offered in the microtask right after the claimant's `hook`-th stale owner check.
+     */
+    function newerAfterCheck(staleAfter: "parent" | "claim", hook: number) {
+        let current = true;
+        let staleChecks = 0;
+        const offered: Promise<unknown>[] = [];
+        const t = makeToast({
+            mkdir: async (target, options) => {
+                const made = await mkdir(target, options);
+                if ((staleAfter === "parent") === (options?.recursive === true)) current = false;
+                return made;
+            },
+        });
+        const fresh = settledEvent(() => true);
+        const stale = settledEvent(() => {
+            if (current) return true;
+            if (++staleChecks === hook) queueMicrotask(() => offered.push(t.toast.settled(fresh)));
+            return false;
+        });
+        return { ...t, stale, offered };
+    }
+
+    it("a newer poll queued just after the give-back's owner check is shown", async () => {
+        const t = newerAfterCheck("claim", 2);
+
+        await t.toast.settled(t.stale);
+        await Promise.all(t.offered);
+        await settle();
+
+        expect(t.offered).toHaveLength(1);
+        expect(t.show).toHaveBeenCalledTimes(1);
+    });
+
+    it("a newer poll queued just after the claim's owner check is shown", async () => {
+        const t = newerAfterCheck("parent", 1);
+
+        await t.toast.settled(t.stale);
+        await Promise.all(t.offered);
+        await settle();
+
+        expect(t.offered).toHaveLength(1);
+        expect(t.show).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -354,7 +506,10 @@ describe("issue #449 item 6: a claim taken while the monitor shuts down is recov
         });
 
         const first = t.toast.settled(t.stale);
-        await started.promise;
+        // The give-back starts before the claimant ends (racing, so the old code fails, not hangs).
+        await expect(
+            Promise.race([started.promise.then(() => "give back"), first.then(() => "ended")]),
+        ).resolves.toBe("give back");
         await expect(t.toast.settled(t.fresh)).resolves.toBeUndefined();
         gate.resolve();
         await first;
@@ -363,12 +518,17 @@ describe("issue #449 item 6: a claim taken while the monitor shuts down is recov
     });
 
     it("a claim that cannot be given back is shown by the window's next confirming poll", async () => {
-        const t = staleDuringClaim(async () => {
+        const tried: string[] = [];
+        const t = staleDuringClaim(async (target) => {
+            tried.push(target);
             throw new Error("EBUSY");
         });
 
         await t.toast.settled(t.stale);
         expect(t.show).not.toHaveBeenCalled();
+        // It tried to give back the very claim that is still on disk.
+        expect(tried).toHaveLength(1);
+        expect(await readdir(claimDir)).toEqual([path.basename(tried[0] ?? "")]);
         await t.toast.settled(t.fresh);
 
         expect(t.show).toHaveBeenCalledTimes(1);
@@ -414,6 +574,25 @@ describe("issue #449 item 7: a cancelled run is not announced as passed", () => 
         expect(s.show.mock.calls[0]?.[0]).toBe(`CI cancelled on ${HASH.slice(0, 7)}: deploy`);
     });
 
+    it("the detail read after settlement outranks the snapshot read before it", async () => {
+        const s = setup({
+            snapshot: async () =>
+                snapshotOf("failure", HASH, [item("build", "success"), item("deploy", "failure")]),
+            detail: async () =>
+                detailOf(
+                    [
+                        { name: "build", state: "success" },
+                        { name: "deploy", state: "cancelled" },
+                    ],
+                    { runState: "cancelled" },
+                ),
+        });
+        await track(new HeadCiStatus(s.deps)).onRepositoryChanged();
+        await settle();
+
+        expect(s.show.mock.calls[0]?.[0]).toBe(`CI cancelled on ${HASH.slice(0, 7)}: deploy`);
+    });
+
     it("control: a run where every job passed still says CI passed", async () => {
         const s = setup();
         await track(new HeadCiStatus(s.deps)).onRepositoryChanged();
@@ -444,11 +623,47 @@ describe("issue #449 item 8: a poll never pairs the old HEAD with a new reposito
         expect(s.deps.snapshot).toHaveBeenCalledTimes(1);
         expect(JSON.stringify(state.store.get(PENDING_OBSERVED_KEY))).not.toContain("/other");
     });
+
+    it.each(["onRepositoryChanged", "restart"] as const)(
+        "%s drops a HEAD looked up in the previous repository",
+        async (entry) => {
+            let repo = REPO;
+            const lookup = deferred<string | undefined>();
+            const s = setup({ repoKey: () => repo, headHash: () => lookup.promise });
+            const status = track(new HeadCiStatus(s.deps));
+
+            const run = status[entry]();
+            repo = "/other";
+            lookup.resolve(HASH);
+            await run;
+            await settle();
+
+            expect(s.deps.snapshot).not.toHaveBeenCalled();
+        },
+    );
 });
 
 describe("issue #449 item 9: no notification while a re-run's fence holds", () => {
     it("waits while the fence holds after the detail read", async () => {
         const s = setup({ isFenced: () => true });
+        const status = track(new HeadCiStatus(s.deps));
+        await status.onRepositoryChanged();
+        await settle();
+
+        expect(s.show).not.toHaveBeenCalled();
+        expect(status.isPolling()).toBe(true);
+    });
+
+    it("a fence that starts while the claim is made holds the notification", async () => {
+        let fenced = false;
+        const s = setup({
+            isFenced: () => fenced,
+            mkdir: async (target, options) => {
+                const made = await mkdir(target, options);
+                if (!options?.recursive) fenced = true;
+                return made;
+            },
+        });
         const status = track(new HeadCiStatus(s.deps));
         await status.onRepositoryChanged();
         await settle();
@@ -486,6 +701,24 @@ describe("issue #449 item 10: a cut-short list from a provider without runs is n
         await settle();
 
         expect(s.show).not.toHaveBeenCalled();
+        expect(status.isPolling()).toBe(true);
+    });
+
+    it("an empty cut-short list keeps polling after the no-checks retries", async () => {
+        vi.useFakeTimers();
+        const s = setup({
+            capabilities: async () => NO_CI_CAPABILITIES,
+            snapshot: vi.fn(async (hash: string) => ({
+                ...snapshotOf("none", hash, []),
+                partial: true,
+            })),
+        });
+        const status = track(new HeadCiStatus(s.deps));
+        await status.onRepositoryChanged();
+        await vi.advanceTimersByTimeAsync(
+            HEAD_NONE_CHECK_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0),
+        );
+
         expect(status.isPolling()).toBe(true);
     });
 
@@ -572,6 +805,24 @@ describe("issue #449 item 12: a fenced HEAD with no checks keeps being checked",
         await vi.advanceTimersByTimeAsync(ladderMs);
 
         expect(status.isPolling()).toBe(true);
+    });
+
+    it("a fenced HEAD with no checks follows the pending ladder (K26)", async () => {
+        vi.useFakeTimers();
+        const at: number[] = [];
+        const s = setup({
+            isFenced: () => true,
+            snapshot: vi.fn(async (hash: string) => {
+                at.push(Date.now());
+                return snapshotOf("none", hash, []);
+            }),
+        });
+        const status = track(new HeadCiStatus(s.deps));
+        await status.onRepositoryChanged();
+        const expected = [0, 1, 2, 3, 4].map(headMonitorDelayMs);
+        await vi.advanceTimersByTimeAsync(expected.reduce((sum, delay) => sum + delay, 0));
+
+        expect(at.slice(1).map((time, index) => time - (at[index] ?? 0))).toEqual(expected);
     });
 
     it("control: an unfenced HEAD with no checks stops after the retries", async () => {
