@@ -631,6 +631,10 @@ export class GitLabProvider implements CommitChecksProvider {
                 `${base}/pipelines/${encodeURIComponent(runId)}/jobs?per_page=${CI_PAGE_SIZE}`,
                 readArray<GitLabJob>,
             );
+            // Every attempt's jobs are read before the header too, so a retry while they are read
+            // shows the same way (#443); they are named once the header gives the pipeline's name.
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop
+            const attemptJobs = await readAttemptJobs(pages, base, runId);
             // The header is read after the jobs, so a retry while they were paged shows as a
             // record that differs from the list's. With no `updated_at` only the status can; a
             // field the list left out cannot be compared and is never taken for a retry.
@@ -653,8 +657,7 @@ export class GitLabProvider implements CommitChecksProvider {
             const jobs = inStageOrder(jobsPage.items).map((job) => toJob(job, runName));
             const run = toRun(pipeline, runId, runName, jobs, jobsPage.coverage);
             runs.push(run);
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop
-            attemptRuns.push(await readAttemptRun(pages, base, runId, runName));
+            attemptRuns.push(attemptRunOf(attemptJobs, runId, runName));
             if (jobsPage.coverage !== "full") cutRuns.add(runId);
             if (run.state === "failure" && jobsPage.next) {
                 // The failed-only collection is read from its first page; jobs already shown
@@ -823,17 +826,33 @@ async function readAttemptRun(
     runId: string,
     runName: string,
 ): Promise<CiAttemptRun> {
-    const attempts = await pages(
+    return attemptRunOf(await readAttemptJobs(pages, base, runId), runId, runName);
+}
+
+/** One pipeline's jobs of every attempt, as GitLab lists them. */
+function readAttemptJobs(pages: Pages, base: string, runId: string) {
+    return pages(
         `${base}/pipelines/${encodeURIComponent(runId)}/jobs?include_retried=true&per_page=${CI_PAGE_SIZE}`,
-        (body) =>
-            readArray<GitLabJob>(body).map((job) => ({
-                ...toJob(job, runName),
-                ...(optionalString(job.created_at) !== undefined && {
-                    createdAt: optionalString(job.created_at),
-                }),
-            })),
+        readArray<GitLabJob>,
     );
-    return { runId, coverage: attempts.coverage, jobs: attempts.items };
+}
+
+/** The attempt run of jobs {@link readAttemptJobs} read, named after their pipeline. */
+function attemptRunOf(
+    attempts: PaginateResult<GitLabJob>,
+    runId: string,
+    runName: string,
+): CiAttemptRun {
+    return {
+        runId,
+        coverage: attempts.coverage,
+        jobs: attempts.items.map((job) => ({
+            ...toJob(job, runName),
+            ...(optionalString(job.created_at) !== undefined && {
+                createdAt: optionalString(job.created_at),
+            }),
+        })),
+    };
 }
 
 /** A GitLab duration in seconds as milliseconds; null when it is missing or not a duration. */

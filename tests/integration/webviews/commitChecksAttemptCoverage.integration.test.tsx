@@ -8,6 +8,10 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitOps } from "../../../src/git/operations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
+import type { CredentialStore } from "../../../src/services/commitChecks/credentialStore";
+import { GitHubProvider } from "../../../src/services/commitChecks/githubProvider";
+import { GitLabProvider } from "../../../src/services/commitChecks/gitlabProvider";
+import type { FetchJson, FetchJsonWithMeta } from "../../../src/services/commitChecks/http";
 import type { CommitChecksProvider } from "../../../src/services/commitChecks/types";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
 import type { CiHistory } from "../../../src/shared/ci/history";
@@ -28,7 +32,13 @@ const mockVscodeApi = vi.hoisted(() => ({
     setState: vi.fn(),
 }));
 
-vi.mock("vscode", () => ({ l10n: { t: (s: string) => s } }));
+vi.mock("vscode", () => ({
+    l10n: { t: (s: string) => s },
+    // The real GitHub provider below reads its session here; the fake providers never do.
+    authentication: {
+        getSession: async () => ({ accessToken: "fixture-token", account: { id: "a" } }),
+    },
+}));
 
 vi.mock("../../../src/webviews/react/shared/vscodeApi", () => ({
     getVsCodeApi: () => mockVscodeApi,
@@ -309,6 +319,130 @@ describe("independent Phase 12 K34 review", () => {
             container.querySelector('[data-testid="ci-attempts-coverage-note"]')?.textContent ?? "",
             "provider page failure must be disclosed; unread attempts cannot become an empty fully counted history",
         ).toContain(UNREAD);
+    });
+});
+
+// #443 gap 1: the real providers' attempt reads, through the coordinator, into the tree. P1's run
+// or pipeline list is cut short; its "test" passed and P2's failed, so the line has a count.
+describe("provider to tree: an ancestor whose run list is cut short (#443 gap 1)", () => {
+    const hashIn = (url: string): string => /\/commits\/([0-9a-f]{40})\//.exec(url)?.[1] ?? "";
+    const shaParam = (url: string, name: string): string =>
+        new URL(url).searchParams.get(name) ?? "";
+    const stateOf = (hash: string) => (hash === P2 ? "failure" : "success");
+
+    async function renderLine(
+        provider: CommitChecksProvider,
+        remote: string,
+    ): Promise<HTMLElement> {
+        const git = {
+            getRemotes: async () => ["origin"],
+            getRemoteUrl: async () => remote,
+            readDefaultBranch: async () => null,
+        } as unknown as GitOps;
+        const coordinator = new CommitChecksCoordinator(git, [provider]);
+        await Promise.all([P1, P2, P3].map((hash) => coordinator.getChecks(hash)));
+        const answer = await coordinator.ciHistory([P1], { hash: HASH, loaded: EXPECTED_LOADED });
+        const container = mountPane();
+        showDetail(container, detail(true));
+        answerHistory(answer);
+        return container;
+    }
+
+    function github(nextOfP1: (url: string, page: number) => string): GitHubProvider {
+        const snapshot: FetchJson = async (url) =>
+            url.includes("/check-runs?")
+                ? {
+                      total_count: 1,
+                      check_runs: [
+                          {
+                              id: 1,
+                              name: "test",
+                              status: "completed",
+                              conclusion: stateOf(hashIn(url)),
+                          },
+                      ],
+                  }
+                : { total_count: 0, statuses: [] };
+        const history: FetchJsonWithMeta = async (url) => {
+            if (new URL(url).pathname.endsWith("/check-suites")) {
+                return { statusCode: 200, headers: {}, body: { total_count: 1 } };
+            }
+            // The workflow run list; only P1 has a run, and its list never ends.
+            const isP1 = shaParam(url, "head_sha") === P1;
+            const page = Number(shaParam(url, "page") || "1");
+            const runs = isP1 && page === 1 ? [{ id: 7, name: "CI", run_attempt: 1 }] : [];
+            const next = isP1 ? nextOfP1(url, page) : undefined;
+            return {
+                statusCode: 200,
+                headers: next ? { link: `<${next}>; rel="next"` } : {},
+                body: { total_count: runs.length, workflow_runs: runs },
+            };
+        };
+        return new GitHubProvider(snapshot, /./, history);
+    }
+
+    async function expectUnread(container: HTMLElement): Promise<void> {
+        expect(flakyTag(container)?.textContent, "the line still shows its count").toBe(
+            "flaky 1/4",
+        );
+        expect(
+            container.querySelector('[data-testid="ci-attempts-coverage-note"]')?.textContent ?? "",
+            "a cut-short run list on an older commit is unread re-runs, not no re-runs",
+        ).toContain(UNREAD);
+    }
+
+    it("GitHub: a refused next page of an older commit's run list is unread re-runs", async () => {
+        const container = await renderLine(
+            github(() => "https://elsewhere.example/repos/o/r/actions/runs?page=2"),
+            "https://github.com/o/r",
+        );
+        await expectUnread(container);
+    });
+
+    it("GitHub: an older commit's run list cut at the page limit is unread re-runs", async () => {
+        const container = await renderLine(
+            github((url, page) => {
+                const next = new URL(url);
+                next.searchParams.set("page", String(page + 1));
+                return next.toString();
+            }),
+            "https://github.com/o/r",
+        );
+        await expectUnread(container);
+    });
+
+    it("GitLab: an older commit's pipeline list cut at the page limit is unread re-runs", async () => {
+        const snapshot: FetchJson = async (url) => [
+            {
+                id: 31,
+                name: "test",
+                status: stateOf(hashIn(url)) === "failure" ? "failed" : "success",
+                target_url: "https://gitlab.com/o/r/-/jobs/31",
+            },
+        ];
+        const history: FetchJsonWithMeta = async (url) => {
+            const { pathname } = new URL(url);
+            if (pathname.endsWith("/pipelines")) {
+                // Only P1 has a pipeline, and its list never ends.
+                const isP1 = shaParam(url, "sha") === P1;
+                const page = Number(shaParam(url, "page") || "1");
+                return {
+                    statusCode: 200,
+                    headers: isP1 ? { "x-next-page": String(page + 1) } : {},
+                    body: isP1 && page === 1 ? [{ id: 21 }] : [],
+                };
+            }
+            if (pathname.endsWith("/pipelines/21")) {
+                return { statusCode: 200, headers: {}, body: { id: 21, name: "CI" } };
+            }
+            return { statusCode: 200, headers: {}, body: [] };
+        };
+        const credentials = { get: async () => "fixture-token" } as unknown as CredentialStore;
+        const container = await renderLine(
+            new GitLabProvider(snapshot, credentials, /test/, history),
+            "https://gitlab.com/o/r.git",
+        );
+        await expectUnread(container);
     });
 });
 

@@ -196,6 +196,35 @@ describe("GitLabProvider.getDetail", () => {
         vi.clearAllMocks();
     });
 
+    it("a retry added during attempt read cannot certify the old tree complete (#443 gap 3)", async () => {
+        const old = job(500, "failed", { name: "unit" });
+        const next = job(501, "success", { name: "unit" });
+        const st = state({
+            pipelines: [pipeline({ status: "failed", updated_at: "2026-11-07T10:00:00Z" })],
+            jobsByPipeline: new Map([[PIPELINE_ID, [old]]]),
+            retriedByPipeline: new Map([[PIPELINE_ID, [old, next]]]),
+        });
+        let triggered = 0;
+        st.onRequest = (url) => {
+            // The retry starts while the retried jobs are being read.
+            if (new URL(url).searchParams.has("include_retried") && triggered++ === 0) {
+                st.pipelines = [
+                    pipeline({ status: "success", updated_at: "2026-11-07T11:00:00Z" }),
+                ];
+                st.jobsByPipeline = new Map([[PIPELINE_ID, [next]]]);
+            }
+        };
+        const gl = fakeGitLab(st);
+
+        const d = await provider(gl).getDetail(ref, SHA);
+
+        expect(triggered, "the retry started during the attempt read").toBeGreaterThan(0);
+        expect(
+            d.complete && d.runs[0]?.jobs[0]?.state === "failure",
+            "retry during attempt read must restart or leave detail incomplete",
+        ).toBe(false);
+    });
+
     it("attempt requests carry per_page=100", async () => {
         // A retried job keeps its name; the retry has the higher id but is ordered by time.
         const retry = job(31, "success", { name: "unit", created_at: "2026-11-08T15:00:00Z" });

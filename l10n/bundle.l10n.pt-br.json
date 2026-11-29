@@ -1007,5 +1007,6 @@
     "Open log": "Abrir log",
     "Re-run failed": "Executar novamente os que falharam",
     "Your sign-in cannot re-run this CI run.": "Sua conta conectada não pode executar novamente esta execução de CI.",
-    "CI unavailable": "CI indisponível"
+    "CI unavailable": "CI indisponível",
+    "GitHub returned a page of checks that could not be read.": "O GitHub retornou uma página de verificações que não pôde ser lida."
 }

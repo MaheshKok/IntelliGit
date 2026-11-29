@@ -1007,5 +1007,6 @@
     "Open log": "開啟記錄",
     "Re-run failed": "重新執行失敗的作業",
     "Your sign-in cannot re-run this CI run.": "您的登入無法重新執行此 CI 執行。",
-    "CI unavailable": "CI 無法使用"
+    "CI unavailable": "CI 無法使用",
+    "GitHub returned a page of checks that could not be read.": "GitHub 傳回了一頁無法讀取的檢查。"
 }

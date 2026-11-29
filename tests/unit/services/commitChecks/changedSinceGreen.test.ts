@@ -171,6 +171,93 @@ afterEach(async () => {
 });
 
 describe("changedSinceGreen", () => {
+    /** A saved detail whose one workflow ran `unit` with `state`: it names the workflow. */
+    const passedIn = (hash: string, scope: string): CommitCiDetailData => {
+        const whole = detail(hash, [scope]);
+        return {
+            ...whole,
+            outcome: "success",
+            runs: whole.runs.map((run) => ({
+                ...run,
+                state: "success" as const,
+                jobs: run.jobs.map((job) => ({ ...job, state: "success" as const })),
+            })),
+        };
+    };
+
+    it("a same-named passing job of another workflow is not the last green (#443 gap 4)", async () => {
+        await write("a.txt", "a\n");
+        const parent = commit("parent: only Deploy's unit ran, and passed");
+        await write("b.txt", "b\n");
+        const selected = commit("selected: CI's unit failed");
+        // GitHub's saved check list names no workflow; the parent's saved detail does.
+        const details = { [selected]: detail(selected), [parent]: passedIn(parent, "Deploy") };
+        const cache = {
+            ...deps({ [parent]: [item("success")] }, detail(selected)),
+            cachedDetail: async (hash: string) => details[hash],
+        };
+
+        const answer = await changedSinceGreen(cache, request(selected));
+
+        expect(answer.lastGreen, "Deploy's passing unit is not CI's unit").not.toBe(parent);
+    });
+
+    it("a parent whose saved detail passed the same workflow's job is the last green", async () => {
+        await write("a.txt", "a\n");
+        const parent = commit("parent: CI's unit passed");
+        await write("b.txt", "b\n");
+        const selected = commit("selected: CI's unit failed");
+        const details = { [selected]: detail(selected), [parent]: passedIn(parent, "CI") };
+        const cache = {
+            ...deps({ [parent]: [item("success")] }, detail(selected)),
+            cachedDetail: async (hash: string) => details[hash],
+        };
+
+        const answer = await changedSinceGreen(cache, request(selected));
+
+        expect(answer.lastGreen, "CI's own passing unit is the last green").toBe(parent);
+    });
+
+    it("an older saved green detail does not outrank a newer red check list", async () => {
+        await write("a.txt", "a\n");
+        const parent = commit("parent: CI's unit passed, then a re-run failed");
+        await write("b.txt", "b\n");
+        const selected = commit("selected: CI's unit failed");
+        const details = { [selected]: detail(selected), [parent]: passedIn(parent, "CI") };
+        const cache = {
+            ...deps({ [parent]: [item("failure")] }, detail(selected)),
+            cachedDetail: async (hash: string) => details[hash],
+        };
+
+        const answer = await changedSinceGreen(cache, request(selected));
+
+        expect(answer.lastGreen, "the newer red list decides the parent's state").not.toBe(parent);
+    });
+
+    it.each([
+        ["read in part", (d: CommitCiDetailData) => ({ ...d, runsCoverage: PAGE_BOUND })],
+        ["not complete", (d: CommitCiDetailData) => ({ ...d, complete: false })],
+    ])("a saved detail %s cannot rule a job out, so names decide", async (_, untrusted) => {
+        await write("a.txt", "a\n");
+        const parent = commit("parent: its saved detail shows only Deploy's unit");
+        await write("b.txt", "b\n");
+        const selected = commit("selected: CI's unit failed");
+        const details = {
+            [selected]: detail(selected),
+            [parent]: untrusted(passedIn(parent, "Deploy")),
+        };
+        const cache = {
+            ...deps({ [parent]: [item("success")] }, detail(selected)),
+            cachedDetail: async (hash: string) => details[hash],
+        };
+
+        const answer = await changedSinceGreen(cache, request(selected));
+
+        expect(answer.lastGreen, "an untrusted detail leaves the name match in charge").toBe(
+            parent,
+        );
+    });
+
     it("lists diff from last green", async () => {
         await write("a.txt", "a\n");
         const green = commit("green");

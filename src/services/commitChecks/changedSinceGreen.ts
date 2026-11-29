@@ -136,6 +136,31 @@ export function rangeDiffSides(
     };
 }
 
+/** Whether every list a detail's checks come from was read whole. */
+function readWhole(detail: CommitCiDetailData): boolean {
+    return (
+        detail.runsCoverage === "full" &&
+        detail.otherChecksCoverage === "full" &&
+        detail.runs.every((run) => run.jobsCoverage === "full")
+    );
+}
+
+/**
+ * The names an ancestor's saved detail, read whole and complete, shows only as other jobs than
+ * this one. A check list names no workflow, so such a name in it is never this job (#443). The
+ * detail only rules names out: its states may be older than the check list's.
+ */
+function otherJobNames(
+    saved: CommitCiDetailData | undefined,
+    hash: string,
+    logicalId: string,
+): Set<string> {
+    if (saved?.hash !== hash || saved.complete === false || !readWhole(saved)) return new Set();
+    const checks = historyChecksOf(saved);
+    const own = new Set(checks.filter((c) => c.logicalId === logicalId).map((c) => c.name));
+    return new Set(checks.flatMap((c) => (own.has(c.name) ? [] : [c.name])));
+}
+
 /**
  * Walks the loaded first-parent line from the selected commit and answers the newest ancestor
  * where the job passed. A git failure rejects; the caller shows it.
@@ -155,20 +180,23 @@ export async function changedSinceGreen(
     const current = historyChecksOf(detail);
     // A name proves the job only when every list the current commit's checks come from was read
     // whole; a hidden workflow, job or flat check may hold another one of that name.
-    const nameProvesJob =
-        detail.runsCoverage === "full" &&
-        detail.otherChecksCoverage === "full" &&
-        detail.runs.every((run) => run.jobsCoverage === "full");
+    const nameProvesJob = readWhole(detail);
     for (const hash of firstParentLine(request.hash, request.loaded)) {
         // Serial: the walk stops at the first green or ambiguous ancestor.
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
         const snapshot = await deps.cachedChecks(hash);
         // An ancestor not in the cache, or not read, says nothing: the walk goes on past it.
         if (!snapshot || snapshot.state === "unavailable") continue;
+        // A GitHub check list names no workflow, so its same-named job of another workflow would
+        // pass for this one; a saved detail read whole names each job's workflow (#443).
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop
+        const others = otherJobNames(await deps.cachedDetail(hash), hash, request.logicalCheckId);
         // A check whose known identity is another job's (another workflow's same-named job) is
         // not this job: it can neither match nor make a name match ambiguous.
-        const candidates = snapshot.items.filter(
-            (item) => item.logicalId === undefined || item.logicalId === request.logicalCheckId,
+        const candidates = snapshot.items.filter((item) =>
+            item.logicalId === undefined
+                ? !others.has(item.name)
+                : item.logicalId === request.logicalCheckId,
         );
         const match = matchCheck(check, current, candidates);
         if (match === "ambiguous")

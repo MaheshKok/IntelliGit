@@ -1007,5 +1007,6 @@
     "Open log": "Otwórz dziennik",
     "Re-run failed": "Uruchom ponownie nieudane",
     "Your sign-in cannot re-run this CI run.": "Twoje logowanie nie pozwala ponownie uruchomić tego przebiegu CI.",
-    "CI unavailable": "CI niedostępne"
+    "CI unavailable": "CI niedostępne",
+    "GitHub returned a page of checks that could not be read.": "GitHub zwrócił stronę sprawdzeń, której nie udało się odczytać."
 }

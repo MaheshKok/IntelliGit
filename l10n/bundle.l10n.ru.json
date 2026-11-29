@@ -1007,5 +1007,6 @@
     "Open log": "Открыть журнал",
     "Re-run failed": "Перезапустить неудачные",
     "Your sign-in cannot re-run this CI run.": "Ваш вход не позволяет перезапустить этот запуск CI.",
-    "CI unavailable": "CI недоступна"
+    "CI unavailable": "CI недоступна",
+    "GitHub returned a page of checks that could not be read.": "GitHub вернул страницу проверок, которую не удалось прочитать."
 }
