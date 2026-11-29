@@ -8,7 +8,12 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ProviderCiCapabilities } from "../../shared/ci/capabilities";
-import { isCompleteSnapshot, settlementOf, type CiSettlement } from "../../shared/ci/completion";
+import {
+    hasUnfinishedWork,
+    isCompleteSnapshot,
+    settlementOf,
+    type CiSettlement,
+} from "../../shared/ci/completion";
 import { headMonitorDelayMs, HEAD_NONE_CHECK_RETRY_DELAYS_MS } from "../../shared/ci/pollSchedule";
 import { ELAPSED_TICK_MS } from "../../shared/ci/timing";
 import type {
@@ -886,8 +891,13 @@ export class HeadCiStatus {
                 ...(settlement.detail && { detail: settlement.detail }),
             });
         }
-        // The details can show a job the finished summary missed (a re-run just started).
-        if (settlement.state === "pending") await this.observeRunning(repoKey, hash);
+        // The details can show a job the finished summary missed (a re-run just started). Only a
+        // job seen queued or running counts: a list not read in full, or a failure text that failed
+        // to load, is not a run.
+        const detail = settlement.detail;
+        if (detail && hasUnfinishedWork(detail.runs, detail.otherChecks)) {
+            await this.observeRunning(repoKey, hash);
+        }
         if (!current()) return;
         if (settlement.state !== "settled" || this.deps.isFenced(hash)) {
             this.schedule(run, headMonitorDelayMs(this.attempt++));

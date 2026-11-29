@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Groundwork for the coming Checks tab: when a re-run starts on a commit that already failed, the status bar now tells you once that run finishes, even after a restart. Loading the rest of a very long list of failed jobs also stops as soon as you close the repository or move to another commit, so it no longer uses up your GitHub, GitLab or Bitbucket request allowance for nothing. Nothing else changes in the extension yet.
+- Groundwork for the coming Checks tab: when the status bar first sees a commit that already shows as failed but still has a job running (for example, a re-run that just started), it now tells you once when that job finishes, even after a restart. Loading the rest of a very long list of failed jobs also stops as soon as you close the repository or move to another commit, so it no longer uses up your GitHub, GitLab or Bitbucket request allowance for nothing. Nothing else changes in the extension yet.
 
 ## [0.43.32] - 2026-11-28
 
