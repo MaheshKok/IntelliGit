@@ -823,6 +823,14 @@ export class HeadCiStatus {
     private async onIncomplete(poll: PollContext, snapshot: CommitChecksSnapshot): Promise<void> {
         const { run, hash, repoKey, current, capabilities } = poll;
         this.bar.render(snapshotView(snapshot)());
+        await this.observeRunning(repoKey, hash);
+        if (!current()) return;
+        if (capabilities.runs) this.trackElapsed(poll, snapshot);
+        this.schedule(run, headMonitorDelayMs(this.attempt++));
+    }
+
+    /** Records the commit as seen running, so its settle is announced; resolves once stored. */
+    private async observeRunning(repoKey: string, hash: string): Promise<void> {
         try {
             await this.toast.pendingObserved.add(repoKey, hash);
         } catch {
@@ -835,9 +843,6 @@ export class HeadCiStatus {
                 reason: "storage",
             });
         }
-        if (!current()) return;
-        if (capabilities.runs) this.trackElapsed(poll, snapshot);
-        this.schedule(run, headMonitorDelayMs(this.attempt++));
     }
 
     private async onComplete(poll: PollContext, snapshot: CommitChecksSnapshot): Promise<void> {
@@ -881,6 +886,8 @@ export class HeadCiStatus {
                 ...(settlement.detail && { detail: settlement.detail }),
             });
         }
+        // The details can show a job the finished summary missed (a re-run just started).
+        if (settlement.state === "pending") await this.observeRunning(repoKey, hash);
         if (!current()) return;
         if (settlement.state !== "settled" || this.deps.isFenced(hash)) {
             this.schedule(run, headMonitorDelayMs(this.attempt++));

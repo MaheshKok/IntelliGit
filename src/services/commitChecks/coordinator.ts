@@ -534,7 +534,8 @@ export class CommitChecksCoordinator {
                         try {
                             // Each page is a request of its own: a caller gone stale sends no more.
                             if (!live()) throw new StaleCallerError();
-                            const page = await continueFailedScan(ref, cursor, ctx);
+                            // Checked again inside, after the provider's sign-in wait (#447).
+                            const page = await continueFailedScan(ref, cursor, ctx, live);
                             // A newer request may own the scan by now, so the page is checked
                             // against the sign-in it was read under before it reaches this
                             // account's cached detail. The cursor stays, so a Refresh resumes.

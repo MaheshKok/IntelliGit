@@ -132,11 +132,16 @@ export interface CommitChecksProvider {
      * read rejects.
      */
     getAttemptHistory?(ref: ProviderRepoRef, hash: string): Promise<CiAttemptHistory[]>;
-    /** Reads the next page of failed jobs past the page bound. Must not throw. */
+    /**
+     * Reads the next page of failed jobs past the page bound. Must not throw. `isCurrent` is
+     * read again after the sign-in wait: false sends nothing and answers an error page with no
+     * text, which the stale caller drops. Absent = always current.
+     */
     continueFailedScan?(
         ref: ProviderRepoRef,
         cursor: CiFailedScanCursor,
         ctx: CiOperationContext,
+        isCurrent?: () => boolean,
     ): Promise<CiFailedScanPage>;
     /** Continuation guard: true only for a next-page URL under this provider's API base. */
     allowNext?(ref: ProviderRepoRef, url: string): boolean;
