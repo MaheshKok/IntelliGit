@@ -603,12 +603,19 @@ export class HeadSettleToast {
         // The detail, read after settlement, outranks the snapshot read before it; a provider
         // without runs has no detail, and the snapshot's checks are named instead.
         const checks = detail ? detail.otherChecks : snapshot.items;
+        // A run can fail or stop with no failed or cancelled job (a Bitbucket pipeline that
+        // errors or is stopped before its steps run): the run itself is named last.
+        const runs = detail?.runs ?? [];
         const failedName =
-            failedJobs[0]?.job.name ?? checks.find((check) => FAILED_STATES.has(check.state))?.name;
+            failedJobs[0]?.job.name ??
+            checks.find((check) => FAILED_STATES.has(check.state))?.name ??
+            runs.find((run) => run.state === "failure")?.name;
         // A cancelled job did not pass: with no failure, the first cancelled one is named.
         const cancelledName =
             (detail ? detailJobs(detail) : []).find(({ job }) => job.state === "cancelled")?.job
-                .name ?? checks.find((check) => check.state === "cancelled")?.name;
+                .name ??
+            checks.find((check) => check.state === "cancelled")?.name ??
+            runs.find((run) => run.state === "cancelled")?.name;
         const short = hash.slice(0, 7);
         const message =
             failedName !== undefined
