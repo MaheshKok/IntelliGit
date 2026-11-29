@@ -7,7 +7,11 @@ import { isCompleteSnapshot } from "../../shared/ci/completion";
 import type { CommitChecksSnapshot, ProviderId } from "../../types";
 import type { CiActionFenceStore } from "./ciActionFence";
 import type { CiTrace, CiTraceOutcome } from "./ciTrace";
-import type { CommitChecksPersistentCache, PersistentWrite } from "./persistentCache";
+import type {
+    CommitChecksPersistentCache,
+    PersistentWrite,
+    StampedSnapshot,
+} from "./persistentCache";
 
 /** One cached commit-check snapshot plus freshness bookkeeping. */
 interface CacheEntry {
@@ -15,7 +19,22 @@ interface CacheEntry {
     fetchedAt: number;
     /** The store's clear generation the entry was read or fetched under. */
     storeGeneration: string | undefined;
+    /** The commit's stamp when the entry's fetch started. */
+    stamp: string | undefined;
 }
+
+/**
+ * A fetch names its commit, so its start stamp can be read before the answer is known; a
+ * cache-only read never fetches.
+ */
+export type StampedFetchOptions = CommitChecksFetchOptions &
+    ({ hash: string } | { cacheOnly: true; hash?: string });
+
+/** What a fetch may receive from an untyped caller. */
+export type FetchOptionsAtRuntime = CommitChecksFetchOptions & { hash?: string };
+
+/** The fence store's part a cache service reads. */
+type CacheFences = Pick<CiActionFenceStore, "isFenced" | "onDidEnd" | "stampOf" | "stamps">;
 
 /** This service's clear count, the key's invalidate count and the store's clear generation. */
 type Generation = readonly [number, number, string | undefined];
@@ -40,7 +59,7 @@ export interface CommitChecksServiceOptions {
      * Action fences: a fenced commit is served from L1 only, with the pending TTL, and
      * fetched again once its fence ends.
      */
-    fences?: Pick<CiActionFenceStore, "isFenced" | "onDidEnd">;
+    fences?: CacheFences;
 }
 
 /** Controls whether a commit-check request may use fresh cache snapshots. */
@@ -106,17 +125,25 @@ export class CommitChecksService {
      *
      * @param key - Provider/repo/settings/commit cache key.
      * @param fetchSnapshot - Fetcher invoked only on cache and in-flight miss.
-     * @param options - Cache refresh controls, including forced L1/L2 bypasses.
+     * @param options - Cache refresh controls, including forced L1/L2 bypasses, and the commit.
      * @param provider - Provider id written to the diagnostic trace.
      * @param confirm - Runs once a fetched snapshot is saved. A rejection removes exactly
      *   that saved snapshot from L1 and L2 (never a newer one) and reaches every caller
      *   sharing the fetch.
      * @returns The cached or freshly fetched snapshot.
      */
+    getOrFetch(
+        key: string,
+        fetchSnapshot: () => Promise<CommitChecksSnapshot>,
+        options: StampedFetchOptions,
+        provider?: ProviderId,
+        confirm?: () => Promise<void>,
+    ): Promise<CommitChecksSnapshot>;
+    // Untyped callers may omit the options; with stamps on, a fetch then throws.
     async getOrFetch(
         key: string,
         fetchSnapshot: () => Promise<CommitChecksSnapshot>,
-        options: CommitChecksFetchOptions = {},
+        options: FetchOptionsAtRuntime = {},
         provider?: ProviderId,
         confirm?: () => Promise<void>,
     ): Promise<CommitChecksSnapshot> {
@@ -133,16 +160,9 @@ export class CommitChecksService {
         if (!options.force && this.persistentCache) {
             const readGeneration = this.captureGeneration(key);
             const readFenceEnds = this.fenceEndCount;
-            const persisted = await this.getPersisted(key);
-            // A read queued before invalidate() or clear() still sees the old entry, and a
-            // fenced commit's stored entry may predate the action.
-            if (
-                persisted &&
-                this.isCurrentGeneration(key, readGeneration) &&
-                !this.fences?.isFenced(persisted.hash) &&
-                !this.fenceEndedSince(persisted.hash, readFenceEnds) &&
-                !this.staleStored.has(persisted.hash)
-            ) {
+            const stored = await this.getPersisted(key);
+            if (stored && this.isStoredReadCurrent(key, stored, readGeneration, readFenceEnds)) {
+                const persisted = stored.snapshot;
                 // A forced refresh that started or finished during the read is newer than the
                 // saved copy; one still confirming its save is joined, never served early.
                 const running = this.joinable(key, options);
@@ -161,6 +181,7 @@ export class CommitChecksService {
                         snapshot: persisted,
                         fetchedAt: this.now(),
                         storeGeneration: readGeneration[2],
+                        stamp: stored.stamp,
                     });
                     trace("hit-l2", persisted.hash);
                     return persisted;
@@ -171,20 +192,24 @@ export class CommitChecksService {
         if (newerInflight) return newerInflight;
         if (options.cacheOnly) throw new Error("not cached");
         const generation = this.captureGeneration(key);
+        const stamp = this.captureStamp(options);
         const fenceEnds = this.fenceEndCount;
         const startedAt = this.now();
-        // A fence that ended during the fetch means the answer may predate the action.
+        // A fence that ended during the fetch, or a re-run or cancel in any window, means the
+        // answer may predate the action.
         const isCurrent = (snapshot: CommitChecksSnapshot): boolean =>
             this.isCurrentGeneration(key, generation) &&
-            !this.fenceEndedSince(snapshot.hash, fenceEnds);
+            !this.fenceEndedSince(snapshot.hash, fenceEnds) &&
+            this.stampOf(options.hash) === stamp;
         const request = fetchSnapshot()
             .then(async (snapshot): Promise<CommitChecksSnapshot> => {
                 const ms = this.now() - startedAt;
                 if (isCurrent(snapshot)) {
-                    const entry = {
+                    const entry: CacheEntry = {
                         snapshot,
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
+                        stamp,
                     };
                     this.cache.set(key, entry);
                     this.evictOldest();
@@ -210,7 +235,7 @@ export class CommitChecksService {
                         key,
                         snapshot,
                         entry.fetchedAt,
-                        { generation: generation[2], id: writeId },
+                        { generation: generation[2], id: writeId, stamp },
                         storageFailed,
                     );
                     await this.confirmSaved(key, entry, confirm, writeId, storageFailed);
@@ -220,7 +245,13 @@ export class CommitChecksService {
                 // Another window's clear() leaves this request in the map; a retry must not join it.
                 if (this.inflight.get(key) === request) this.inflight.delete(key);
                 // invalidate() or clear() superseded this result: its callers get the newer one.
-                return this.getOrFetch(key, fetchSnapshot, options, provider, confirm);
+                return this.getOrFetch(
+                    key,
+                    fetchSnapshot,
+                    options as StampedFetchOptions,
+                    provider,
+                    confirm,
+                );
             })
             .finally(() => {
                 if (this.inflight.get(key) === request) {
@@ -305,6 +336,25 @@ export class CommitChecksService {
         return (this.fenceEnds.get(hash) ?? 0) > count;
     }
 
+    // A read queued before invalidate() or clear() still sees the old entry, and a fenced
+    // commit's stored entry may predate the action, as may one whose commit was stamped
+    // again while the read waited.
+    private isStoredReadCurrent(
+        key: string,
+        stored: StampedSnapshot,
+        readGeneration: Generation,
+        readFenceEnds: number,
+    ): boolean {
+        const { hash } = stored.snapshot;
+        return (
+            this.isCurrentGeneration(key, readGeneration) &&
+            !this.fences?.isFenced(hash) &&
+            !this.fenceEndedSince(hash, readFenceEnds) &&
+            !this.staleStored.has(hash) &&
+            stored.stamp === this.stampOf(hash)
+        );
+    }
+
     // Another window's clear() bumps only the store's shared generation, not this service's.
     private captureGeneration(key: string): Generation {
         return [this.generation, this.keyGenerations.get(key) ?? 0, this.storeGeneration()];
@@ -319,9 +369,27 @@ export class CommitChecksService {
         return this.persistentCache?.generation();
     }
 
-    /** False once a clear() in any window, visible here, came after the entry was stored. */
+    /**
+     * False once a clear() or a re-run or cancel in any window, visible here, came after the
+     * entry's fetch started.
+     */
     private isServable(entry: CacheEntry): boolean {
-        return entry.storeGeneration === this.storeGeneration();
+        return (
+            entry.storeGeneration === this.storeGeneration() &&
+            entry.stamp === this.stampOf(entry.snapshot.hash)
+        );
+    }
+
+    private stampOf(hash: string | undefined): string | undefined {
+        return hash === undefined ? undefined : this.fences?.stampOf(hash);
+    }
+
+    /** The commit's stamp as a fetch starts; with stamps on, an unnamed commit is a bug. */
+    private captureStamp(options: FetchOptionsAtRuntime): string | undefined {
+        if (options.hash === undefined && this.fences?.stamps()) {
+            throw new Error("A commit-check fetch must name its commit.");
+        }
+        return this.stampOf(options.hash);
     }
 
     /**
@@ -348,7 +416,11 @@ export class CommitChecksService {
         if (this.fences?.isFenced(entry.snapshot.hash)) return ageMs < this.pendingTtlMs;
         // A list read in part is read again, so a recovered provider can make it whole.
         if (entry.snapshot.partial) return ageMs < this.pendingTtlMs;
-        if (isCompleteSnapshot(entry.snapshot)) return true;
+        // No older than a stored copy may be: a commit stamp is kept past that age, so an
+        // entry fetched before a deleted stamp has expired by the time it could match again.
+        if (isCompleteSnapshot(entry.snapshot)) {
+            return !this.persistentCache || ageMs <= this.persistentCache.maxAge();
+        }
         const { state } = entry.snapshot;
         if (state === "none") return ageMs < this.noneTtlMs;
         if (state === "unavailable") return ageMs < this.unavailableTtlMs;
@@ -369,11 +441,11 @@ export class CommitChecksService {
         }
     }
 
-    private async getPersisted(key: string): Promise<CommitChecksSnapshot | undefined> {
+    private async getPersisted(key: string): Promise<StampedSnapshot | undefined> {
         if (!this.persistentCache || this.undeletedSaves.has(key)) return undefined;
         try {
             if (!(await this.persistentReadable)) return undefined;
-            return await this.persistentCache.get(key);
+            return await this.persistentCache.getStamped(key);
         } catch {
             return undefined;
         }

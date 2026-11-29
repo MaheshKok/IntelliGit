@@ -281,9 +281,13 @@ export async function activateRepositoryMode(
     });
     // Loads the stored re-run and cancel fences now, so they apply before the first fetch.
     // Optional like every other workspaceState use here: activation test contexts omit it.
+    // The commit stamps go to globalState, so every window sees another window's re-run.
     const ciActionFences =
         context.workspaceState &&
-        new CiActionFenceStore(context.workspaceState, { trace: ciTrace });
+        new CiActionFenceStore(context.workspaceState, {
+            trace: ciTrace,
+            sharedState: context.globalState,
+        });
     const commitChecksService = new CommitChecksService({
         ...commitChecksCacheTtls,
         persistentCache: new CommitChecksPersistentCache(context.globalState, {

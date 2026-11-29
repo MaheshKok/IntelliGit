@@ -853,7 +853,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
     it("P2: Y's L2-awaiting read supersedes A, A never joined", async () => {
         const l2 = deferred<undefined>();
         const persistentCache = {
-            get: vi.fn(() => l2.promise),
+            getStamped: vi.fn(() => l2.promise),
             set: vi.fn(async () => {}),
             delete: vi.fn(async () => {}),
             deleteHash: vi.fn(async () => {}),
@@ -863,7 +863,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         };
         const f = fixture({ ttlMs: 1000, persistentCache: persistentCache as never });
         // The open read also goes through the (held) L2 read: release it for this one only.
-        persistentCache.get.mockImplementationOnce(async () => undefined);
+        persistentCache.getStamped.mockImplementationOnce(async () => undefined);
         const pending = deferred<object>();
         f.page.mockReturnValueOnce(pending.promise);
         const a = view(f.source);
@@ -875,9 +875,10 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const y = view(f.source);
         void y.ask(); // non-forced, now waiting on the held L2 read
         await settle();
-        expect(persistentCache.get, "setup: Y is awaiting the stored read").toHaveBeenCalledTimes(
-            2,
-        );
+        expect(
+            persistentCache.getStamped,
+            "setup: Y is awaiting the stored read",
+        ).toHaveBeenCalledTimes(2);
         f.fetch.mockResolvedValueOnce(failed());
         await a.ask(true); // A's forced Refresh fails fast; A is listed + newest scan requester
         expect(a.last()?.refreshError, "setup: A's Refresh failed").toBe("HTTP 502");
@@ -950,7 +951,9 @@ describe("failed Refresh during a running scan: fix round 1", () => {
     it("S1: a successful L2 read retires the scan it replaces", async () => {
         const l2 = deferred<ReturnType<typeof fetched>>();
         const persistentCache = {
-            get: vi.fn(() => l2.promise).mockImplementationOnce(async () => undefined as never),
+            getStamped: vi
+                .fn(async () => ({ data: await l2.promise, stamp: undefined }))
+                .mockImplementationOnce(async () => undefined as never),
             set: vi.fn(async () => {}),
             delete: vi.fn(async () => {}),
             generation: () => undefined,

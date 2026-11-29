@@ -408,8 +408,8 @@ describe("CommitChecksService completion and per-key fence", () => {
         await persistent.set(KEY, snapshot("failure"));
         const service = new CommitChecksService({ persistentCache: persistent });
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;
@@ -458,8 +458,8 @@ describe("CommitChecksService completion and per-key fence", () => {
         await persistent.set(KEY, snapshot("failure"));
         const service = new CommitChecksService({ now: () => now, persistentCache: persistent });
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;
@@ -554,8 +554,8 @@ describe("CommitChecksService completion and per-key fence", () => {
         await persistent.set(KEY, snapshot("failure"));
         const service = new CommitChecksService({ persistentCache: persistent });
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;

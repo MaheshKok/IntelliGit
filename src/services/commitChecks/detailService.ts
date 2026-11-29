@@ -10,9 +10,13 @@ import type { CiFailedScan, CiJob, CommitCiDetail, CommitCiDetailData } from "..
 import type { CiActionFenceStore } from "./ciActionFence";
 import { UsualDurationCache } from "./ciTiming";
 import type { CiTrace, CiTraceOutcome, CiTraceReason } from "./ciTrace";
-import type { CiDetailPersistentCache } from "./detailPersistentCache";
+import type { CiDetailPersistentCache, StampedDetail } from "./detailPersistentCache";
 import type { PersistentWrite } from "./persistentCache";
-import type { CommitChecksFetchOptions } from "./service";
+import type {
+    CommitChecksFetchOptions,
+    FetchOptionsAtRuntime,
+    StampedFetchOptions,
+} from "./service";
 import type { CiDetailFetch, CiFailedScanCursor, CiFailedScanPage } from "./types";
 
 interface DetailEntry {
@@ -20,6 +24,8 @@ interface DetailEntry {
     fetchedAt: number;
     /** The store's clear generation the entry was read or fetched under. */
     storeGeneration: string | undefined;
+    /** The commit's stamp when the entry's fetch started. */
+    stamp: string | undefined;
     /** Failed-job overflow scans by run id; in memory only, never persisted. */
     scans?: Map<string, ScanState>;
     /**
@@ -131,7 +137,7 @@ export interface CommitCiDetailServiceOptions {
      */
     fences?: Pick<
         CiActionFenceStore,
-        "isFenced" | "fenceFor" | "resolve" | "onDidEnd" | "sequence"
+        "isFenced" | "fenceFor" | "resolve" | "onDidEnd" | "sequence" | "stampOf" | "stamps"
     >;
     /** K23 baselines of running runs; omitted = kept in memory only. */
     usualDurations?: UsualDurationCache;
@@ -200,7 +206,8 @@ export class CommitCiDetailService {
      * @param fetchDetail - Fetcher invoked only on cache and in-flight miss. A rejection
      *   caches nothing and reaches every caller sharing the fetch.
      * @param serve - Capabilities and repository attached to the served detail.
-     * @param options - `force` bypasses L1 and L2 but still joins a post-fence fetch.
+     * @param options - `force` bypasses L1 and L2 but still joins a post-fence fetch; `hash`
+     *   names the commit.
      * @param confirm - Runs once a fetched detail is saved. A rejection removes exactly
      *   that saved detail from L1 and L2 (never a newer one) and reaches every caller
      *   sharing the fetch.
@@ -208,11 +215,20 @@ export class CommitCiDetailService {
      *   returns; the latest call's hooks receive every later scan page for the key, and so do
      *   the hooks of a call whose forced refresh failed while a scan ran, until the scans end.
      */
+    getOrFetch(
+        key: string,
+        fetchDetail: () => Promise<CiDetailFetch>,
+        serve: CiDetailServeContext,
+        options: StampedFetchOptions,
+        confirm?: () => Promise<void>,
+        scan?: CiFailedScanHooks,
+    ): Promise<CommitCiDetail>;
+    // Untyped callers may omit the options; with stamps on, a fetch then throws.
     async getOrFetch(
         key: string,
         fetchDetail: () => Promise<CiDetailFetch>,
         serve: CiDetailServeContext,
-        options: CommitChecksFetchOptions = {},
+        options: FetchOptionsAtRuntime = {},
         confirm?: () => Promise<void>,
         scan?: CiFailedScanHooks,
     ): Promise<CommitCiDetail> {
@@ -247,7 +263,7 @@ export class CommitCiDetailService {
         key: string,
         fetchDetail: () => Promise<CiDetailFetch>,
         serve: CiDetailServeContext,
-        options: CommitChecksFetchOptions,
+        options: FetchOptionsAtRuntime,
         confirm: (() => Promise<void>) | undefined,
     ): Promise<ServedDetailData> {
         const cached = this.cache.get(key);
@@ -269,16 +285,9 @@ export class CommitCiDetailService {
         if (!options.force && this.persistentCache) {
             const readGeneration = this.captureGeneration(key);
             const readFenceEnds = this.fenceEndCount;
-            const persisted = await this.getPersisted(key);
-            // A read queued before invalidate() or clear() still sees the old entry, and a
-            // fenced commit's stored entry may predate the action.
-            if (
-                persisted &&
-                this.isCurrentGeneration(key, readGeneration) &&
-                !this.fences?.isFenced(persisted.hash) &&
-                !this.fenceEndedSince(persisted.hash, readFenceEnds) &&
-                !this.staleStored.has(persisted.hash)
-            ) {
+            const stored = await this.getPersisted(key);
+            if (stored && this.isStoredReadCurrent(key, stored, readGeneration, readFenceEnds)) {
+                const persisted = stored.data;
                 // A forced refresh that started or finished during the read is newer than the
                 // saved copy; one still confirming its save is joined, never served early.
                 const running = this.joinable(key, options);
@@ -298,6 +307,7 @@ export class CommitCiDetailService {
                         data: persisted,
                         fetchedAt: this.now(),
                         storeGeneration: readGeneration[2],
+                        stamp: stored.stamp,
                     };
                     this.keepStoredRead(key, entry);
                     this.traceOutcome("hit-l2", persisted, serve);
@@ -309,20 +319,25 @@ export class CommitCiDetailService {
         if (newerInflight) return newerInflight;
         if (options.cacheOnly) throw new Error("not cached");
         const generation = this.captureGeneration(key);
+        let stamp = this.captureStamp(options);
         let fenceEnds = this.fenceEndCount;
         const fenceSequence = this.fences?.sequence();
-        // A fence that ended during the fetch means the answer may predate the action.
+        // A fence that ended during the fetch, or a re-run or cancel in any window, means the
+        // answer may predate the action.
         const isCurrent = (data: CommitCiDetailData): boolean =>
             this.isCurrentGeneration(key, generation) &&
-            !this.fenceEndedSince(data.hash, fenceEnds);
+            !this.fenceEndedSince(data.hash, fenceEnds) &&
+            this.stampOf(options.hash) === stamp;
         const request = fetchDetail()
             .then(async ({ scanCursors, sessionOnly, ...data }): Promise<ServedDetailData> => {
                 if (isCurrent(data)) {
                     // Ends the fences this detail shows took effect before the save below
-                    // is queued (they leave memory synchronously); never rejects. This
-                    // detail is the evidence, so the end it causes does not outdate it.
+                    // is queued (they leave memory synchronously, and stamp the commit
+                    // again); never rejects. This detail is the evidence, so the end it
+                    // causes does not outdate it; the stamp was unchanged until here.
                     void this.fences?.resolve(serve.repoKey, data.hash, data, fenceSequence);
                     fenceEnds = this.fenceEndCount;
+                    stamp = this.stampOf(options.hash);
                     const previous = this.cache.get(key);
                     if (
                         options.force &&
@@ -346,6 +361,7 @@ export class CommitCiDetailService {
                         data,
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
+                        stamp,
                         scans: carryScans(data, scanCursors, previous),
                         ...(confirm && { confirming: true as const }),
                     };
@@ -368,7 +384,7 @@ export class CommitCiDetailService {
                         key,
                         data,
                         entry.fetchedAt,
-                        { generation: generation[2], id: writeId },
+                        { generation: generation[2], id: writeId, stamp },
                         storageFailed,
                         sessionOnly,
                     );
@@ -522,6 +538,25 @@ export class CommitCiDetailService {
         return (this.fenceEnds.get(hash) ?? 0) > count;
     }
 
+    // A read queued before invalidate() or clear() still sees the old entry, and a fenced
+    // commit's stored entry may predate the action, as may one whose commit was stamped
+    // again while the read waited.
+    private isStoredReadCurrent(
+        key: string,
+        stored: StampedDetail,
+        readGeneration: Generation,
+        readFenceEnds: number,
+    ): boolean {
+        const { hash } = stored.data;
+        return (
+            this.isCurrentGeneration(key, readGeneration) &&
+            !this.fences?.isFenced(hash) &&
+            !this.fenceEndedSince(hash, readFenceEnds) &&
+            !this.staleStored.has(hash) &&
+            stored.stamp === this.stampOf(hash)
+        );
+    }
+
     // Another window's clear() bumps only the store's shared generation, not this service's.
     private captureGeneration(key: string): Generation {
         return [this.generation, this.keyGenerations.get(key) ?? 0, this.storeGeneration()];
@@ -536,9 +571,27 @@ export class CommitCiDetailService {
         return this.persistentCache?.generation();
     }
 
-    /** False once a clear() in any window, visible here, came after the entry was stored. */
+    /**
+     * False once a clear() or a re-run or cancel in any window, visible here, came after the
+     * entry's fetch started.
+     */
     private isServable(entry: DetailEntry): boolean {
-        return entry.storeGeneration === this.storeGeneration();
+        return (
+            entry.storeGeneration === this.storeGeneration() &&
+            entry.stamp === this.stampOf(entry.data.hash)
+        );
+    }
+
+    private stampOf(hash: string | undefined): string | undefined {
+        return hash === undefined ? undefined : this.fences?.stampOf(hash);
+    }
+
+    /** The commit's stamp as a fetch starts; with stamps on, an unnamed commit is a bug. */
+    private captureStamp(options: FetchOptionsAtRuntime): string | undefined {
+        if (options.hash === undefined && this.fences?.stamps()) {
+            throw new Error("A CI detail fetch must name its commit.");
+        }
+        return this.stampOf(options.hash);
     }
 
     /**
@@ -567,7 +620,11 @@ export class CommitCiDetailService {
         // A re-run or cancel the provider has not shown yet: any answer may be the old one.
         if (this.fences?.isFenced(entry.data.hash)) return ageMs < this.pendingTtlMs;
         // Judged on what is served: a scan can complete a detail whose stored data is not.
-        if (isCompleteDetail(served(entry))) return true;
+        // No older than a stored copy may be: a commit stamp is kept past that age, so an
+        // entry fetched before a deleted stamp has expired by the time it could match again.
+        if (isCompleteDetail(served(entry))) {
+            return !this.persistentCache || ageMs <= this.persistentCache.maxAge();
+        }
         if (entry.data.outcome === "none") return ageMs < this.noneTtlMs;
         if (entry.data.outcome === "unavailable") return ageMs < this.unavailableTtlMs;
         return ageMs < this.pendingTtlMs;
@@ -589,11 +646,11 @@ export class CommitCiDetailService {
         }
     }
 
-    private async getPersisted(key: string): Promise<CommitCiDetailData | undefined> {
+    private async getPersisted(key: string): Promise<StampedDetail | undefined> {
         if (this.undeletedSaves.has(key)) return undefined;
         try {
             if (!(await this.persistentReadable)) return undefined;
-            return await this.persistentCache?.get(key);
+            return await this.persistentCache?.getStamped(key);
         } catch {
             return undefined;
         }

@@ -318,7 +318,7 @@ describe("round 3 deeper coordinator and notification paths", () => {
             } as CommitChecksProvider;
             const cache = {
                 generation: () => "test-generation",
-                get: () => {
+                getStamped: () => {
                     entered.resolve();
                     return gate.promise;
                 },
@@ -601,7 +601,7 @@ describe("round 3 builder additions", () => {
         } as unknown as CommitChecksProvider;
         const cache = {
             generation: () => "test-generation",
-            get: () => {
+            getStamped: () => {
                 if (++entered === 2) bothEntered.resolve();
                 return gate.promise;
             },

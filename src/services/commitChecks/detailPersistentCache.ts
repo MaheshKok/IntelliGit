@@ -7,7 +7,7 @@ import { CI_DETAIL_CONTRACT_VERSION } from "../../shared/ci/contractVersion";
 import { isCommitCiDetailData } from "../../shared/ci/persistedShape";
 import type { CommitCiDetail, CommitCiDetailData } from "../../types";
 import { randomUUID } from "node:crypto";
-import type { CiActionFenceView } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, type CiActionFenceView } from "./ciActionFence";
 import {
     clearGenerationKey,
     isUnconfirmedWrites,
@@ -20,7 +20,6 @@ import {
 
 const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.detailCache.v1";
 const DEFAULT_MAX_ENTRIES = 200;
-const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Persistent detail cache tuning. */
 export interface CiDetailPersistentCacheOptions {
@@ -42,6 +41,14 @@ interface PersistedDetailEntry {
     data: CommitCiDetailData;
     fetchedAt: number;
     lastAccessedAt: number;
+    /** The commit's stamp when the fetch started; absent (an older entry) reads as none. */
+    stamp?: string;
+}
+
+/** A stored detail with the commit stamp its fetch started under. */
+export interface StampedDetail {
+    data: CommitCiDetailData;
+    stamp: string | undefined;
 }
 
 interface PersistedDetailPayload {
@@ -72,7 +79,7 @@ export class CiDetailPersistentCache {
     ) {
         this.storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
         this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES));
-        this.maxAgeMs = Math.max(0, Math.floor(options.maxAgeMs ?? DEFAULT_MAX_AGE_MS));
+        this.maxAgeMs = Math.max(0, Math.floor(options.maxAgeMs ?? PERSISTED_MAX_AGE_MS));
         this.now = options.now ?? Date.now;
         this.fence = options.fence;
     }
@@ -84,16 +91,32 @@ export class CiDetailPersistentCache {
      * @returns The persisted detail, or undefined on miss, expiry, version change or bad shape.
      */
     async get(key: string): Promise<CommitCiDetailData | undefined> {
+        return (await this.getStamped(key))?.data;
+    }
+
+    /**
+     * {@link get}, with the commit stamp the entry was fetched under.
+     *
+     * @param key - Detail cache key (`<snapshot key>#detail`).
+     */
+    async getStamped(key: string): Promise<StampedDetail | undefined> {
         return this.enqueue(async () => {
             const payload = this.read();
             const entry = payload.entries.find((candidate) => candidate.key === key);
             if (!entry || Object.hasOwn(payload.unconfirmed, key)) return undefined;
             // A fenced commit's stored entry may predate the action: a miss, with no LRU write.
             if (this.fence?.isFenced(entry.data.hash)) return undefined;
+            // An action in any window since the entry's fetch started: it may be the old answer.
+            if (entry.stamp !== this.fence?.stampOf(entry.data.hash)) return undefined;
             entry.lastAccessedAt = this.now();
             await this.write(this.trim(payload));
-            return entry.data;
+            return { data: entry.data, stamp: entry.stamp };
         });
+    }
+
+    /** How long a stored detail stays readable. */
+    maxAge(): number {
+        return this.maxAgeMs;
     }
 
     /**
@@ -123,12 +146,15 @@ export class CiDetailPersistentCache {
             const payload = this.read();
             // A clear in any window since the fetch started outdates this detail.
             if (write && write.generation !== payload.generation) return;
+            // So does a re-run or cancel in any window.
+            if (write && write.stamp !== this.fence?.stampOf(detail.hash)) return;
             const entry: PersistedDetailEntry = {
                 key,
                 contractVersion: CI_DETAIL_CONTRACT_VERSION,
                 data,
                 fetchedAt,
                 lastAccessedAt: this.now(),
+                ...(write?.stamp !== undefined && { stamp: write.stamp }),
             };
             const entries = payload.entries.filter((candidate) => candidate.key !== key);
             await this.write(
@@ -313,6 +339,7 @@ function isEntryShape(value: unknown): value is PersistedDetailEntry {
         typeof entry.contractVersion === "number" &&
         typeof entry.fetchedAt === "number" &&
         typeof entry.lastAccessedAt === "number" &&
+        (entry.stamp === undefined || typeof entry.stamp === "string") &&
         isCommitCiDetailData(entry.data)
     );
 }
