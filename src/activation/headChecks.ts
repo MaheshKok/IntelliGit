@@ -145,7 +145,15 @@ export function registerHeadChecks(options: HeadChecksOptions): HeadCiStatus | u
                   settings: () =>
                       readHeadStatusSettings(vscode.workspace.getConfiguration("intelligit")),
                   repoKey: repoRoot,
-                  headHash: () => readHeadHash(executor),
+                  // Git reads its folder when the lookup starts, so a lookup that started before a
+                  // repository switch answers for the repository left: read HEAD again.
+                  headHash: async () => {
+                      for (;;) {
+                          const repo = repoRoot();
+                          const head = await readHeadHash(executor);
+                          if (repoRoot() === repo) return head;
+                      }
+                  },
                   isUnpushed: async (hash) =>
                       (await gitOps.getUnpushedCommitHashes()).includes(hash),
                   capabilities: (hash) => checks.capabilities(hash),
@@ -164,8 +172,10 @@ export function registerHeadChecks(options: HeadChecksOptions): HeadCiStatus | u
                   showInformationMessage: (message, ...buttons) =>
                       vscode.window.showInformationMessage(message, ...buttons),
                   openChecks: async (hash) => {
+                      const repo = repoRoot();
                       await vscode.commands.executeCommand("intelligit.showGitLog");
-                      commitGraph.openChecksTab(hash);
+                      // After a switch while the Git Log opened, the hash belongs to the repository left.
+                      if (repoRoot() === repo) commitGraph.openChecksTab(hash);
                   },
                   openLog: (hash, run, job) =>
                       answerCiLogMessage(

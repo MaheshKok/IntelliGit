@@ -623,24 +623,6 @@ describe("issue #449 item 8: a poll never pairs the old HEAD with a new reposito
         expect(s.deps.snapshot).toHaveBeenCalledTimes(1);
         expect(JSON.stringify(state.store.get(PENDING_OBSERVED_KEY))).not.toContain("/other");
     });
-
-    it.each(["onRepositoryChanged", "restart"] as const)(
-        "%s drops a HEAD looked up in the previous repository",
-        async (entry) => {
-            let repo = REPO;
-            const lookup = deferred<string | undefined>();
-            const s = setup({ repoKey: () => repo, headHash: () => lookup.promise });
-            const status = track(new HeadCiStatus(s.deps));
-
-            const run = status[entry]();
-            repo = "/other";
-            lookup.resolve(HASH);
-            await run;
-            await settle();
-
-            expect(s.deps.snapshot).not.toHaveBeenCalled();
-        },
-    );
 });
 
 describe("issue #449 item 9: no notification while a re-run's fence holds", () => {

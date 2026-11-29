@@ -718,10 +718,9 @@ export class HeadCiStatus {
         // Ships hidden until Phase 18: no timer and no request while the switch is off.
         if (!this.deps.switchOn() || this.disposed) return;
         const lookup = ++this.lookup;
-        const repoKey = this.deps.repoKey();
         const head = await this.deps.headHash();
-        // A newer lookup, a dispose or a repository switch during the wait owns the schedule now.
-        if (lookup !== this.lookup || this.disposed || this.deps.repoKey() !== repoKey) return;
+        // A newer lookup or a dispose during the wait owns the schedule now.
+        if (lookup !== this.lookup || this.disposed) return;
         // Worktrees of one repository can share a HEAD commit, so the repository counts too.
         if (head !== undefined && head === this.head && this.deps.repoKey() === this.headRepoKey) {
             return;
@@ -733,9 +732,8 @@ export class HeadCiStatus {
     async restart(): Promise<void> {
         if (!this.deps.switchOn() || this.disposed) return;
         const lookup = ++this.lookup;
-        const repoKey = this.deps.repoKey();
         const head = await this.deps.headHash();
-        if (lookup !== this.lookup || this.disposed || this.deps.repoKey() !== repoKey) return;
+        if (lookup !== this.lookup || this.disposed) return;
         await this.start(head);
     }
 
