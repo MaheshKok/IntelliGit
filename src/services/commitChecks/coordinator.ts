@@ -923,7 +923,11 @@ export class CommitChecksCoordinator {
         }
         // The repository changed during the fetch, or the caller went stale: this answer
         // belongs to the old state, and is dropped the same way a stale provider resolution is.
-        if (!snapshot || providerGeneration !== this.providerGeneration) {
+        if (
+            !snapshot ||
+            providerGeneration !== this.providerGeneration ||
+            options.isCurrent?.() === false
+        ) {
             this.trace?.({
                 kind: "snapshot",
                 outcome: "discarded-generation",

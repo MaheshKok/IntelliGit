@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.34] - 2026-11-29
+
+### Fixed
+
+- Groundwork for the coming Checks tab: if you switch to another repository while the status bar is still looking up or opening a commit's checks, it no longer shows the old repository's commit in the new one. A request to open the Checks tab for the repository you switched to is no longer lost, and it now opens even when the Git Log shows no commits (for example, when a filter matches nothing). Nothing else changes in the extension yet.
+
 ## [0.43.33] - 2026-11-29
 
 ### Fixed
