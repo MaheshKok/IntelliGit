@@ -1,7 +1,7 @@
 // Issue #449 items 4-12: CodeRabbit's findings on the HEAD monitor (PR #448), each pinned by
 // a test that fails on the code before its fix.
 
-import { mkdtemp, mkdir } from "node:fs/promises";
+import { mkdtemp, mkdir, rmdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -309,15 +309,80 @@ describe("issue #449 item 6: a claim taken while the monitor shuts down is recov
 
         expect(s2.show).toHaveBeenCalledTimes(1);
     });
+
+    /** A toast whose offering event goes stale while its claim `mkdir` runs. */
+    function staleDuringClaim(rmdir: HeadCiStatusDeps["rmdir"]) {
+        const generations = new CiGenerations();
+        let firstCurrent = true;
+        const show = vi.fn(async (_message: string, ..._buttons: string[]) => undefined);
+        const toast = new HeadSettleToast({
+            switchOn: () => true,
+            settings: () => ({ statusBar: true, notifyOnSettle: true }),
+            workspaceState: memento(),
+            claimDir,
+            mkdir: async (target, options) => {
+                const made = await mkdir(target, options);
+                if (!options?.recursive) firstCurrent = false;
+                return made;
+            },
+            rmdir,
+            focused: () => true,
+            showInformationMessage: show,
+            openChecks: vi.fn(),
+            openLog: vi.fn(),
+            rerunFailed: vi.fn(),
+        });
+        const event = (isCurrent: () => boolean): HeadSettledEvent => ({
+            repoKey: REPO,
+            hash: HASH,
+            ctx: generations.capture(REPO),
+            isCurrent,
+            capabilities: RUNS_CAPS,
+            snapshot: snapshotOf("success"),
+            detail: passed(),
+        });
+        return { toast, show, stale: event(() => firstCurrent), fresh: event(() => true) };
+    }
+
+    it("a newer poll queued while the claim is given back still shows the notification", async () => {
+        const started = deferred<void>();
+        const gate = deferred<void>();
+        const t = staleDuringClaim(async (target) => {
+            started.resolve();
+            await gate.promise;
+            return rmdir(target);
+        });
+
+        const first = t.toast.settled(t.stale);
+        await started.promise;
+        await expect(t.toast.settled(t.fresh)).resolves.toBeUndefined();
+        gate.resolve();
+        await first;
+
+        expect(t.show).toHaveBeenCalledTimes(1);
+    });
+
+    it("a claim that cannot be given back is shown by the window's next confirming poll", async () => {
+        const t = staleDuringClaim(async () => {
+            throw new Error("EBUSY");
+        });
+
+        await t.toast.settled(t.stale);
+        expect(t.show).not.toHaveBeenCalled();
+        await t.toast.settled(t.fresh);
+
+        expect(t.show).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("issue #449 item 7: a cancelled run is not announced as passed", () => {
     it("names the cancelled job of the detail", async () => {
         const s = setup({
             snapshot: async () =>
+                // The check is named apart from its job, so the message shows which one it read.
                 snapshotOf("success", HASH, [
                     item("build", "success"),
-                    item("deploy", "cancelled"),
+                    item("CI / deploy", "cancelled"),
                 ]),
             detail: async () =>
                 detailOf(

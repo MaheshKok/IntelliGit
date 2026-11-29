@@ -1003,6 +1003,7 @@
     "CI paused": "CI en pause",
     "CI passed on {0}": "CI réussie sur {0}",
     "CI failed on {0}: {1}": "CI en échec sur {0} : {1}",
+    "CI cancelled on {0}: {1}": "CI annulée sur {0} : {1}",
     "Open Checks": "Ouvrir les vérifications",
     "Open log": "Ouvrir le journal",
     "Re-run failed": "Relancer les échecs",

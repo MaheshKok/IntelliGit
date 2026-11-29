@@ -225,7 +225,7 @@ whose re-run or cancel is still on its way keeps being watched until the provide
 the new state.
 
 When a commit you saw running finishes, one notification names the commit and, when it failed,
-the first failed job ("CI passed on a1b2c3d" or "CI failed on a1b2c3d: unit-tests"), with **Open Checks**, **Open log** (when the provider has logs and a job failed)
+the first failed job ("CI passed on a1b2c3d" or "CI failed on a1b2c3d: unit-tests"), or the first cancelled job when none failed ("CI cancelled on a1b2c3d: deploy"), with **Open Checks**, **Open log** (when the provider has logs and a job failed)
 and **Re-run failed** (when you can re-run). It is shown once per commit, even across a
 reload or with several VS Code windows open on the same repository: the first focused
 window to claim it shows it, and a window that is not focused waits until you switch to

@@ -1005,6 +1005,7 @@
     "CI unavailable": "CI unavailable",
     "CI passed on {0}": "CI passed on {0}",
     "CI failed on {0}: {1}": "CI failed on {0}: {1}",
+    "CI cancelled on {0}: {1}": "CI cancelled on {0}: {1}",
     "Open Checks": "Open Checks",
     "Open log": "Open log",
     "Re-run failed": "Re-run failed",
