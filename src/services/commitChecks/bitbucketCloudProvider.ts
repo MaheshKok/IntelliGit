@@ -61,6 +61,7 @@ import type {
     HostMap,
     ProviderRepoRef,
 } from "./types";
+import type { CiOperationContext } from "./ciGenerations";
 import { tokenAccountKey, type CredentialStore } from "./credentialStore";
 
 /** Built-in Bitbucket Cloud git host (the only host this provider serves). */
@@ -530,11 +531,15 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
     async continueFailedScan(
         ref: ProviderRepoRef,
         cursor: CiFailedScanCursor,
+        _ctx?: CiOperationContext,
+        isCurrent: () => boolean = () => true,
     ): Promise<CiFailedScanPage> {
         const cloudRef = ref as BitbucketCloudRepoRef;
         const refused = vscode.l10n.t("The provider's next-page link was refused.");
         if (!this.allowStepsNext(ref, cursor.runId, cursor.url)) return { error: refused };
         const token = await this.readToken(cloudRef.host, "");
+        // A caller gone stale during the token read sends nothing.
+        if (!isCurrent()) return { error: "" };
         if (typeof token !== "string") return { error: token.error ?? "" };
         const fetch = (url: string) => this.fetchWithMeta(url, authHeaders(token));
         // The budget is the step count first read; a later page's count never replaces it.

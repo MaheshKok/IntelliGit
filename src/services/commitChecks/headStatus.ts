@@ -8,7 +8,12 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ProviderCiCapabilities } from "../../shared/ci/capabilities";
-import { isCompleteSnapshot, settlementOf, type CiSettlement } from "../../shared/ci/completion";
+import {
+    hasUnfinishedWork,
+    isCompleteSnapshot,
+    settlementOf,
+    type CiSettlement,
+} from "../../shared/ci/completion";
 import { headMonitorDelayMs, HEAD_NONE_CHECK_RETRY_DELAYS_MS } from "../../shared/ci/pollSchedule";
 import { ELAPSED_TICK_MS } from "../../shared/ci/timing";
 import type {
@@ -823,6 +828,14 @@ export class HeadCiStatus {
     private async onIncomplete(poll: PollContext, snapshot: CommitChecksSnapshot): Promise<void> {
         const { run, hash, repoKey, current, capabilities } = poll;
         this.bar.render(snapshotView(snapshot)());
+        await this.observeRunning(repoKey, hash);
+        if (!current()) return;
+        if (capabilities.runs) this.trackElapsed(poll, snapshot);
+        this.schedule(run, headMonitorDelayMs(this.attempt++));
+    }
+
+    /** Records the commit as seen running, so its settle is announced; resolves once stored. */
+    private async observeRunning(repoKey: string, hash: string): Promise<void> {
         try {
             await this.toast.pendingObserved.add(repoKey, hash);
         } catch {
@@ -835,9 +848,6 @@ export class HeadCiStatus {
                 reason: "storage",
             });
         }
-        if (!current()) return;
-        if (capabilities.runs) this.trackElapsed(poll, snapshot);
-        this.schedule(run, headMonitorDelayMs(this.attempt++));
     }
 
     private async onComplete(poll: PollContext, snapshot: CommitChecksSnapshot): Promise<void> {
@@ -880,6 +890,13 @@ export class HeadCiStatus {
                 snapshot,
                 ...(settlement.detail && { detail: settlement.detail }),
             });
+        }
+        // The details can show a job the finished summary missed (a re-run just started). Only a
+        // job seen queued or running counts: a list not read in full, or a failure text that failed
+        // to load, is not a run.
+        const detail = settlement.detail;
+        if (detail && hasUnfinishedWork(detail.runs, detail.otherChecks)) {
+            await this.observeRunning(repoKey, hash);
         }
         if (!current()) return;
         if (settlement.state !== "settled" || this.deps.isFenced(hash)) {

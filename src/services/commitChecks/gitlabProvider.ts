@@ -72,6 +72,7 @@ import type {
     HostMap,
     ProviderRepoRef,
 } from "./types";
+import type { CiOperationContext } from "./ciGenerations";
 import { tokenAccountKey, type CredentialStore } from "./credentialStore";
 
 /** Narrows ProviderRepoRef with the owner path and repo name parsed from the remote URL. */
@@ -704,11 +705,15 @@ export class GitLabProvider implements CommitChecksProvider {
     async continueFailedScan(
         ref: ProviderRepoRef,
         cursor: CiFailedScanCursor,
+        _ctx?: CiOperationContext,
+        isCurrent: () => boolean = () => true,
     ): Promise<CiFailedScanPage> {
         const gitLabRef = ref as GitLabRepoRef;
         const refused = vscode.l10n.t("The provider's next-page link was refused.");
         if (!this.allowNext(ref, cursor.url)) return { error: refused };
         const token = await this.readToken(gitLabRef.host, "");
+        // A caller gone stale during the token read sends nothing.
+        if (!isCurrent()) return { error: "" };
         if (typeof token !== "string") return { error: token.error ?? "" };
         const fetch = (url: string) => this.fetchWithMeta(url, { "PRIVATE-TOKEN": token });
         // The budget is the failed-job count first read; a later page's count never replaces it.

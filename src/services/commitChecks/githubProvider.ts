@@ -78,6 +78,7 @@ import type {
     HostMap,
     ProviderRepoRef,
 } from "./types";
+import type { CiOperationContext } from "./ciGenerations";
 
 interface GitHubRepoRef extends ProviderRepoRef {
     readonly owner: string;
@@ -750,15 +751,15 @@ export class GitHubProvider implements CommitChecksProvider {
     async continueFailedScan(
         ref: ProviderRepoRef,
         cursor: CiFailedScanCursor,
+        _ctx?: CiOperationContext,
+        isCurrent: () => boolean = () => true,
     ): Promise<CiFailedScanPage> {
         // The cursor came from a guarded link, so its repository id is the one the API named.
         const repositoryId = /^\/repositories\/(\d+)\//.exec(safePathname(cursor.url))?.[1];
         const refused = vscode.l10n.t("The provider's next-page link was refused.");
         if (!this.allowNext(ref, cursor.url, repositoryId)) return { error: refused };
-        const session = await openSession("");
-        if (!isSession(session)) {
-            return { error: session.error ?? summaryForState(session.state) };
-        }
+        const session = await openScanSession(isCurrent);
+        if (!("accessToken" in session)) return session;
         // The budget is the job count first read; a later page's count never replaces it. A stop
         // or pause after the page that read it keeps it in the same page's cursor.
         let jobsTotal = cursor.jobsTotal;
@@ -1073,6 +1074,17 @@ function isSession(
     value: vscode.AuthenticationSession | CommitChecksSnapshot,
 ): value is vscode.AuthenticationSession {
     return "accessToken" in value;
+}
+
+/** The overflow scan's session, or the page to answer instead of reading one. */
+async function openScanSession(
+    isCurrent: () => boolean,
+): Promise<vscode.AuthenticationSession | CiFailedScanPage> {
+    const session = await openSession("");
+    // The sign-in can wait without bound: a caller gone stale meanwhile sends nothing.
+    if (!isCurrent()) return { error: "" };
+    if (isSession(session)) return session;
+    return { error: session.error ?? summaryForState(session.state) };
 }
 
 function githubHeaders(session: vscode.AuthenticationSession): Record<string, string> {
