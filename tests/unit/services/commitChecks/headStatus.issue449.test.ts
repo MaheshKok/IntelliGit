@@ -240,6 +240,18 @@ afterEach(async () => {
 });
 
 describe("issue #449 item 4: the seen-running record is dated by its latest sighting", () => {
+    it("repeated sightings keep one stored entry per commit", async () => {
+        let now = Date.UTC(2026, 10, 1);
+        const state = memento([]);
+        const set = new PendingObservedSet(state, () => now);
+
+        await set.add(REPO, HASH);
+        now += 6 * DAY_MS;
+        await set.add(REPO, HASH);
+
+        expect(state.store.get(PENDING_OBSERVED_KEY)).toHaveLength(1);
+    });
+
     it("a commit still seen running on day 6 is announced on day 8", async () => {
         let now = Date.UTC(2026, 10, 1);
         const set = new PendingObservedSet(memento([]), () => now);
@@ -433,6 +445,27 @@ describe("issue #449 item 5: a newer poll queued while the record is put back is
 });
 
 describe("issue #449 item 6: a claim taken while the monitor shuts down is recovered", () => {
+    it("a window that gave its claim back claims again, so another window's claim wins", async () => {
+        let firstCurrent = true;
+        const a = makeToast({
+            mkdir: async (target, options) => {
+                const made = await mkdir(target, options);
+                if (!options?.recursive) firstCurrent = false;
+                return made;
+            },
+        });
+        const b = makeToast();
+
+        // Window A claims, goes stale and gives the claim back; window B then claims and shows.
+        await a.toast.settled(settledEvent(() => firstCurrent));
+        await b.toast.settled(settledEvent(() => true));
+        expect(b.show).toHaveBeenCalledTimes(1);
+        // A's next confirming poll must find B's claim, not reuse the one it gave back.
+        await a.toast.settled(settledEvent(() => true));
+
+        expect(a.show).not.toHaveBeenCalled();
+    });
+
     it("a later monitor on the same HEAD still shows the notification", async () => {
         const state = memento();
         const gate = deferred<void>();
@@ -536,6 +569,28 @@ describe("issue #449 item 6: a claim taken while the monitor shuts down is recov
 });
 
 describe("issue #449 item 7: a cancelled run is not announced as passed", () => {
+    it("a failed job outranks a cancelled one", async () => {
+        const s = setup({
+            snapshot: async () =>
+                snapshotOf("failure", HASH, [
+                    item("build", "failure"),
+                    item("deploy", "cancelled"),
+                ]),
+            detail: async () =>
+                detailOf(
+                    [
+                        { name: "build", state: "failure" },
+                        { name: "deploy", state: "cancelled" },
+                    ],
+                    { runState: "failure" },
+                ),
+        });
+        await track(new HeadCiStatus(s.deps)).onRepositoryChanged();
+        await settle();
+
+        expect(s.show.mock.calls[0]?.[0]).toBe(`CI failed on ${HASH.slice(0, 7)}: build`);
+    });
+
     it("names the cancelled job of the detail", async () => {
         const s = setup({
             snapshot: async () =>
@@ -626,6 +681,15 @@ describe("issue #449 item 8: a poll never pairs the old HEAD with a new reposito
 });
 
 describe("issue #449 item 9: no notification while a re-run's fence holds", () => {
+    it("the fence is read for the HEAD commit, not for the repository", async () => {
+        const s = setup({ isFenced: (key: string) => key === HASH });
+        const status = track(new HeadCiStatus(s.deps));
+        await status.onRepositoryChanged();
+        await settle();
+
+        expect(s.show).not.toHaveBeenCalled();
+    });
+
     it("waits while the fence holds after the detail read", async () => {
         const s = setup({ isFenced: () => true });
         const status = track(new HeadCiStatus(s.deps));
