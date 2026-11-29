@@ -40,8 +40,8 @@ export function useCommitGraphMessages(params: {
     } = params;
     const selectedHashRef = useRef<string | null>(selectedHash);
     const ciRepoKeyRef = useRef(ciRepoKey);
-    // An Open Checks request received before any detail waits for the next detail, whose
-    // repository decides whether it applies (as in CommitInfoApp).
+    // An Open Checks request received before any repository is known waits for the next detail
+    // or cleared detail, whose repository decides whether it applies (as in CommitInfoApp).
     const heldChecksRef = useRef<{ repoKey: string; hash: string } | undefined>(undefined);
     const selectFirstOnNextLoadRef = useRef(false);
     useLayoutEffect(() => {
@@ -80,6 +80,14 @@ export function useCommitGraphMessages(params: {
                     vscode.postMessage({ type: "selectCommit", hash });
                 }
                 openChecksTab();
+            };
+            // A detail or a cleared detail names the repository now shown; a held request for it
+            // opens, one for another repository is dropped.
+            const adoptCiRepoKey = (repoKey: string | undefined): void => {
+                ciRepoKeyRef.current = repoKey;
+                const held = heldChecksRef.current;
+                heldChecksRef.current = undefined;
+                if (held && held.repoKey === repoKey) showChecks(held.hash);
             };
             switch (data.type) {
                 case "loadCommits": {
@@ -151,12 +159,7 @@ export function useCommitGraphMessages(params: {
                         iconFonts: data.iconFonts,
                         ciRepoKey: data.ciRepoKey,
                     });
-                    ciRepoKeyRef.current = data.ciRepoKey;
-                    {
-                        const held = heldChecksRef.current;
-                        heldChecksRef.current = undefined;
-                        if (held && held.repoKey === data.ciRepoKey) showChecks(held.hash);
-                    }
+                    adoptCiRepoKey(data.ciRepoKey);
                     break;
                 case "clearCommitDetail":
                     // The host ended the run of the repository it left; a Checks tab that is not
@@ -167,6 +170,8 @@ export function useCommitGraphMessages(params: {
                         loading: data.loading ?? false,
                         ciRepoKey: data.ciRepoKey,
                     });
+                    // Read now, not on the next render: a request can follow before React re-renders.
+                    if (data.ciRepoKey !== undefined) adoptCiRepoKey(data.ciRepoKey);
                     break;
                 case "setCommitChecks":
                     dispatch({ type: "setCommitChecks", snapshot: data.snapshot });
