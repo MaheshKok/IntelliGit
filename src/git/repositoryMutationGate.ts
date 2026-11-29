@@ -1,5 +1,5 @@
-import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
 import { RepositoryMutationCoordinator } from "./mutationCoordinator";
 import { acquireWithBoundedWait } from "./boundedLockRetry";
 import { RepositoryLock } from "./repositoryLock";
@@ -30,7 +30,7 @@ export class RepositoryMutationGate {
     ) {
         this.acquireTimeoutMs = options.acquireTimeoutMs ?? REPOSITORY_GATE_ACQUIRE_TIMEOUT_MS;
         this.acquireRetryDelayMs = options.acquireRetryDelayMs ?? 150;
-        this.resolveRepositoryRoot = options.resolveRepositoryRoot ?? realpath;
+        this.resolveRepositoryRoot = options.resolveRepositoryRoot ?? realpathOrResolve;
     }
 
     /** Runs a short Git mutation while holding both serialization layers. */

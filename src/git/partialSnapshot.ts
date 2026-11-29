@@ -1,10 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { GitExecutor } from "./executor";
 import { assertRepoRelativePath } from "../utils/repoRelativePath";
+import { realpathOrResolve } from "../utils/realpath";
 import { assertContainedParent } from "../shelf/recoveryPaths";
 import { changeFingerprint, parseChangeDiff } from "../changes/parseDiff";
 import type { ChangeFileView } from "../webviews/protocol/changeSelection";
@@ -102,7 +103,7 @@ export async function readPartialSnapshot(
     side: "working" | "index",
 ): Promise<PartialFileSnapshot> {
     const file = assertRepoRelativePath(filePath);
-    const root = await realpath(requestedRoot);
+    const root = await realpathOrResolve(requestedRoot);
     // `--path-format` changes only the options after it, so the index path stays relative.
     const [actualTop, actualGitDir, gitIndexPath, actualCommonDir, head] = await revParse(
         executor,
@@ -118,9 +119,9 @@ export async function readPartialSnapshot(
         ],
         5,
     );
-    if ((await realpath(actualTop)) !== root) throw new Error("The repository changed.");
-    const gitDir = await realpath(actualGitDir);
-    const commonDir = await realpath(actualCommonDir);
+    if ((await realpathOrResolve(actualTop)) !== root) throw new Error("The repository changed.");
+    const gitDir = await realpathOrResolve(actualGitDir);
+    const commonDir = await realpathOrResolve(actualCommonDir);
     await assertPartialOperationIdle(gitDir);
     const ref = await readPartialRef(executor);
     const indexPath = path.resolve(root, gitIndexPath);
@@ -224,8 +225,8 @@ export async function assertPartialSnapshotCurrent(
         ["--show-toplevel", "--absolute-git-dir", "--git-path", "index"],
         3,
     );
-    const root = await realpath(top);
-    const gitDir = await realpath(actualGitDir);
+    const root = await realpathOrResolve(top);
+    const gitDir = await realpathOrResolve(actualGitDir);
     const indexPath = path.resolve(root, gitIndexPath);
     if (root !== snapshot.root || gitDir !== snapshot.gitDir || indexPath !== snapshot.indexPath) {
         throw new Error("The repository changed.");

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
 import {
     assertPartialSnapshotCurrent,
     MAX_PARTIAL_TEXT_BYTES,
@@ -259,7 +260,10 @@ async function assertSnapshot(
     head: string,
     dependencies: ShelfCaptureDependencies,
 ): Promise<void> {
-    if (snapshot.head !== head || snapshot.root !== (await realpath(dependencies.repositoryRoot)))
+    if (
+        snapshot.head !== head ||
+        snapshot.root !== (await realpathOrResolve(dependencies.repositoryRoot))
+    )
         throw new Error("Selected files require one current snapshot and shared base.");
     await assertPartialSnapshotCurrent(dependencies.executor, snapshot);
 }

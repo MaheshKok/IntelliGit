@@ -162,23 +162,29 @@ export async function activateRepositoryMode(
                     // Targeted operations refuse unconnected metadata; activation goes on.
                     logShelfWarning(`changelists connect for ${repository.root}`, error);
                 }
-                const shelfPaths = await resolveShelfPaths({
-                    repositoryRoot: repository.root,
-                    globalStoragePath,
-                    overridePath: shelfSettings.pathOverride,
-                });
-                shelfServices.set(
-                    repository.root,
-                    new ShelfService({
+                try {
+                    const shelfPaths = await resolveShelfPaths({
                         repositoryRoot: repository.root,
-                        executor: shelfExecutor,
-                        store: new ShelfStore(shelfPaths),
-                        gate: mutationGate,
-                        changelists,
-                        recordBaseRevisions: shelfSettings.recordBaseRevisions,
-                        recoveryMinimumRetentionMs: shelfSettings.recoveryRetentionMs,
-                    }),
-                );
+                        globalStoragePath,
+                        overridePath: shelfSettings.pathOverride,
+                        resolveStorageAliases: true,
+                    });
+                    shelfServices.set(
+                        repository.root,
+                        new ShelfService({
+                            repositoryRoot: repository.root,
+                            executor: shelfExecutor,
+                            store: new ShelfStore(shelfPaths),
+                            gate: mutationGate,
+                            changelists,
+                            recordBaseRevisions: shelfSettings.recordBaseRevisions,
+                            recoveryMinimumRetentionMs: shelfSettings.recoveryRetentionMs,
+                        }),
+                    );
+                } catch (error) {
+                    // One repository's shelf storage must not abort activation for every other one.
+                    logShelfWarning(`shelf initialization for ${repository.root}`, error);
+                }
             }),
         );
     }

@@ -20,9 +20,19 @@ vi.mock("node:fs", async (importOriginal) => {
     return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
 });
 
+const linkMock = vi.hoisted(() => ({
+    implementation: undefined as typeof import("node:fs/promises").link | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    linkMock.implementation = actual.link;
+    return { ...actual, link: vi.fn(actual.link) };
+});
+
 let root: string;
 let gitDir: string;
 beforeEach(async () => {
+    vi.mocked(fs.link).mockImplementation(linkMock.implementation!);
     root = await mkdtemp(path.join(tmpdir(), "intelligit-changelist-storage-"));
     gitDir = path.join(root, ".git");
     await mkdir(gitDir);
@@ -214,6 +224,39 @@ describe("authoritative worktree changelist persistence", () => {
             });
         },
     );
+
+    it("publishes a migration backup when the filesystem rejects hard links", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const value = { root, legacy: undefined, state: new ChangelistStore().get(root) };
+        vi.mocked(fs.link).mockRejectedValueOnce(
+            Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" }),
+        );
+
+        await persistence.backup(value);
+
+        const filename = path.join(persistence.directory, "migration.json");
+        expect(JSON.parse(await readFile(filename, "utf8"))).toEqual({
+            root,
+            state: value.state,
+        });
+        await persistence.backup(value);
+        expect(JSON.parse(await readFile(filename, "utf8"))).toEqual({
+            root,
+            state: value.state,
+        });
+    });
+
+    it("connects and writes a draft when the filesystem rejects hard links", async () => {
+        const store = new ChangelistStore();
+        vi.mocked(fs.link).mockRejectedValue(
+            Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" }),
+        );
+
+        await store.connect(root, gitDir);
+        await store.saveDraft(root, "all", "", "Draft without hard links");
+
+        expect(store.draft(root, "all")).toBe("Draft without hard links");
+    });
 
     it("hydrates native SCM from disk before attaching after a workspace reload", async () => {
         const legacy = storage();

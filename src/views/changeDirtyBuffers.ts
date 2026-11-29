@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
-import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
 
 /** Matches canonical file identities, including macOS /var and /private/var aliases. */
 export async function assertChangeBuffersSaved(
@@ -8,7 +8,7 @@ export async function assertChangeBuffersSaved(
     files: readonly string[],
 ): Promise<void> {
     const targets = new Set(
-        await Promise.all(files.map((file) => realpath(path.join(root, file)))),
+        await Promise.all(files.map((file) => realpathOrResolve(path.join(root, file)))),
     );
     const documents = [
         ...vscode.workspace.textDocuments,
@@ -16,10 +16,10 @@ export async function assertChangeBuffersSaved(
     ];
     for (const document of documents) {
         if (!document.isDirty || !["file", "vscode-remote"].includes(document.uri.scheme)) continue;
-        const current = await realpath(document.uri.fsPath)
+        const current = await realpathOrResolve(document.uri.fsPath)
             .catch(async () =>
                 path.join(
-                    await realpath(path.dirname(document.uri.fsPath)),
+                    await realpathOrResolve(path.dirname(document.uri.fsPath)),
                     path.basename(document.uri.fsPath),
                 ),
             )

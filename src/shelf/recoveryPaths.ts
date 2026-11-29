@@ -1,6 +1,7 @@
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { RecoverySafetyError } from "./recoveryGit";
+import { realpathOrResolve } from "../utils/realpath";
 
 /** Resolves a repository-relative worktree path without allowing lexical escape. */
 export function resolveRepositoryPath(repositoryRoot: string, relativePath: string): string {
@@ -61,8 +62,8 @@ export function assertRepositoryRelativePath(value: string): string {
 /** Realpath-checks an existing target parent against the repository root. */
 export async function assertContainedParent(repositoryRoot: string, target: string): Promise<void> {
     const [root, parent] = await Promise.all([
-        realpath(repositoryRoot),
-        realpath(path.dirname(target)),
+        realpathOrResolve(repositoryRoot),
+        realpathOrResolve(path.dirname(target)),
     ]);
     assertContained(root, parent);
 }
@@ -96,7 +97,7 @@ async function walkContainedParent(
     target: string,
     createMissing: boolean,
 ): Promise<void> {
-    const root = await realpath(repositoryRoot);
+    const root = await realpathOrResolve(repositoryRoot);
     const rootLexical = path.resolve(repositoryRoot);
     const parentLexical = path.resolve(path.dirname(target));
     const relative = path.relative(rootLexical, parentLexical);
@@ -120,7 +121,7 @@ async function walkContainedParent(
         if (!details.isDirectory() || details.isSymbolicLink()) {
             throw new RecoverySafetyError("Recovery write escaped the repository root.");
         }
-        current = await realpath(candidate);
+        current = await realpathOrResolve(candidate);
         assertContained(root, current);
     }
 }

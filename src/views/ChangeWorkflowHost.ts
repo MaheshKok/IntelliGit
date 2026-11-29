@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import path from "node:path";
-import { open, realpath, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { ShelfService } from "../services/shelfService";
@@ -26,6 +26,7 @@ import { assertRepoPathArray, assertString } from "./messageValidation";
 import { commitSelectedFromPanel, runGitOperationFromPanel } from "./commitPanelActions";
 import { showDiffFromPanel } from "./panelFileActions";
 import { getErrorMessage } from "../utils/errors";
+import { realpathOrResolve } from "../utils/realpath";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { showTimedWarningMessage } from "../utils/notifications";
 import { PartialIndexPublicationError } from "../git/partialIndexTransaction";
@@ -1368,7 +1369,7 @@ export class ChangeWorkflowHost {
             return { message: vscode.l10n.t("Patch export cancelled."), removed: false };
         if (destination.scheme !== "file") throw new Error("Choose a local patch file.");
         const target = path.join(
-            await realpath(path.dirname(destination.fsPath)),
+            await realpathOrResolve(path.dirname(destination.fsPath)),
             path.basename(destination.fsPath),
         );
         const source = path.join(snapshot.root, snapshot.view.path);
