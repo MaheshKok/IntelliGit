@@ -517,4 +517,124 @@ describe("useCommitGraphMessages", () => {
             }
         });
     });
+
+    describe("an Open Checks request and a cleared commit detail (#449)", () => {
+        const HEAD = "e".repeat(40);
+        const OLD = "f".repeat(40);
+
+        /** Posts without `act`, so several messages land before React re-renders. */
+        function send(data: unknown): void {
+            window.dispatchEvent(new MessageEvent("message", { data }));
+        }
+
+        async function mount(postMessage = vi.fn()) {
+            const host = document.createElement("div");
+            document.body.appendChild(host);
+            const root = createRoot(host);
+            checksTab.open.mockClear();
+            await act(async () => {
+                root.render(
+                    <Harness dispatch={vi.fn()} postMessage={postMessage} selectedHash={null} />,
+                );
+            });
+            return async () => {
+                await act(async () => {
+                    root.unmount();
+                });
+                host.remove();
+            };
+        }
+
+        it("a request for the repository the host switched to opens the Checks tab (item 14)", async () => {
+            const postMessage = vi.fn();
+            const unmount = await mount(postMessage);
+            try {
+                post({ type: "setCommitDetail", detail: { hash: OLD }, ciRepoKey: "/repo-a" });
+                // The switch's cleared detail and the request land before React re-renders.
+                act(() => {
+                    send({ type: "clearCommitDetail", ciRepoKey: "/repo-b" });
+                    send({ type: "openChecksTab", repoKey: "/repo-b", hash: HEAD });
+                });
+
+                expect(
+                    checksTab.open,
+                    "a request for the repository the cleared detail names must open the Checks tab",
+                ).toHaveBeenCalledTimes(1);
+                expect(postMessage).toHaveBeenCalledWith({ type: "selectCommit", hash: HEAD });
+            } finally {
+                await unmount();
+            }
+        });
+
+        it("a request for the repository the host left is dropped (item 14)", async () => {
+            const unmount = await mount();
+            try {
+                post({ type: "setCommitDetail", detail: { hash: OLD }, ciRepoKey: "/repo-a" });
+                act(() => {
+                    send({ type: "clearCommitDetail", ciRepoKey: "/repo-b" });
+                    send({ type: "openChecksTab", repoKey: "/repo-a", hash: HEAD });
+                });
+
+                expect(
+                    checksTab.open,
+                    "a request for the repository the host left must not open the Checks tab",
+                ).not.toHaveBeenCalled();
+            } finally {
+                await unmount();
+            }
+        });
+
+        it("a request with no cached detail opens though the graph loads no commits (item 15)", async () => {
+            const postMessage = vi.fn();
+            const unmount = await mount(postMessage);
+            try {
+                // The host's ready handler with no detail cached: a cleared detail, then the request.
+                post({ type: "clearCommitDetail", ciRepoKey: "/repo" });
+                post({ type: "openChecksTab", repoKey: "/repo", hash: HEAD });
+                // A filter that matches nothing: no row, so no detail ever follows.
+                post({ type: "loadCommits", commits: [], hasMore: false });
+
+                expect(
+                    checksTab.open,
+                    "a request for the cleared detail's repository must open without waiting for a detail",
+                ).toHaveBeenCalledTimes(1);
+                expect(
+                    postMessage,
+                    "HEAD must be selected so the host loads its detail",
+                ).toHaveBeenCalledWith({ type: "selectCommit", hash: HEAD });
+            } finally {
+                await unmount();
+            }
+        });
+
+        it("a request held before the cleared detail opens once that detail names its repository (item 15)", async () => {
+            const unmount = await mount();
+            try {
+                post({ type: "openChecksTab", repoKey: "/repo", hash: HEAD });
+                post({ type: "clearCommitDetail", ciRepoKey: "/repo" });
+
+                expect(
+                    checksTab.open,
+                    "a held request must open once a cleared detail names its repository",
+                ).toHaveBeenCalledTimes(1);
+            } finally {
+                await unmount();
+            }
+        });
+
+        it("keeps the repository check: a cleared detail for another repository does not open a held request", async () => {
+            const unmount = await mount();
+            try {
+                post({ type: "openChecksTab", repoKey: "/old-repo", hash: HEAD });
+                post({ type: "clearCommitDetail", ciRepoKey: "/repo" });
+
+                expect(
+                    checksTab.open,
+                    "a held request for another repository must not open the Checks tab",
+                ).not.toHaveBeenCalled();
+            } finally {
+                await unmount();
+            }
+        });
+    });
 });
