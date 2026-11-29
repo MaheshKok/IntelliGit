@@ -594,6 +594,28 @@ describe("issue #449 item 7: a cancelled run is not announced as passed", () => 
         expect(s.show.mock.calls[0]?.[0]).toBe(`CI failed on ${HASH.slice(0, 7)}: build`);
     });
 
+    // Bitbucket: an errored or stopped pipeline whose steps never ran, with its own build
+    // status left out of the other checks, so only the run's state tells what happened.
+    it.each([
+        ["failed", "failure", "CI failed on"],
+        ["stopped", "cancelled", "CI cancelled on"],
+    ] as const)(
+        "names a %s run that has no failed or cancelled step",
+        async (_label, runState, verb) => {
+            const s = setup({
+                snapshot: async () =>
+                    snapshotOf("failure", HASH, [
+                        item("pipeline", runState === "failure" ? "failure" : "cancelled"),
+                    ]),
+                detail: async () => detailOf([{ name: "build", state: "skipped" }], { runState }),
+            });
+            await track(new HeadCiStatus(s.deps)).onRepositoryChanged();
+            await settle();
+
+            expect(s.show.mock.calls[0]?.[0]).toBe(`${verb} ${HASH.slice(0, 7)}: CI`);
+        },
+    );
+
     it("names the cancelled job of the detail", async () => {
         const s = setup({
             snapshot: async () =>
