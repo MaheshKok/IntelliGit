@@ -279,7 +279,7 @@ export class CommitCiDetailService {
         ) {
             this.touch(key, cached);
             this.traceOutcome("hit-l1", cached.data, serve);
-            this.startScans(key, cached, this.captureGeneration(key));
+            this.startScans(key, cached);
             return served(cached);
         }
         const inflight = this.joinable(key, options);
@@ -300,7 +300,7 @@ export class CommitCiDetailService {
                 if (newer && newer !== cached) {
                     if (!this.inflight.has(key) && this.isFresh(newer) && this.isServable(newer)) {
                         this.traceOutcome("hit-l1", newer.data, serve);
-                        this.startScans(key, newer, this.captureGeneration(key));
+                        this.startScans(key, newer);
                         return served(newer);
                     }
                     // The newer entry expired while the read waited: fetch, never fall back.
@@ -402,7 +402,7 @@ export class CommitCiDetailService {
                     if (isCurrent(data)) {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
-                        this.startScans(key, entry, generation);
+                        this.startScans(key, entry);
                         // The newest requester outside the failed-Refresh list missed the held
                         // pages; a finished scan sends it none later. Read before the fan-out,
                         // which may drop the list.
@@ -752,27 +752,29 @@ export class CommitCiDetailService {
      * Starts a page loop for each scan left running with none (new, or its requester left), or
      * left paused past its cooldown (its timer fired while no current entry held it).
      */
-    private startScans(key: string, entry: DetailEntry, generation: Generation): void {
+    private startScans(key: string, entry: DetailEntry): void {
         for (const scan of entry.scans?.values() ?? []) {
             if (scan.active) continue;
             if (scan.state === "paused" && (scan.pausedUntil ?? Infinity) <= this.now()) {
                 scan.state = "running";
             }
-            if (scan.state === "running") void this.runScan(key, scan, generation);
+            if (scan.state === "running") void this.runScan(key, scan);
         }
     }
 
     /**
-     * Reads one failed-job page at a time while the scan's entry, run attempt, key generation
-     * and requester stay current. A gate cooldown pauses until it ends; a changed run or attempt
-     * stops for good; any other failure stops with found jobs and the cursor kept, so a refresh
-     * resumes from there.
+     * Reads one failed-job page at a time while the scan's entry, run attempt and requester stay
+     * current. A gate cooldown pauses until it ends; a changed run or attempt stops for good; any
+     * other failure stops with found jobs and the cursor kept, so a refresh resumes from there.
+     * Judged under the key's generation at each step, as the pause timer is: another window's
+     * store clear carries the scan, even mid-page, into the entry the next read fetches.
      */
-    private async runScan(key: string, scan: ScanState, generation: Generation): Promise<void> {
+    private async runScan(key: string, scan: ScanState): Promise<void> {
         scan.active = true;
         try {
             while (scan.state === "running") {
                 const requester = this.scanHooks.get(key);
+                const generation = this.captureGeneration(key);
                 const live = this.isScanLive(key, scan, generation);
                 if (!requester?.hooks.isCurrent() || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
@@ -789,7 +791,8 @@ export class CommitCiDetailService {
                 const latest = this.scanHooks.get(key) ?? requester;
                 // A stale requester's page is dropped; the cursor stays for the next request
                 // but keeps the budget the page froze, so a later page cannot raise it.
-                const liveAfter = this.isScanLive(key, scan, generation);
+                const after = this.captureGeneration(key);
+                const liveAfter = this.isScanLive(key, scan, after);
                 if (!latest.hooks.isCurrent() || !liveAfter) {
                     const frozen = "next" in page ? page.next?.jobsTotal : undefined;
                     if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
@@ -797,7 +800,7 @@ export class CommitCiDetailService {
                     }
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
-                    if (this.isScanOwned(key, scan, generation)) {
+                    if (this.isScanOwned(key, scan, after)) {
                         this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
                     }
                     return;
@@ -845,7 +848,9 @@ export class CommitCiDetailService {
         scan.pausedUntil = page.pausedUntil;
         setTimeout(
             () => {
-                if (scan.state !== "paused") return;
+                // A read may have resumed this pause early and a later page paused it again:
+                // that pause has its own timer.
+                if (scan.state !== "paused" || scan.pausedUntil !== page.pausedUntil) return;
                 const generation = this.captureGeneration(key);
                 if (!this.isScanLive(key, scan, generation)) {
                     // A re-run or cancel since stops the resume: the listed views of failed
@@ -856,7 +861,7 @@ export class CommitCiDetailService {
                     return;
                 }
                 scan.state = "running";
-                void this.runScan(key, scan, generation);
+                void this.runScan(key, scan);
             },
             Math.max(0, page.pausedUntil - this.now()),
         );
