@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.38] - 2026-11-30
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the search for more failed jobs no longer stays on "paused" forever after another VS Code window clears its saved CI results. It picks up again once its wait ends. A view whose Refresh failed now shows that search as stopped when a re-run or cancel ends in another window, instead of showing it as still running. Nothing else changes in the extension yet.
+
 ## [0.43.37] - 2026-11-30
 
 ### Fixed

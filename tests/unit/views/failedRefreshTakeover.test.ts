@@ -1991,9 +1991,9 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         store.clear();
         const next = await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
         expect(
-            [f.fetch.mock.calls.length, next.runs[0]?.failedScan?.state],
-            "setup: the new entry carries the paused scan",
-        ).toEqual([2, "paused"]);
+            [f.fetch.mock.calls.length, f.page.mock.calls.length, next.runs[0]?.failedScan?.state],
+            "a read during the cooldown carries the scan paused, with no page read early",
+        ).toEqual([2, 1, "paused"]);
         await vi.advanceTimersByTimeAsync(1_000);
         expect(
             [f.page.mock.calls.length, last()],

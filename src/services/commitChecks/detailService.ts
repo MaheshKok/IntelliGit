@@ -43,6 +43,8 @@ interface ScanState {
     error?: string;
     /** True while a page loop runs, so a refetch never starts a second one. */
     active: boolean;
+    /** When the last gate cooldown ends; read once the scan is paused. */
+    pausedUntil?: number;
     /** Another attempt's data was seen: the detail stays incomplete and the scan is never resumed. */
     remoteChanged?: true;
 }
@@ -523,7 +525,11 @@ export class CommitCiDetailService {
         this.fenceEndCount += 1;
         this.fenceEnds.set(hash, this.fenceEndCount);
         for (const [key, entry] of this.cache) {
-            if (entry.data.hash === hash) this.cache.delete(key);
+            if (entry.data.hash !== hash) continue;
+            // No page of the dropped entry reaches the listed views of failed Refreshes, and one
+            // may not listen for this end yet. The list stays, so the next fetch reaches them.
+            this.retireFailedRefreshHooks(key);
+            this.cache.delete(key);
         }
         const end = this.fenceEndCount;
         this.staleStored.set(hash, end);
@@ -742,10 +748,17 @@ export class CommitCiDetailService {
         }
     }
 
-    /** Starts a page loop for each scan left running with none (new, or its requester left). */
+    /**
+     * Starts a page loop for each scan left running with none (new, or its requester left), or
+     * left paused past its cooldown (its timer fired while no current entry held it).
+     */
     private startScans(key: string, entry: DetailEntry, generation: Generation): void {
         for (const scan of entry.scans?.values() ?? []) {
-            if (!scan.active && scan.state === "running") void this.runScan(key, scan, generation);
+            if (scan.active) continue;
+            if (scan.state === "paused" && (scan.pausedUntil ?? Infinity) <= this.now()) {
+                scan.state = "running";
+            }
+            if (scan.state === "running") void this.runScan(key, scan, generation);
         }
     }
 
@@ -802,7 +815,7 @@ export class CommitCiDetailService {
                     scan.remoteChanged = true;
                     outcome = "failed";
                 } else if ("pausedUntil" in page) {
-                    this.pauseScan(key, scan, generation, page);
+                    this.pauseScan(key, scan, page);
                     outcome = "paused";
                 } else {
                     outcome = applyPage(scan, page);
@@ -816,18 +829,24 @@ export class CommitCiDetailService {
         }
     }
 
-    /** A gate cooldown: the scan pauses, then resumes while it is still live. */
+    /**
+     * A gate cooldown: the scan pauses, then resumes while it is still live. Judged under the
+     * key's generation when the cooldown ends: another window's store clear meanwhile carries the
+     * paused scan into the entry the next read fetches, which then owns it. invalidate() and
+     * clear() empty the cache, so no scan is carried past them.
+     */
     private pauseScan(
         key: string,
         scan: ScanState,
-        generation: Generation,
         page: Extract<CiFailedScanPage, { pausedUntil: number }>,
     ): void {
         if (page.next) scan.cursor = page.next;
         scan.state = "paused";
+        scan.pausedUntil = page.pausedUntil;
         setTimeout(
             () => {
                 if (scan.state !== "paused") return;
+                const generation = this.captureGeneration(key);
                 if (!this.isScanLive(key, scan, generation)) {
                     // A re-run or cancel since stops the resume: the listed views of failed
                     // Refreshes never re-read, so they must not keep showing it paused.
