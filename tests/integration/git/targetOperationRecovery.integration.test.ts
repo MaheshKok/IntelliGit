@@ -157,6 +157,8 @@ const cases: {
         candidate: "replaced",
     },
     { kind: "cherry-pick", scenario: "partialInstall", stop: "beforeInstall:affected" },
+    { kind: "cherry-pick", scenario: "partialTarget", stop: "beforeInstall:affected" },
+    { kind: "cherry-pick", scenario: "orphanTarget", stop: "beforeInstall:affected" },
     ...[
         "markerless",
         "unrelatedAtLock",
@@ -344,6 +346,16 @@ it.each(cases)(
                                 path.join(root, ".intelligit-recovery", id, "0.install"),
                                 scenario === "partialInstall" ? "cur" : "foreign\n",
                             );
+                        // A crash in the no-hard-link copy leaves the start of the saved bytes
+                        // and the complete install source; an orphan has no source.
+                        if (scenario.endsWith("Target") && point === "beforeInstall:affected") {
+                            await writeFile(path.join(root, "affected"), "cur");
+                            if (scenario === "partialTarget")
+                                await writeFile(
+                                    path.join(root, ".intelligit-recovery", id, "0.install"),
+                                    "current\n",
+                                );
+                        }
                         if (scenario === "affectedAtPublication" && point === "beforeIndexPublish")
                             await writeFile(path.join(root, "affected"), "external\n");
                         if (scenario === "nativeAtQuit" && point === "beforeQuit")
@@ -476,15 +488,32 @@ it.each(cases)(
                 await store.connect(root, gitDir);
                 lease = await store.acquireTargetOperationLease(root);
                 const recovered = store.get(root);
+                const restarted = () =>
+                    abortTargetNativeOperation(git, persistence, store, lease, {
+                        id,
+                        revision: recovered.revision,
+                        expectedPhase: recovered.pendingTargetOperation!.phase,
+                    });
+                if (scenario === "orphanTarget") {
+                    await expect(
+                        restarted(),
+                        "a prefix file without its install source belongs to someone else",
+                    ).rejects.toThrow("collided with changed bytes");
+                    await expect(readFile(path.join(root, "affected"), "utf8")).resolves.toBe(
+                        "cur",
+                    );
+                    return;
+                }
                 if (recovered.pendingTargetOperation)
                     await expect(
-                        abortTargetNativeOperation(git, persistence, store, lease, {
-                            id,
-                            revision: recovered.revision,
-                            expectedPhase: recovered.pendingTargetOperation.phase,
-                        }),
+                        restarted(),
                         "a restarted abort must finish from the last durable checkpoint",
                     ).resolves.toBeUndefined();
+                if (scenario === "partialTarget")
+                    await expect(
+                        lstat(path.join(root, ".intelligit-recovery", id, "0.install")),
+                        "a finished copy removes its install source",
+                    ).rejects.toThrow("ENOENT");
             } else
                 await expect(
                     abort(),

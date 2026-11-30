@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { linkOrCopyExclusive } from "../../../src/utils/exclusiveFile";
+import { completeInterruptedCopy, linkOrCopyExclusive } from "../../../src/utils/exclusiveFile";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const mocks = vi.hoisted(() => ({ link: vi.fn() }));
@@ -56,6 +56,23 @@ describe("linkOrCopyExclusive", () => {
         );
     });
 
+    it.skipIf(process.platform === "win32")(
+        "keeps the temporary file's permission bits when the filesystem rejects hard links",
+        async () => {
+            const { directory, file } = await temporaryFile("#!/bin/sh\n");
+            // Group-write survives only an explicit chmod, never the usual 022 umask.
+            await chmod(file, 0o775);
+            const target = path.join(directory, "target");
+            mocks.link.mockRejectedValueOnce(
+                Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" }),
+            );
+
+            await linkOrCopyExclusive(file, target);
+
+            expect((await stat(target)).mode & 0o777).toBe(0o775);
+        },
+    );
+
     it("keeps an existing target when the filesystem rejects hard links", async () => {
         const { directory, file } = await temporaryFile("new payload");
         const target = path.join(directory, "target");
@@ -79,5 +96,50 @@ describe("linkOrCopyExclusive", () => {
 
         await expect(linkOrCopyExclusive(file, target)).rejects.toBe(error);
         await expect(readFile(target)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+});
+
+describe("completeInterruptedCopy", () => {
+    const bytes = Buffer.from("complete payload");
+
+    it("finishes a target that holds the start of the bytes", async () => {
+        const { directory } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, bytes.subarray(0, 5));
+
+        expect(await completeInterruptedCopy(target, bytes)).toBe(true);
+        expect(await readFile(target)).toEqual(bytes);
+    });
+
+    it("finishes an empty target left right after the exclusive create", async () => {
+        const { directory } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, "");
+
+        expect(await completeInterruptedCopy(target, bytes)).toBe(true);
+        expect(await readFile(target)).toEqual(bytes);
+    });
+
+    it.each([
+        ["other bytes", "complete PAY"],
+        ["a full-size file", "complete paylo\0\0"],
+        ["a longer file", "complete payload and more"],
+    ])("leaves %s untouched", async (_label, contents) => {
+        const { directory } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, contents);
+
+        expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+        expect(await readFile(target, "utf8")).toBe(contents);
+    });
+
+    it("leaves a link untouched", async () => {
+        const { directory } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        const elsewhere = path.join(directory, "elsewhere");
+        await mkdir(elsewhere);
+        await symlink(elsewhere, target, "junction");
+
+        expect(await completeInterruptedCopy(target, bytes)).toBe(false);
     });
 });

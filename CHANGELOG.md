@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.37] - 2026-11-30
+
+### Fixed
+
+- On drives that cannot make hard links, such as WinFsp drives, a file IntelliGit was saving when VS Code closed or crashed no longer blocks undoing an operation or saving changelists afterwards. IntelliGit now finishes the half-saved file the next time instead of stopping with an error you had to fix by hand.
+
 ## [0.43.36] - 2026-11-29
 
 ### Fixed

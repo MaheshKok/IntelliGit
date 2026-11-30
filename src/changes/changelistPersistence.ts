@@ -14,7 +14,7 @@ import type {
 import { changeFingerprint } from "./parseDiff";
 import { assertRepoRelativePath } from "../utils/repoRelativePath";
 import { realpathOrResolve } from "../utils/realpath";
-import { linkOrCopyExclusive } from "../utils/exclusiveFile";
+import { completeInterruptedCopy, linkOrCopyExclusive } from "../utils/exclusiveFile";
 import { resolveNoFollowFlag } from "../shelf/noFollowFlag";
 import {
     snapshotReference,
@@ -568,7 +568,8 @@ export class ChangelistPersistence {
     /** Create-only publication validates an existing digest instead of overwriting corrupt evidence. */
     private async publishImmutable(filename: string, bytes: string): Promise<void> {
         try {
-            if ((await this.readImmutable(filename)) !== bytes) throw new ChangelistEvidenceError();
+            if ((await this.readImmutable(filename)) !== bytes)
+                await this.finishInterruptedObject(filename, Buffer.from(bytes));
             await this.syncDirectory(path.dirname(filename));
             return;
         } catch (error) {
@@ -578,16 +579,22 @@ export class ChangelistPersistence {
             await this.publish(filename, bytes, true, true);
         } catch (error) {
             if (!hasCode(error, "EEXIST")) throw error;
-            if ((await this.readImmutable(filename)) !== bytes) throw new ChangelistEvidenceError();
+            if ((await this.readImmutable(filename)) !== bytes)
+                await this.finishInterruptedObject(filename, Buffer.from(bytes));
             await this.syncDirectory(path.dirname(filename));
         }
+    }
+
+    /** A crash in the no-hard-link copy leaves the start of an object's bytes; anything else is refused. */
+    private async finishInterruptedObject(filename: string, bytes: Uint8Array): Promise<void> {
+        if (!(await completeInterruptedCopy(filename, bytes))) throw new ChangelistEvidenceError();
     }
 
     /** Create-only binary publication never replaces a same-name object with different bytes. */
     private async publishImmutableBytes(filename: string, bytes: Uint8Array): Promise<void> {
         try {
             if (!Buffer.from(await this.readImmutableBytes(filename)).equals(Buffer.from(bytes)))
-                throw new ChangelistEvidenceError();
+                await this.finishInterruptedObject(filename, bytes);
             await this.syncDirectory(path.dirname(filename));
             return;
         } catch (error) {
@@ -598,7 +605,7 @@ export class ChangelistPersistence {
         } catch (error) {
             if (!hasCode(error, "EEXIST")) throw error;
             if (!Buffer.from(await this.readImmutableBytes(filename)).equals(Buffer.from(bytes)))
-                throw new ChangelistEvidenceError();
+                await this.finishInterruptedObject(filename, bytes);
             await this.syncDirectory(path.dirname(filename));
         }
     }
@@ -887,6 +894,8 @@ export class ChangelistPersistence {
             await this.publish(filename, value, true);
         } catch (error) {
             if (hasCode(error, "EEXIST")) {
+                // A crash in the no-hard-link copy leaves the start of these same bytes.
+                await completeInterruptedCopy(filename, Buffer.from(JSON.stringify(value)));
                 const stat = lstatSync(filename);
                 if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES)
                     throw new Error("Changelist migration backup requires review.");
