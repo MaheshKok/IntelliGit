@@ -1,8 +1,13 @@
 // Issue #425: a re-run or cancel in one VS Code window must stop an old CI result coming
 // back in another window, or after a restart. Two windows are two sets of services sharing
-// one globalState, each with its own workspaceState (where its fences live).
+// one globalState (where the caches live) and one stamp folder, each with its own
+// workspaceState (where its fences live).
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
     CiJob,
     CiRun,
@@ -12,11 +17,14 @@ import type {
 } from "../../../../src/types";
 import type { CiDetailFetch, CiFailedScanPage } from "../../../../src/services/commitChecks/types";
 import {
-    COMMIT_STAMP_KEY_PREFIX,
     CiActionFenceStore,
     PERSISTED_MAX_AGE_MS,
     type CiActionFenceStart,
 } from "../../../../src/services/commitChecks/ciActionFence";
+import {
+    CommitStampFiles,
+    type CommitStampFileSystem,
+} from "../../../../src/services/commitChecks/commitStampFiles";
 import {
     CommitChecksPersistentCache,
     type CommitChecksPersistentState,
@@ -25,6 +33,7 @@ import { CiDetailPersistentCache } from "../../../../src/services/commitChecks/d
 import { CommitCiDetailService } from "../../../../src/services/commitChecks/detailService";
 import { CommitChecksService } from "../../../../src/services/commitChecks/service";
 import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
+import { removeScratchDirectories } from "../../../helpers/scratchDirectories";
 
 const HASH = "abc1234";
 const REPO = "/repo";
@@ -141,13 +150,123 @@ function start(): CiActionFenceStart {
     };
 }
 
-/** One VS Code window: its own workspaceState and fences, the shared globalState. */
+/** The real file system, for tests that hold or fail one of its calls. */
+const nodeFileSystem: CommitStampFileSystem = {
+    exists: (path) => existsSync(path),
+    readText: (path) => readFileSync(path, "utf8"),
+    mkdir: async (path) => {
+        await mkdir(path, { recursive: true });
+    },
+    create: (path, text) => writeFile(path, text, { flag: "wx" }),
+    rename: (from, to) => rename(from, to),
+    remove: (path) => rm(path, { force: true }),
+    list: (path) => readdir(path),
+    modifiedAt: async (path) => (await stat(path)).mtimeMs,
+};
+
+/** The extension's global storage folder, shared by every window of one test. */
+let folder: string;
+const stampWork = new Set<Promise<void>>();
+
+/** Stamp files whose writes and cleanups a test can wait for. */
+class TrackedStampFiles extends CommitStampFiles {
+    override write(...args: Parameters<CommitStampFiles["write"]>): Promise<void> {
+        return tracked(super.write(...args));
+    }
+
+    override cleanup(...args: Parameters<CommitStampFiles["cleanup"]>): Promise<void> {
+        return tracked(super.cleanup(...args));
+    }
+}
+
+function tracked(work: Promise<void>): Promise<void> {
+    stampWork.add(work);
+    const done = (): void => {
+        stampWork.delete(work);
+    };
+    work.then(done, done);
+    return work;
+}
+
+/**
+ * Waits until every stamp write and cleanup any window started has reached the disk. A
+ * fence's end stamps the commit without waiting for the file, so a test waits here before
+ * it restarts a window or counts on another window reading that stamp.
+ */
+async function stampsSettled(): Promise<void> {
+    do {
+        await Promise.allSettled([...stampWork]);
+        // A write's cleanup starts a few microtasks after the write settles.
+        await new Promise((done) => setTimeout(done, 0));
+    } while (stampWork.size > 0);
+}
+
+/** A fence store's stamp options: the test's stamp folder, kept as long as the extension keeps it. */
+function stampOptions(now: () => number = Date.now, fileSystem?: CommitStampFileSystem) {
+    return {
+        stamps: new TrackedStampFiles(folder, { now, fileSystem }),
+        stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+    };
+}
+
+function stampFile(hash = HASH): string {
+    return join(folder, `${hash}.json`);
+}
+
+/**
+ * A real file system that, once armed, holds its next rename into or delete of the commit's
+ * stamp file until `release`, so a test picks the order two windows' writes reach the disk in.
+ */
+function holdNextStampWrite() {
+    let armed = false;
+    let held: (() => Promise<void>) | undefined;
+    const hold = (path: string, operation: () => Promise<void>): Promise<void> => {
+        if (!armed || basename(path) !== `${HASH}.json`) return operation();
+        armed = false;
+        return new Promise((resolve, reject) => {
+            held = () => operation().then(resolve, reject);
+        });
+    };
+    const fileSystem: CommitStampFileSystem = {
+        ...nodeFileSystem,
+        rename: (from, to) => hold(to, () => nodeFileSystem.rename(from, to)),
+        remove: (path) => hold(path, () => nodeFileSystem.remove(path)),
+    };
+    const holder = {
+        fileSystem,
+        arm: () => {
+            armed = true;
+        },
+        holding: () => held !== undefined,
+        async release() {
+            armed = false;
+            const write = held;
+            held = undefined;
+            await write?.();
+        },
+    };
+    holders.push(holder);
+    return holder;
+}
+
+// Released after each test, so a test that fails while a write is held cannot leave it held.
+const holders: { release(): Promise<void> }[] = [];
+
+/** One VS Code window: its own workspaceState and fences, the shared globalState and stamp folder. */
 function openWindow(
     global: Memento,
     workspace: Memento = memento(),
-    { now = Date.now, stampLimit }: { now?: () => number; stampLimit?: number } = {},
+    {
+        now = Date.now,
+        stampLimit,
+        fileSystem,
+    }: { now?: () => number; stampLimit?: number; fileSystem?: CommitStampFileSystem } = {},
 ) {
-    const fences = new CiActionFenceStore(workspace, { sharedState: global, now, stampLimit });
+    const fences = new CiActionFenceStore(workspace, {
+        ...stampOptions(now, fileSystem),
+        now,
+        stampLimit,
+    });
     const snapshotStore = new CommitChecksPersistentCache(global, { fence: fences, now });
     const detailStore = new CiDetailPersistentCache(global, { fence: fences, now });
     return {
@@ -164,51 +283,11 @@ function openWindow(
  * Another window re-runs the commit from a fence store with no cache attached, so nothing
  * deletes the commit's saved entries: only the stamp changes, as when that delete fails.
  */
-async function rerunElsewhere(global: Memento): Promise<void> {
-    const fences = new CiActionFenceStore(memento(), { sharedState: global });
+async function rerunElsewhere(): Promise<void> {
+    const fences = new CiActionFenceStore(memento(), stampOptions());
     await fences.begin(start());
     await fences.resolve(REPO, HASH, RERUN_STARTED);
     fences.dispose();
-}
-
-/**
- * One globalState seen by several windows. A window sees its own write at once; every write
- * reaches the shared copy and every window only when it lands, in the order the test picks,
- * since VS Code may deliver two windows' writes in either order.
- */
-function delayedGlobal(): {
-    window(): Memento;
-    queued(): readonly { key: string; value: unknown }[];
-    land(index: number): void;
-    landAll(): void;
-} {
-    const shared = new Map<string, unknown>();
-    const views: Map<string, unknown>[] = [];
-    const queue: { key: string; value: unknown }[] = [];
-    const apply = (values: Map<string, unknown>, key: string, value: unknown): void => {
-        if (value === undefined) values.delete(key);
-        else values.set(key, value);
-    };
-    return {
-        window() {
-            const state = memento(new Map(shared));
-            views.push(state.values);
-            state.update = vi.fn(async (key: string, value: unknown) => {
-                apply(state.values, key, value);
-                queue.push({ key, value });
-            });
-            return state;
-        },
-        queued: () => queue,
-        land(index) {
-            const [write] = queue.splice(index, 1);
-            apply(shared, write.key, write.value);
-            for (const view of views) apply(view, write.key, write.value);
-        },
-        landAll() {
-            while (queue.length > 0) this.land(0);
-        },
-    };
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -226,8 +305,16 @@ function track(window: ReturnType<typeof openWindow>): ReturnType<typeof openWin
     return window;
 }
 
-afterEach(() => {
+beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "intelligit-stamps-"));
+});
+
+afterEach(async () => {
     for (const window of windows.splice(0)) window.fences.dispose();
+    for (const holder of holders.splice(0)) await holder.release();
+    // A stamp write still in flight would create the folder again.
+    await stampsSettled();
+    await removeScratchDirectories(folder);
 });
 
 describe("issue #425 case 1: a late save from another window, then a restart", () => {
@@ -253,6 +340,7 @@ describe("issue #425 case 1: a late save from another window, then a restart", (
         gate.resolve();
         await readB;
 
+        await stampsSettled();
         const restarted = track(openWindow(global, a.workspace));
         const shown = await restarted.snapshots.getCached(SNAPSHOT_KEY);
         expect(
@@ -283,6 +371,7 @@ describe("issue #425 case 1: a late save from another window, then a restart", (
         gate.resolve();
         await readB;
 
+        await stampsSettled();
         const restarted = track(openWindow(global, a.workspace));
         const shown = await restarted.details.getCached(DETAIL_KEY, SERVE);
         expect(
@@ -338,7 +427,6 @@ describe("issue #425 case 2: another window keeps showing the old copy", () => {
     });
 });
 
-const STAMP_KEY = `${COMMIT_STAMP_KEY_PREFIX}${HASH}`;
 const OTHER_TARGET = { targetId: "88", runId: "88" };
 
 describe("commit stamps: a fetch names its commit", () => {
@@ -383,6 +471,7 @@ describe("commit stamps: an unchanged commit stays cached", () => {
             "an unchanged commit's detail is served from memory",
         ).not.toHaveBeenCalled();
 
+        await stampsSettled();
         const restarted = track(openWindow(global, a.workspace));
         expect(
             (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
@@ -413,6 +502,8 @@ describe("commit stamps: a read during another window's fence", () => {
         const readB = b.snapshots.getOrFetch(SNAPSHOT_KEY, fetchB, { hash: HASH });
         await vi.waitFor(() => expect(fetchB).toHaveBeenCalledTimes(1));
         await a.fences.resolve(REPO, HASH, RERUN_STARTED);
+        // B's read finishes once A's end stamp is on disk.
+        await stampsSettled();
         gate.resolve();
         await readB;
 
@@ -445,6 +536,7 @@ describe("commit stamps: the detail that is itself the evidence", () => {
             "the evidence detail is served from memory next time",
         ).toHaveBeenCalledTimes(1);
 
+        await stampsSettled();
         const restarted = track(openWindow(global));
         expect(
             (await restarted.details.getCached(DETAIL_KEY, SERVE))?.outcome,
@@ -491,10 +583,10 @@ describe("commit stamp cleanup and size limit", () => {
         now += HOUR_MS;
         // A second commit's action passes the limit, which runs the cleanup.
         await a.fences.begin({ ...start(), hash: OTHER_HASH });
-        expect(
-            global.values.has(STAMP_KEY),
-            "a stamp an hour old is kept even past the limit",
-        ).toBe(true);
+        await stampsSettled();
+        expect(existsSync(stampFile()), "a stamp an hour old is kept even past the limit").toBe(
+            true,
+        );
         const shown = await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {
             hash: HASH,
         });
@@ -514,8 +606,9 @@ describe("commit stamp cleanup and size limit", () => {
 
         now += 2 * PERSISTED_MAX_AGE_MS + 1;
         await a.fences.begin({ ...start(), hash: OTHER_HASH });
+        await stampsSettled();
         expect(
-            global.values.has(STAMP_KEY),
+            existsSync(stampFile()),
             "past the limit, a stamp older than twice the store's max age is deleted",
         ).toBe(false);
         const shown = await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {
@@ -531,36 +624,30 @@ describe("commit stamp cleanup and size limit", () => {
         let now = 0;
         const global = memento();
         const a = track(openWindow(global, memento(), { now: () => now, stampLimit: 2 }));
+        // Sorted: the file system lists a folder in no set order.
         const stamps = (): string[] =>
-            [...global.values.keys()].filter((key) => key.startsWith(COMMIT_STAMP_KEY_PREFIX));
+            readdirSync(folder)
+                .filter((name) => name.endsWith(".json"))
+                .sort();
         await a.fences.begin(start());
 
         now += 10 * PERSISTED_MAX_AGE_MS;
         await a.fences.begin({ ...start(), hash: OTHER_HASH });
+        await stampsSettled();
         expect(stamps(), "up to the limit, no stamp is deleted, however old").toEqual([
-            STAMP_KEY,
-            `${COMMIT_STAMP_KEY_PREFIX}${OTHER_HASH}`,
+            `${HASH}.json`,
+            `${OTHER_HASH}.json`,
         ]);
         await a.fences.begin({ ...start(), hash: "0a0a0a0" });
+        await stampsSettled();
         expect(
             stamps(),
             "past the limit, only the stamps older than twice the store's max age are deleted",
-        ).toEqual([`${COMMIT_STAMP_KEY_PREFIX}${OTHER_HASH}`, `${COMMIT_STAMP_KEY_PREFIX}0a0a0a0`]);
+        ).toEqual(["0a0a0a0.json", `${OTHER_HASH}.json`]);
     });
 });
 
 describe("commit stamps across windows: writes landing in either order", () => {
-    /** Lands the queued write to the commit's stamp key that `pick` selects, then the rest. */
-    function landStampWrite(
-        global: ReturnType<typeof delayedGlobal>,
-        pick: (write: { key: string; value: unknown }) => boolean,
-    ): void {
-        const index = global.queued().findIndex((write) => write.key === STAMP_KEY && pick(write));
-        expect(index, "the write to land first is queued").toBeGreaterThanOrEqual(0);
-        global.land(index);
-        global.landAll();
-    }
-
     it.each([
         ["the cleanup's delete lands first", true],
         ["the new token lands first", false],
@@ -568,29 +655,45 @@ describe("commit stamps across windows: writes landing in either order", () => {
         "A's cleanup deletes the old stamp while B stamps the commit again (%s): no window serves the old copy",
         async (_label, deleteFirst) => {
             let now = 0;
-            const global = delayedGlobal();
+            const global = memento();
+            const diskA = holdNextStampWrite();
+            const diskB = holdNextStampWrite();
             const a = track(
-                openWindow(global.window(), memento(), { now: () => now, stampLimit: 1 }),
+                openWindow(global, memento(), {
+                    now: () => now,
+                    stampLimit: 1,
+                    fileSystem: diskA.fileSystem,
+                }),
             );
-            const b = track(openWindow(global.window(), memento(), { now: () => now }));
-            const c = track(openWindow(global.window(), memento(), { now: () => now }));
+            const b = track(
+                openWindow(global, memento(), { now: () => now, fileSystem: diskB.fileSystem }),
+            );
+            const c = track(openWindow(global, memento(), { now: () => now }));
             await rerunInWindow(a);
-            global.landAll();
+            await stampsSettled();
             // C reads the commit under the old stamp shortly before the stamp passes the cleanup age.
             now = 2 * PERSISTED_MAX_AGE_MS - HOUR_MS;
             await c.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
-            global.landAll();
 
             now = 2 * PERSISTED_MAX_AGE_MS + HOUR_MS;
-            await Promise.all([
+            diskA.arm();
+            diskB.arm();
+            const begun = Promise.all([
                 a.fences.begin({ ...start(), hash: OTHER_HASH }),
                 b.fences.begin({ ...start(), ...OTHER_TARGET }),
             ]);
-            expect(
-                global.queued().filter((write) => write.key === STAMP_KEY),
-                "the cleanup's delete and the new token are both in flight",
-            ).toHaveLength(2);
-            landStampWrite(global, (write) => (write.value === undefined) === deleteFirst);
+            // Held after the cleanup read the old stamp, so either order can happen.
+            await vi.waitFor(() =>
+                expect(
+                    [diskA.holding(), diskB.holding()],
+                    "the cleanup's delete and the new token are both in flight",
+                ).toEqual([true, true]),
+            );
+            const [first, second] = deleteFirst ? [diskA, diskB] : [diskB, diskA];
+            await first.release();
+            await second.release();
+            await begun;
+            await stampsSettled();
 
             for (const [name, window] of [
                 ["A", a],
@@ -606,8 +709,7 @@ describe("commit stamps across windows: writes landing in either order", () => {
                     `window ${name} must not serve the copy read before B's action`,
                 ).toBe("success");
             }
-            global.landAll();
-            const restarted = track(openWindow(global.window()));
+            const restarted = track(openWindow(global));
             expect(
                 (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
                 "after a restart the copy read before B's action is not read back",
@@ -621,17 +723,31 @@ describe("commit stamps across windows: writes landing in either order", () => {
     ])(
         "two windows stamp the commit at once (%s): a third window never serves its old copy",
         async (_label, aFirst) => {
-            const global = delayedGlobal();
-            const a = track(openWindow(global.window()));
-            const b = track(openWindow(global.window()));
-            const c = track(openWindow(global.window()));
+            const global = memento();
+            const diskA = holdNextStampWrite();
+            const diskB = holdNextStampWrite();
+            const a = track(openWindow(global, memento(), { fileSystem: diskA.fileSystem }));
+            const b = track(openWindow(global, memento(), { fileSystem: diskB.fileSystem }));
+            const c = track(openWindow(global));
             await c.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
-            global.landAll();
 
-            await a.fences.begin(start());
-            const tokenA = global.queued().find((write) => write.key === STAMP_KEY)?.value;
-            await b.fences.begin({ ...start(), ...OTHER_TARGET });
-            landStampWrite(global, (write) => (write.value === tokenA) === aFirst);
+            diskA.arm();
+            diskB.arm();
+            const begun = Promise.all([
+                a.fences.begin(start()),
+                b.fences.begin({ ...start(), ...OTHER_TARGET }),
+            ]);
+            await vi.waitFor(() =>
+                expect(
+                    [diskA.holding(), diskB.holding()],
+                    "both windows' stamps are in flight",
+                ).toEqual([true, true]),
+            );
+            // The last rename wins the file.
+            const [first, second] = aFirst ? [diskA, diskB] : [diskB, diskA];
+            await first.release();
+            await second.release();
+            await begun;
 
             const shown = await c.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {
                 hash: HASH,
@@ -639,8 +755,8 @@ describe("commit stamps across windows: writes landing in either order", () => {
             expect(shown.state, "window C must not serve its copy from before either action").toBe(
                 "success",
             );
-            global.landAll();
-            const restarted = track(openWindow(global.window()));
+            await stampsSettled();
+            const restarted = track(openWindow(global));
             expect(
                 (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
                 "after a restart the copy from before either action is not read back",
@@ -666,7 +782,7 @@ describe("commit stamps: the stores themselves", () => {
             "the saved detail reads back before any action",
         ).toBeDefined();
 
-        await rerunElsewhere(global);
+        await rerunElsewhere();
         expect(
             await snapshots.get(SNAPSHOT_KEY),
             "the snapshot store must not hand out a copy saved before another window's re-run",
@@ -680,7 +796,7 @@ describe("commit stamps: the stores themselves", () => {
 
 /**
  * One window's view of `global` (the same values): once `hold()` is called, its cache
- * writes wait until `release()`; stamp writes and other windows' writes never wait.
+ * writes wait until `release()`; other windows' writes never wait.
  */
 function heldView(global: Memento) {
     const view = memento(global.values);
@@ -689,7 +805,7 @@ function heldView(global: Memento) {
     let gate: ReturnType<typeof deferred> | undefined;
     view.update = vi.fn(async (key: string, value: unknown) => {
         await write(key, value);
-        if (gate && !key.startsWith(COMMIT_STAMP_KEY_PREFIX)) {
+        if (gate) {
             held();
             await gate.promise;
         }
@@ -835,6 +951,7 @@ describe("commit stamps: a save that waits in the store's queue", () => {
         store.release();
         await Promise.all([other, readB]);
 
+        await stampsSettled();
         const restarted = track(openWindow(global, a.workspace));
         expect(
             (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
@@ -870,6 +987,7 @@ describe("commit stamps: a save that waits in the store's queue", () => {
         store.release();
         await Promise.all([other, readB]);
 
+        await stampsSettled();
         const restarted = track(openWindow(global, a.workspace));
         expect(
             (await restarted.details.getCached(DETAIL_KEY, SERVE))?.outcome,
@@ -880,13 +998,14 @@ describe("commit stamps: a save that waits in the store's queue", () => {
 
 describe("commit stamps: the stamp write itself", () => {
     it("an action whose stamp cannot be written is not started", async () => {
-        const global = memento();
-        const write = global.update;
-        global.update = vi.fn(async (key: string, value: unknown) => {
-            if (key.startsWith(COMMIT_STAMP_KEY_PREFIX)) throw new Error("storage full");
-            return write(key, value);
-        });
-        const a = track(openWindow(global));
+        // EIO, not a busy-handle code: those are retried for two seconds first.
+        const fileSystem: CommitStampFileSystem = {
+            ...nodeFileSystem,
+            create: async () => {
+                throw Object.assign(new Error("storage full"), { code: "EIO" });
+            },
+        };
+        const a = track(openWindow(memento(), memento(), { fileSystem }));
         const outcome = await a.fences.begin(start()).then(
             () => "sent",
             (error: Error) => error.message,
@@ -899,19 +1018,29 @@ describe("commit stamps: the stamp write itself", () => {
 
     it("a stamp that reached a window late is not deleted while that window's copy from before it is fresh", async () => {
         let now = 0;
-        const global = delayedGlobal();
-        const a = track(openWindow(global.window(), memento(), { now: () => now, stampLimit: 1 }));
-        const b = track(openWindow(global.window(), memento(), { now: () => now }));
-        await rerunInWindow(a);
-        // B reads the commit two hours later, before A's stamp has reached it.
+        const global = memento();
+        const disk = holdNextStampWrite();
+        const a = track(
+            openWindow(global, memento(), {
+                now: () => now,
+                stampLimit: 1,
+                fileSystem: disk.fileSystem,
+            }),
+        );
+        const b = track(openWindow(global, memento(), { now: () => now }));
+        disk.arm();
+        const begun = a.fences.begin(start());
+        await vi.waitFor(() => expect(disk.holding(), "A's stamp write is in flight").toBe(true));
+        // B reads the commit two hours later, before A's stamp has reached the disk.
         now = 2 * HOUR_MS;
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
-        global.landAll();
+        await disk.release();
+        await begun;
 
-        // Past the store's max age since A's stamp, but under it since B's read.
+        // Past the store's max age since A's stamp was dated, but under it since B's read.
         now = PERSISTED_MAX_AGE_MS + HOUR_MS;
         await a.fences.begin({ ...start(), hash: OTHER_HASH });
-        global.landAll();
+        await stampsSettled();
         const shown = await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {
             hash: HASH,
         });
@@ -1009,7 +1138,8 @@ describe("commit stamps: review round (#425)", () => {
             // Two days on, a second commit's action deletes the first commit's stamp.
             now = 2 * PERSISTED_MAX_AGE_MS + HOUR_MS;
             await a.fences.begin({ ...start(), hash: OTHER_HASH });
-            expect(global.values.has(STAMP_KEY), "the cleanup deleted the stamp").toBe(false);
+            await stampsSettled();
+            expect(existsSync(stampFile()), "the cleanup deleted the stamp").toBe(false);
             gate.resolve();
             expect(
                 await read,
@@ -1026,6 +1156,7 @@ describe("commit stamps: review round (#425)", () => {
         const fetchB = vi.fn(async () => oldSnapshot());
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetchB, { hash: HASH });
         await a.fences.fail(REPO, HASH, "77");
+        await stampsSettled();
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetchB, { hash: HASH });
         expect(
             fetchB,
@@ -1038,7 +1169,7 @@ describe("commit stamps: review round (#425)", () => {
         const w = track(openWindow(global));
         await w.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
         await w.details.getOrFetch(DETAIL_KEY, async () => OLD_DETAIL, SERVE, { hash: HASH });
-        global.values.set(STAMP_KEY, "not a stamp record");
+        writeFileSync(stampFile(), JSON.stringify("not a stamp record"));
         expect(
             await w.snapshotStore.get(SNAPSHOT_KEY),
             "an unreadable stamp must not match a snapshot saved with no stamp",

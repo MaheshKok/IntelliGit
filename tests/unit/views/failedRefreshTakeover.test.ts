@@ -2,9 +2,17 @@
 // re-reading, and once a second view asks for the same commit the scan's pages go to that view
 // only, so the first view keeps a scan state that is no longer true.
 
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setE2eControlChannelActive } from "../../../src/e2e/activationState";
-import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
+import {
+    CiActionFenceStore,
+    PERSISTED_MAX_AGE_MS,
+    isHeldStamp,
+} from "../../../src/services/commitChecks/ciActionFence";
+import { CommitStampFiles } from "../../../src/services/commitChecks/commitStampFiles";
 import {
     CiGenerations,
     type CiOperationContext,
@@ -20,6 +28,7 @@ import {
     answerCommitCiDetailRequest,
     CommitCiDetailLoops,
 } from "../../../src/views/ciDetailHandler";
+import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
 vi.mock("vscode", () => ({}));
 
@@ -489,43 +498,130 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         await settle();
     });
 
-    it("F4: another window's re-run retires the running scan a failed Refresh shows (#425)", async () => {
-        const values = new Map<string, unknown>();
-        const shared = {
-            get: (key: string) => values.get(key),
-            keys: () => [...values.keys()],
-            update: async (key: string, value: unknown) => {
-                if (value === undefined) values.delete(key);
-                else values.set(key, value);
+    /** This window's fences and another window's, sharing one stamp folder. */
+    function twoWindows() {
+        const folder = mkdtempSync(join(tmpdir(), "intelligit-stamps-"));
+        const workspace = () => ({ get: () => undefined, keys: () => [], update: async () => {} });
+        const open = () =>
+            new CiActionFenceStore(workspace(), {
+                stamps: new CommitStampFiles(folder),
+                stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+            });
+        const fences = open();
+        const elsewhere = open();
+        return {
+            fences,
+            elsewhere,
+            close: () => {
+                fences.dispose();
+                elsewhere.dispose();
+                removeScratchDirectoriesSync(folder);
             },
         };
-        const workspace = () => ({ get: () => undefined, keys: () => [], update: async () => {} });
-        const fences = new CiActionFenceStore(workspace(), { sharedState: shared as never });
-        const elsewhere = new CiActionFenceStore(workspace(), { sharedState: shared as never });
+    }
+
+    const rerun = {
+        repoKey: "/repo",
+        hash: HASH,
+        provider: "github" as const,
+        action: "rerunFailed" as const,
+        targetId: "1",
+        runId: "1",
+        before: { attempt: 1, state: "failure" as const },
+        evidence: "runAttempt" as const,
+    };
+
+    it("F4: another window's re-run retires the running scan a failed Refresh shows (#425)", async () => {
+        const w = twoWindows();
         try {
-            const f = fixture({}, fences);
+            const f = fixture({}, w.fences);
             const pending = deferred<object>();
             f.page.mockReturnValueOnce(pending.promise);
             const a = await openAndFail(f);
-            await elsewhere.begin({
-                repoKey: "/repo",
-                hash: HASH,
-                provider: "github",
-                action: "rerunFailed",
-                targetId: "1",
-                runId: "1",
-                before: { attempt: 1, state: "failure" },
-                evidence: "runAttempt",
-            });
-            pending.resolve(terminal);
+            await w.elsewhere.begin(rerun);
+            // A page that would keep scanning, so only the re-run can stop the scan.
+            pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
             await settle();
+            expect(f.page, "no page is read past another window's re-run").toHaveBeenCalledTimes(1);
             expect(
                 ["running", "paused"],
                 "A must not keep showing a scan whose pages another window's re-run stopped",
             ).not.toContain(state(a));
         } finally {
-            fences.dispose();
-            elsewhere.dispose();
+            w.close();
+        }
+    });
+
+    it("F4: another window's re-run retires a paused scan a failed Refresh shows (#425)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            const a = await openAndFail(f);
+            pending.resolve({
+                pausedUntil: Date.now() + 5_000,
+                next: { ...cursor, url: "page-12" },
+            });
+            await settle();
+            expect(state(a), "setup: the gate paused the scan").toBe("paused");
+            await w.elsewhere.begin(rerun);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(f.page, "the pause does not resume past the re-run").toHaveBeenCalledTimes(1);
+            expect(
+                ["running", "paused"],
+                "A must not keep showing a paused scan that another window's re-run stopped",
+            ).not.toContain(state(a));
+        } finally {
+            w.close();
+        }
+    });
+
+    it("a page the old scan requested before another window's re-run never lands in the new entry (#425)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            const oldPage = deferred<object>();
+            f.page.mockReturnValueOnce(oldPage.promise).mockReturnValue(new Promise(() => {}));
+            const a = view(f.source);
+            void a.ask();
+            await settle();
+            await w.elsewhere.begin(rerun);
+            await w.elsewhere.fail("/repo", HASH, "1");
+            // The end's stamp write is real disk work: wait for it on the real clock.
+            vi.useRealTimers();
+            await vi.waitFor(() => {
+                const stamp = w.fences.stampOf(HASH);
+                expect(stamp !== undefined && !isHeldStamp(stamp), "setup: the re-run ended").toBe(
+                    true,
+                );
+            });
+            vi.useFakeTimers();
+            // The same attempt again: only the stamp tells the two scans apart.
+            void a.ask(true);
+            await settle();
+            expect(f.fetch, "setup: the press read the detail again").toHaveBeenCalledTimes(2);
+            oldPage.resolve({
+                failed: [
+                    {
+                        id: "900",
+                        logicalId: "CI\0old",
+                        name: "old failure",
+                        checkName: "old failure",
+                        state: "failure",
+                        steps: [],
+                    },
+                ],
+                next: { ...cursor, url: "page-12" },
+            });
+            await settle();
+            const shown = await f.service.getCached(KEY, serve);
+            expect(
+                shown?.runs[0].jobs.map((job) => job.id),
+                "a failed job read before the re-run must not show in the entry read after it",
+            ).not.toContain("900");
+        } finally {
+            w.close();
         }
     });
 

@@ -421,13 +421,25 @@ is kept on disk for up to a day; a copy read back from disk is kept in memory fo
 day from that read, and then read again. Either copy is dropped as soon as the window
 holding it sees that some window re-ran or cancelled that commit.
 
-Three rare timing cases can still bring back an old result until the next Refresh or
-until the copy's day runs out. VS Code saves all of IntelliGit's shared state as one
-block, so a window that writes that block from an older copy can put back an old stamp.
-A window that has not yet received another window's new stamp still checks against its
-own. And if the window that started a re-run or cancel closes or crashes before the run
-it waits for appears, a copy saved meanwhile in another window stays valid. A later
-change, tracked in #425, moves the stamps out of that shared state.
+Each re-run or cancel gives the commit a new stamp, and a saved copy is used only while
+its stamp is still the commit's. Each commit's stamp is a small file of its own in
+IntelliGit's storage folder, which every window reads directly, so a window no longer puts
+back an old stamp from its own stale copy of the extension's storage, or misses a new one
+because that copy has not caught up. Two windows that rewrite one commit's stamp within the
+same few milliseconds can still race: the later write wins and may drop the other's token
+or hold.
+From the moment a re-run or cancel starts, the commit is held in every window: any
+answer read while it is held may still be the old one, so it is kept in memory for a few
+seconds only and never saved. The hold ends when the window that started the action sees
+the new run, when the action plainly failed (the request was never sent, or the provider
+refused it), or ten minutes after the start if that window closed or crashed first. Two
+actions on one commit each keep their own hold, so the commit stays held until both end.
+A stamp file that cannot be read (Windows refuses reads while another window replaces it)
+counts as held, and an action that ends while it cannot read the file keeps the commit
+held for up to ten minutes rather than risk dropping another window's hold.
+Stamps no longer needed are deleted once there are more than a thousand. Stamps saved by
+0.43.36 are moved into files at start, with a new value, so nothing saved under them is
+shown again.
 
 A GitLab 403 is treated as a missing permission, never as a rate limit.
 Next-page links are followed only on the GitLab host under the project's own API path.
