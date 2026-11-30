@@ -51,12 +51,14 @@ async function flush(): Promise<void> {
     for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-function setup() {
+function setup(rules?: { onBranchRead: () => void }) {
     let account = "reader";
     let refreshFails = false;
     // Account reads left before another window signs in as `switchTo`.
     let readsBeforeSwitch = Infinity;
     let switchTo = account;
+    // Account reads left before this window changes its own token, keeping the same account.
+    let readsBeforeOwnChange = Infinity;
     const values = new Map<string, unknown>();
     const store = {
         get: <T>(key: string) => values.get(key) as T | undefined,
@@ -65,16 +67,25 @@ function setup() {
             else values.set(key, value);
         },
     };
-    // The scan's page never answers, so the scan stays running until something stops it.
-    const continueFailedScan = vi.fn(() => new Promise<never>(() => {}));
+    // The scan's page answers only when the test lands it, so the scan stays running until then.
+    let landPage = (): void => {};
+    const continueFailedScan = vi.fn(
+        () => new Promise((resolve) => (landPage = () => resolve({ failed: [] }))),
+    );
     const provider = {
         id: "github",
-        capabilities: { ...NO_CI_CAPABILITIES },
+        // With `rules`, the merge rule is read too; it fails, so it is never cached.
+        capabilities: { ...NO_CI_CAPABILITIES, requiredChecks: rules !== undefined },
+        getRequiredChecks: vi.fn(async () => {
+            throw new Error("rule unreachable");
+        }),
         match: () => ref,
         keyFor: () => "github:github.com:octo/app",
         accountKey: async () => {
             readsBeforeSwitch -= 1;
             if (readsBeforeSwitch === 0) account = switchTo;
+            readsBeforeOwnChange -= 1;
+            if (readsBeforeOwnChange === 0) generations.bumpAuth();
             return `account-${account}`;
         },
         getChecks: vi.fn(),
@@ -87,7 +98,11 @@ function setup() {
     const gitOps = {
         getRemotes: vi.fn(async () => ["origin"]),
         getRemoteUrl: vi.fn(async () => "https://github.com/octo/app.git"),
-        readDefaultBranch: vi.fn(async () => null),
+        readDefaultBranch: vi.fn(async () => {
+            if (!rules) return null;
+            rules.onBranchRead();
+            return { name: "main" };
+        }),
     } as unknown as GitOps;
     const generations = new CiGenerations();
     const coordinator = new CommitChecksCoordinator(
@@ -103,6 +118,7 @@ function setup() {
     );
     return {
         continueFailedScan,
+        landPage: () => landPage(),
         failRefresh: (fails: boolean) => (refreshFails = fails),
         // Another window signs in as `next` just before the `nth` account read from now; this
         // window's sign-in generation does not move.
@@ -110,8 +126,21 @@ function setup() {
             readsBeforeSwitch = nth;
             switchTo = next;
         },
-        detail: (force: boolean, onScanUpdate?: (detail: CommitCiDetail) => void) =>
-            coordinator.getDetail(HASH, { force }, generations.capture("/repo"), onScanUpdate),
+        // This window changes its token, same account, just before the `nth` account read from now.
+        changeOwnTokenBeforeRead: (nth: number) => {
+            readsBeforeOwnChange = nth;
+        },
+        detail: (
+            force: boolean,
+            onScanUpdate?: (detail: CommitCiDetail) => void,
+            isCurrent?: () => boolean,
+        ) =>
+            coordinator.getDetail(
+                HASH,
+                { force, isCurrent },
+                generations.capture("/repo"),
+                onScanUpdate,
+            ),
     };
 }
 
@@ -142,5 +171,68 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         // With no update, view 2 still shows the scan running it was last sent.
         const shown = updates.at(-1)?.runs.map((run) => run.failedScan?.state) ?? ["running"];
         expect(shown, "view 2 is not left on a scan that stopped").not.toContain("running");
+    });
+
+    it("#473 item 1: a token change in this window does not leave the failed Refresh's view on the account-changed error once the re-read lands", async () => {
+        const c = setup();
+        await c.detail(false, () => {});
+        await vi.waitFor(() => expect(c.continueFailedScan).toHaveBeenCalledTimes(1));
+
+        c.failRefresh(true);
+        const shown: (CommitCiDetail | undefined)[] = [];
+        const kept = await c.detail(true, (update) => shown.push(update));
+        expect(kept?.runs[0]?.failedScan?.state, "control: view 2 shows the scan running").toBe(
+            "running",
+        );
+
+        // Another window's sign-in makes the cache reject view 3's save (read 3) and stop view 2's
+        // scan; at the stop message's own account check (read 4) this window's token changes
+        // (same account), and its invalidation path re-reads view 2.
+        c.failRefresh(false);
+        c.signInBeforeRead(3, "admin");
+        c.changeOwnTokenBeforeRead(4);
+        await c.detail(true, () => {});
+        const reread = await c.detail(true, (update) => shown.push(update));
+        shown.push(reread);
+        await flush();
+
+        expect(reread?.error, "control: the re-read landed with the detail").toBeUndefined();
+        expect(
+            shown.at(-1)?.error,
+            "view 2 is not left on the account-changed error after its re-read",
+        ).not.toBe("The signed-in account changed during the request.");
+        expect(
+            shown.filter((each) => each?.error !== undefined),
+            "no error-only post reaches view 2 for its own window's sign-in change",
+        ).toEqual([]);
+    });
+
+    it("#473 item 1: a view that closes while an update reads the merge rule gets no account-changed post", async () => {
+        let viewOpen = true;
+        let closeOnBranchRead = false;
+        const c = setup({
+            onBranchRead: () => {
+                if (closeOnBranchRead) viewOpen = false;
+            },
+        });
+        const shown: CommitCiDetail[] = [];
+        await c.detail(
+            false,
+            (update) => shown.push(update),
+            () => viewOpen,
+        );
+        await vi.waitFor(() => expect(c.continueFailedScan).toHaveBeenCalledTimes(1));
+
+        // The scan's last page lands; the view closes while its update reads the merge rule, so
+        // that read stops before sending (no account changed).
+        closeOnBranchRead = true;
+        c.landPage();
+        await flush();
+
+        expect(viewOpen, "control: the view closed during the update's rule read").toBe(false);
+        expect(
+            shown.map((each) => each.error),
+            "a closed view is not told the account changed",
+        ).not.toContain("The signed-in account changed during the request.");
     });
 });

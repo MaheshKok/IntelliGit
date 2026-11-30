@@ -557,20 +557,31 @@ export class CommitChecksCoordinator {
                         ((update) => {
                             const updateNumber = ++newestUpdate;
                             void (async () => {
-                                // Re-read through the 1 h cache (K21), so an update after the hour
-                                // carries the current rule, not the one the scan started with.
-                                const rule = await this.readRequired(match, account, confirm, live);
-                                const marked = markRequired(update, rule);
-                                await confirm();
-                                // No await from the account check to the publish, so the account
-                                // just confirmed is the one that receives the update.
-                                if (
+                                const stale = (): boolean =>
                                     updateNumber !== newestUpdate ||
-                                    !this.isCurrent(ctx, providerGeneration)
-                                ) {
-                                    return;
+                                    !this.isCurrent(ctx, providerGeneration);
+                                try {
+                                    // Re-read through the 1 h cache (K21), so an update after the
+                                    // hour carries the current rule, not the one the scan started with.
+                                    const rule = await this.readRequired(
+                                        match,
+                                        account,
+                                        confirm,
+                                        live,
+                                    );
+                                    const marked = markRequired(update, rule);
+                                    await confirm();
+                                    // No await from the account check to the publish, so the account
+                                    // just confirmed is the one that receives the update.
+                                    if (stale()) return;
+                                    onScanUpdate(marked);
+                                } catch (err) {
+                                    // Another window's sign-in stopped this scan, so the view hears
+                                    // it stopped rather than waiting on it (#473). This window's own
+                                    // sign-in change fails isCurrent: its invalidation re-reads the view.
+                                    if (!(err instanceof AccountChangedError) || stale()) return;
+                                    onScanUpdate(unavailable(ACCOUNT_CHANGED()));
                                 }
-                                onScanUpdate(marked);
                             })().catch(() => undefined);
                         }),
                 };
