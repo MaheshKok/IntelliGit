@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.36] - 2026-11-29
+
+### Fixed
+
+- Groundwork for the coming Checks tab: after a re-run or cancel in one VS Code window, other windows open on the same repository stop showing the old CI result once the change reaches them, and an older result saved by another window no longer comes back after a restart. In rare cases (two windows saving at almost the same moment, a window that has not received the change yet, or a window closing in the middle of a re-run) the old result can still show until the next Refresh. A finished CI result is now kept for up to a day, then read again. Nothing else changes in the extension yet.
+
 ## [0.43.35] - 2026-11-29
 
 ### Fixed
