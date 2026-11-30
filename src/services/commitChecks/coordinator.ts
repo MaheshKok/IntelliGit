@@ -37,7 +37,12 @@ import {
     UNKNOWN_REQUIRED,
     type RequiredChecks,
 } from "./requiredChecks";
-import { type TokenAccountScope, withSendGuard, withTokenAccount } from "./requestGate";
+import {
+    enclosingTokenAccount,
+    type TokenAccountScope,
+    withSendGuard,
+    withTokenAccount,
+} from "./requestGate";
 import { CommitChecksService, type CommitChecksFetchOptions } from "./service";
 import type {
     CiAnnotation,
@@ -1023,18 +1028,25 @@ export class CommitChecksCoordinator {
             // Captured before the account read, so a switch during that read also counts.
             const signIns = this.signInGeneration();
             const account = await this.readAccount(match);
+            // A read nested in another (a detail's snapshot fallback) serves that read, so it runs
+            // under that read's account or not at all; the outer read then starts over (#467).
+            const outer = enclosingTokenAccount();
+            if (outer && account !== outer.account) {
+                outer.refused = true;
+                throw new AccountChangedError();
+            }
             // A provider without accounts sends no credential to check.
             const scope: TokenAccountScope | undefined =
                 account === undefined ? undefined : { account, refused: false };
             const scoped = <V>(work: () => Promise<V>): Promise<V> =>
                 scope ? withTokenAccount(scope, work) : work();
+            // The gate can refuse during any await, so this is read fresh each time.
+            const refused = (): boolean => scope?.refused === true;
             const confirm = async (): Promise<void> => {
+                // Checked before the lookup too, so a failed lookup cannot hide a refusal.
+                if (refused()) throw new AccountChangedError();
                 const current = await this.readAccount(match);
-                if (
-                    scope?.refused === true ||
-                    current !== account ||
-                    this.signInGeneration() !== signIns
-                ) {
+                if (refused() || current !== account || this.signInGeneration() !== signIns) {
                     throw new AccountChangedError();
                 }
             };

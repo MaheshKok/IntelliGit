@@ -334,6 +334,11 @@ export function withTokenAccount<T>(scope: TokenAccountScope, work: () => Promis
     return tokenAccounts.run(scope, work);
 }
 
+/** The {@link withTokenAccount} scope the caller runs in, if any. */
+export function enclosingTokenAccount(): TokenAccountScope | undefined {
+    return tokenAccounts.getStore();
+}
+
 /** Inside a {@link withTokenAccount} scope, a request's credential was not tagged for its account. */
 class CredentialAccountError extends Error {}
 

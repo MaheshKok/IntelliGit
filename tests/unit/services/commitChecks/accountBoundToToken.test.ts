@@ -73,9 +73,17 @@ async function flush(): Promise<void> {
  */
 function signIn(initial: Who = "A") {
     let switched = false;
-    const state = { current: initial, oneRead: undefined as Who | undefined, readsOfB: 0 };
+    const state = {
+        current: initial,
+        oneRead: undefined as Who | undefined,
+        readsOfB: 0,
+        reads: 0,
+        // Which account the n-th token read (1-based) sees, when a test scripts every read.
+        schedule: undefined as ((n: number) => Who) | undefined,
+    };
     const read = (): Who => {
-        const who = state.oneRead ?? state.current;
+        state.reads += 1;
+        const who = state.oneRead ?? state.schedule?.(state.reads) ?? state.current;
         state.oneRead = undefined;
         if (who === "B") state.readsOfB += 1;
         return who;
@@ -248,6 +256,7 @@ function window(
     auth: ReturnType<typeof signIn>,
     forge: (url: string, who: Who) => unknown,
     send: (headers: Record<string, string>) => Record<string, string> = (headers) => headers,
+    { withDetail = true }: { withDetail?: boolean } = {},
 ) {
     const requests: { url: string; who: Who }[] = [];
     const transport = async (url: string, headers?: Record<string, string>) => {
@@ -273,13 +282,16 @@ function window(
         );
     };
     const real = c.make(auth.store, json, meta);
-    const hooks = { onChecks: () => {}, onScanPage: () => {} };
+    const hooks = { onChecks: () => {}, onScanPage: () => {}, onAccount: () => {} };
     const provider = {
         id: c.id,
         capabilities: CAPS,
         match: () => c.ref,
         keyFor: () => `${c.id}:o/r`,
-        accountKey: (ref: ProviderRepoRef) => real.accountKey(ref),
+        accountKey: (ref: ProviderRepoRef) => {
+            hooks.onAccount();
+            return real.accountKey(ref);
+        },
         getChecks: (ref: ProviderRepoRef, hash: string) => {
             hooks.onChecks();
             return real.getChecks(ref, hash);
@@ -311,6 +323,8 @@ function window(
               }
             : undefined,
     } as CommitChecksProvider;
+    // A provider with no detail endpoint is served its detail from the summary read.
+    if (!withDetail) delete provider.getDetail;
     const store = memento();
     const generations = new CiGenerations();
     const coordinator = new CommitChecksCoordinator(
@@ -381,6 +395,13 @@ describe("a CI read is bound to the token it was sent with (#467)", () => {
                 "A is never shown or saved the build only B can see",
             ).not.toContain(BUILD.B);
             expect(again, "A is shown A's own build").toContain(BUILD.A);
+            expect(
+                w.requests.map((r) => r.who),
+                "B's request never reaches the forge",
+            ).not.toContain("B");
+            expect(shown, "the same call asks again under A and shows A's build").toContain(
+                BUILD.A,
+            );
         },
     );
 
@@ -410,6 +431,10 @@ describe("a CI read is bound to the token it was sent with (#467)", () => {
                 JSON.stringify([first, posted, again]) + w.saved(),
                 "A's views and A's saved detail never hold the job only B can see",
             ).not.toContain(JOB.B);
+            expect(
+                w.requests.map((r) => r.who),
+                "B's scan page never reaches the forge",
+            ).not.toContain("B");
         },
     );
 });
@@ -570,4 +595,182 @@ describe("a scan handed to a newer view keeps its pages bound to that view's rea
             ).not.toContain("was not sent");
         },
     );
+});
+
+describe("a detail served from the summary read stays under the detail's account (#467)", () => {
+    // Bitbucket Server has no detail endpoint, so its detail read runs the summary read inside it.
+    const c = CASES.find((each) => each.id === "bitbucket-server")!;
+
+    it.each([
+        // Token read 1 is the detail's account read. Reads 2 to 6 (the summary read's own account
+        // read, its request's token and its own checks) see B, as another window signed in for a
+        // moment; the detail's later checks see A again.
+        ["a fresh request", false, 6],
+        // B's build is already saved under B from when this window was signed in as B.
+        ["B's saved summary", true, 4],
+    ] as const)(
+        "#467 bitbucket-server: the summary read inside a detail read never serves %s under A",
+        async (_label, seededUnderB, lastReadOfB) => {
+            const auth = signIn(seededUnderB ? "B" : "A");
+            const w = window(c, auth, c.checks, (headers) => headers, { withDetail: false });
+            if (seededUnderB) {
+                expect(JSON.stringify(await w.coordinator.getChecks(HASH))).toContain(BUILD.B);
+                auth.state.current = "A";
+            }
+            const base = auth.state.reads;
+            const readsOfB = auth.state.readsOfB;
+            auth.state.schedule = (n) => (n - base >= 2 && n - base <= lastReadOfB ? "B" : "A");
+            const shown = JSON.stringify(
+                await w.coordinator.getDetail(HASH, {}, w.generations.capture(REPO)),
+            );
+            auth.state.schedule = undefined;
+            const again = JSON.stringify(
+                await w.coordinator.getDetail(HASH, {}, w.generations.capture(REPO)),
+            );
+
+            expect(
+                auth.state.readsOfB,
+                "control: the summary read's account read saw B",
+            ).toBeGreaterThan(readsOfB);
+            expect(
+                [shown, again].join(" "),
+                "A's detail never holds the build only B can see",
+            ).not.toContain(BUILD.B);
+            expect(again, "A is shown A's own build").toContain(BUILD.A);
+        },
+    );
+});
+
+describe("a refused request is never hidden by the account check that follows it (#467)", () => {
+    it.each(CASES.filter((c) => c.scan).map((c) => [c.id, c] as const))(
+        "#467 %s guard: a refused scan page reports the account change even when the next account lookup fails",
+        async (_id, c) => {
+            let sent = false;
+            const w = window(
+                c,
+                signIn("A"),
+                (url, who) => c.scan!.respond(url, who),
+                (headers) => {
+                    sent = true;
+                    return { ...headers };
+                },
+            );
+            let pages = 0;
+            w.hooks.onScanPage = () => (pages += 1);
+            // Every account lookup after the page's copied-headers request is refused fails.
+            w.hooks.onAccount = () => {
+                if (sent) throw new Error("account lookup failed");
+            };
+            const posted: CommitCiDetail[] = [];
+            // The refusal also starts the detail read over, and that read may meet the failed lookup.
+            const first = await w.coordinator
+                .getDetail(HASH, {}, w.generations.capture(REPO), (update) => posted.push(update))
+                .catch(() => undefined);
+            await vi.waitFor(() =>
+                expect(pages, "control: the scan asked for a page").toBeGreaterThan(0),
+            );
+            await flush();
+            w.hooks.onAccount = () => {};
+            const later = await w.coordinator.getDetail(HASH, {}, w.generations.capture(REPO));
+
+            expect(w.requests, "control: the copied-headers page never reaches the forge").toEqual(
+                [],
+            );
+            expect(
+                JSON.stringify([first, posted, later]),
+                "neither the gate's nor the failed lookup's text reaches a view",
+            ).not.toMatch(/was not sent|account lookup failed/);
+        },
+    );
+});
+
+describe("a merge-rule read under a newer view's update is bound to that view's read (#467)", () => {
+    it("#467 a rule request sent with B's token under view 2's update tells view 2 its scan stopped", async () => {
+        const registry = new CommitChecksRequestGateRegistry("paused");
+        const firstPage = { land: (): void => {} };
+        const pages: string[] = [];
+        let ruleReads = 0;
+        const provider = {
+            id: "github",
+            capabilities: { ...CAPS, requiredChecks: true },
+            match: () => CASES[0].ref,
+            keyFor: () => "github:o/r",
+            accountKey: async () => "account-A",
+            getChecks: vi.fn(),
+            getRequiredChecks: async () => {
+                ruleReads += 1;
+                // The two reads beside view 1's and view 2's detail fail for a moment, so no rule
+                // is cached and the scan's update reads it again.
+                if (ruleReads <= 2) throw new Error("HTTP 502");
+                // That read's token read saw B, which another window signed in for a moment.
+                const headers = tagCredential({ Authorization: "Bearer token-B" }, "account-B");
+                return registry.run(
+                    "github",
+                    "https://api.github.com/rules",
+                    async () => ({ checks: ["B-only rule"], complete: true }),
+                    credentialOf(headers),
+                );
+            },
+            getDetail: async (): Promise<CommitCiDetailData> => ({
+                hash: HASH,
+                provider: "github",
+                complete: true,
+                outcome: "failure",
+                runs: [
+                    {
+                        id: "1",
+                        attempt: 1,
+                        name: "CI",
+                        state: "failure",
+                        jobs: [],
+                        jobsCoverage: { reason: "pageBound", shown: 100 },
+                    },
+                ],
+                runsCoverage: "full",
+                otherChecks: [],
+                otherChecksCoverage: "full",
+                scanCursors: [{ runId: "1", runAttempt: 1, runName: "CI", url: "page-1" }],
+            }),
+            continueFailedScan: async (_ref: ProviderRepoRef, cursor: CiFailedScanCursor) => {
+                pages.push(cursor.url);
+                await new Promise<void>((resolve) => (firstPage.land = resolve));
+                return { failed: [] };
+            },
+        } as unknown as CommitChecksProvider;
+        const generations = new CiGenerations();
+        const coordinator = new CommitChecksCoordinator(
+            {
+                getRemotes: async () => ["origin"],
+                getRemoteUrl: async () => "https://github.com/o/r.git",
+                readDefaultBranch: async () => ({ name: "main", tipHash: "t1" }),
+            } as unknown as GitOps,
+            [provider],
+            {},
+            {
+                generations,
+                detailService: new CommitCiDetailService({
+                    persistentCache: new CiDetailPersistentCache(memento()),
+                }),
+            },
+        );
+
+        // View 1's read starts the scan; view 2 opens while page 1 is out, so the page's update
+        // runs view 2's hooks on the loop view 1's read started.
+        await coordinator.getDetail(HASH, {}, generations.capture(REPO), () => {});
+        await vi.waitFor(() => expect(pages).toEqual(["page-1"]));
+        const posted: CommitCiDetail[] = [];
+        await coordinator.getDetail(HASH, {}, generations.capture(REPO), (update) =>
+            posted.push(update),
+        );
+        firstPage.land();
+        await vi.waitFor(() =>
+            expect(ruleReads, "control: the update read the rule again").toBe(3),
+        );
+        await flush();
+
+        expect(
+            posted.map((each) => each.error),
+            "view 2 is told its scan stopped, not shown the page under an unchecked rule",
+        ).toEqual(["The signed-in account changed during the request."]);
+    });
 });
