@@ -6,9 +6,11 @@
 // fence reads "not seen yet". Nothing deletes a fence by age.
 //
 // The fence is visible only in its own window, so each begin and end also writes a new
-// random token, the commit's stamp, to globalState, which every window shares. A cache
-// entry carries the stamp its fetch started under; once the commit's stamp changed, any
-// window refuses to save that entry and stops serving it.
+// random token, the commit's stamp, to a file in the extension's global storage folder,
+// which every window shares (commitStampFiles.ts). A cache entry carries the stamp its fetch
+// started under; once the commit's stamp changed, any window refuses to save that entry and
+// stops serving it. A begin's stamp is held: until its fence ends, or the fence's not-seen
+// time passes (its window may have crashed), no window saves or serves the commit.
 
 import { randomUUID } from "node:crypto";
 import type {
@@ -20,6 +22,7 @@ import type {
     ProviderId,
 } from "../../types";
 import type { CiTrace } from "./ciTrace";
+import { isStampRecord, type CommitStampFiles, type CommitStampRecord } from "./commitStampFiles";
 import type { CommitChecksProvider } from "./types";
 
 /**
@@ -32,14 +35,13 @@ export const ACTION_FENCE_KEY_PREFIX = "intelligit.ci.actionFence.v1:";
 /** After this long without evidence, a fence reads "not seen yet — Refresh" (a design constant). */
 export const ACTION_FENCE_NOT_SEEN_MS = 10 * 60 * 1000;
 
-/** Default max age of a stored CI result (snapshot and detail stores); commit stamps are kept twice as long. */
+/** Default max age of a stored CI result (snapshot and detail stores). */
 export const PERSISTED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Prefix of the per-commit stamp keys in globalState; the version is part of the prefix.
- * One key per commit, but VS Code writes the whole globalState object on every update, so a
- * window writing from an older copy can still put back another commit's old stamp (#425).
- * Keyed by commit only, like `isFenced`: the same SHA in another repository just fetches again.
+ * Prefix of the per-commit stamp keys 0.43.36 kept in globalState. Read only to move them to
+ * stamp files and delete them: VS Code writes the whole globalState object on every update,
+ * so a window writing from an older copy could put back an old stamp there (#425).
  */
 export const COMMIT_STAMP_KEY_PREFIX = "intelligit.ci.commitStamp.v1:";
 
@@ -53,10 +55,21 @@ const COMMIT_STAMP_LIMIT = 1_000;
 /** The stamp a present but malformed record reads as: it matches no entry saved before it. */
 const MALFORMED_STAMP = "malformed";
 
-/** One stored commit stamp; `at` (epoch ms) is read only by the cleanup. */
-interface CommitStampRecord {
-    readonly token: string;
-    readonly at: number;
+/** Starts every held stamp; tokens are UUIDs, so no plain stamp starts with it. */
+const HELD_PREFIX = "held:";
+
+/** The held stamp an unreadable stamp file reads as: nothing is saved on it. */
+const UNREADABLE_STAMP = `${HELD_PREFIX}unreadable`;
+
+/**
+ * True for a held stamp: a re-run or cancel began in some window and has not ended. Nothing
+ * fetched under it may be saved to disk; it is kept in memory only, and a held stamp's memory
+ * copy stops matching once the hold ends (the stamp changes or loses its prefix).
+ *
+ * @param stamp - A stamp from {@link CiActionFenceView.stampOf}.
+ */
+export function isHeldStamp(stamp: string | undefined): boolean {
+    return stamp?.startsWith(HELD_PREFIX) === true;
 }
 
 /** The target's state when the user clicked; the evidence rules compare against it. */
@@ -95,8 +108,9 @@ export interface CiActionFenceView {
     /** True while any fence exists for the commit, in any repository. */
     isFenced(hash: string): boolean;
     /**
-     * The commit's stamp in shared storage, or undefined when it has none (or no shared
-     * storage is set). Changes at every fence begin and end in any window.
+     * The commit's stamp in the shared stamp files, read fresh on every call, or undefined
+     * when it has none (or no stamp files are set). Changes at every fence begin and end in
+     * any window; held (see {@link isHeldStamp}) from a begin until its end or expiry.
      */
     stampOf(hash: string): string | undefined;
 }
@@ -114,8 +128,16 @@ export interface CiActionFenceStoreOptions {
     now?: () => number;
     /** Token-free diagnostic trace. */
     trace?: CiTrace;
-    /** globalState: where the commit stamps live, shared by every window. */
-    sharedState?: CiActionFenceState;
+    /** The commit stamp files, shared by every window. */
+    stamps?: CommitStampFiles;
+    /**
+     * How long a stamp is kept, read at each cleanup; required with `stamps`. Twice the
+     * stores' longest max age: every entry saved before a stamp is past its own max age, in
+     * memory and on disk, before that stamp can be deleted.
+     */
+    stampKeepMs?: () => number;
+    /** globalState, whose 0.43.36 stamp keys are moved to stamp files and deleted. */
+    legacyState?: CiActionFenceState;
     /** Stamps kept before old ones are deleted; tests lower it. */
     stampLimit?: number;
 }
@@ -215,15 +237,26 @@ export class CiActionFenceStore implements CiActionFenceView {
     private writes: Promise<void> = Promise.resolve();
     private readonly now: () => number;
     private readonly trace?: CiTrace;
-    private readonly shared?: CiActionFenceState;
+    private readonly stampFiles?: CommitStampFiles;
+    private readonly stampKeepMs?: () => number;
     private readonly stampLimit: number;
+    // This window's stamp writes not yet on disk, by lowercase hash: read before the file, so
+    // this window sees its own begin and end at once, as it did when stamps were in a Memento.
+    private readonly pendingStamps = new Map<string, CommitStampRecord>();
+    // Each commit's last stamp write, which the next one waits for.
+    private readonly stampWrites = new Map<string, Promise<void>>();
+    // A 0.43.36 stamp whose file could not be written: its token stands in while the commit
+    // has no file, so an entry saved before any stamp stays outdated.
+    private readonly unmovedStamps = new Map<string, string>();
+    // The token each fence's begin wrote, so its end keeps only another fence's hold.
+    private readonly beginTokens = new WeakMap<CiActionFenceRecord, string>();
 
     /**
      * Loads the stored fences, so they apply before the first fetch, and arms each
      * not-seen timer from its stored time.
      *
      * @param state - VS Code workspaceState-compatible storage.
-     * @param options - Clock, trace and shared stamp storage.
+     * @param options - Clock, trace and the shared stamp files.
      */
     constructor(
         private readonly state: CiActionFenceState,
@@ -231,8 +264,13 @@ export class CiActionFenceStore implements CiActionFenceView {
     ) {
         this.now = options.now ?? Date.now;
         this.trace = options.trace;
-        this.shared = options.sharedState;
+        this.stampFiles = options.stamps;
+        this.stampKeepMs = options.stampKeepMs;
+        if (this.stampFiles && !this.stampKeepMs) {
+            throw new Error("Commit stamp files need the stores' keep age.");
+        }
         this.stampLimit = options.stampLimit ?? COMMIT_STAMP_LIMIT;
+        if (options.legacyState) this.moveLegacyStamps(options.legacyState);
         // A malformed record, or one stored under another fence's key, is dropped; the
         // rest still apply.
         this.fences = state
@@ -264,14 +302,20 @@ export class CiActionFenceStore implements CiActionFenceView {
         this.fences = [...this.fences, record];
         this.unsettled.add(record);
         this.arm(record);
-        // In the same step as the fence, so no window saves or serves a pre-action answer.
-        const stamped = this.renewStamp(record.hash);
         try {
-            await Promise.all([this.persist(record), stamped]);
+            // A held stamp in the same step as the fence: no other window saves or serves the
+            // commit from here until the fence ends or its hold expires. Inside the try, so a
+            // throw from the write is rolled back like a rejection.
+            await Promise.all([this.persist(record), this.renewStamp(record.hash, [], record)]);
         } catch (error) {
             if (this.fences.includes(record)) {
                 this.disarm(record);
                 this.fences = this.fences.filter((fence) => fence !== record);
+                // The stamp write may have landed while the fence write failed: drop this
+                // begin's hold, or other windows stay held for an action never sent.
+                this.renewStamp(record.hash, [record]).catch(() =>
+                    this.traceFence("failed", record),
+                );
                 try {
                     await this.persist(record);
                 } catch {
@@ -323,7 +367,7 @@ export class CiActionFenceStore implements CiActionFenceView {
         }
         for (const fence of failed) this.disarm(fence);
         this.fences = this.fences.filter((fence) => !failed.includes(fence));
-        this.renewStamp(hash).catch(() => this.traceFence("failed", failed[0]));
+        this.renewStamp(hash, failed).catch(() => this.traceFence("failed", failed[0]));
     }
 
     /**
@@ -391,19 +435,33 @@ export class CiActionFenceStore implements CiActionFenceView {
     }
 
     /**
-     * The commit's stamp in shared storage; see {@link CiActionFenceView.stampOf}.
+     * The commit's stamp; see {@link CiActionFenceView.stampOf}.
      *
      * @param hash - Commit hash.
      */
     stampOf(hash: string): string | undefined {
-        const value = this.shared?.get<unknown>(stampKey(hash));
-        if (value === undefined) return undefined;
-        return isStampRecord(value) ? value.token : MALFORMED_STAMP;
+        if (!this.stampFiles) return undefined;
+        const pending = this.pendingStamps.get(hash.toLowerCase());
+        const read = pending
+            ? { kind: "record" as const, record: pending }
+            : this.stampFiles.read(hash);
+        switch (read.kind) {
+            case "none":
+                return this.unmovedStamps.get(hash.toLowerCase());
+            case "malformed":
+                return MALFORMED_STAMP;
+            case "unreadable":
+                return UNREADABLE_STAMP;
+            case "record":
+                return this.isHeld(read.record)
+                    ? `${HELD_PREFIX}${read.record.token}`
+                    : read.record.token;
+        }
     }
 
-    /** True when the commit stamps are kept in shared storage, so fetches must name a commit. */
+    /** True when the commit stamps are kept in shared files, so fetches must name a commit. */
     stamps(): boolean {
-        return this.shared !== undefined;
+        return this.stampFiles !== undefined;
     }
 
     /**
@@ -484,7 +542,10 @@ export class CiActionFenceStore implements CiActionFenceView {
         // Before the end listeners run: what any window fetched while the fence stood may be
         // the pre-action answer. A failed write leaves other windows on the begin's stamp.
         for (const fence of new Map(ended.map((each) => [each.hash, each])).values()) {
-            this.renewStamp(fence.hash).catch(() => this.traceFence("failed", fence));
+            const endedOfCommit = ended.filter((each) => each.hash === fence.hash);
+            this.renewStamp(fence.hash, endedOfCommit).catch(() =>
+                this.traceFence("failed", fence),
+            );
         }
         // Every fence whose key is rewritten: the ended ones, plus earlier retained fences a
         // removal here covered, which may sit under another target's key.
@@ -529,26 +590,125 @@ export class CiActionFenceStore implements CiActionFenceView {
     }
 
     /**
-     * Writes a new token for the commit (the Memento holds it at once, so this window reads
-     * it before the write settles), then deletes old stamps once there are too many. A
-     * delete only ever takes a stamp past twice the store's max age: every entry saved
-     * before that stamp is past its own max age by then, in memory and on disk.
+     * Writes a new token for the commit (this window reads it at once, before the file lands),
+     * then deletes old stamps once there are too many. A begin adds a hold under its token,
+     * until the fence's not-seen time; an end removes the holds of the fences it ends. Every
+     * other unexpired hold is kept: another fence on the commit, in any window, has not ended
+     * yet. That read and write are not atomic across windows; two writes landing together can
+     * drop such a hold.
+     *
+     * @param hash - The commit.
+     * @param ended - The commit's fences this write ends.
+     * @param begun - The fence this write begins.
      */
-    private renewStamp(hash: string): Promise<void> {
-        if (!this.shared) return Promise.resolve();
+    private async renewStamp(
+        hash: string,
+        ended: readonly CiActionFenceRecord[],
+        begun?: CiActionFenceRecord,
+    ): Promise<void> {
+        const files = this.stampFiles;
+        if (!files) return;
         const now = this.now();
-        const record: CommitStampRecord = { token: randomUUID(), at: now };
-        const written = Promise.resolve(this.shared.update(stampKey(hash), record));
-        const stamps = this.shared.keys().filter((key) => key.startsWith(COMMIT_STAMP_KEY_PREFIX));
-        if (stamps.length <= this.stampLimit) return written;
-        const shared = this.shared;
-        const expired = stamps.filter((key) => {
-            const value = shared.get<unknown>(key);
-            return isStampRecord(value) && now - value.at > 2 * PERSISTED_MAX_AGE_MS;
-        });
-        return Promise.all([written, ...expired.map((key) => shared.update(key, undefined))]).then(
-            () => undefined,
+        const token = randomUUID();
+        const ours = new Set(ended.map((fence) => this.beginTokens.get(fence)));
+        const holds: Record<string, number> = Object.fromEntries(
+            Object.entries(this.currentRecord(hash)?.holds ?? {}).filter(
+                ([held, until]) => now < until && !ours.has(held),
+            ),
         );
+        if (begun) {
+            this.beginTokens.set(begun, token);
+            holds[token] = begun.at + ACTION_FENCE_NOT_SEEN_MS;
+        }
+        const record: CommitStampRecord =
+            Object.keys(holds).length > 0 ? { token, at: now, holds } : { token, at: now };
+        await this.writeStamp(files, hash, record);
+        // The keep age is read now, so a store's max age set after start still counts.
+        Promise.resolve()
+            .then(() => files.cleanup((this.stampKeepMs as () => number)(), this.stampLimit))
+            .catch(() => {
+                // A later write cleans up again.
+            });
+    }
+
+    // This window reads the record at once; once the write settles the file is the truth:
+    // written, or left as it was when the write failed.
+    private async writeStamp(
+        files: CommitStampFiles,
+        hash: string,
+        record: CommitStampRecord,
+        run: () => Promise<void> = () => files.write(hash, record),
+    ): Promise<void> {
+        const key = hash.toLowerCase();
+        this.pendingStamps.set(key, record);
+        // In call order: an earlier write still retrying must not land over a later one.
+        const previous = this.stampWrites.get(key);
+        const write = previous ? previous.then(run, run) : run();
+        this.stampWrites.set(key, write);
+        try {
+            await write;
+        } finally {
+            if (this.pendingStamps.get(key) === record) this.pendingStamps.delete(key);
+            if (this.stampWrites.get(key) === write) this.stampWrites.delete(key);
+        }
+    }
+
+    // The commit's record as this window sees it: its own pending write, else the file. A file
+    // that cannot be read may hold another window's re-run, so it counts as held until a re-run
+    // would read "not seen yet" (caching cost only).
+    private currentRecord(hash: string): CommitStampRecord | undefined {
+        const pending = this.pendingStamps.get(hash.toLowerCase());
+        if (pending) return pending;
+        const read = this.stampFiles?.read(hash);
+        if (read?.kind === "unreadable") {
+            const now = this.now();
+            return {
+                token: "unreadable",
+                at: now,
+                holds: { unreadable: now + ACTION_FENCE_NOT_SEEN_MS },
+            };
+        }
+        return read?.kind === "record" ? read.record : undefined;
+    }
+
+    private isHeld(record: CommitStampRecord): boolean {
+        const now = this.now();
+        return Object.values(record.holds ?? {}).some((until) => now < until);
+    }
+
+    /**
+     * Moves 0.43.36's globalState stamps to stamp files, each with a fresh token, so no entry
+     * saved under an old stamp, or before any stamp, becomes servable again; a commit that
+     * already has a stamp file keeps it. Each key is deleted once its file is written; a key
+     * left by a failure, or put back by an old window, is moved at the next start.
+     */
+    private moveLegacyStamps(legacy: CiActionFenceState): void {
+        const files = this.stampFiles;
+        for (const key of legacy
+            .keys()
+            .filter((each) => each.startsWith(COMMIT_STAMP_KEY_PREFIX))) {
+            const hash = key.slice(COMMIT_STAMP_KEY_PREFIX.length);
+            const value = legacy.get<unknown>(key);
+            const record: CommitStampRecord = {
+                token: randomUUID(),
+                at: isStampRecord(value) ? value.at : this.now(),
+            };
+            // Only when still absent: another window may have stamped the commit since.
+            const move =
+                files &&
+                files.read(hash).kind === "none" &&
+                !this.pendingStamps.has(hash.toLowerCase())
+                    ? this.writeStamp(files, hash, record, () =>
+                          files.createIfAbsent(hash, record),
+                      ).catch((error: unknown) => {
+                          this.unmovedStamps.set(hash.toLowerCase(), record.token);
+                          throw error;
+                      })
+                    : Promise.resolve();
+            move.then(() => legacy.update(key, undefined)).catch(() => {
+                // Kept for the next start.
+            });
+        }
     }
 
     private arm(fence: CiActionFenceRecord): void {
@@ -612,20 +772,6 @@ function fenceId(fence: Pick<CiActionFenceRecord, "repoKey" | "hash" | "targetId
 // The fence's own Memento key; one target in one repository has at most one fence.
 function storageKey(fence: Pick<CiActionFenceRecord, "repoKey" | "hash" | "targetId">): string {
     return `${ACTION_FENCE_KEY_PREFIX}${encodeURIComponent(fence.repoKey)}/${fence.hash}/${encodeURIComponent(fence.targetId)}`;
-}
-
-function stampKey(hash: string): string {
-    return `${COMMIT_STAMP_KEY_PREFIX}${hash}`;
-}
-
-function isStampRecord(value: unknown): value is CommitStampRecord {
-    if (!value || typeof value !== "object") return false;
-    const record = value as Partial<Record<keyof CommitStampRecord, unknown>>;
-    return (
-        typeof record.token === "string" &&
-        typeof record.at === "number" &&
-        Number.isFinite(record.at)
-    );
 }
 
 // Provider job ids are decimal integers; anything else cannot be ordered, so it never
