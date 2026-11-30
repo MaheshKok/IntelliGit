@@ -59,13 +59,15 @@ export async function resolveShelfPaths(options: ResolveShelfPathsOptions): Prom
 /**
  * Keeps shelf identity on the path the user opened when the repository root cannot be
  * canonicalized, matching repository discovery. Windows reports an unrecognized volume for
- * a WinFsp mount even though the directory is usable, and a deleted or inaccessible root is
- * already rejected by discovery before activation reaches this point.
+ * a WinFsp mount even though the directory is usable. A missing root keeps its lexical id as
+ * before; any other failure, such as a denied or looping path, still rejects.
  */
 async function resolveRepositoryIdentityPath(repositoryRoot: string): Promise<string> {
     try {
         return path.normalize(await realpath(repositoryRoot));
-    } catch {
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code !== "UNKNOWN" && code !== "ENOENT") throw error;
         return path.resolve(repositoryRoot);
     }
 }

@@ -6,6 +6,7 @@ import path from "node:path";
 import type { GitExecutor } from "./executor";
 import { assertRepoRelativePath } from "../utils/repoRelativePath";
 import { realpathOrResolve } from "../utils/realpath";
+import { areSameRepositoryRoot } from "../utils/repositoryRoot";
 import { assertContainedParent } from "../shelf/recoveryPaths";
 import { changeFingerprint, parseChangeDiff } from "../changes/parseDiff";
 import type { ChangeFileView } from "../webviews/protocol/changeSelection";
@@ -85,7 +86,12 @@ async function readPartialWorktree(root: string, file: string): Promise<Buffer> 
 export async function readPartialIndex(
     snapshot: Pick<PartialFileSnapshot, "indexPath" | "gitDir">,
 ): Promise<Buffer> {
-    if (path.resolve(snapshot.indexPath) !== path.join(snapshot.gitDir, "index")) {
+    if (
+        !areSameRepositoryRoot(
+            path.resolve(snapshot.indexPath),
+            path.join(snapshot.gitDir, "index"),
+        )
+    ) {
         throw new Error("Custom Git indexes cannot use partial changes.");
     }
     const stats = await lstat(snapshot.indexPath);
@@ -119,7 +125,9 @@ export async function readPartialSnapshot(
         ],
         5,
     );
-    if ((await realpathOrResolve(actualTop)) !== root) throw new Error("The repository changed.");
+    // On an unrecognized volume paths stay lexical, so Git and the caller may spell case differently.
+    if (!areSameRepositoryRoot(await realpathOrResolve(actualTop), root))
+        throw new Error("The repository changed.");
     const gitDir = await realpathOrResolve(actualGitDir);
     const commonDir = await realpathOrResolve(actualCommonDir);
     await assertPartialOperationIdle(gitDir);
@@ -228,7 +236,11 @@ export async function assertPartialSnapshotCurrent(
     const root = await realpathOrResolve(top);
     const gitDir = await realpathOrResolve(actualGitDir);
     const indexPath = path.resolve(root, gitIndexPath);
-    if (root !== snapshot.root || gitDir !== snapshot.gitDir || indexPath !== snapshot.indexPath) {
+    if (
+        !areSameRepositoryRoot(root, snapshot.root) ||
+        gitDir !== snapshot.gitDir ||
+        !areSameRepositoryRoot(indexPath, snapshot.indexPath)
+    ) {
         throw new Error("The repository changed.");
     }
 }

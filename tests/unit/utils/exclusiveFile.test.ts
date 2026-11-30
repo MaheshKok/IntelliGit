@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +39,10 @@ describe("linkOrCopyExclusive", () => {
 
         expect(await readFile(target, "utf8")).toBe("payload");
         expect(await readFile(file, "utf8")).toBe("payload");
+        expect(mocks.link).toHaveBeenCalledWith(file, target);
+        const [linked, temporary] = await Promise.all([stat(target), stat(file)]);
+        expect(linked.ino, "the target is the same file, not a copy").toBe(temporary.ino);
+        expect(linked.nlink).toBe(2);
     });
 
     it("copies the temporary file when the filesystem rejects hard links", async () => {

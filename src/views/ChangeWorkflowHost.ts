@@ -1410,6 +1410,8 @@ export class ChangeWorkflowHost {
         );
         const source = path.join(snapshot.root, snapshot.view.path);
         const metadata = [snapshot.gitDir, snapshot.commonDir];
+        const outsideMetadata = "Export to a separate patch file outside Git metadata.";
+        if (target === source || isInsideAny(target, metadata)) throw new Error(outsideMetadata);
         // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
         // resolver still walks links there, so a folder alias into Git metadata resolves to a
         // real folder inside it. Names catch it where file ids are 0; ids catch short names.
@@ -1417,13 +1419,8 @@ export class ChangeWorkflowHost {
         const resolvedMetadata = await Promise.all(
             metadata.map((entry) => portableRealpath(entry)),
         );
-        if (
-            target === source ||
-            isInsideAny(target, metadata) ||
-            isInsideAny(parent, resolvedMetadata) ||
-            (await isWithinDirectories(parent, metadata))
-        )
-            throw new Error("Export to a separate patch file outside Git metadata.");
+        if (isInsideAny(parent, resolvedMetadata) || (await isWithinDirectories(parent, metadata)))
+            throw new Error(outsideMetadata);
         const guard = (files: readonly string[]) => assertChangeBuffersSaved(this.deps.root, files);
         const patch = await this.partial.exportPatch(selection, guard);
         const handle = await open(
@@ -1433,12 +1430,21 @@ export class ChangeWorkflowHost {
         );
         try {
             const output = await handle.stat();
-            const protectedFiles = await Promise.all([stat(source), stat(snapshot.indexPath)]);
-            if (
-                !output.isFile() ||
-                output.nlink > 1 ||
-                protectedFiles.some((file) => file.dev === output.dev && file.ino === output.ino)
-            )
+            // Windows has no no-follow open, so a file link into Git metadata shows only by name.
+            const resolved = await portableRealpath(target);
+            const protectedPaths = [source, snapshot.indexPath];
+            // Without file ids every file reports 0, so only resolved names can tell them apart.
+            const aliasesProtected =
+                isInsideAny(resolved, resolvedMetadata) ||
+                (output.ino === 0
+                    ? isInsideAny(
+                          resolved,
+                          await Promise.all(protectedPaths.map((file) => portableRealpath(file))),
+                      )
+                    : (await Promise.all(protectedPaths.map((file) => stat(file)))).some(
+                          (file) => file.dev === output.dev && file.ino === output.ino,
+                      ));
+            if (!output.isFile() || output.nlink > 1 || aliasesProtected)
                 throw new Error("Export to a separate regular patch file.");
             await this.partial.validate(selection, guard);
             await handle.truncate(0);
