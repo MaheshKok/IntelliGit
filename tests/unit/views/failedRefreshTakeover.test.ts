@@ -2061,6 +2061,11 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const forced = a.ask(true);
         await settle();
         expect(f.retained().get(KEY), "setup: A's failed Refresh is listed").toHaveLength(1);
+        const posts = a.post.mock.calls.length;
+        for (const end of [...ends]) void end("b".repeat(40));
+        expect(a.post.mock.calls.length, "another commit's fence end posts nothing to A").toBe(
+            posts,
+        );
         for (const end of [...ends]) void end(HASH);
         answered.resolve();
         await forced;
@@ -2068,5 +2073,76 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(a.last()?.refreshError, "the Refresh error stays shown").toBe("HTTP 502");
         expect(state(a), "A is not left on the scan the fence end dropped").toBe("stopped");
+        // A never re-reads on its own, so it learns newer data only from the next fetch's fan-out.
+        f.fetch.mockResolvedValueOnce(fetched(2));
+        await view(f.source).ask();
+        await settle();
+        expect(a.last()?.runs[0]?.attempt, "the next fetch after the fence end reaches A").toBe(2);
+    });
+
+    // #473 fix round (Codex and Fable R1): the running twin of item 3, and a stale pause timer.
+    it("#473 fix round: a running scan's page landing after a store change retires a failed Refresh", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        store.clear();
+        pending.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(a.last()?.refreshError, "the Refresh error stays shown").toBe("HTTP 502");
+        expect(state(a), "A is not left on a scan no page loop reads").toBe("stopped");
+    });
+
+    it("#473 fix round: a page landing in a replacement that carried its scan reaches a failed Refresh", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        store.clear();
+        const b = view(f.source);
+        void b.ask();
+        await settle();
+        expect(f.fetch, "setup: B fetched a replacement under the new store").toHaveBeenCalledTimes(
+            3,
+        );
+        b.close();
+        pending.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(
+            ["running", "paused"],
+            "A is not left on the carried scan once its reader closed",
+        ).not.toContain(state(a));
+    });
+
+    it("#473 fix round: an earlier pause's timer does not wake a scan a later cooldown paused", async () => {
+        const f = fixture();
+        const start = Date.now();
+        f.page
+            .mockResolvedValueOnce({ pausedUntil: start + 1_000, next: cursor })
+            .mockResolvedValueOnce({ pausedUntil: start + 10_000, next: cursor });
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const hooks = { continueScan: f.page, isCurrent: () => true, onUpdate } as never;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        // The wall clock passes the first cooldown before its timer runs (a clock step, say).
+        vi.setSystemTime(start + 2_000);
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        expect(
+            f.page,
+            "setup: the read resumed the scan into a second cooldown",
+        ).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(
+            f.page,
+            "the first pause's timer reads no page in the second cooldown",
+        ).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(
+            onUpdate.mock.calls.at(-1)?.[0].runs[0]?.failedScan?.state,
+            "the scan resumes when the second cooldown ends",
+        ).toBe("done");
     });
 });
