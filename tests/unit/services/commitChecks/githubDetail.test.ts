@@ -2241,3 +2241,78 @@ describe("failed-job overflow scan", () => {
         }
     });
 });
+
+describe("a check-run summary read that meets a throttle with no wait time (#473 item 5)", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getSession.mockResolvedValue({
+            id: "session",
+            accessToken: "gh-token",
+            account: { id: "account", label: "GitHub User" },
+            scopes: ["repo"],
+        });
+    });
+
+    it.each([
+        ["a headerless 429", 429, "HTTP 429: "],
+        [
+            "a headerless 403 naming a secondary rate limit",
+            403,
+            'HTTP 403: {"message":"You have exceeded a secondary rate limit."}',
+        ],
+    ] as const)(
+        "#473 item 5: %s on the summary read pauses the next GitHub read",
+        async (_name, status, message) => {
+            const summaryUrl = `${API}/repos/microsoft/vscode/check-runs/999`;
+            // The failed job's check run is missing from the commit's listing, so its failure
+            // text is read from the job's own check run.
+            const gh = fakeGitHub(
+                state({
+                    jobCheckRuns: false,
+                    jobsByRun: new Map([
+                        [
+                            String(runFixture.id),
+                            [
+                                {
+                                    ...jobFixture,
+                                    status: "completed",
+                                    conclusion: "failure",
+                                    check_run_url: summaryUrl,
+                                },
+                            ],
+                        ],
+                    ]),
+                }),
+            );
+            const registry = new CommitChecksRequestGateRegistry("cooling down", () => 1_000_000);
+            // Sent through the real gate as activation wires it; the forge answers the summary
+            // read with no retry-after and no x-ratelimit headers.
+            const fetchWithMeta = gatedFetchWithMeta(
+                registry,
+                "github",
+                (observe) => async (url) => {
+                    if (url === summaryUrl) {
+                        observe({ url, statusCode: status, headers: {} });
+                        throw new HttpError(status, message, {});
+                    }
+                    return gh.fetchWithMeta(url, {});
+                },
+            );
+
+            await new GitHubProvider(gh.fetchJson, undefined, fetchWithMeta).getDetail(ref, SHA);
+
+            const next = vi.fn(async () => "sent");
+            const outcome = await registry
+                .run("github", `${API}/repos/microsoft/vscode`, next)
+                .then(
+                    () => "sent",
+                    (err: unknown) =>
+                        err instanceof RequestGateCooldownError ? "paused" : String(err),
+                );
+            expect(
+                { outcome, nextSent: next.mock.calls.length },
+                "the next GitHub read waits out the pause",
+            ).toEqual({ outcome: "paused", nextSent: 0 });
+        },
+    );
+});
