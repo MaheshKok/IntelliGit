@@ -338,9 +338,10 @@ export class CommitCiDetailService {
                     // is queued (they leave memory synchronously, and stamp the commit
                     // again); never rejects. This detail is the evidence, so the end it
                     // causes does not outdate it; the stamp was unchanged until here.
+                    const endsBefore = this.fenceEndCount;
                     void this.fences?.resolve(serve.repoKey, data.hash, data, fenceSequence);
+                    stamp = this.stampAfterResolve(options.hash, stamp, endsBefore);
                     fenceEnds = this.fenceEndCount;
-                    stamp = this.stampOf(options.hash);
                     const previous = this.cache.get(key);
                     if (
                         options.force &&
@@ -589,6 +590,19 @@ export class CommitCiDetailService {
         return hash === undefined ? undefined : this.fences?.stampOf(hash);
     }
 
+    /**
+     * The stamp to save a resolved detail under: read again only when the resolve ended a
+     * fence in this window, whose new token this window's own pending write holds. Any other
+     * change since the fetch started (another window's end, say) outdates the detail.
+     */
+    private stampAfterResolve(
+        hash: string | undefined,
+        captured: string | undefined,
+        endsBefore: number,
+    ): string | undefined {
+        return this.fenceEndCount === endsBefore ? captured : this.stampOf(hash);
+    }
+
     /** How long a complete detail lives: the store's max age, also with no store attached. */
     private maxAge(): number {
         return this.persistentCache?.maxAge() ?? PERSISTED_MAX_AGE_MS;
@@ -677,7 +691,7 @@ export class CommitCiDetailService {
         try {
             // A detail kept for this session only still outdates an earlier saved one.
             await (sessionOnly
-                ? this.persistentCache?.delete(key)
+                ? this.persistentCache?.delete(key, undefined, write)
                 : this.persistentCache?.set(key, data, fetchedAt, write));
         } catch {
             // A failed persistent write leaves the entry in L1 only. Whatever stayed saved is

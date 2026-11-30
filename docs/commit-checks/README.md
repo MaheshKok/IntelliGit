@@ -428,7 +428,11 @@ back an old stamp or miss a new one.
 From the moment a re-run or cancel starts, the commit is held in every window: any
 answer read while it is held may still be the old one, so it is kept in memory for a few
 seconds only and never saved. The hold ends when the window that started the action sees
-the new run, or ten minutes after the start if that window closed or crashed first.
+the new run, or ten minutes after the start if that window closed or crashed first. Two
+actions on one commit each keep their own hold, so the commit stays held until both end.
+A stamp file that cannot be read (Windows refuses reads while another window replaces it)
+counts as held, and an action that ends while it cannot read the file keeps the commit
+held for up to ten minutes rather than risk dropping another window's hold.
 Stamps no longer needed are deleted once there are more than a thousand. Stamps saved by
 0.43.36 are moved into files at start, with a new value, so nothing saved under them is
 shown again.

@@ -194,11 +194,19 @@ export class CiDetailPersistentCache {
      * @param key - Detail cache key.
      * @param writeId - When given, removes the entry only while it is that unconfirmed
      *   write, so a newer entry under the key stays.
+     * @param write - A fetch's start generation and stamp: a clear, or a re-run or cancel in
+     *   any window, since then keeps the entry, as {@link set} does.
      */
-    async delete(key: string, writeId?: string): Promise<void> {
+    async delete(key: string, writeId?: string, write?: PersistentWrite): Promise<void> {
         await this.enqueue(async () => {
             const payload = this.read();
             if (writeId !== undefined && payload.unconfirmed[key] !== writeId) return;
+            const hash = payload.entries.find((entry) => entry.key === key)?.data.hash;
+            if (write && hash !== undefined) {
+                const stamp = this.fence?.stampOf(hash);
+                if (isHeldStamp(stamp)) return;
+                if (write.generation !== payload.generation || write.stamp !== stamp) return;
+            }
             await this.remove(payload, key);
         });
     }

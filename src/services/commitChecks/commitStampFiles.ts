@@ -15,8 +15,11 @@ export interface CommitStampRecord {
     readonly token: string;
     /** When it was written (epoch ms); read by the cleanup. */
     readonly at: number;
-    /** Set when a re-run or cancel began: until then (epoch ms) no window saves or serves the commit. */
-    readonly heldUntil?: number;
+    /**
+     * The re-runs and cancels begun on the commit and not yet ended, by their begin token: until
+     * the latest of these times (epoch ms) no window saves or serves the commit.
+     */
+    readonly holds?: Readonly<Record<string, number>>;
 }
 
 /** What a stamp file read found. */
@@ -147,6 +150,28 @@ export class CommitStampFiles {
     }
 
     /**
+     * Writes the commit's stamp only when it has none, so a stamp another window wrote since
+     * the caller looked is kept. Created in place: a reader may catch the file half written,
+     * which reads as malformed and so matches no saved entry.
+     *
+     * @param hash - Commit hash, in any letter case.
+     * @param record - The stamp to store.
+     */
+    async createIfAbsent(hash: string, record: CommitStampRecord): Promise<void> {
+        const name = fileName(hash);
+        if (name === undefined) throw new Error("A commit stamp needs a commit hash.");
+        const deadline = this.now() + STAMP_WRITE_DEADLINE_MS;
+        await this.fileSystem.mkdir(this.folder);
+        try {
+            await this.retry(deadline, () =>
+                this.fileSystem.create(join(this.folder, name), JSON.stringify(record)),
+            );
+        } catch (error) {
+            if (errorCode(error) !== "EEXIST") throw error;
+        }
+    }
+
+    /**
      * Deletes temp files no write still owns and, once more than `limit` stamps exist, every
      * stamp last written (or held) longer than `keepMs` ago. Failures are ignored: a later
      * cleanup tries again.
@@ -178,7 +203,10 @@ export class CommitStampFiles {
                 : stamps.flatMap((name) => {
                       const read = this.read(name.slice(0, -".json".length));
                       if (read.kind !== "record") return [];
-                      const last = Math.max(read.record.at, read.record.heldUntil ?? 0);
+                      const last = Math.max(
+                          read.record.at,
+                          ...Object.values(read.record.holds ?? {}),
+                      );
                       return now - last > keepMs ? [join(this.folder, name)] : [];
                   });
         // A stamp another window renews between this read and the delete is lost: rare enough
@@ -233,7 +261,12 @@ export function isStampRecord(value: unknown): value is CommitStampRecord {
         typeof record.token === "string" &&
         typeof record.at === "number" &&
         Number.isFinite(record.at) &&
-        (record.heldUntil === undefined ||
-            (typeof record.heldUntil === "number" && Number.isFinite(record.heldUntil)))
+        (record.holds === undefined ||
+            (typeof record.holds === "object" &&
+                record.holds !== null &&
+                !Array.isArray(record.holds) &&
+                Object.values(record.holds).every(
+                    (until) => typeof until === "number" && Number.isFinite(until),
+                )))
     );
 }
