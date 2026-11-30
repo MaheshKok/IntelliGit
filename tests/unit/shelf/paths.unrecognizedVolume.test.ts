@@ -77,6 +77,36 @@ describe("resolveShelfPaths on an unrecognized volume", () => {
         }
     });
 
+    it("resolves a storage alias junction on the volume before creating the shelf root", async () => {
+        const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+        const scratch = await actual.mkdtemp(path.join(tmpdir(), "intelligit-shelf-alias-"));
+        try {
+            const shelves = path.join(scratch, "mount", "shelves");
+            const alias = path.join(scratch, "shelf-alias");
+            await actual.mkdir(shelves, { recursive: true });
+            await actual.symlink(shelves, alias, "junction");
+            mocks.realpath.mockImplementation(async (target: string) => {
+                if (target === alias || target.startsWith(`${alias}${path.sep}`))
+                    throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+                return actual.realpath(target);
+            });
+            const paths = await resolveShelfPaths({
+                repositoryRoot: path.join(scratch, "repository"),
+                globalStoragePath: path.join(scratch, "storage"),
+                overridePath: alias,
+                resolveStorageAliases: true,
+            });
+
+            await writePrivateShelfFile(paths, "entry.json", "{}");
+
+            expect(
+                await actual.readFile(path.join(shelves, paths.repoId, "entry.json"), "utf8"),
+            ).toBe("{}");
+        } finally {
+            await removeScratchDirectories(scratch);
+        }
+    });
+
     it("still rejects a storage path that realpath cannot read", async () => {
         const denied = Object.assign(new Error("denied"), { code: "EACCES" });
         mocks.realpath.mockRejectedValue(denied);

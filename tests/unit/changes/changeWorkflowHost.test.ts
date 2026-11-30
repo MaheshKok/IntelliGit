@@ -9,6 +9,7 @@ import {
     mkdir,
     link,
     realpath,
+    stat,
     symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,11 +22,13 @@ import {
 } from "../../visual/recorder/commitInfoVscodeDouble";
 const actualRealpath = vi.hoisted(() => ({
     fn: undefined as unknown as typeof import("node:fs/promises").realpath,
+    stat: undefined as unknown as typeof import("node:fs/promises").stat,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:fs/promises")>();
     actualRealpath.fn = actual.realpath;
-    return { ...actual, realpath: vi.fn(actual.realpath) };
+    actualRealpath.stat = actual.stat;
+    return { ...actual, realpath: vi.fn(actual.realpath), stat: vi.fn(actual.stat) };
 });
 vi.mock("vscode", () => {
     const double = createCommitInfoVscodeDouble();
@@ -941,41 +944,54 @@ describe("selected shelf host operations", () => {
         }
     });
 
-    it("selected export refuses a folder alias into Git metadata when realpath reports an unrecognized volume", async () => {
-        const editor = await selectedShelfEditor();
-        const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-alias-"));
-        const alias = path.join(outside, "alias");
-        await symlink(path.join(root, ".git"), alias, "dir");
-        const configFile = path.join(root, ".git/config");
-        const config = await readFile(configFile);
-        vi.mocked(realpath).mockImplementation((async (target: string) => {
-            if (target === alias || target.startsWith(`${alias}${path.sep}`))
-                throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
-            return actualRealpath.fn(target);
-        }) as typeof realpath);
-        Object.defineProperty(vscode.window, "showSaveDialog", {
-            configurable: true,
-            value: vi
-                .fn()
-                .mockResolvedValue({ scheme: "file", fsPath: path.join(alias, "config") }),
-        });
-        try {
-            await editor.panel.receiveMessage({
-                type: "exportSelection",
-                selection: editor.selection,
+    it.each([
+        ["", false],
+        [" on a filesystem without file ids", true],
+    ])(
+        "selected export refuses a folder alias into Git metadata when realpath reports an unrecognized volume%s",
+        async (_label, zeroIds) => {
+            const editor = await selectedShelfEditor();
+            const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-alias-"));
+            const alias = path.join(outside, "alias");
+            await symlink(path.join(root, ".git"), alias, "dir");
+            const configFile = path.join(root, ".git/config");
+            const config = await readFile(configFile);
+            vi.mocked(realpath).mockImplementation((async (target: string) => {
+                if (target === alias || target.startsWith(`${alias}${path.sep}`))
+                    throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+                return actualRealpath.fn(target);
+            }) as typeof realpath);
+            if (zeroIds)
+                vi.mocked(stat).mockImplementation((async (...args: Parameters<typeof stat>) => {
+                    const details = await actualRealpath.stat(...args);
+                    if (args[1]?.bigint) Object.assign(details, { ino: 0n });
+                    return details;
+                }) as typeof stat);
+            Object.defineProperty(vscode.window, "showSaveDialog", {
+                configurable: true,
+                value: vi
+                    .fn()
+                    .mockResolvedValue({ scheme: "file", fsPath: path.join(alias, "config") }),
             });
-            expect(
-                await readFile(configFile),
-                "export must not overwrite Git config through a lexical folder alias",
-            ).toEqual(config);
-            expect(editor.messages).toContainEqual(
-                expect.objectContaining({ type: "partialError" }),
-            );
-        } finally {
-            vi.mocked(realpath).mockImplementation(actualRealpath.fn);
-            await removeScratchDirectories(outside);
-        }
-    });
+            try {
+                await editor.panel.receiveMessage({
+                    type: "exportSelection",
+                    selection: editor.selection,
+                });
+                expect(
+                    await readFile(configFile),
+                    "export must not overwrite Git config through a lexical folder alias",
+                ).toEqual(config);
+                expect(editor.messages).toContainEqual(
+                    expect.objectContaining({ type: "partialError" }),
+                );
+            } finally {
+                vi.mocked(realpath).mockImplementation(actualRealpath.fn);
+                vi.mocked(stat).mockImplementation(actualRealpath.stat);
+                await removeScratchDirectories(outside);
+            }
+        },
+    );
 
     it("selected export refuses Git metadata spelled in another case when realpath reports an unrecognized volume", async () => {
         const editor = await selectedShelfEditor();

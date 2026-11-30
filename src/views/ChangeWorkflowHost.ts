@@ -58,6 +58,19 @@ async function isWithinDirectories(
     }
 }
 
+/**
+ * True when `candidate` is one of `directories` or inside one. Case is ignored: the save dialog
+ * may spell a path differently from Git (such as a lowercase drive letter), and refusing a
+ * lookalike folder is harmless.
+ */
+function isInsideAny(candidate: string, directories: readonly string[]): boolean {
+    const lower = candidate.toLowerCase();
+    return directories.some((directory) => {
+        const parent = directory.toLowerCase();
+        return lower === parent || lower.startsWith(`${parent}${path.sep}`);
+    });
+}
+
 interface ChangeWorkflowDeps {
     root: string;
     extensionUri: vscode.Uri;
@@ -1397,19 +1410,18 @@ export class ChangeWorkflowHost {
         );
         const source = path.join(snapshot.root, snapshot.view.path);
         const metadata = [snapshot.gitDir, snapshot.commonDir];
-        // Case is ignored: the save dialog may spell a lexical path differently from Git (such
-        // as a lowercase drive letter), and refusing a lookalike folder is harmless.
-        const lexicallyInside = metadata.some((directory) => {
-            const [candidate, parent] = [target.toLowerCase(), directory.toLowerCase()];
-            return candidate === parent || candidate.startsWith(`${parent}${path.sep}`);
-        });
+        // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
+        // resolver still walks links there, so a folder alias into Git metadata resolves to a
+        // real folder inside it. Names catch it where file ids are 0; ids catch short names.
+        const parent = await portableRealpath(path.dirname(target));
+        const resolvedMetadata = await Promise.all(
+            metadata.map((entry) => portableRealpath(entry)),
+        );
         if (
             target === source ||
-            lexicallyInside ||
-            // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
-            // resolver still walks links there, so a folder alias into Git metadata resolves to a
-            // real folder whose ancestors include it.
-            (await isWithinDirectories(await portableRealpath(path.dirname(target)), metadata))
+            isInsideAny(target, metadata) ||
+            isInsideAny(parent, resolvedMetadata) ||
+            (await isWithinDirectories(parent, metadata))
         )
             throw new Error("Export to a separate patch file outside Git metadata.");
         const guard = (files: readonly string[]) => assertChangeBuffersSaved(this.deps.root, files);
