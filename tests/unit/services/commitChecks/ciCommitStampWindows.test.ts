@@ -4,20 +4,23 @@
 // in globalState can come back old (case 1), be missed by a window that has not received it
 // yet (case 2), and never end when the window that began a fence is gone (case 3).
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CiJob, CiRun, CommitChecksSnapshot, CommitCiDetailData } from "../../../../src/types";
 import {
     CiActionFenceStore,
+    PERSISTED_MAX_AGE_MS,
     type CiActionFenceStart,
 } from "../../../../src/services/commitChecks/ciActionFence";
+import { CommitStampFiles } from "../../../../src/services/commitChecks/commitStampFiles";
 import { CommitChecksPersistentCache } from "../../../../src/services/commitChecks/persistentCache";
 import { CiDetailPersistentCache } from "../../../../src/services/commitChecks/detailPersistentCache";
 import { CommitCiDetailService } from "../../../../src/services/commitChecks/detailService";
 import { CommitChecksService } from "../../../../src/services/commitChecks/service";
 import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
+import { removeScratchDirectories } from "../../../helpers/scratchDirectories";
 
 const HASH = "abc1234";
 const OTHER_HASH = "def5678";
@@ -172,10 +175,10 @@ function globalStorageFolder(): string {
 /** One VS Code window: its own workspaceState and fences, the shared globalState and folder. */
 function openWindow(global: WindowState, folder: string) {
     const workspace = workspaceState();
-    // Both ways a fence store has been given shared storage: globalState before #425's
-    // follow-up, the extension's global storage folder after it.
-    const shared = { sharedState: global, stampFolder: folder };
-    const fences = new CiActionFenceStore(workspace, { ...shared });
+    const fences = new CiActionFenceStore(workspace, {
+        stamps: new CommitStampFiles(folder),
+        stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+    });
     opened.push(fences);
     const snapshotStore = new CommitChecksPersistentCache(global, { fence: fences });
     const detailStore = new CiDetailPersistentCache(global, { fence: fences });
@@ -186,9 +189,9 @@ function openWindow(global: WindowState, folder: string) {
     };
 }
 
-afterEach(() => {
+afterEach(async () => {
     for (const fences of opened.splice(0)) fences.dispose();
-    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+    await removeScratchDirectories(...folders.splice(0));
 });
 
 describe("issue #425 case 1: a window writing its whole stored state from an older copy", () => {

@@ -1,0 +1,761 @@
+// Issue #425's follow-up: commit stamps in files, the held state a re-run or cancel begins with,
+// and the review points left from #486. Windows here share one stamp folder (the extension's
+// global storage folder) and one globalState map for the stores' own payloads.
+
+import { existsSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CommitChecksSnapshot, CommitCiDetailData } from "../../../../src/types";
+import {
+    ACTION_FENCE_NOT_SEEN_MS,
+    COMMIT_STAMP_KEY_PREFIX,
+    CiActionFenceStore,
+    PERSISTED_MAX_AGE_MS,
+    isHeldStamp,
+    type CiActionFenceStart,
+} from "../../../../src/services/commitChecks/ciActionFence";
+import {
+    CommitStampFiles,
+    STAMP_TEMP_STALE_MS,
+    STAMP_WRITE_DEADLINE_MS,
+    type CommitStampFileSystem,
+} from "../../../../src/services/commitChecks/commitStampFiles";
+import { CommitChecksPersistentCache } from "../../../../src/services/commitChecks/persistentCache";
+import { CiDetailPersistentCache } from "../../../../src/services/commitChecks/detailPersistentCache";
+import { CommitCiDetailService } from "../../../../src/services/commitChecks/detailService";
+import { CommitChecksService } from "../../../../src/services/commitChecks/service";
+import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
+import { removeScratchDirectories } from "../../../helpers/scratchDirectories";
+
+const HASH = "abc1234";
+const REPO = "/repo";
+const SNAPSHOT_KEY = `github:repo@${HASH}:-`;
+const DETAIL_KEY = `${SNAPSHOT_KEY}#detail`;
+const SERVE = { repoKey: REPO, capabilities: NO_CI_CAPABILITIES };
+const HOUR_MS = 60 * 60 * 1000;
+const TTL_MS = 30_000;
+
+interface Memento {
+    values: Map<string, unknown>;
+    get<T>(key: string): T | undefined;
+    keys(): readonly string[];
+    update(key: string, value: unknown): Promise<void>;
+}
+
+function memento(values = new Map<string, unknown>()): Memento {
+    return {
+        values,
+        get: <T>(key: string) => values.get(key) as T | undefined,
+        keys: () => [...values.keys()],
+        update: async (key, value) => {
+            if (value === undefined) values.delete(key);
+            else values.set(key, value);
+        },
+    };
+}
+
+function snapshot(state: "failure" | "success" | "pending"): CommitChecksSnapshot {
+    const item = state === "pending" ? "pending" : state;
+    return {
+        hash: HASH,
+        state,
+        summary: state,
+        items: [{ name: "test", description: "", state: item, source: "check-run" }],
+    } as CommitChecksSnapshot;
+}
+
+function detail(outcome: "failure" | "success" | "pending"): CommitCiDetailData {
+    const state = outcome === "pending" ? "running" : outcome;
+    return {
+        hash: HASH,
+        provider: "github",
+        complete: outcome !== "pending",
+        outcome,
+        runs: [
+            {
+                id: "77",
+                name: "ci",
+                state,
+                attempt: 1,
+                jobs: [
+                    {
+                        id: "100",
+                        logicalId: "pipe\0test",
+                        name: "test",
+                        checkName: "test",
+                        state,
+                        steps: [],
+                    },
+                ],
+                jobsCoverage: "full",
+            },
+        ],
+        runsCoverage: "full",
+        otherChecks: [],
+        otherChecksCoverage: "full",
+    };
+}
+
+function start(overrides: Partial<CiActionFenceStart> = {}): CiActionFenceStart {
+    return {
+        repoKey: REPO,
+        hash: HASH,
+        provider: "github",
+        action: "rerunFailed",
+        targetId: "77",
+        runId: "77",
+        before: { attempt: 1, state: "failure" },
+        evidence: "runAttempt",
+        ...overrides,
+    };
+}
+
+const folders: string[] = [];
+const stores: CiActionFenceStore[] = [];
+
+function stampFolder(): string {
+    const folder = mkdtempSync(join(tmpdir(), "intelligit-stamps-"));
+    folders.push(folder);
+    return folder;
+}
+
+function fenceStore(
+    folder: string,
+    options: {
+        now?: () => number;
+        keepMs?: () => number;
+        stampLimit?: number;
+        legacy?: Memento;
+    } = {},
+): CiActionFenceStore {
+    const store = new CiActionFenceStore(memento(), {
+        now: options.now,
+        stamps: new CommitStampFiles(folder, { now: options.now }),
+        stampKeepMs: options.keepMs ?? (() => 2 * PERSISTED_MAX_AGE_MS),
+        stampLimit: options.stampLimit,
+        legacyState: options.legacy,
+    });
+    stores.push(store);
+    return store;
+}
+
+/** One window: its own fences, the shared stamp folder and globalState. */
+function openWindow(folder: string, global: Memento, now: () => number = Date.now) {
+    const fences = fenceStore(folder, { now });
+    const snapshotStore = new CommitChecksPersistentCache(global, { fence: fences, now });
+    const detailStore = new CiDetailPersistentCache(global, { fence: fences, now });
+    return {
+        fences,
+        snapshotStore,
+        detailStore,
+        snapshots: new CommitChecksService({
+            persistentCache: snapshotStore,
+            fences,
+            now,
+            ttlMs: TTL_MS,
+        }),
+        details: new CommitCiDetailService({
+            persistentCache: detailStore,
+            fences,
+            now,
+            ttlMs: TTL_MS,
+        }),
+    };
+}
+
+/** A fence store's own folder view: what a window reads. */
+function stampIn(folder: string, hash = HASH): string | undefined {
+    const store = fenceStore(folder);
+    return store.stampOf(hash);
+}
+
+afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const store of stores.splice(0)) store.dispose();
+    await removeScratchDirectories(...folders.splice(0));
+});
+
+describe("review point: an incomplete answer's delete checks the stamp and generation", () => {
+    function fenceView(current: () => string | undefined) {
+        return { isFenced: () => false, stampOf: () => current() };
+    }
+
+    it("snapshot store: a late incomplete answer from before a re-run does not delete the newer entry", async () => {
+        const store = new CommitChecksPersistentCache(memento(), {
+            fence: fenceView(() => "after"),
+        });
+        const generation = store.generation();
+        await store.set(SNAPSHOT_KEY, snapshot("success"), undefined, {
+            generation,
+            stamp: "after",
+        });
+        await store.set(SNAPSHOT_KEY, snapshot("pending"), undefined, {
+            generation,
+            stamp: "before",
+        });
+        expect(
+            (await store.get(SNAPSHOT_KEY))?.state,
+            "an incomplete answer fetched before the re-run must not delete the entry saved after it",
+        ).toBe("success");
+    });
+
+    it("snapshot store: a late incomplete answer from before a clear does not delete the newer entry", async () => {
+        const store = new CommitChecksPersistentCache(memento(), { fence: fenceView(() => "s") });
+        await store.set(SNAPSHOT_KEY, snapshot("success"), undefined, {
+            generation: store.generation(),
+            stamp: "s",
+        });
+        await store.set(SNAPSHOT_KEY, snapshot("pending"), undefined, {
+            generation: "before the clear",
+            stamp: "s",
+        });
+        expect(
+            (await store.get(SNAPSHOT_KEY))?.state,
+            "an incomplete answer fetched before a clear must not delete the entry saved after it",
+        ).toBe("success");
+    });
+
+    it("detail store: a late incomplete answer from before a re-run does not delete the newer entry", async () => {
+        const store = new CiDetailPersistentCache(memento(), { fence: fenceView(() => "after") });
+        const generation = store.generation();
+        await store.set(DETAIL_KEY, detail("success"), undefined, { generation, stamp: "after" });
+        await store.set(DETAIL_KEY, detail("pending"), undefined, { generation, stamp: "before" });
+        expect(
+            (await store.get(DETAIL_KEY))?.outcome,
+            "an incomplete answer fetched before the re-run must not delete the entry saved after it",
+        ).toBe("success");
+    });
+
+    it("detail store: a late incomplete answer from before a clear does not delete the newer entry", async () => {
+        const store = new CiDetailPersistentCache(memento(), { fence: fenceView(() => "s") });
+        await store.set(DETAIL_KEY, detail("success"), undefined, {
+            generation: store.generation(),
+            stamp: "s",
+        });
+        await store.set(DETAIL_KEY, detail("pending"), undefined, {
+            generation: "before the clear",
+            stamp: "s",
+        });
+        expect(
+            (await store.get(DETAIL_KEY))?.outcome,
+            "an incomplete answer fetched before a clear must not delete the entry saved after it",
+        ).toBe("success");
+    });
+
+    it("a current incomplete answer still deletes the entry it supersedes", async () => {
+        const store = new CommitChecksPersistentCache(memento(), { fence: fenceView(() => "s") });
+        const generation = store.generation();
+        await store.set(SNAPSHOT_KEY, snapshot("success"), undefined, { generation, stamp: "s" });
+        await store.set(SNAPSHOT_KEY, snapshot("pending"), undefined, { generation, stamp: "s" });
+        expect(await store.get(SNAPSHOT_KEY), "a re-run of a settled commit removes it").toBe(
+            undefined,
+        );
+    });
+});
+
+describe("review point: a synchronous throw from the stamp write", () => {
+    it("goes through begin()'s rollback: no fence is left behind", async () => {
+        const folder = stampFolder();
+        const workspace = memento();
+        const files = new CommitStampFiles(folder);
+        vi.spyOn(files, "write").mockImplementation(() => {
+            throw new Error("disk gone");
+        });
+        const fences = new CiActionFenceStore(workspace, {
+            stamps: files,
+            stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+        });
+        stores.push(fences);
+        await expect(fences.begin(start()), "the action must not be sent").rejects.toThrow(
+            "disk gone",
+        );
+        expect(fences.isFenced(HASH), "the fence is rolled back in memory").toBe(false);
+        expect(workspace.keys().length, "the fence is rolled back in storage").toBe(0);
+    });
+});
+
+describe("review point: the stamp cleanup age comes from the stores' max age", () => {
+    it("deletes a stamp past the given keep age and keeps a younger one", async () => {
+        const folder = stampFolder();
+        const now = Date.now();
+        const files = new CommitStampFiles(folder);
+        await files.write("aaaa111", { token: "old", at: now - 3 * HOUR_MS });
+        await files.write("bbbb222", { token: "young", at: now - HOUR_MS });
+        // Stores whose max age is one hour keep stamps for two.
+        const fences = fenceStore(folder, { keepMs: () => 2 * HOUR_MS, stampLimit: 1 });
+        await fences.begin(start());
+        await vi.waitFor(() =>
+            expect(
+                existsSync(join(folder, "aaaa111.json")),
+                "a stamp older than twice the stores' max age is deleted",
+            ).toBe(false),
+        );
+        expect(existsSync(join(folder, "bbbb222.json")), "a stamp younger than that is kept").toBe(
+            true,
+        );
+    });
+
+    it("needs the keep age: stamp files without it fail at once", () => {
+        expect(
+            () =>
+                new CiActionFenceStore(memento(), { stamps: new CommitStampFiles(stampFolder()) }),
+        ).toThrow("keep age");
+    });
+});
+
+describe("review point: complete entries get the max-age cap without a persistent cache", () => {
+    it("snapshot: fetched again once older than a stored copy's max age", async () => {
+        let now = 0;
+        const service = new CommitChecksService({ now: () => now });
+        const fetch = vi.fn(async () => snapshot("success"));
+        await service.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        now += PERSISTED_MAX_AGE_MS + 1;
+        await service.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        expect(fetch, "a complete snapshot past the max age is read again").toHaveBeenCalledTimes(
+            2,
+        );
+    });
+
+    it("detail: fetched again once older than a stored copy's max age", async () => {
+        let now = 0;
+        const service = new CommitCiDetailService({ now: () => now });
+        const fetch = vi.fn(async () => detail("success"));
+        await service.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        now += PERSISTED_MAX_AGE_MS + 1;
+        await service.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        expect(fetch, "a complete detail past the max age is read again").toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("held stamp: a re-run or cancel begun in another window", () => {
+    it("reads as held in every window from the begin until the end", async () => {
+        const folder = stampFolder();
+        const a = fenceStore(folder);
+        await a.begin(start());
+        expect(isHeldStamp(stampIn(folder)), "held while the fence stands").toBe(true);
+        await a.resolve(REPO, HASH, {
+            ...detail("pending"),
+            runs: [{ ...detail("pending").runs[0], attempt: 2 }],
+        });
+        await vi.waitFor(() =>
+            expect(isHeldStamp(stampIn(folder)), "plain once the fence ended").toBe(false),
+        );
+        expect(stampIn(folder), "the end wrote a stamp").toBeDefined();
+    });
+
+    it("snapshot: a second ask in another window within the pending time does not fetch again", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        const a = openWindow(folder, global);
+        const b = openWindow(folder, global);
+        await a.fences.begin(start());
+        const fetch = vi.fn(async () => snapshot("failure"));
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        expect(
+            fetch,
+            "the held answer is kept in memory for the pending time",
+        ).toHaveBeenCalledTimes(1);
+    });
+
+    it("detail: a second ask in another window within the pending time does not fetch again", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        const a = openWindow(folder, global);
+        const b = openWindow(folder, global);
+        await a.fences.begin(start());
+        const fetch = vi.fn(async () => detail("failure"));
+        await b.details.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        await b.details.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        expect(
+            fetch,
+            "the held answer is kept in memory for the pending time",
+        ).toHaveBeenCalledTimes(1);
+    });
+
+    it("snapshot: the held memory copy is fetched again past the pending time", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        let now = Date.now();
+        const clock = () => now;
+        const a = openWindow(folder, global, clock);
+        const b = openWindow(folder, global, clock);
+        await a.fences.begin(start());
+        const fetch = vi.fn(async () => snapshot("failure"));
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        now += TTL_MS;
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        expect(
+            fetch,
+            "a held copy lives only the pending time, even when complete",
+        ).toHaveBeenCalledTimes(2);
+    });
+
+    it("the held memory copy is fetched again past the pending time", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        let now = Date.now();
+        const clock = () => now;
+        const a = openWindow(folder, global, clock);
+        const b = openWindow(folder, global, clock);
+        await a.fences.begin(start());
+        const fetch = vi.fn(async () => detail("failure"));
+        await b.details.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        now += TTL_MS;
+        await b.details.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        expect(
+            fetch,
+            "a held copy lives only the pending time, even when complete",
+        ).toHaveBeenCalledTimes(2);
+    });
+
+    it("the held memory copy is not served once the fence ended", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        const a = openWindow(folder, global);
+        const b = openWindow(folder, global);
+        await a.fences.begin(start());
+        await b.details.getOrFetch(DETAIL_KEY, async () => detail("failure"), SERVE, {
+            hash: HASH,
+        });
+        await a.fences.fail(REPO, HASH, "77");
+        await vi.waitFor(() => expect(isHeldStamp(b.fences.stampOf(HASH))).toBe(false));
+        expect(
+            (await b.details.getCached(DETAIL_KEY, SERVE))?.outcome,
+            "the answer fetched while the action was held must not be served after it ended",
+        ).toBeUndefined();
+    });
+
+    it("the held memory copy is not served once the hold expired", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        let now = Date.now();
+        const clock = () => now;
+        const a = openWindow(folder, global, clock);
+        // B keeps answers for longer than the hold, so only the stamp can retire its copy.
+        const fences = fenceStore(folder, { now: clock });
+        const b = new CommitCiDetailService({
+            persistentCache: new CiDetailPersistentCache(global, { fence: fences, now: clock }),
+            fences,
+            now: clock,
+            ttlMs: 2 * ACTION_FENCE_NOT_SEEN_MS,
+        });
+        await a.fences.begin(start());
+        a.fences.dispose();
+        await b.getOrFetch(DETAIL_KEY, async () => detail("failure"), SERVE, { hash: HASH });
+        now += ACTION_FENCE_NOT_SEEN_MS;
+        expect(
+            (await b.getCached(DETAIL_KEY, SERVE))?.outcome,
+            "the answer fetched while the action was held must not be served once the hold expired",
+        ).toBeUndefined();
+    });
+
+    it("nothing fetched during a hold reaches either persistent store", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        const a = openWindow(folder, global);
+        const b = openWindow(folder, global);
+        const snapshotSet = vi.spyOn(b.snapshotStore, "set");
+        const detailSet = vi.spyOn(b.detailStore, "set");
+        await a.fences.begin(start());
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => snapshot("failure"), { hash: HASH });
+        await b.details.getOrFetch(DETAIL_KEY, async () => detail("failure"), SERVE, {
+            hash: HASH,
+        });
+        expect(snapshotSet, "no snapshot save is attempted during the hold").not.toHaveBeenCalled();
+        expect(detailSet, "no detail save is attempted during the hold").not.toHaveBeenCalled();
+    });
+
+    it("both stores refuse a save while the commit is held, whatever the caller passes", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        const a = openWindow(folder, global);
+        const b = openWindow(folder, global);
+        await a.fences.begin(start());
+        const held = b.fences.stampOf(HASH);
+        await b.snapshotStore.set(SNAPSHOT_KEY, snapshot("failure"), undefined, {
+            generation: b.snapshotStore.generation(),
+            stamp: held,
+        });
+        await b.detailStore.set(DETAIL_KEY, detail("failure"), undefined, {
+            generation: b.detailStore.generation(),
+            stamp: held,
+        });
+        expect(global.values.size, "nothing is written").toBe(0);
+    });
+
+    it("a crashed window's hold expires after the not-seen time: saves work again", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        let now = Date.now();
+        const clock = () => now;
+        const a = openWindow(folder, global, clock);
+        const b = openWindow(folder, global, clock);
+        await a.fences.begin(start());
+        a.fences.dispose();
+        now += ACTION_FENCE_NOT_SEEN_MS;
+        await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => snapshot("success"), { hash: HASH });
+        const restarted = openWindow(folder, global, clock);
+        expect(
+            (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
+            "once the hold expired, a fresh answer is saved and read back",
+        ).toBe("success");
+    });
+
+    it("a fetch that started during the hold is never saved, even when it lands after the hold expired", async () => {
+        const folder = stampFolder();
+        const global = memento();
+        let now = Date.now();
+        const clock = () => now;
+        const a = openWindow(folder, global, clock);
+        const b = openWindow(folder, global, clock);
+        await a.fences.begin(start());
+        a.fences.dispose();
+        const answers = [snapshot("failure"), snapshot("success")];
+        const fetch = vi.fn(async () => {
+            if (fetch.mock.calls.length === 1) now += ACTION_FENCE_NOT_SEEN_MS;
+            return answers[fetch.mock.calls.length - 1];
+        });
+        const shown = await b.snapshots.getOrFetch(SNAPSHOT_KEY, fetch, { hash: HASH });
+        expect(shown.state, "the answer read during the hold is read again after it").toBe(
+            "success",
+        );
+        const restarted = openWindow(folder, global, clock);
+        expect((await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state).toBe("success");
+    });
+
+    it("an end keeps another fence's hold on the same commit", async () => {
+        const folder = stampFolder();
+        const a = fenceStore(folder);
+        const b = fenceStore(folder);
+        await a.begin(start({ targetId: "77" }));
+        await b.begin(start({ targetId: "88", runId: "88" }));
+        const beforeEnd = stampIn(folder);
+        await a.fail(REPO, HASH, "77");
+        await vi.waitFor(() =>
+            expect(stampIn(folder), "A's end wrote a new token").not.toBe(beforeEnd),
+        );
+        expect(
+            isHeldStamp(stampIn(folder)),
+            "B's action is still running, so the commit stays held",
+        ).toBe(true);
+    });
+
+    it("an unreadable stamp file reads as held: nothing is saved on it", () => {
+        const fileSystem = nodeLike({
+            exists: () => true,
+            readText: () => {
+                throw Object.assign(new Error("busy"), { code: "EBUSY" });
+            },
+        });
+        const store = new CiActionFenceStore(memento(), {
+            stamps: new CommitStampFiles(stampFolder(), { fileSystem }),
+            stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+        });
+        stores.push(store);
+        expect(isHeldStamp(store.stampOf(HASH))).toBe(true);
+    });
+});
+
+/** A file system whose unlisted calls fail loudly. */
+function nodeLike(overrides: Partial<CommitStampFileSystem>): CommitStampFileSystem {
+    const unused = () => {
+        throw new Error("not used in this test");
+    };
+    return {
+        exists: unused,
+        readText: unused,
+        mkdir: async () => undefined,
+        create: async () => undefined,
+        rename: async () => undefined,
+        remove: async () => undefined,
+        list: async () => [],
+        modifiedAt: async () => 0,
+        ...overrides,
+    };
+}
+
+function failure(code: string): Error {
+    return Object.assign(new Error(code), { code });
+}
+
+describe("stamp writes on Windows: a rename onto an open file", () => {
+    function clock() {
+        let now = 0;
+        return {
+            now: () => now,
+            sleep: async (ms: number) => {
+                now += ms;
+            },
+        };
+    }
+
+    it("retries EPERM and EACCES until the rename lands", async () => {
+        const rename = vi
+            .fn<CommitStampFileSystem["rename"]>()
+            .mockRejectedValueOnce(failure("EPERM"))
+            .mockRejectedValueOnce(failure("EACCES"))
+            .mockResolvedValue(undefined);
+        const files = new CommitStampFiles("/stamps", {
+            fileSystem: nodeLike({ rename }),
+            ...clock(),
+        });
+        await expect(files.write(HASH, { token: "t", at: 1 })).resolves.toBeUndefined();
+        expect(rename, "two refusals, then the rename").toHaveBeenCalledTimes(3);
+    });
+
+    it("retries an exclusive create that answers EPERM", async () => {
+        const create = vi
+            .fn<CommitStampFileSystem["create"]>()
+            .mockRejectedValueOnce(failure("EPERM"))
+            .mockResolvedValue(undefined);
+        const files = new CommitStampFiles("/stamps", {
+            fileSystem: nodeLike({ create }),
+            ...clock(),
+        });
+        await files.write(HASH, { token: "t", at: 1 });
+        expect(create, "the create is tried again").toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up at the deadline, not after a count, and removes its temp file", async () => {
+        const time = clock();
+        const remove = vi.fn<CommitStampFileSystem["remove"]>().mockResolvedValue(undefined);
+        const rename = vi.fn<CommitStampFileSystem["rename"]>().mockRejectedValue(failure("EBUSY"));
+        const files = new CommitStampFiles("/stamps", {
+            fileSystem: nodeLike({ rename, remove }),
+            ...time,
+        });
+        await expect(files.write(HASH, { token: "t", at: 1 })).rejects.toThrow("EBUSY");
+        expect(time.now(), "it waited exactly to the deadline").toBe(STAMP_WRITE_DEADLINE_MS);
+        expect(remove, "the temp file is removed").toHaveBeenCalledWith(
+            expect.stringMatching(/abc1234\.[0-9a-f-]+\.tmp$/),
+        );
+    });
+
+    it("fails at once on any other error", async () => {
+        const rename = vi.fn<CommitStampFileSystem["rename"]>().mockRejectedValue(failure("EIO"));
+        const files = new CommitStampFiles("/stamps", {
+            fileSystem: nodeLike({ rename }),
+            ...clock(),
+        });
+        await expect(files.write(HASH, { token: "t", at: 1 })).rejects.toThrow("EIO");
+        expect(rename, "no retry").toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("stamp files on disk", () => {
+    it("a write is read back, and only the stamp file is left", async () => {
+        const folder = stampFolder();
+        const files = new CommitStampFiles(folder);
+        await files.write(HASH, { token: "t", at: 5, heldUntil: 9 });
+        expect(files.read(HASH)).toEqual({
+            kind: "record",
+            record: { token: "t", at: 5, heldUntil: 9 },
+        });
+        expect(readdirSync(folder)).toEqual([`${HASH}.json`]);
+    });
+
+    it("two spellings of one hash share one lowercase file", async () => {
+        const folder = stampFolder();
+        const files = new CommitStampFiles(folder);
+        await files.write("ABC1234", { token: "upper", at: 1 });
+        expect(readdirSync(folder), "the file name is lowercase").toEqual(["abc1234.json"]);
+        expect(files.read("abc1234"), "the other spelling reads it").toEqual({
+            kind: "record",
+            record: { token: "upper", at: 1 },
+        });
+    });
+
+    it("a value that is not a commit hash never becomes a path", async () => {
+        const folder = stampFolder();
+        const files = new CommitStampFiles(folder);
+        expect(files.read("../escape")).toEqual({ kind: "unreadable" });
+        await expect(files.write("../escape", { token: "t", at: 1 })).rejects.toThrow(
+            "commit hash",
+        );
+    });
+
+    it("a malformed file reads as malformed", () => {
+        const folder = stampFolder();
+        writeFileSync(join(folder, `${HASH}.json`), "{not json");
+        expect(new CommitStampFiles(folder).read(HASH)).toEqual({ kind: "malformed" });
+    });
+
+    it("cleanup removes a temp file no write still owns and keeps one in flight", async () => {
+        const folder = stampFolder();
+        const fresh = join(folder, `${HASH}.fresh.tmp`);
+        const stale = join(folder, `${HASH}.stale.tmp`);
+        writeFileSync(fresh, "{}");
+        writeFileSync(stale, "{}");
+        const old = (Date.now() - STAMP_TEMP_STALE_MS - 1_000) / 1000;
+        utimesSync(stale, old, old);
+        await new CommitStampFiles(folder).cleanup(2 * PERSISTED_MAX_AGE_MS, 1_000);
+        expect(
+            existsSync(fresh),
+            "a temp file younger than the write deadline plus a minute stays",
+        ).toBe(true);
+        expect(existsSync(stale), "an older one is removed").toBe(false);
+    });
+});
+
+describe("0.43.36's globalState stamp keys", () => {
+    it("are moved to stamp files with a fresh token and deleted", async () => {
+        const folder = stampFolder();
+        const legacy = memento(
+            new Map<string, unknown>([
+                [`${COMMIT_STAMP_KEY_PREFIX}${HASH}`, { token: "old", at: 7 }],
+            ]),
+        );
+        fenceStore(folder, { legacy });
+        await vi.waitFor(() => expect(legacy.keys(), "the old key is deleted").toEqual([]));
+        const read = new CommitStampFiles(folder).read(HASH);
+        expect(read.kind === "record" && read.record.at, "the old age is kept").toBe(7);
+        expect(read.kind === "record" && read.record.token, "with a fresh token").not.toBe("old");
+    });
+
+    it("leave a stamp file that already exists as it is", async () => {
+        const folder = stampFolder();
+        await new CommitStampFiles(folder).write(HASH, { token: "current", at: 9 });
+        const legacy = memento(
+            new Map<string, unknown>([
+                [`${COMMIT_STAMP_KEY_PREFIX}${HASH}`, { token: "old", at: 7 }],
+            ]),
+        );
+        fenceStore(folder, { legacy });
+        await vi.waitFor(() => expect(legacy.keys()).toEqual([]));
+        expect(new CommitStampFiles(folder).read(HASH)).toEqual({
+            kind: "record",
+            record: { token: "current", at: 9 },
+        });
+    });
+
+    it("an entry saved under an old globalState stamp is not served after the move", async () => {
+        const folder = stampFolder();
+        const global = memento(
+            new Map<string, unknown>([
+                [`${COMMIT_STAMP_KEY_PREFIX}${HASH}`, { token: "old", at: 7 }],
+            ]),
+        );
+        const oldView = { isFenced: () => false, stampOf: () => "old" };
+        const before = new CommitChecksPersistentCache(global, { fence: oldView });
+        await before.set(SNAPSHOT_KEY, snapshot("failure"), undefined, {
+            generation: before.generation(),
+            stamp: "old",
+        });
+        const fences = fenceStore(folder, { legacy: global });
+        await vi.waitFor(() =>
+            expect(global.keys().some((key) => key.startsWith(COMMIT_STAMP_KEY_PREFIX))).toBe(
+                false,
+            ),
+        );
+        const after = new CommitChecksService({
+            persistentCache: new CommitChecksPersistentCache(global, { fence: fences }),
+            fences,
+        });
+        expect(
+            await after.getCached(SNAPSHOT_KEY),
+            "a refetch, not the old stamp's copy",
+        ).toBeUndefined();
+    });
+});

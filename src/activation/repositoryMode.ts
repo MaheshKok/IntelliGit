@@ -48,6 +48,7 @@ import { CiDetailPersistentCache } from "../services/commitChecks/detailPersiste
 import { UsualDurationCache } from "../services/commitChecks/ciTiming";
 import { CiGenerations } from "../services/commitChecks/ciGenerations";
 import { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
+import { CommitStampFiles } from "../services/commitChecks/commitStampFiles";
 import { createCiTrace } from "../services/commitChecks/ciTrace";
 import { CiLogMemoryStore, type CiLogSource } from "../services/commitChecks/ciLogMemoryStore";
 import { registerCiLogDocumentProvider } from "../services/commitChecks/ciLogDocument";
@@ -281,27 +282,37 @@ export async function activateRepositoryMode(
     });
     // Loads the stored re-run and cancel fences now, so they apply before the first fetch.
     // Optional like every other workspaceState use here: activation test contexts omit it.
-    // The commit stamps go to globalState, so every window sees another window's re-run.
+    // The commit stamps go to files in the global storage folder, which every window of the
+    // extension shares, so every window sees another window's re-run (#425).
+    const stampFolder = context.globalStorageUri?.fsPath;
     const ciActionFences =
         context.workspaceState &&
         new CiActionFenceStore(context.workspaceState, {
             trace: ciTrace,
-            sharedState: context.globalState,
+            ...(stampFolder && {
+                stamps: new CommitStampFiles(path.join(stampFolder, "ci-commit-stamps")),
+                // Read at each cleanup, once both stores below exist.
+                stampKeepMs: (): number =>
+                    2 * Math.max(commitChecksStore.maxAge(), commitCiDetailStore.maxAge()),
+                legacyState: context.globalState,
+            }),
         });
+    const commitChecksStore = new CommitChecksPersistentCache(context.globalState, {
+        noneMaxAgeMs: 60 * 60 * 1000,
+        fence: ciActionFences,
+    });
+    const commitCiDetailStore = new CiDetailPersistentCache(context.globalState, {
+        fence: ciActionFences,
+    });
     const commitChecksService = new CommitChecksService({
         ...commitChecksCacheTtls,
-        persistentCache: new CommitChecksPersistentCache(context.globalState, {
-            noneMaxAgeMs: 60 * 60 * 1000,
-            fence: ciActionFences,
-        }),
+        persistentCache: commitChecksStore,
         trace: ciTrace,
         fences: ciActionFences,
     });
     const commitCiDetailService = new CommitCiDetailService({
         ...commitChecksCacheTtls,
-        persistentCache: new CiDetailPersistentCache(context.globalState, {
-            fence: ciActionFences,
-        }),
+        persistentCache: commitCiDetailStore,
         trace: ciTrace,
         fences: ciActionFences,
         usualDurations: new UsualDurationCache({ store: context.globalState }),

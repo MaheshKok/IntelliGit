@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { isCompleteSnapshot } from "../../shared/ci/completion";
 import { isCommitChecksSnapshot } from "../../shared/ci/persistedShape";
 import type { CommitChecksSnapshot } from "../../types";
-import { PERSISTED_MAX_AGE_MS, type CiActionFenceView } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceView } from "./ciActionFence";
 
 // 2: snapshots carry `partial`; a version 1 snapshot may be a cut list that looks whole.
 const SCHEMA_VERSION = 2;
@@ -168,18 +168,22 @@ export class CommitChecksPersistentCache {
         fetchedAt = this.now(),
         write?: PersistentWrite,
     ): Promise<void> {
-        if (!isPersistableSnapshot(snapshot)) {
-            if (snapshot.state !== "unavailable") await this.delete(key);
-            return;
-        }
+        const persistable = isPersistableSnapshot(snapshot);
+        if (!persistable && snapshot.state === "unavailable") return;
         await this.enqueue(async () => {
+            const payload = this.read();
+            const stamp = this.fence?.stampOf(snapshot.hash);
+            // Nothing fetched while a re-run or cancel is held reaches disk. A clear, or a
+            // re-run or cancel, in any window since the fetch started outdates the answer,
+            // so it neither saves nor removes the entry a newer fetch may have saved.
+            if (isHeldStamp(stamp)) return;
+            if (write && (write.generation !== payload.generation || write.stamp !== stamp)) return;
+            if (!persistable) {
+                await this.remove(payload, key);
+                return;
+            }
             // Checked here, not when queued: a fence begun while this write waited refuses it.
             if (this.fence?.isFenced(snapshot.hash)) return;
-            const payload = this.read();
-            // A clear in any window since the fetch started outdates this answer.
-            if (write && write.generation !== payload.generation) return;
-            // So does a re-run or cancel in any window.
-            if (write && write.stamp !== this.fence?.stampOf(snapshot.hash)) return;
             const entry: PersistedCommitChecksEntry = {
                 key,
                 snapshot,
@@ -228,13 +232,18 @@ export class CommitChecksPersistentCache {
         await this.enqueue(async () => {
             const payload = this.read();
             if (writeId !== undefined && payload.unconfirmed[key] !== writeId) return;
-            if (!payload.entries.some((entry) => entry.key === key)) return;
-            await this.write({
-                schemaVersion: SCHEMA_VERSION,
-                entries: payload.entries.filter((entry) => entry.key !== key),
-                unconfirmed: markUnconfirmed(payload.unconfirmed, key, undefined),
-                generation: payload.generation,
-            });
+            await this.remove(payload, key);
+        });
+    }
+
+    // Inside the queue: writes the payload without the key's entry, if it has one.
+    private async remove(payload: PersistedPayload, key: string): Promise<void> {
+        if (!payload.entries.some((entry) => entry.key === key)) return;
+        await this.write({
+            schemaVersion: SCHEMA_VERSION,
+            entries: payload.entries.filter((entry) => entry.key !== key),
+            unconfirmed: markUnconfirmed(payload.unconfirmed, key, undefined),
+            generation: payload.generation,
         });
     }
 

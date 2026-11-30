@@ -421,13 +421,17 @@ is kept on disk for up to a day; a copy read back from disk is kept in memory fo
 day from that read, and then read again. Either copy is dropped as soon as the window
 holding it sees that some window re-ran or cancelled that commit.
 
-Three rare timing cases can still bring back an old result until the next Refresh or
-until the copy's day runs out. VS Code saves all of IntelliGit's shared state as one
-block, so a window that writes that block from an older copy can put back an old stamp.
-A window that has not yet received another window's new stamp still checks against its
-own. And if the window that started a re-run or cancel closes or crashes before the run
-it waits for appears, a copy saved meanwhile in another window stays valid. A later
-change, tracked in #425, moves the stamps out of that shared state.
+Each re-run or cancel gives the commit a new stamp, and a saved copy is used only while
+its stamp is still the commit's. Each commit's stamp is a small file of its own in
+IntelliGit's storage folder, which every window reads directly, so no window can put
+back an old stamp or miss a new one.
+From the moment a re-run or cancel starts, the commit is held in every window: any
+answer read while it is held may still be the old one, so it is kept in memory for a few
+seconds only and never saved. The hold ends when the window that started the action sees
+the new run, or ten minutes after the start if that window closed or crashed first.
+Stamps no longer needed are deleted once there are more than a thousand. Stamps saved by
+0.43.36 are moved into files at start, with a new value, so nothing saved under them is
+shown again.
 
 A GitLab 403 is treated as a missing permission, never as a rate limit.
 Next-page links are followed only on the GitLab host under the project's own API path.

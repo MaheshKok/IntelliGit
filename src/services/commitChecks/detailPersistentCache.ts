@@ -7,7 +7,7 @@ import { CI_DETAIL_CONTRACT_VERSION } from "../../shared/ci/contractVersion";
 import { isCommitCiDetailData } from "../../shared/ci/persistedShape";
 import type { CommitCiDetail, CommitCiDetailData } from "../../types";
 import { randomUUID } from "node:crypto";
-import { PERSISTED_MAX_AGE_MS, type CiActionFenceView } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceView } from "./ciActionFence";
 import {
     clearGenerationKey,
     isUnconfirmedWrites,
@@ -135,19 +135,23 @@ export class CiDetailPersistentCache {
         fetchedAt = this.now(),
         write?: PersistentWrite,
     ): Promise<void> {
-        if (!isPersistableDetail(detail)) {
-            if (detail.outcome !== "unavailable") await this.delete(key);
-            return;
-        }
-        const data = toPersistedData(detail);
+        const persistable = isPersistableDetail(detail);
+        if (!persistable && detail.outcome === "unavailable") return;
         await this.enqueue(async () => {
+            const payload = this.read();
+            const stamp = this.fence?.stampOf(detail.hash);
+            // Nothing fetched while a re-run or cancel is held reaches disk. A clear, or a
+            // re-run or cancel, in any window since the fetch started outdates the detail,
+            // so it neither saves nor removes the entry a newer fetch may have saved.
+            if (isHeldStamp(stamp)) return;
+            if (write && (write.generation !== payload.generation || write.stamp !== stamp)) return;
+            if (!persistable) {
+                await this.remove(payload, key);
+                return;
+            }
             // Checked here, not when queued: a fence begun while this write waited refuses it.
             if (this.fence?.isFenced(detail.hash)) return;
-            const payload = this.read();
-            // A clear in any window since the fetch started outdates this detail.
-            if (write && write.generation !== payload.generation) return;
-            // So does a re-run or cancel in any window.
-            if (write && write.stamp !== this.fence?.stampOf(detail.hash)) return;
+            const data = toPersistedData(detail);
             const entry: PersistedDetailEntry = {
                 key,
                 contractVersion: CI_DETAIL_CONTRACT_VERSION,
@@ -195,12 +199,17 @@ export class CiDetailPersistentCache {
         await this.enqueue(async () => {
             const payload = this.read();
             if (writeId !== undefined && payload.unconfirmed[key] !== writeId) return;
-            if (!payload.entries.some((entry) => entry.key === key)) return;
-            await this.write({
-                entries: payload.entries.filter((entry) => entry.key !== key),
-                unconfirmed: markUnconfirmed(payload.unconfirmed, key, undefined),
-                generation: payload.generation,
-            });
+            await this.remove(payload, key);
+        });
+    }
+
+    // Inside the queue: writes the payload without the key's entry, if it has one.
+    private async remove(payload: PersistedDetailPayload, key: string): Promise<void> {
+        if (!payload.entries.some((entry) => entry.key === key)) return;
+        await this.write({
+            entries: payload.entries.filter((entry) => entry.key !== key),
+            unconfirmed: markUnconfirmed(payload.unconfirmed, key, undefined),
+            generation: payload.generation,
         });
     }
 

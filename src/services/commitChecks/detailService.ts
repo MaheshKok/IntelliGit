@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { ProviderCiCapabilities } from "../../shared/ci/capabilities";
 import { hasUnfinishedWork, isCompleteDetail } from "../../shared/ci/completion";
 import type { CiFailedScan, CiJob, CommitCiDetail, CommitCiDetailData } from "../../types";
-import { PERSISTED_MAX_AGE_MS, type CiActionFenceStore } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceStore } from "./ciActionFence";
 import { UsualDurationCache } from "./ciTiming";
 import type { CiTrace, CiTraceOutcome, CiTraceReason } from "./ciTrace";
 import type { CiDetailPersistentCache, StampedDetail } from "./detailPersistentCache";
@@ -365,7 +365,7 @@ export class CommitCiDetailService {
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
                         stamp,
-                        scans: carryScans(data, scanCursors, previous),
+                        scans: carryScans(data, scanCursors, previous, stamp),
                         ...(confirm && { confirming: true as const }),
                     };
                     this.cache.set(key, entry);
@@ -589,6 +589,11 @@ export class CommitCiDetailService {
         return hash === undefined ? undefined : this.fences?.stampOf(hash);
     }
 
+    /** How long a complete detail lives: the store's max age, also with no store attached. */
+    private maxAge(): number {
+        return this.persistentCache?.maxAge() ?? PERSISTED_MAX_AGE_MS;
+    }
+
     /** The commit's stamp as a fetch starts; with stamps on, an unnamed commit is a bug. */
     private captureStamp(options: FetchOptionsAtRuntime): string | undefined {
         if (options.hash === undefined && this.fences?.stamps()) {
@@ -622,12 +627,12 @@ export class CommitCiDetailService {
         const ageMs = this.now() - entry.fetchedAt;
         // A re-run or cancel the provider has not shown yet: any answer may be the old one.
         if (this.fences?.isFenced(entry.data.hash)) return ageMs < this.pendingTtlMs;
+        // Fetched while another window's re-run or cancel is held: it may be the old answer.
+        if (isHeldStamp(entry.stamp)) return ageMs < this.pendingTtlMs;
         // Judged on what is served: a scan can complete a detail whose stored data is not.
         // No older than a stored copy may be: a commit stamp is kept past that age, so an
         // entry fetched before a deleted stamp has expired by the time it could match again.
-        if (isCompleteDetail(served(entry))) {
-            return !this.persistentCache || ageMs <= this.persistentCache.maxAge();
-        }
+        if (isCompleteDetail(served(entry))) return ageMs <= this.maxAge();
         if (entry.data.outcome === "none") return ageMs < this.noneTtlMs;
         if (entry.data.outcome === "unavailable") return ageMs < this.unavailableTtlMs;
         return ageMs < this.pendingTtlMs;
@@ -667,6 +672,8 @@ export class CommitCiDetailService {
         storageFailed: () => void,
         sessionOnly?: true,
     ): Promise<void> {
+        // Fetched while a re-run or cancel is held: memory only, never to disk.
+        if (isHeldStamp(write.stamp)) return;
         try {
             // A detail kept for this session only still outdates an earlier saved one.
             await (sessionOnly
@@ -801,7 +808,15 @@ export class CommitCiDetailService {
         scan.state = "paused";
         setTimeout(
             () => {
-                if (scan.state !== "paused" || !this.isScanLive(key, scan, generation)) return;
+                if (scan.state !== "paused") return;
+                if (!this.isScanLive(key, scan, generation)) {
+                    // A re-run or cancel since stops the resume: the listed views of failed
+                    // Refreshes never re-read, so they must not keep showing it paused.
+                    if (this.isScanOwned(key, scan, generation)) {
+                        this.retireFailedRefreshHooks(key, new Set([scan.cursor.runId]));
+                    }
+                    return;
+                }
                 scan.state = "running";
                 void this.runScan(key, scan, generation);
             },
@@ -983,17 +998,20 @@ function applyPage(
 /**
  * One scan per cursor. A scan of the same run id and attempt in the previous entry is carried
  * as the same object, keeping its found jobs and saved cursor; any other run starts afresh.
+ * Never across a stamp change: a page the old scan requested shows the commit as it was
+ * before the re-run or cancel.
  */
 function carryScans(
     data: CommitCiDetailData,
     cursors: readonly CiFailedScanCursor[] | undefined,
     previous: DetailEntry | undefined,
+    stamp: string | undefined,
 ): Map<string, ScanState> | undefined {
     if (!cursors?.length) return undefined;
     const scans = new Map<string, ScanState>();
     for (const cursor of cursors) {
         if (!data.runs.some((run) => run.id === cursor.runId)) continue;
-        const carried = previous?.scans?.get(cursor.runId);
+        const carried = previous?.stamp === stamp ? previous?.scans?.get(cursor.runId) : undefined;
         if (
             carried &&
             !carried.remoteChanged &&

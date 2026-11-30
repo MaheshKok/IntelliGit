@@ -1103,7 +1103,7 @@ describe("CiActionFenceStore", () => {
         fences.dispose();
     });
 
-    it("an unfenced commit keeps its complete-result L1 lifetime beside a fence store", async () => {
+    it("an unfenced commit keeps its complete-result L1 lifetime (a stored copy's max age) beside a fence store", async () => {
         let now = 0;
         const clock = (): number => now;
         const fences = new CiActionFenceStore(memento(), { now: clock });
@@ -1116,7 +1116,7 @@ describe("CiActionFenceStore", () => {
 
         await snapshots.getOrFetch(SNAPSHOT_KEY, fetchSnapshot);
         await details.getOrFetch(DETAIL_KEY, fetchDetail, SERVE);
-        now += 7 * DAY_MS;
+        now += DAY_MS;
         await snapshots.getOrFetch(SNAPSHOT_KEY, fetchSnapshot);
         await details.getOrFetch(DETAIL_KEY, fetchDetail, SERVE);
         expect(fetchSnapshot, "an unfenced complete snapshot stays in L1").toHaveBeenCalledTimes(1);

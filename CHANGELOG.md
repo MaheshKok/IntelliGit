@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.37] - 2026-11-30
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the three rare cases from 0.43.36 are closed. After a re-run or cancel in one VS Code window, no other window shows or saves the old CI result, even when two windows save at almost the same moment, a window has not caught up yet, or the window that started the re-run closes in the middle of it. While a re-run or cancel is starting in any window, other windows keep what they read in memory for a few seconds only and save nothing, until the new run appears or ten minutes pass. Nothing else changes in the extension yet.
+
 ## [0.43.36] - 2026-11-29
 
 ### Fixed

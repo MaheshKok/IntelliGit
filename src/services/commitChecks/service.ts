@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { isCompleteSnapshot } from "../../shared/ci/completion";
 import type { CommitChecksSnapshot, ProviderId } from "../../types";
-import { PERSISTED_MAX_AGE_MS, type CiActionFenceStore } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceStore } from "./ciActionFence";
 import type { CiTrace, CiTraceOutcome } from "./ciTrace";
 import type {
     CommitChecksPersistentCache,
@@ -233,13 +233,16 @@ export class CommitChecksService {
                             provider,
                             hash: snapshot.hash,
                         });
-                    await this.persist(
-                        key,
-                        snapshot,
-                        entry.fetchedAt,
-                        { generation: generation[2], id: writeId, stamp },
-                        storageFailed,
-                    );
+                    // Fetched while a re-run or cancel is held: memory only, never to disk.
+                    if (!isHeldStamp(stamp)) {
+                        await this.persist(
+                            key,
+                            snapshot,
+                            entry.fetchedAt,
+                            { generation: generation[2], id: writeId, stamp },
+                            storageFailed,
+                        );
+                    }
                     await this.confirmSaved(key, entry, confirm, writeId, storageFailed);
                     if (isCurrent(snapshot)) return snapshot;
                 }
@@ -386,6 +389,11 @@ export class CommitChecksService {
         return hash === undefined ? undefined : this.fences?.stampOf(hash);
     }
 
+    /** How long a complete snapshot lives: the store's max age, also with no store attached. */
+    private maxAge(): number {
+        return this.persistentCache?.maxAge() ?? PERSISTED_MAX_AGE_MS;
+    }
+
     /** The commit's stamp as a fetch starts; with stamps on, an unnamed commit is a bug. */
     private captureStamp(options: FetchOptionsAtRuntime): string | undefined {
         if (options.hash === undefined && this.fences?.stamps()) {
@@ -416,13 +424,13 @@ export class CommitChecksService {
         const ageMs = this.now() - entry.fetchedAt;
         // A re-run or cancel the provider has not shown yet: any answer may be the old one.
         if (this.fences?.isFenced(entry.snapshot.hash)) return ageMs < this.pendingTtlMs;
+        // Fetched while another window's re-run or cancel is held: it may be the old answer.
+        if (isHeldStamp(entry.stamp)) return ageMs < this.pendingTtlMs;
         // A list read in part is read again, so a recovered provider can make it whole.
         if (entry.snapshot.partial) return ageMs < this.pendingTtlMs;
         // No older than a stored copy may be: a commit stamp is kept past that age, so an
         // entry fetched before a deleted stamp has expired by the time it could match again.
-        if (isCompleteSnapshot(entry.snapshot)) {
-            return !this.persistentCache || ageMs <= this.persistentCache.maxAge();
-        }
+        if (isCompleteSnapshot(entry.snapshot)) return ageMs <= this.maxAge();
         const { state } = entry.snapshot;
         if (state === "none") return ageMs < this.noneTtlMs;
         if (state === "unavailable") return ageMs < this.unavailableTtlMs;
