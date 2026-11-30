@@ -7,6 +7,7 @@ import {
     createConditionalRequest,
     HttpError,
     recoverBodylessNotModified,
+    SECONDARY_RATE_LIMIT,
     type FetchJsonWithMeta,
     type HttpResponseMetadata,
 } from "./http";
@@ -36,11 +37,6 @@ const MIN_PRIMARY_RESERVE = 100;
 const PRIMARY_RESERVE_RATIO = 0.1;
 // GitHub: with no usable wait time, "wait for at least one minute before retrying".
 const FALLBACK_COOLDOWN_MS = 60_000;
-// GitHub documents only that the message says the request "exceeded a secondary rate limit". If
-// that wording changes, or the phrase falls past the 200 characters of body an HttpError keeps,
-// such a 403 gets no pause and the merge-rule read keeps it for the hour as a refusal: the side
-// that does not ask again (#432).
-const SECONDARY_RATE_LIMIT = /secondary rate limit/i;
 
 /**
  * Registry of provider and API-origin request gates.
@@ -660,13 +656,14 @@ function isCooldownError(reason: unknown, providerId: ProviderId): reason is Htt
  * `retry-after`, no quota left, or a body that names a secondary rate limit.
  */
 export function isGitHubRateLimit(
-    error: Pick<HttpError, "statusCode" | "headers" | "message">,
+    error: Pick<HttpError, "statusCode" | "headers" | "message" | "namesSecondaryRateLimit">,
 ): boolean {
     if (error.statusCode === 429) return true;
     return (
         error.statusCode === 403 &&
         (headerValue(error.headers, "retry-after") !== undefined ||
             headerValue(error.headers, "x-ratelimit-remaining") === "0" ||
+            error.namesSecondaryRateLimit === true ||
             SECONDARY_RATE_LIMIT.test(error.message))
     );
 }
