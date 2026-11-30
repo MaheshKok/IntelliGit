@@ -662,16 +662,22 @@ describe("held stamp: a re-run or cancel begun in another window", () => {
         reads.mockReturnValueOnce("held:begin").mockReturnValueOnce("held:begin");
         reads.mockReturnValue("ended");
         const store = new CiDetailPersistentCache(global, { fence: fences });
+        const saves = vi.spyOn(store, "set");
         const service = new CommitCiDetailService({ persistentCache: store, fences });
         // The first answer predates the other window's action; the fetch made after it is new.
         const fetch = vi
             .fn(async () => detail("success"))
             .mockImplementationOnce(async () => detail("failure"));
         await service.getOrFetch(DETAIL_KEY, fetch, SERVE, { hash: HASH });
+        // Every save attempt, not only the last one: a later save could overwrite an earlier one.
+        expect(
+            saves.mock.calls.map(([, saved]) => saved.outcome),
+            "the answer read while another window held the commit must not be saved",
+        ).not.toContain("failure");
         expect(
             (await store.get(DETAIL_KEY))?.outcome,
-            "the answer read while another window held the commit must not be saved",
-        ).not.toBe("failure");
+            "the answer fetched after the other window's end is the one kept",
+        ).toBe("success");
     });
 
     it("a window's stamp writes for one commit land in the order it made them", async () => {

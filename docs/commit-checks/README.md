@@ -423,12 +423,16 @@ holding it sees that some window re-ran or cancelled that commit.
 
 Each re-run or cancel gives the commit a new stamp, and a saved copy is used only while
 its stamp is still the commit's. Each commit's stamp is a small file of its own in
-IntelliGit's storage folder, which every window reads directly, so no window can put
-back an old stamp or miss a new one.
+IntelliGit's storage folder, which every window reads directly, so a window no longer puts
+back an old stamp from its own stale copy of the extension's storage, or misses a new one
+because that copy has not caught up. Two windows that rewrite one commit's stamp within the
+same few milliseconds can still race: the later write wins and may drop the other's token
+or hold.
 From the moment a re-run or cancel starts, the commit is held in every window: any
 answer read while it is held may still be the old one, so it is kept in memory for a few
 seconds only and never saved. The hold ends when the window that started the action sees
-the new run, or ten minutes after the start if that window closed or crashed first. Two
+the new run, when the action plainly failed (the request was never sent, or the provider
+refused it), or ten minutes after the start if that window closed or crashed first. Two
 actions on one commit each keep their own hold, so the commit stays held until both end.
 A stamp file that cannot be read (Windows refuses reads while another window replaces it)
 counts as held, and an action that ends while it cannot read the file keeps the commit
