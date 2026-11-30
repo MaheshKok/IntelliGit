@@ -36,7 +36,11 @@ describe("assertContainedParent on an unrecognized volume", () => {
     it("rejects a parent reached through a link inside the repository", async () => {
         const repository = await scratch("intelligit-recovery-repo-");
         const outside = await scratch("intelligit-recovery-outside-");
-        await symlink(outside, path.join(repository, "linked"), "dir");
+        await symlink(
+            outside,
+            path.join(repository, "linked"),
+            process.platform === "win32" ? "junction" : "dir",
+        );
 
         await expect(
             assertContainedParent(repository, path.join(repository, "linked", "file.txt")),

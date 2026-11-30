@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -71,7 +72,16 @@ describe("resolveShelfPaths on an unrecognized volume", () => {
 
             const written = await writePrivateShelfFile(paths, "nested/entry.json", "{}");
 
-            expect(await actual.readFile(written, "utf8")).toBe("{}");
+            // Storage aliases resolve through Node's portable resolver, such as macOS /var to /private/var.
+            const expected = path.join(
+                realpathSync(scratch),
+                "shelves",
+                paths.repoId,
+                "nested",
+                "entry.json",
+            );
+            expect(written).toBe(expected);
+            expect(await actual.readFile(expected, "utf8")).toBe("{}");
         } finally {
             await removeScratchDirectories(scratch);
         }
@@ -105,6 +115,19 @@ describe("resolveShelfPaths on an unrecognized volume", () => {
         } finally {
             await removeScratchDirectories(scratch);
         }
+    });
+
+    it("still rejects a repository root that realpath cannot read", async () => {
+        const denied = Object.assign(new Error("denied"), { code: "EACCES" });
+        mocks.realpath.mockRejectedValue(denied);
+        const root = path.parse(process.cwd()).root;
+
+        await expect(
+            resolveShelfPaths({
+                repositoryRoot: path.join(root, "projects", "mounted-repository"),
+                globalStoragePath: path.join(root, "storage"),
+            }),
+        ).rejects.toBe(denied);
     });
 
     it("still rejects a storage path that realpath cannot read", async () => {

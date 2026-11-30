@@ -156,16 +156,25 @@ describe("CommitCiDetailService", () => {
         await refresh;
     });
 
-    it("complete detail served from L1 without refetch", async () => {
+    it("complete detail served from L1 without refetch up to the store's max age (#425)", async () => {
         let now = 0;
-        const { service: details } = service(memento(), () => now);
+        const { service: details, persistent } = service(memento(), () => now);
         const fetchDetail = vi.fn(async () => detail());
         await details.getOrFetch(KEY, fetchDetail, SERVE);
-        now += 7 * 24 * 60 * 60 * 1000;
+        now += persistent.maxAge();
         await expect(details.getOrFetch(KEY, fetchDetail, SERVE)).resolves.toMatchObject({
             outcome: "failure",
         });
-        expect(fetchDetail).toHaveBeenCalledTimes(1);
+        expect(
+            fetchDetail,
+            "a complete detail is fresh for the store's whole max age",
+        ).toHaveBeenCalledTimes(1);
+        now += 1;
+        await details.getOrFetch(KEY, fetchDetail, SERVE);
+        expect(
+            fetchDetail,
+            "past the store's max age a complete detail is fetched again, so a deleted commit stamp cannot serve it",
+        ).toHaveBeenCalledTimes(2);
     });
 
     it("incomplete refetches after TTL", async () => {
@@ -746,8 +755,8 @@ describe("CommitCiDetailService", () => {
         await service(state).service.getOrFetch(KEY, async () => detail(), SERVE);
         const { service: details, persistent } = service(state);
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;
@@ -775,8 +784,8 @@ describe("CommitCiDetailService", () => {
         await service(state).service.getOrFetch(KEY, async () => detail(), SERVE);
         const { service: details, persistent } = service(state);
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;
@@ -828,8 +837,8 @@ describe("CommitCiDetailService", () => {
         await service(state, () => now).service.getOrFetch(KEY, async () => detail(), SERVE);
         const { service: details, persistent } = service(state, () => now);
         const releaseRead = deferred<void>();
-        const read = persistent.get.bind(persistent);
-        vi.spyOn(persistent, "get").mockImplementationOnce(async (key) => {
+        const read = persistent.getStamped.bind(persistent);
+        vi.spyOn(persistent, "getStamped").mockImplementationOnce(async (key) => {
             const value = await read(key);
             await releaseRead.promise;
             return value;

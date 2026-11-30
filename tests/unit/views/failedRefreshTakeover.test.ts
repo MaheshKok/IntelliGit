@@ -294,12 +294,12 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         // Lets a test hold a fan-out callback back, to see what a late callback does.
         let publish = (emit: () => void, _data: CommitCiDetail) => emit();
         const read = (
-            _hash: string,
+            hash: string,
             options: { force?: boolean },
             ctx: CiOperationContext,
             update?: (data: CommitCiDetail) => void,
         ) =>
-            service.getOrFetch(KEY, fetch, serve, options, confirm, {
+            service.getOrFetch(KEY, fetch, serve, { ...options, hash }, confirm, {
                 continueScan: page,
                 isCurrent: () => generations.isCurrent(ctx, "/repo"),
                 onUpdate: (data: CommitCiDetail) => {
@@ -487,6 +487,46 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(f.retained().get(KEY), "only the live request stays listed").toHaveLength(1);
         pending.resolve(terminal);
         await settle();
+    });
+
+    it("F4: another window's re-run retires the running scan a failed Refresh shows (#425)", async () => {
+        const values = new Map<string, unknown>();
+        const shared = {
+            get: (key: string) => values.get(key),
+            keys: () => [...values.keys()],
+            update: async (key: string, value: unknown) => {
+                if (value === undefined) values.delete(key);
+                else values.set(key, value);
+            },
+        };
+        const workspace = () => ({ get: () => undefined, keys: () => [], update: async () => {} });
+        const fences = new CiActionFenceStore(workspace(), { sharedState: shared as never });
+        const elsewhere = new CiActionFenceStore(workspace(), { sharedState: shared as never });
+        try {
+            const f = fixture({}, fences);
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            const a = await openAndFail(f);
+            await elsewhere.begin({
+                repoKey: "/repo",
+                hash: HASH,
+                provider: "github",
+                action: "rerunFailed",
+                targetId: "1",
+                runId: "1",
+                before: { attempt: 1, state: "failure" },
+                evidence: "runAttempt",
+            });
+            pending.resolve(terminal);
+            await settle();
+            expect(
+                ["running", "paused"],
+                "A must not keep showing a scan whose pages another window's re-run stopped",
+            ).not.toContain(state(a));
+        } finally {
+            fences.dispose();
+            elsewhere.dispose();
+        }
     });
 
     it("F5: a fence-end re-read and the listed Refresh hooks post one page once", async () => {
@@ -853,7 +893,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
     it("P2: Y's L2-awaiting read supersedes A, A never joined", async () => {
         const l2 = deferred<undefined>();
         const persistentCache = {
-            get: vi.fn(() => l2.promise),
+            getStamped: vi.fn(() => l2.promise),
             set: vi.fn(async () => {}),
             delete: vi.fn(async () => {}),
             deleteHash: vi.fn(async () => {}),
@@ -863,7 +903,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         };
         const f = fixture({ ttlMs: 1000, persistentCache: persistentCache as never });
         // The open read also goes through the (held) L2 read: release it for this one only.
-        persistentCache.get.mockImplementationOnce(async () => undefined);
+        persistentCache.getStamped.mockImplementationOnce(async () => undefined);
         const pending = deferred<object>();
         f.page.mockReturnValueOnce(pending.promise);
         const a = view(f.source);
@@ -875,9 +915,10 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const y = view(f.source);
         void y.ask(); // non-forced, now waiting on the held L2 read
         await settle();
-        expect(persistentCache.get, "setup: Y is awaiting the stored read").toHaveBeenCalledTimes(
-            2,
-        );
+        expect(
+            persistentCache.getStamped,
+            "setup: Y is awaiting the stored read",
+        ).toHaveBeenCalledTimes(2);
         f.fetch.mockResolvedValueOnce(failed());
         await a.ask(true); // A's forced Refresh fails fast; A is listed + newest scan requester
         expect(a.last()?.refreshError, "setup: A's Refresh failed").toBe("HTTP 502");
@@ -950,7 +991,9 @@ describe("failed Refresh during a running scan: fix round 1", () => {
     it("S1: a successful L2 read retires the scan it replaces", async () => {
         const l2 = deferred<ReturnType<typeof fetched>>();
         const persistentCache = {
-            get: vi.fn(() => l2.promise).mockImplementationOnce(async () => undefined as never),
+            getStamped: vi
+                .fn(async () => ({ data: await l2.promise, stamp: undefined }))
+                .mockImplementationOnce(async () => undefined as never),
             set: vi.fn(async () => {}),
             delete: vi.fn(async () => {}),
             generation: () => undefined,

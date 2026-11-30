@@ -7,17 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.37] - 2026-11-30
+## [0.43.38] - 2026-11-30
 
 ### Fixed
 
 - On drives that cannot make hard links, such as WinFsp drives, a file IntelliGit was saving when VS Code closed or crashed no longer blocks undoing an operation or saving changelists afterwards. IntelliGit now finishes the half-saved file the next time instead of stopping with an error you had to fix by hand.
 
+## [0.43.37] - 2026-11-30
+
+### Fixed
+
+- IntelliGit now loads and works on repositories kept on WinFsp drives, such as an encrypted vault opened as a folder, instead of failing to start. Shelves, changelists and recovery work there too, including when your VS Code data folder sits behind a folder link, and one repository whose shelf cannot be set up no longer stops IntelliGit for your other repositories. On these drives IntelliGit still refuses to write through a folder link that leads outside your repository or into Git's own files, and never overwrites a file another program has just created. Exporting selected changes as a patch also works on these drives now, and IntelliGit still notices an unsaved editor there even when the drive letter is spelled in a different case.
+
 ## [0.43.36] - 2026-11-29
 
 ### Fixed
 
-- IntelliGit now loads and works on repositories kept on WinFsp drives, such as an encrypted vault opened as a folder, instead of failing to start. Shelves, changelists and recovery work there too, including when your VS Code data folder sits behind a folder link, and one repository whose shelf cannot be set up no longer stops IntelliGit for your other repositories. On these drives IntelliGit still refuses to write through a folder link that leads outside your repository or into Git's own files, and never overwrites a file another program has just created.
+- Groundwork for the coming Checks tab: after a re-run or cancel in one VS Code window, other windows open on the same repository stop showing the old CI result once the change reaches them, and an older result saved by another window no longer comes back after a restart. In rare cases (two windows saving at almost the same moment, a window that has not received the change yet, or a window closing in the middle of a re-run) the old result can still show until the next Refresh. A finished CI result is now kept for up to a day, then read again. Nothing else changes in the extension yet.
 
 ## [0.43.35] - 2026-11-29
 

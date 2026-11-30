@@ -33,6 +33,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 let root: string;
 let gitDir: string;
+// A Windows directory symlink needs Developer Mode or admin rights; a junction does not.
+const directoryLink = process.platform === "win32" ? "junction" : "dir";
 beforeEach(async () => {
     vi.mocked(fs.link).mockImplementation(linkMock.implementation!);
     vi.mocked(fs.realpath).mockImplementation(linkMock.realpath!);
@@ -292,7 +294,7 @@ describe("authoritative worktree changelist persistence", () => {
         async (linked) => {
             const outside = await mkdtemp(path.join(tmpdir(), "intelligit-changelist-outside-"));
             await mkdir(path.dirname(path.join(gitDir, linked)), { recursive: true });
-            await fs.symlink(outside, path.join(gitDir, linked), "dir");
+            await fs.symlink(outside, path.join(gitDir, linked), directoryLink);
             vi.mocked(fs.realpath).mockRejectedValue(
                 Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
             );
@@ -310,7 +312,7 @@ describe("authoritative worktree changelist persistence", () => {
     it("refuses a linked evidence directory when realpath reports an unrecognized volume", async () => {
         const persistence = await ChangelistPersistence.open(root, gitDir);
         const outside = await mkdtemp(path.join(tmpdir(), "intelligit-evidence-outside-"));
-        await fs.symlink(outside, path.join(persistence.directory, "evidence"), "dir");
+        await fs.symlink(outside, path.join(persistence.directory, "evidence"), directoryLink);
         vi.mocked(fs.realpath).mockRejectedValue(
             Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
         );

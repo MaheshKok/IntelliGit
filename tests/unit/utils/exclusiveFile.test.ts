@@ -39,6 +39,10 @@ describe("linkOrCopyExclusive", () => {
 
         expect(await readFile(target, "utf8")).toBe("payload");
         expect(await readFile(file, "utf8")).toBe("payload");
+        expect(mocks.link).toHaveBeenCalledWith(file, target);
+        const [linked, temporary] = await Promise.all([stat(target), stat(file)]);
+        expect(linked.ino, "the target is the same file, not a copy").toBe(temporary.ino);
+        expect(linked.nlink).toBe(2);
     });
 
     it("copies the temporary file when the filesystem rejects hard links", async () => {

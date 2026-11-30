@@ -589,7 +589,7 @@ export class CommitChecksCoordinator {
                             );
                         },
                         serve,
-                        options,
+                        { ...options, hash },
                         confirm,
                         scan,
                     ),
@@ -1064,7 +1064,7 @@ export class CommitChecksCoordinator {
                 this.service.getOrFetch(
                     this.snapshotKey(match, account, hash),
                     checkedFetch,
-                    options,
+                    { ...options, hash },
                     match.provider.id,
                     confirm,
                 ),
