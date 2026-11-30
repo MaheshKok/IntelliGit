@@ -1081,6 +1081,14 @@ describe("0.43.36's globalState stamp keys", () => {
         // failed move keeps can make the entry miss.
         await vi.waitFor(() => expect(create).toHaveBeenCalled());
         await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(
+            new CommitStampFiles(folder).read(HASH),
+            "the refused move wrote no stamp file",
+        ).toEqual({ kind: "none" });
+        expect(
+            fences.stampOf(HASH),
+            "with no file, the failed move's token still stamps the commit",
+        ).toEqual(expect.any(String));
         const after = new CommitChecksService({
             persistentCache: new CommitChecksPersistentCache(global, { fence: fences }),
             fences,
