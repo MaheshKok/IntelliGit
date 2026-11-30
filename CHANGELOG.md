@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Groundwork for the coming Checks tab: the CI status in the status bar no longer stops updating, and the "CI finished" notification no longer goes missing, when you run "Refresh Commit Check Badges" while VS Code is also noticing a change in the repository.
 
+## [0.43.38] - 2026-11-30
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the search for more failed jobs no longer stays on "paused" forever after another VS Code window clears its saved CI results. It picks up again once its wait ends. A view whose Refresh failed now shows that search as stopped when a re-run or cancel ends in another window, or when another window clears its saved results while the search reads a page, instead of showing it as still running. Nothing else changes in the extension yet.
+
 ## [0.43.37] - 2026-11-30
 
 ### Fixed
