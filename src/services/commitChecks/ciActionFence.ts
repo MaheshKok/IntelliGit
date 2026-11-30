@@ -311,6 +311,11 @@ export class CiActionFenceStore implements CiActionFenceView {
             if (this.fences.includes(record)) {
                 this.disarm(record);
                 this.fences = this.fences.filter((fence) => fence !== record);
+                // The stamp write may have landed while the fence write failed: drop this
+                // begin's hold, or other windows stay held for an action never sent.
+                this.renewStamp(record.hash, [record]).catch(() =>
+                    this.traceFence("failed", record),
+                );
                 try {
                     await this.persist(record);
                 } catch {

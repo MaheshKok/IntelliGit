@@ -347,7 +347,7 @@ export class CommitCiDetailService {
                         options.force &&
                         data.outcome === "unavailable" &&
                         previous &&
-                        this.isServable(previous) &&
+                        this.keepsOnFailedRefresh(previous) &&
                         previous.data.outcome !== "unavailable"
                     ) {
                         // A failed refresh must not blank the tree: keep the earlier entry as is.
@@ -584,6 +584,11 @@ export class CommitCiDetailService {
             entry.storeGeneration === this.storeGeneration() &&
             entry.stamp === this.stampOf(entry.data.hash)
         );
+    }
+
+    /** A held answer past the pending time may be the old one: a failed refresh drops it. */
+    private keepsOnFailedRefresh(entry: DetailEntry): boolean {
+        return this.isServable(entry) && (!isHeldStamp(entry.stamp) || this.isFresh(entry));
     }
 
     private stampOf(hash: string | undefined): string | undefined {

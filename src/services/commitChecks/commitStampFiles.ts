@@ -229,6 +229,8 @@ export class CommitStampFiles {
                 if (!TRANSIENT_CODES.has(errorCode(error) ?? "") || left <= 0) throw error;
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
                 await this.sleep(Math.min(delay, left));
+                // A retry never starts at or past the deadline.
+                if (this.now() >= deadline) throw error;
             }
         }
     }
