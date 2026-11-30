@@ -414,7 +414,8 @@ can come back after a restart, until you press Refresh.
 
 After a re-run or cancel, the window you started it from waits for the new run and
 never shows the old result again. Every other VS Code window open on the same repository
-stops using its old copy too, the next time it looks that commit up, and an older copy
+stops using its old copy too, the next time it looks that commit up after the change
+reaches it, and an older copy
 saved by another window is normally not brought back after a restart. A finished result
 is kept on disk for up to a day; a copy read back from disk is kept in memory for up to a
 day from that read, and then read again. Either copy is dropped as soon as the window
