@@ -63,10 +63,11 @@ async function flush(): Promise<void> {
  * read see B, as if another window switched to B just before it and back to A just after it.
  */
 function signIn(initial: Who = "A") {
-    const state = { current: initial, oneRead: undefined as Who | undefined };
+    const state = { current: initial, oneRead: undefined as Who | undefined, readsOfB: 0 };
     const read = (): Who => {
         const who = state.oneRead ?? state.current;
         state.oneRead = undefined;
+        if (who === "B") state.readsOfB += 1;
         return who;
     };
     ui.session.mockImplementation(async () => {
@@ -341,10 +342,7 @@ describe("a CI read is bound to the token it was sent with (#467)", () => {
             w.hooks.onChecks = () => {};
             const again = JSON.stringify(await w.coordinator.getChecks(HASH));
 
-            expect(
-                w.requests.map((r) => r.who),
-                "the forge did answer B's token",
-            ).toContain("B");
+            expect(auth.state.readsOfB, "control: the request's token read saw B").toBe(1);
             expect(
                 [shown, again, w.saved()].join(" "),
                 "A is never shown or saved the build only B can see",
@@ -369,9 +367,7 @@ describe("a CI read is bound to the token it was sent with (#467)", () => {
                 (update) => posted.push(update),
             );
             await vi.waitFor(() =>
-                expect(w.requests.some((r) => r.who === "B" && /jobs\?|steps\//.test(r.url))).toBe(
-                    true,
-                ),
+                expect(auth.state.readsOfB, "control: the scan page's token read saw B").toBe(1),
             );
             await flush();
             w.hooks.onScanPage = () => {};

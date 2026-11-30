@@ -139,9 +139,8 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         await c.detail(true, () => {});
         await flush();
 
-        expect(
-            updates.at(-1)?.runs[0]?.failedScan?.state ?? "running",
-            "view 2 is not left on a scan that stopped",
-        ).not.toBe("running");
+        // With no update, view 2 still shows the scan running it was last sent.
+        const shown = updates.at(-1)?.runs.map((run) => run.failedScan?.state) ?? ["running"];
+        expect(shown, "view 2 is not left on a scan that stopped").not.toContain("running");
     });
 });
