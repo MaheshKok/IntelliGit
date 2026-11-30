@@ -701,6 +701,8 @@ export class HeadCiStatus {
     private run = 0;
     // Bumped on every HEAD lookup; a lookup that a newer one overtook is dropped.
     private lookup = 0;
+    // A restart whose lookup a newer one overtook: that lookup must start over, even on the same HEAD.
+    private restartPending = false;
     // Bumped on every poll; only the newest poll may write or schedule.
     private pollSequence = 0;
     private detailSequence = 0;
@@ -729,7 +731,12 @@ export class HeadCiStatus {
         // A newer lookup or a dispose during the wait owns the schedule now.
         if (lookup !== this.lookup || this.disposed) return;
         // Worktrees of one repository can share a HEAD commit, so the repository counts too.
-        if (head !== undefined && head === this.head && this.deps.repoKey() === this.headRepoKey) {
+        if (
+            !this.restartPending &&
+            head !== undefined &&
+            head === this.head &&
+            this.deps.repoKey() === this.headRepoKey
+        ) {
             return;
         }
         await this.start(head);
@@ -738,6 +745,7 @@ export class HeadCiStatus {
     /** Settings, sign-in or provider changes: starts over on the current HEAD. */
     async restart(): Promise<void> {
         if (!this.deps.switchOn() || this.disposed) return;
+        this.restartPending = true;
         const lookup = ++this.lookup;
         const head = await this.deps.headHash();
         if (lookup !== this.lookup || this.disposed) return;
@@ -817,6 +825,7 @@ export class HeadCiStatus {
     }
 
     private async start(head: string | undefined): Promise<void> {
+        this.restartPending = false;
         this.run += 1;
         this.clearTimer();
         // A HEAD move, sign-in change, settings change or restart drops the old annotations.
