@@ -33,7 +33,10 @@ import {
     RequiredChecksCache,
     type RequiredChecks,
 } from "../../../../src/services/commitChecks/requiredChecks";
-import { CommitChecksRequestGateRegistry } from "../../../../src/services/commitChecks/requestGate";
+import {
+    CommitChecksRequestGateRegistry,
+    credentialOf,
+} from "../../../../src/services/commitChecks/requestGate";
 import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
 
 const GH_REPO = "https://api.github.com/repos/octo/app";
@@ -681,21 +684,31 @@ function gatedGitHub(protectionAnswers: Answer[]) {
     const registry = new CommitChecksRequestGateRegistry("Paused for rate limiting.", now);
     const requests: string[] = [];
     let protectionReads = 0;
-    const fetchJson: FetchJson = (url) =>
-        registry.run("github", url, async () => {
-            requests.push(url);
-            // "Get a branch" refuses as well, like a token that may not read protection (#427).
-            if (!url.endsWith("/protection/required_status_checks")) throw NOT_FOUND;
-            const answer =
-                protectionAnswers[Math.min(protectionReads++, protectionAnswers.length - 1)];
-            if (answer instanceof Error) throw answer;
-            return answer;
-        });
-    const fetchWithMeta: FetchJsonWithMeta = (url) =>
-        registry.run("github", url, async () => {
-            requests.push(url);
-            return { statusCode: 200, headers: {}, body: [statusRule("build")] };
-        });
+    const fetchJson: FetchJson = (url, headers) =>
+        registry.run(
+            "github",
+            url,
+            async () => {
+                requests.push(url);
+                // "Get a branch" refuses as well, like a token that may not read protection (#427).
+                if (!url.endsWith("/protection/required_status_checks")) throw NOT_FOUND;
+                const answer =
+                    protectionAnswers[Math.min(protectionReads++, protectionAnswers.length - 1)];
+                if (answer instanceof Error) throw answer;
+                return answer;
+            },
+            credentialOf(headers),
+        );
+    const fetchWithMeta: FetchJsonWithMeta = (url, headers) =>
+        registry.run(
+            "github",
+            url,
+            async () => {
+                requests.push(url);
+                return { statusCode: 200, headers: {}, body: [statusRule("build")] };
+            },
+            credentialOf(headers),
+        );
     const provider = new GitHubProvider(fetchJson, undefined, fetchWithMeta, (url) =>
         registry.cooldownEnd("github", url),
     );

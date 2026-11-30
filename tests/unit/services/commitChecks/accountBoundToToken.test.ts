@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GitOps } from "../../../../src/git/operations";
 import type { CredentialStore } from "../../../../src/services/commitChecks/credentialStore";
 import type {
+    createConditionalRequest,
     FetchJson,
     FetchJsonWithMeta,
     FetchResponse,
@@ -40,6 +41,12 @@ import { CommitCiDetailService } from "../../../../src/services/commitChecks/det
 import { GitHubProvider } from "../../../../src/services/commitChecks/githubProvider";
 import { GitLabProvider } from "../../../../src/services/commitChecks/gitlabProvider";
 import { CommitChecksPersistentCache } from "../../../../src/services/commitChecks/persistentCache";
+import {
+    CommitChecksRequestGateRegistry,
+    credentialOf,
+    gatedFetchWithMeta,
+    tagCredential,
+} from "../../../../src/services/commitChecks/requestGate";
 import { CommitChecksService } from "../../../../src/services/commitChecks/service";
 
 const HASH = "d".repeat(40);
@@ -60,9 +67,12 @@ async function flush(): Promise<void> {
 
 /**
  * The sign-in every window shares. A is signed in; `switchForOneRead` makes exactly the next token
- * read see B, as if another window switched to B just before it and back to A just after it.
+ * read see B, as if another window switched to B just before it and back to A just after it. The
+ * other window switches once: a later call (a read asked again after a refusal calls the same
+ * hook) is that same switch, already over.
  */
 function signIn(initial: Who = "A") {
+    let switched = false;
     const state = { current: initial, oneRead: undefined as Who | undefined, readsOfB: 0 };
     const read = (): Who => {
         const who = state.oneRead ?? state.current;
@@ -83,7 +93,11 @@ function signIn(initial: Who = "A") {
     return {
         store,
         state,
-        switchForOneRead: (who: Who) => (state.oneRead = who),
+        switchForOneRead: (who: Who) => {
+            if (switched) return;
+            switched = true;
+            state.oneRead = who;
+        },
     };
 }
 
@@ -226,19 +240,38 @@ function memento() {
 /**
  * One window: the real provider under the real coordinator, with saving caches. `onChecks` and
  * `onScanPage` run as the coordinator calls into the provider, before the provider reads its token.
+ * Every request goes through the real request gate, wired as activation wires it; `send` reshapes
+ * the provider's headers on the way there.
  */
 function window(
     c: Case,
     auth: ReturnType<typeof signIn>,
     forge: (url: string, who: Who) => unknown,
+    send: (headers: Record<string, string>) => Record<string, string> = (headers) => headers,
 ) {
     const requests: { url: string; who: Who }[] = [];
-    const meta: FetchJsonWithMeta = vi.fn(async (url: string, headers?: Record<string, string>) => {
+    const transport = async (url: string, headers?: Record<string, string>) => {
         const who = sentBy(headers);
         requests.push({ url, who });
         return ok(forge(url, who));
-    });
-    const json: FetchJson = async (url, headers) => (await meta(url, headers)).body;
+    };
+    const registry = new CommitChecksRequestGateRegistry("paused");
+    const gated = gatedFetchWithMeta(
+        registry,
+        c.id,
+        (() => transport) as unknown as typeof createConditionalRequest,
+    );
+    const meta: FetchJsonWithMeta = (url, headers, conditional, beforeSend) =>
+        gated(url, send(headers), conditional, beforeSend);
+    const json: FetchJson = (url, headers) => {
+        const sent = send(headers);
+        return registry.run(
+            c.id,
+            url,
+            async () => (await transport(url, sent)).body,
+            credentialOf(sent),
+        );
+    };
     const real = c.make(auth.store, json, meta);
     const hooks = { onChecks: () => {}, onScanPage: () => {} };
     const provider = {
@@ -377,6 +410,164 @@ describe("a CI read is bound to the token it was sent with (#467)", () => {
                 JSON.stringify([first, posted, again]) + w.saved(),
                 "A's views and A's saved detail never hold the job only B can see",
             ).not.toContain(JOB.B);
+        },
+    );
+});
+
+describe("an account-bound read refuses a request whose credential carries no account key (#467)", () => {
+    it.each(CASES.map((c) => [c.id, c] as const))(
+        "#467 %s guard: a summary request sent without a key is refused, and nothing is shown or saved",
+        async (_id, c) => {
+            const w = window(c, signIn("A"), c.checks, () => ({}));
+            const shown = JSON.stringify(await w.coordinator.getChecks(HASH));
+
+            expect(w.requests, "the keyless request never reaches the forge").toEqual([]);
+            expect(
+                [shown, w.saved()].join(" "),
+                "no answer to a keyless request is shown or saved",
+            ).not.toContain(BUILD.A);
+        },
+    );
+
+    it.each(CASES.map((c) => [c.id, c] as const))(
+        "#467 %s guard: a summary request whose headers were copied is refused, and nothing is shown or saved",
+        async (_id, c) => {
+            const w = window(c, signIn("A"), c.checks, (headers) => ({ ...headers }));
+            const shown = JSON.stringify(await w.coordinator.getChecks(HASH));
+
+            expect(w.requests, "the copied-headers request never reaches the forge").toEqual([]);
+            expect(
+                [shown, w.saved()].join(" "),
+                "no answer to a copied-headers request is shown or saved",
+            ).not.toContain(BUILD.A);
+        },
+    );
+
+    it.each(CASES.filter((c) => c.scan).map((c) => [c.id, c] as const))(
+        "#467 %s guard: a scan page whose headers were copied is refused, and nothing is posted or saved",
+        async (_id, c) => {
+            const w = window(
+                c,
+                signIn("A"),
+                (url, who) => c.scan!.respond(url, who),
+                (headers) => ({ ...headers }),
+            );
+            let pages = 0;
+            w.hooks.onScanPage = () => (pages += 1);
+            const posted: CommitCiDetail[] = [];
+            const first = await w.coordinator.getDetail(
+                HASH,
+                {},
+                w.generations.capture(REPO),
+                (update) => posted.push(update),
+            );
+            await vi.waitFor(() => expect(pages, "control: the scan asked for a page").toBe(1));
+            await flush();
+
+            expect(w.requests, "the copied-headers page never reaches the forge").toEqual([]);
+            expect(
+                JSON.stringify([first, posted]) + w.saved(),
+                "no answer to a copied-headers page is posted or saved",
+            ).not.toContain(JOB.A);
+        },
+    );
+});
+
+describe("a scan handed to a newer view keeps its pages bound to that view's read (#467)", () => {
+    it.each(["returns", "throws"] as const)(
+        "#467 a refused page under the newer view reports the account change, not the gate's text, when the provider %s the refusal",
+        async (style) => {
+            const registry = new CommitChecksRequestGateRegistry("paused");
+            const firstPage = { land: (): void => {} };
+            const pages: string[] = [];
+            const provider = {
+                id: "github",
+                capabilities: CAPS,
+                match: () => CASES[0].ref,
+                keyFor: () => "github:o/r",
+                accountKey: async () => "account-A",
+                getChecks: vi.fn(),
+                getDetail: async (): Promise<CommitCiDetailData> => ({
+                    hash: HASH,
+                    provider: "github",
+                    complete: true,
+                    outcome: "failure",
+                    runs: [
+                        {
+                            id: "1",
+                            attempt: 1,
+                            name: "CI",
+                            state: "failure",
+                            jobs: [],
+                            jobsCoverage: { reason: "pageBound", shown: 100 },
+                        },
+                    ],
+                    runsCoverage: "full",
+                    otherChecks: [],
+                    otherChecksCoverage: "full",
+                    scanCursors: [{ runId: "1", runAttempt: 1, runName: "CI", url: "page-1" }],
+                }),
+                continueFailedScan: async (_ref: ProviderRepoRef, cursor: CiFailedScanCursor) => {
+                    pages.push(cursor.url);
+                    if (cursor.url === "page-1") {
+                        await new Promise<void>((resolve) => (firstPage.land = resolve));
+                        return { failed: [], next: { ...cursor, url: "page-2" } };
+                    }
+                    // The page's token read saw B, which another window signed in for a moment.
+                    const headers = tagCredential({ Authorization: "Bearer token-B" }, "account-B");
+                    const send = registry.run(
+                        "github",
+                        "https://api.github.com/jobs",
+                        async () => ({ failed: [] }),
+                        credentialOf(headers),
+                    );
+                    if (style === "throws") return send;
+                    return send.catch((err: unknown) => ({ error: (err as Error).message }));
+                },
+            } as unknown as CommitChecksProvider;
+            const generations = new CiGenerations();
+            const coordinator = new CommitChecksCoordinator(
+                {
+                    getRemotes: async () => ["origin"],
+                    getRemoteUrl: async () => "https://github.com/o/r.git",
+                } as unknown as GitOps,
+                [provider],
+                {},
+                {
+                    generations,
+                    detailService: new CommitCiDetailService({
+                        persistentCache: new CiDetailPersistentCache(memento()),
+                    }),
+                },
+            );
+
+            // View 1's read starts the scan; view 2 opens the same detail while page 1 is out,
+            // so page 2 is read through view 2's hooks on the loop view 1's read started.
+            await coordinator.getDetail(HASH, {}, generations.capture(REPO), () => {});
+            await vi.waitFor(() => expect(pages).toEqual(["page-1"]));
+            const posted: CommitCiDetail[] = [];
+            await coordinator.getDetail(HASH, {}, generations.capture(REPO), (update) =>
+                posted.push(update),
+            );
+            firstPage.land();
+            await vi.waitFor(() =>
+                expect(pages, "control: page 2 was asked for").toEqual(["page-1", "page-2"]),
+            );
+            await flush();
+            // A view opened afterwards is served the scan's stored state.
+            const later = await coordinator.getDetail(HASH, {}, generations.capture(REPO));
+
+            const errors = posted.flatMap((each) => [
+                each.error,
+                ...each.runs.map((run) => run.failedScan?.error),
+            ]);
+            expect(errors, "control: view 2 was told the scan stopped").toContain(
+                "The signed-in account changed during the request.",
+            );
+            expect(
+                JSON.stringify([posted, later]),
+                "the gate's internal refusal text never reaches a view",
+            ).not.toContain("was not sent");
         },
     );
 });

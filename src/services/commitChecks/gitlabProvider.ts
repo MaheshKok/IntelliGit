@@ -73,7 +73,7 @@ import type {
     ProviderRepoRef,
 } from "./types";
 import type { CiOperationContext } from "./ciGenerations";
-import { tokenAccountKey, type CredentialStore } from "./credentialStore";
+import { tokenAccountKey, tokenHeaders, type CredentialStore } from "./credentialStore";
 
 /** Narrows ProviderRepoRef with the owner path and repo name parsed from the remote URL. */
 interface GitLabRepoRef extends ProviderRepoRef {
@@ -218,6 +218,15 @@ function escapeRegex(str: string): string {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * The headers that carry a GitLab token, tagged with its account key for account-bound reads.
+ *
+ * @param token - The stored PRIVATE-TOKEN.
+ */
+function gitlabHeaders(token: string): Record<string, string> {
+    return tokenHeaders(token, { "PRIVATE-TOKEN": token });
+}
+
 // ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
@@ -327,7 +336,7 @@ export class GitLabProvider implements CommitChecksProvider {
         const token = await this.readToken(gitLabRef.host, "");
         if (typeof token !== "string") throw new HttpError(401, token.error ?? token.summary, {});
         try {
-            await this.write("POST", url, { "PRIVATE-TOKEN": token }, undefined, beforeSend);
+            await this.write("POST", url, gitlabHeaders(token), undefined, beforeSend);
         } catch (error) {
             throw redactError(error, token);
         }
@@ -349,7 +358,7 @@ export class GitLabProvider implements CommitChecksProvider {
         const token = await this.readToken(gitLabRef.host, "");
         if (typeof token !== "string") throw new Error(token.error ?? token.summary);
         const url = `${projectApiUrl(gitLabRef)}/jobs/${encodeURIComponent(job.jobId)}/trace`;
-        return this.downloadLog(url, { "PRIVATE-TOKEN": token }, signal);
+        return this.downloadLog(url, gitlabHeaders(token), signal);
     }
 
     /**
@@ -400,7 +409,7 @@ export class GitLabProvider implements CommitChecksProvider {
         if (!token) return UNKNOWN_REQUIRED;
         let project: unknown;
         try {
-            project = await this.fetchJson(projectApiUrl(gitLabRef), { "PRIVATE-TOKEN": token });
+            project = await this.fetchJson(projectApiUrl(gitLabRef), gitlabHeaders(token));
         } catch (err) {
             if (err instanceof HttpError && [401, 403, 404].includes(err.statusCode)) {
                 return UNKNOWN_REQUIRED;
@@ -425,7 +434,7 @@ export class GitLabProvider implements CommitChecksProvider {
         const gitLabRef = ref as GitLabRepoRef;
         const token = await this.store.get(gitLabRef.host);
         if (!token) return null;
-        const fetch = (url: string) => this.fetchWithMeta(url, { "PRIVATE-TOKEN": token });
+        const fetch = (url: string) => this.fetchWithMeta(url, gitlabHeaders(token));
         const base = projectApiUrl(gitLabRef);
         try {
             const listed = await fetch(
@@ -487,7 +496,7 @@ export class GitLabProvider implements CommitChecksProvider {
 
         let raw: unknown;
         try {
-            const headers = { "PRIVATE-TOKEN": token };
+            const headers = gitlabHeaders(token);
             raw = conditional
                 ? (await this.fetchWithMeta(url, headers, conditional)).body
                 : await this.fetchJson(url, headers);
@@ -554,7 +563,7 @@ export class GitLabProvider implements CommitChecksProvider {
             if (token.signInHost === undefined) throw new Error(token.error ?? token.summary);
             return [];
         }
-        const fetch = (url: string) => this.fetchWithMeta(url, { "PRIVATE-TOKEN": token });
+        const fetch = (url: string) => this.fetchWithMeta(url, gitlabHeaders(token));
         const pages = this.pager(gitLabRef, fetch);
         const base = projectApiUrl(gitLabRef);
         try {
@@ -609,8 +618,7 @@ export class GitLabProvider implements CommitChecksProvider {
         token: string,
         conditional: EtagStore | undefined,
     ): Promise<CiDetailFetch> {
-        const fetch = (url: string) =>
-            this.fetchWithMeta(url, { "PRIVATE-TOKEN": token }, conditional);
+        const fetch = (url: string) => this.fetchWithMeta(url, gitlabHeaders(token), conditional);
         const pages = this.pager(ref, fetch);
         const base = projectApiUrl(ref);
         const pipelines = await pages(
@@ -715,7 +723,7 @@ export class GitLabProvider implements CommitChecksProvider {
         // A caller gone stale during the token read sends nothing.
         if (!isCurrent()) return { error: "" };
         if (typeof token !== "string") return { error: token.error ?? "" };
-        const fetch = (url: string) => this.fetchWithMeta(url, { "PRIVATE-TOKEN": token });
+        const fetch = (url: string) => this.fetchWithMeta(url, gitlabHeaders(token));
         // The budget is the failed-job count first read; a later page's count never replaces it.
         let jobsTotal = cursor.jobsTotal;
         const kept = () => (jobsTotal === undefined ? {} : { next: { ...cursor, jobsTotal } });
