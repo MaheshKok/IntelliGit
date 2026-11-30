@@ -414,12 +414,21 @@ can come back after a restart, until you press Refresh.
 
 After a re-run or cancel, the window you started it from waits for the new run and
 never shows the old result again. Every other VS Code window open on the same repository
-stops using its old copy too, the next time it looks that commit up, and no window
-brings an older copy back after a restart. A finished result is kept on disk for up to
-a day; a copy read back from disk is kept in memory for up to a day from that read, and
-then read again. Either copy is still dropped as soon as any window re-runs or cancels
-that commit. A GitLab 403 is treated as a missing
-permission, never as a rate limit.
+stops using its old copy too, the next time it looks that commit up, and an older copy
+saved by another window is normally not brought back after a restart. A finished result
+is kept on disk for up to a day; a copy read back from disk is kept in memory for up to a
+day from that read, and then read again. Either copy is dropped as soon as the window
+holding it sees that some window re-ran or cancelled that commit.
+
+Three rare timing cases can still bring back an old result until the next Refresh or
+until the copy's day runs out. VS Code saves all of IntelliGit's shared state as one
+block, so a window that writes that block from an older copy can put back an old stamp.
+A window that has not yet received another window's new stamp still checks against its
+own. And if the window that started a re-run or cancel closes or crashes before the run
+it waits for appears, a copy saved meanwhile in another window stays valid. A later
+change, tracked in #425, moves the stamps out of that shared state.
+
+A GitLab 403 is treated as a missing permission, never as a rate limit.
 Next-page links are followed only on the GitLab host under the project's own API path.
 
 While the last read of a commit was incomplete (checks still pending, none reported yet,

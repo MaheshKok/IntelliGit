@@ -37,7 +37,8 @@ export const PERSISTED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Prefix of the per-commit stamp keys in globalState; the version is part of the prefix.
- * One key per commit, so two windows stamping different commits never overwrite each other.
+ * One key per commit, but VS Code writes the whole globalState object on every update, so a
+ * window writing from an older copy can still put back another commit's old stamp (#425).
  * Keyed by commit only, like `isFenced`: the same SHA in another repository just fetches again.
  */
 export const COMMIT_STAMP_KEY_PREFIX = "intelligit.ci.commitStamp.v1:";
