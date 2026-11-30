@@ -5,13 +5,12 @@ import { randomUUID } from "node:crypto";
 import { isCompleteSnapshot } from "../../shared/ci/completion";
 import { isCommitChecksSnapshot } from "../../shared/ci/persistedShape";
 import type { CommitChecksSnapshot } from "../../types";
-import type { CiActionFenceView } from "./ciActionFence";
+import { PERSISTED_MAX_AGE_MS, type CiActionFenceView } from "./ciActionFence";
 
 // 2: snapshots carry `partial`; a version 1 snapshot may be a cut list that looks whole.
 const SCHEMA_VERSION = 2;
 const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.cache.v1";
 const DEFAULT_MAX_ENTRIES = 2_000;
-const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_NONE_MAX_AGE_MS = 60 * 60 * 1000;
 
 /** Minimal VS Code Memento shape used by the persistent cache. */
@@ -42,6 +41,14 @@ interface PersistedCommitChecksEntry {
     fetchedAt: number;
     lastAccessedAt: number;
     schemaVersion: number;
+    /** The commit's stamp when the fetch started; absent (an older entry) reads as none. */
+    stamp?: string;
+}
+
+/** A stored snapshot with the commit stamp its fetch started under. */
+export interface StampedSnapshot {
+    snapshot: CommitChecksSnapshot;
+    stamp: string | undefined;
 }
 
 /** Write id of each key whose saved entry is not yet confirmed; such an entry is a miss. */
@@ -64,6 +71,8 @@ export interface PersistentWrite {
      * `confirmWrite(key, id)`, and `delete(key, id)` removes it only while it is this write.
      */
     id?: string;
+    /** The commit's stamp when the fetch started; a newer stamp in any window refuses the write. */
+    stamp?: string;
 }
 
 /**
@@ -97,7 +106,7 @@ export class CommitChecksPersistentCache {
     ) {
         this.storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY;
         this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES));
-        this.maxAgeMs = Math.max(0, Math.floor(options.maxAgeMs ?? DEFAULT_MAX_AGE_MS));
+        this.maxAgeMs = Math.max(0, Math.floor(options.maxAgeMs ?? PERSISTED_MAX_AGE_MS));
         this.noneMaxAgeMs = Math.max(
             0,
             Math.floor(options.noneMaxAgeMs ?? DEFAULT_NONE_MAX_AGE_MS),
@@ -113,6 +122,15 @@ export class CommitChecksPersistentCache {
      * @returns The persisted snapshot, or undefined on miss/expiry/corruption.
      */
     async get(key: string): Promise<CommitChecksSnapshot | undefined> {
+        return (await this.getStamped(key))?.snapshot;
+    }
+
+    /**
+     * {@link get}, with the commit stamp the entry was fetched under.
+     *
+     * @param key - Composite provider/repo/commit/settings key.
+     */
+    async getStamped(key: string): Promise<StampedSnapshot | undefined> {
         return this.enqueue(async () => {
             const payload = this.read();
             const entry = payload.entries.find((candidate) => candidate.key === key);
@@ -121,10 +139,17 @@ export class CommitChecksPersistentCache {
             }
             // A fenced commit's stored entry may predate the action: a miss, with no LRU write.
             if (this.fence?.isFenced(entry.snapshot.hash)) return undefined;
+            // An action in any window since the entry's fetch started: it may be the old answer.
+            if (entry.stamp !== this.fence?.stampOf(entry.snapshot.hash)) return undefined;
             entry.lastAccessedAt = this.now();
             await this.write(this.trim(payload));
-            return entry.snapshot;
+            return { snapshot: entry.snapshot, stamp: entry.stamp };
         });
+    }
+
+    /** How long a stored snapshot stays readable. */
+    maxAge(): number {
+        return this.maxAgeMs;
     }
 
     /**
@@ -153,12 +178,15 @@ export class CommitChecksPersistentCache {
             const payload = this.read();
             // A clear in any window since the fetch started outdates this answer.
             if (write && write.generation !== payload.generation) return;
+            // So does a re-run or cancel in any window.
+            if (write && write.stamp !== this.fence?.stampOf(snapshot.hash)) return;
             const entry: PersistedCommitChecksEntry = {
                 key,
                 snapshot,
                 fetchedAt,
                 lastAccessedAt: this.now(),
                 schemaVersion: SCHEMA_VERSION,
+                ...(write?.stamp !== undefined && { stamp: write.stamp }),
             };
             const entries = payload.entries.filter((candidate) => candidate.key !== key);
             await this.write(
@@ -352,6 +380,7 @@ function isEntryShape(value: unknown): value is PersistedCommitChecksEntry {
         typeof entry.key === "string" &&
         typeof entry.fetchedAt === "number" &&
         typeof entry.lastAccessedAt === "number" &&
+        (entry.stamp === undefined || typeof entry.stamp === "string") &&
         isCommitChecksSnapshot(entry.snapshot)
     );
 }
