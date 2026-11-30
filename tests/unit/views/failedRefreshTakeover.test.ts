@@ -1951,4 +1951,198 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             "R is shown the scan's end that landed while the save confirmed",
         ).toBe("done");
     });
+
+    // #473 item 3: another window clears the shared store while a scan is paused. The next read
+    // fetches a new entry, which carries the same paused scan object.
+    function storeClearedElsewhere() {
+        let generation = "before";
+        const persistentCache = {
+            getStamped: vi.fn(async () => undefined),
+            set: vi.fn(async () => {}),
+            delete: vi.fn(async () => {}),
+            deleteHash: vi.fn(async () => {}),
+            clear: vi.fn(async () => {}),
+            confirmWrite: vi.fn(async () => {}),
+            generation: () => generation,
+        };
+        return {
+            persistentCache: persistentCache as never,
+            clear: () => {
+                generation = "after";
+            },
+        };
+    }
+
+    async function pausedScan(f: ReturnType<typeof fixture>) {
+        f.page.mockResolvedValueOnce({ pausedUntil: Date.now() + 1_000, next: cursor });
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const hooks = { continueScan: f.page, isCurrent: () => true, onUpdate } as never;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        const last = () => onUpdate.mock.calls.at(-1)?.[0].runs[0]?.failedScan?.state;
+        expect(last(), "setup: the scan is paused").toBe("paused");
+        return { hooks, last };
+    }
+
+    it("#473 item 3: a paused scan carried across a store change resumes when its pause ends", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const { hooks, last } = await pausedScan(f);
+        store.clear();
+        const next = await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        expect(
+            [f.fetch.mock.calls.length, f.page.mock.calls.length, next.runs[0]?.failedScan?.state],
+            "a read during the cooldown carries the scan paused, with no page read early",
+        ).toEqual([2, 1, "paused"]);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(
+            [f.page.mock.calls.length, last()],
+            "the carried scan resumes when its pause ends",
+        ).toEqual([2, "done"]);
+    });
+
+    it("#473 item 3: a scan whose pause ended under a store change resumes on the next read", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const { hooks, last } = await pausedScan(f);
+        store.clear();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(
+            f.page,
+            "setup: the pause ended before a read under the new store",
+        ).toHaveBeenCalledTimes(1);
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        expect(
+            [f.page.mock.calls.length, last()],
+            "the carried scan resumes on the next read",
+        ).toEqual([2, "done"]);
+    });
+
+    it("#473 item 4: a fence end retires the scan of a failed Refresh not yet listening for it", async () => {
+        const ends = new Set<(hash: string) => unknown>();
+        // Only the parts the detail service and the handler call. An end with no fetch here is
+        // what another window's end looks like to this one.
+        const fences = {
+            isFenced: () => false,
+            fenceFor: () => undefined,
+            resolve: async () => false,
+            onDidEnd: (listener: (hash: string) => unknown) => {
+                ends.add(listener);
+                return { dispose: () => ends.delete(listener) };
+            },
+            onDidChange: () => ({ dispose: () => {} }),
+            sequence: () => 0,
+            stampOf: () => undefined,
+            stamps: () => false,
+        };
+        const f = fixture({}, fences as never);
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = view(f.source);
+        void a.ask();
+        await settle();
+        expect(state(a), "setup: A's scan is running").toBe("running");
+        // The coordinator answers after the cache does (it also waits on the merge-rule read):
+        // meanwhile A is listed for the scan's pages but not yet listening for fence ends.
+        const actions = (
+            f.getDetail as unknown as {
+                actions: { refresh: (...args: never[]) => Promise<unknown> };
+            }
+        ).actions;
+        const refresh = actions.refresh;
+        const answered = deferred<void>();
+        actions.refresh = async (...args: never[]) => {
+            const reply = await refresh(...args);
+            await answered.promise;
+            return reply;
+        };
+        f.fetch.mockResolvedValueOnce(failed());
+        const forced = a.ask(true);
+        await settle();
+        expect(f.retained().get(KEY), "setup: A's failed Refresh is listed").toHaveLength(1);
+        const posts = a.post.mock.calls.length;
+        for (const end of [...ends]) void end("b".repeat(40));
+        expect(a.post.mock.calls.length, "another commit's fence end posts nothing to A").toBe(
+            posts,
+        );
+        for (const end of [...ends]) void end(HASH);
+        answered.resolve();
+        await forced;
+        pending.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(a.last()?.refreshError, "the Refresh error stays shown").toBe("HTTP 502");
+        expect(state(a), "A is not left on the scan the fence end dropped").toBe("stopped");
+        // A never re-reads on its own, so it learns newer data only from the next fetch's fan-out.
+        f.fetch.mockResolvedValueOnce(fetched(2));
+        await view(f.source).ask();
+        await settle();
+        expect(a.last()?.runs[0]?.attempt, "the next fetch after the fence end reaches A").toBe(2);
+    });
+
+    // #473 fix round (Codex and Fable R1): the running twin of item 3, and a stale pause timer.
+    it("#473 fix round: a running scan's page landing after a store change retires a failed Refresh", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        store.clear();
+        pending.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(a.last()?.refreshError, "the Refresh error stays shown").toBe("HTTP 502");
+        expect(state(a), "A is not left on a scan no page loop reads").toBe("stopped");
+    });
+
+    it("#473 fix round: a page landing in a replacement that carried its scan reaches a failed Refresh", async () => {
+        const store = storeClearedElsewhere();
+        const f = fixture({ persistentCache: store.persistentCache });
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        store.clear();
+        const b = view(f.source);
+        void b.ask();
+        await settle();
+        expect(f.fetch, "setup: B fetched a replacement under the new store").toHaveBeenCalledTimes(
+            3,
+        );
+        b.close();
+        pending.resolve(terminal);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(
+            ["running", "paused"],
+            "A is not left on the carried scan once its reader closed",
+        ).not.toContain(state(a));
+    });
+
+    it("#473 fix round: an earlier pause's timer does not wake a scan a later cooldown paused", async () => {
+        const f = fixture();
+        const start = Date.now();
+        f.page
+            .mockResolvedValueOnce({ pausedUntil: start + 1_000, next: cursor })
+            .mockResolvedValueOnce({ pausedUntil: start + 10_000, next: cursor });
+        const onUpdate = vi.fn<(data: CommitCiDetail) => void>();
+        const hooks = { continueScan: f.page, isCurrent: () => true, onUpdate } as never;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        // The wall clock passes the first cooldown before its timer runs (a clock step, say).
+        vi.setSystemTime(start + 2_000);
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, hooks);
+        await settle();
+        expect(
+            f.page,
+            "setup: the read resumed the scan into a second cooldown",
+        ).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(
+            f.page,
+            "the first pause's timer reads no page in the second cooldown",
+        ).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(
+            onUpdate.mock.calls.at(-1)?.[0].runs[0]?.failedScan?.state,
+            "the scan resumes when the second cooldown ends",
+        ).toBe("done");
+    });
 });
