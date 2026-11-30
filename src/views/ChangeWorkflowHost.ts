@@ -1,9 +1,8 @@
 import * as vscode from "vscode";
 import path from "node:path";
 import { open, stat } from "node:fs/promises";
-import { constants, realpath as callbackRealpath } from "node:fs";
+import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
 import type { ShelfService } from "../services/shelfService";
 import type { SelectedShelfInput } from "../services/shelfSelectedCapture";
 import type { GitOps } from "../git/operations";
@@ -27,7 +26,7 @@ import { assertRepoPathArray, assertString } from "./messageValidation";
 import { commitSelectedFromPanel, runGitOperationFromPanel } from "./commitPanelActions";
 import { showDiffFromPanel } from "./panelFileActions";
 import { getErrorMessage } from "../utils/errors";
-import { realpathOrResolve } from "../utils/realpath";
+import { realpathFollowingLinks, realpathOrResolve } from "../utils/realpath";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { showTimedWarningMessage } from "../utils/notifications";
 import { PartialIndexPublicationError } from "../git/partialIndexTransaction";
@@ -35,9 +34,6 @@ import type { ChangelistState } from "../webviews/protocol/changeSelection";
 import type { PartialFileSnapshot } from "../git/partialSnapshot";
 import { ChangeRangeTracker } from "../changes/changeRangeTracker";
 import { rangeSnapshot } from "../changes/rangeMapping";
-
-/** The callback `fs.realpath` is Node's JavaScript resolver; `fs.promises.realpath` is native. */
-const portableRealpath = promisify(callbackRealpath);
 
 /**
  * True when `directory` or one of its ancestors is the same on-disk folder as one of `targets`.
@@ -1412,12 +1408,11 @@ export class ChangeWorkflowHost {
         const metadata = [snapshot.gitDir, snapshot.commonDir];
         const outsideMetadata = "Export to a separate patch file outside Git metadata.";
         if (target === source || isInsideAny(target, metadata)) throw new Error(outsideMetadata);
-        // `target` stays lexical when Windows cannot canonicalize the volume. Node's portable
-        // resolver still walks links there, so a folder alias into Git metadata resolves to a
-        // real folder inside it. Names catch it where file ids are 0; ids catch short names.
-        const parent = await portableRealpath(path.dirname(target));
+        // `target` stays lexical when Windows cannot canonicalize the volume, but links still
+        // resolve there, so a folder alias into Git metadata resolves to a real folder inside it.
+        const parent = await realpathFollowingLinks(path.dirname(target));
         const resolvedMetadata = await Promise.all(
-            metadata.map((entry) => portableRealpath(entry)),
+            metadata.map((entry) => realpathFollowingLinks(entry)),
         );
         if (isInsideAny(parent, resolvedMetadata) || (await isWithinDirectories(parent, metadata)))
             throw new Error(outsideMetadata);
@@ -1431,7 +1426,7 @@ export class ChangeWorkflowHost {
         try {
             const output = await handle.stat();
             // Windows has no no-follow open, so a file link into Git metadata shows only by name.
-            const resolved = await portableRealpath(target);
+            const resolved = await realpathFollowingLinks(target);
             const protectedPaths = [source, snapshot.indexPath];
             // Without file ids every file reports 0, so only resolved names can tell them apart.
             const aliasesProtected =
@@ -1439,7 +1434,9 @@ export class ChangeWorkflowHost {
                 (output.ino === 0
                     ? isInsideAny(
                           resolved,
-                          await Promise.all(protectedPaths.map((file) => portableRealpath(file))),
+                          await Promise.all(
+                              protectedPaths.map((file) => realpathFollowingLinks(file)),
+                          ),
                       )
                     : (await Promise.all(protectedPaths.map((file) => stat(file)))).some(
                           (file) => file.dev === output.dev && file.ino === output.ino,

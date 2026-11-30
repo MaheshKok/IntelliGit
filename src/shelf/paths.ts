@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
-import { realpath as callbackRealpath } from "node:fs";
 import { chmod, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import { realpathOrResolve } from "../utils/realpath";
-
-/** The callback `fs.realpath` is Node's JavaScript resolver; `fs.promises.realpath` is native. */
-const portableRealpath = promisify(callbackRealpath);
+import { realpathFollowingLinks, realpathOrResolve } from "../utils/realpath";
 
 /** Inputs for resolving one repository's private shelf storage. */
 export interface ResolveShelfPathsOptions {
@@ -77,6 +72,8 @@ async function resolveRepositoryIdentityPath(repositoryRoot: string): Promise<st
  * suffix. VS Code may keep its user-data directory behind a junction, and the shelf root
  * walk intentionally refuses symlinked components; resolving the owned prefix first keeps
  * that protection for the shelf directories while accepting the host-provided location.
+ * On a WinFsp volume the walk still refuses every link `lstat` reports, and the portable
+ * resolver follows exactly those, so a volume mount point stays on the configured path.
  */
 async function resolveExistingPath(target: string): Promise<string> {
     const absolute = path.resolve(target);
@@ -84,7 +81,7 @@ async function resolveExistingPath(target: string): Promise<string> {
     let current = absolute;
     for (;;) {
         try {
-            const resolved = path.normalize(await resolveStorageAlias(current));
+            const resolved = path.normalize(await realpathFollowingLinks(current));
             return missing.length ? path.join(resolved, ...missing.reverse()) : resolved;
         } catch (error) {
             if (!isNotFound(error)) throw error;
@@ -93,21 +90,6 @@ async function resolveExistingPath(target: string): Promise<string> {
             missing.push(path.basename(current));
             current = parent;
         }
-    }
-}
-
-/**
- * Windows cannot natively canonicalize a path on an unrecognized volume such as WinFsp, but
- * the shelf root walk still refuses every link `lstat` reports. Node's portable resolver
- * follows exactly those links, so a storage alias resolves while a volume mount point that
- * `lstat` reports as a plain directory stays on the path the user configured.
- */
-async function resolveStorageAlias(target: string): Promise<string> {
-    try {
-        return await realpath(target);
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== "UNKNOWN") throw error;
-        return portableRealpath(target);
     }
 }
 

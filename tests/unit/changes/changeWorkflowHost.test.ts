@@ -962,7 +962,8 @@ describe("selected shelf host operations", () => {
             const editor = await selectedShelfEditor();
             const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-alias-"));
             const alias = path.join(outside, "alias");
-            await symlink(path.join(root, ".git"), alias, "dir");
+            // WinFsp has no short names, so the link names the long path a real one would.
+            await symlink(path.join(await actualRealpath.fn(root), ".git"), alias, "dir");
             const configFile = path.join(root, ".git/config");
             const config = await readFile(configFile);
             vi.mocked(realpath).mockImplementation((async (target: string) => {
@@ -1095,7 +1096,12 @@ describe("selected shelf host operations", () => {
             const editor = await selectedShelfEditor();
             const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-source-alias-"));
             const alias = path.join(outside, "alias");
-            await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+            // WinFsp has no short names, so the link names the long path a real one would.
+            await symlink(
+                await actualRealpath.fn(root),
+                alias,
+                process.platform === "win32" ? "junction" : "dir",
+            );
             vi.mocked(realpath).mockImplementation((async (target: string) => {
                 if (target === alias || target.startsWith(`${alias}${path.sep}`))
                     throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
