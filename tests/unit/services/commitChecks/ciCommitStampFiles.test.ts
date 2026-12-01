@@ -21,6 +21,7 @@ import {
     CiActionFenceStore,
     PERSISTED_MAX_AGE_MS,
     isHeldStamp,
+    stampKeepAge,
     type CiActionFenceStart,
 } from "../../../../src/services/commitChecks/ciActionFence";
 import {
@@ -387,6 +388,35 @@ describe("review point: the stamp cleanup age comes from the stores' max age", (
         expect(existsSync(join(folder, "bbbb222.json")), "a stamp younger than that is kept").toBe(
             true,
         );
+    });
+
+    it("the keep age follows the stores' own max age, not a fixed one (#490)", async () => {
+        const folder = stampFolder();
+        const now = Date.now();
+        const files = new CommitStampFiles(folder);
+        await files.write("aaaa111", { token: "old", at: now - 150 * HOUR_MS });
+        await files.write("bbbb222", { token: "young", at: now - 100 * HOUR_MS });
+        // A snapshot store keeping results 72 h and a detail store keeping them 24 h: 144 h.
+        const global = memento();
+        const longest = new CommitChecksPersistentCache(global, { maxAgeMs: 72 * HOUR_MS });
+        const shorter = new CiDetailPersistentCache(global, { maxAgeMs: 24 * HOUR_MS });
+        const cleanup = vi.spyOn(CommitStampFiles.prototype, "cleanup");
+        const fences = fenceStore(folder, {
+            keepMs: () => stampKeepAge([longest, shorter]),
+            stampLimit: 1,
+        });
+        await fences.begin(start());
+        await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+        await cleanup.mock.results[0]?.value;
+        expect(
+            existsSync(join(folder, "aaaa111.json")),
+            "a stamp older than twice the longest store max age is deleted",
+        ).toBe(false);
+        expect(
+            existsSync(join(folder, "bbbb222.json")),
+            "a stamp younger than twice the longest store max age (144 h) is kept",
+        ).toBe(true);
+        expect(() => stampKeepAge([]), "no store, no keep age").toThrow();
     });
 
     it("each cleanup reads the keep age again", async () => {

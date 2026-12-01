@@ -362,6 +362,11 @@ export interface CommitCiDetail extends CommitCiDetailData {
         notSeen: boolean;
     };
     /**
+     * Another window's re-run or cancel is starting, or one ran after this detail was read: it
+     * may show the commit as it was before that action (never stored).
+     */
+    mayBeOld?: true;
+    /**
      * Set when a forced refresh failed while an earlier detail was cached: the detail is
      * that earlier one, and this is the refresh's error (empty when the provider gave none).
      */

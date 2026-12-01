@@ -987,6 +987,86 @@ describe("commit stamps: a read that spans another window's re-run", () => {
         ).toBe("success");
         expect(getDetail, "the detail is fetched again after the re-run").toHaveBeenCalledTimes(2);
     });
+
+    it("Codex #9: a re-read spanned by a second re-run is sent once, marked possibly old, and never stored marked (#490)", async () => {
+        const global = memento();
+        const a = track(openWindow(global));
+        const b = track(openWindow(global));
+        const firstRule = deferred();
+        const secondRule = deferred();
+        const getDetail = vi
+            .fn<() => Promise<CommitCiDetailData>>()
+            .mockResolvedValueOnce(OLD_DETAIL)
+            .mockResolvedValue(NEW_DETAIL);
+        const getRequiredChecks = vi
+            .fn<() => Promise<RequiredChecks>>()
+            // A failed rule read is not cached, so the re-read reads the rule again.
+            .mockImplementationOnce(async () => {
+                await firstRule.promise;
+                throw new Error("rule read failed");
+            })
+            .mockImplementationOnce(async () => {
+                await secondRule.promise;
+                return { status: "known", names: ["test"] };
+            })
+            .mockResolvedValue({ status: "known", names: ["test"] });
+        const provider: CommitChecksProvider = {
+            id: "github",
+            capabilities: { ...NO_CI_CAPABILITIES, requiredChecks: true },
+            match: () => ({ host: "github.com", owner: "o", repo: "r" }),
+            keyFor: () => "github:github.com:o/r",
+            getChecks: vi.fn(),
+            getDetail,
+            getRequiredChecks,
+        };
+        const gitOps = {
+            getRemotes: vi.fn(async () => ["origin"]),
+            getRemoteUrl: vi.fn(async () => "https://github.com/o/r.git"),
+            readDefaultBranch: vi.fn(async () => ({ name: "main" })),
+        } as unknown as GitOps;
+        const generations = new CiGenerations();
+        const coordinator = new CommitChecksCoordinator(
+            gitOps,
+            [provider],
+            {},
+            { detailService: b.details, generations },
+        );
+        let reads = 0;
+        const read = b.details.getOrFetch.bind(b.details);
+        vi.spyOn(b.details, "getOrFetch").mockImplementation(async (...args) => {
+            const served = await read(...args);
+            reads += 1;
+            return served;
+        });
+        const stored = (): string => JSON.stringify([...global.values.values()]);
+
+        const reply = coordinator.getDetail(HASH, {}, generations.capture(REPO));
+        await vi.waitFor(() => expect(reads).toBe(1));
+        await rerunInWindow(a);
+        await stampsSettled();
+        firstRule.resolve();
+        // The re-read's detail is current when read, so it is saved; its rule read then spans
+        // a second re-run.
+        await vi.waitFor(() => expect(reads).toBe(2));
+        await vi.waitFor(() =>
+            expect(stored(), "setup: the re-read's detail was saved").toContain('"success"'),
+        );
+        await rerunInWindow(a);
+        await stampsSettled();
+        secondRule.resolve();
+
+        const sent = await reply;
+        expect(
+            getDetail,
+            "a re-read spanned again is not read a third time: at most one extra read",
+        ).toHaveBeenCalledTimes(2);
+        expect(sent?.outcome, "the reply is the re-read's detail").toBe("success");
+        expect(
+            sent,
+            "a re-read that a second re-run outdated is sent marked possibly old",
+        ).toMatchObject({ mayBeOld: true });
+        expect(stored(), "the possibly-old mark never reaches a store").not.toContain("mayBeOld");
+    });
 });
 
 describe("commit stamps: a save that waits in the store's queue", () => {

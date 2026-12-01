@@ -566,6 +566,7 @@
     "commit.checks.tab.waitingCancel": "En attente de la prise en compte de l’annulation",
     "commit.checks.tab.rerunNotSeen": "Relance pas encore visible — Actualiser",
     "commit.checks.tab.cancelNotSeen": "Annulation pas encore visible — Actualiser",
+    "commit.checks.tab.mayBeOld": "Une autre fenêtre a relancé ou annulé la CI de ce commit. Les résultats sont peut-être obsolètes.",
     "commit.checks.tab.actionFailed": "Impossible de lancer l’action : {error}",
     "commit.checks.tab.actionUncertain": "La requête a peut-être été envoyée ; actualisation",
     "commit.checks.tab.writeScopeHelpGithub": "Vous n’avez pas l’autorisation de relancer ou d’annuler des workflows dans ce dépôt.",

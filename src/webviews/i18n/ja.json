@@ -546,6 +546,7 @@
     "commit.checks.tab.waitingCancel": "キャンセルが反映されるのを待っています",
     "commit.checks.tab.rerunNotSeen": "再実行はまだ表示されていません — 更新",
     "commit.checks.tab.cancelNotSeen": "キャンセルはまだ表示されていません — 更新",
+    "commit.checks.tab.mayBeOld": "別のウィンドウがこのコミットの CI を再実行またはキャンセルしました。結果が古い可能性があります。",
     "commit.checks.tab.actionFailed": "操作を開始できませんでした: {error}",
     "commit.checks.tab.actionUncertain": "リクエストは送信された可能性があります。更新しています",
     "commit.checks.tab.writeScopeHelpGithub": "このリポジトリでワークフローを再実行またはキャンセルする権限がありません。",
