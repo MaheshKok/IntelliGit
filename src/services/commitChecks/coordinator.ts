@@ -37,7 +37,12 @@ import {
     UNKNOWN_REQUIRED,
     type RequiredChecks,
 } from "./requiredChecks";
-import { withSendGuard } from "./requestGate";
+import {
+    enclosingTokenAccount,
+    type TokenAccountScope,
+    withSendGuard,
+    withTokenAccount,
+} from "./requestGate";
 import { CommitChecksService, type CommitChecksFetchOptions } from "./service";
 import type {
     CiAnnotation,
@@ -509,7 +514,7 @@ export class CommitChecksCoordinator {
         const marked = await this.withAccount(
             match,
             fetchDetail,
-            async (account, checkedFetch, confirm) => {
+            async (account, checkedFetch, confirm, scoped) => {
                 // The account read was awaited: a caller gone stale meanwhile sends nothing.
                 if (!live()) return undefined;
                 // Read beside the detail and applied at serve time, so the detail cache never holds it.
@@ -536,8 +541,10 @@ export class CommitChecksCoordinator {
                             if (!live()) throw new StaleCallerError();
                             // Checked again after the provider's sign-in wait, and before each
                             // request the gate admits (#447).
-                            const page = await withSendGuard(live, () =>
-                                continueFailedScan(ref, cursor, ctx, live),
+                            const page = await scoped(() =>
+                                withSendGuard(live, () =>
+                                    continueFailedScan(ref, cursor, ctx, live),
+                                ),
                             );
                             // A newer request may own the scan by now, so the page is checked
                             // against the sign-in it was read under before it reaches this
@@ -548,7 +555,13 @@ export class CommitChecksCoordinator {
                             if (err instanceof AccountChangedError) {
                                 return { error: ACCOUNT_CHANGED() };
                             }
-                            return { error: getErrorMessage(err) };
+                            // A request the gate refused for its account flagged this read: the
+                            // account changed, and the gate's own text stays internal (#467).
+                            const changed = await confirm().then(
+                                () => false,
+                                (confirmErr: unknown) => confirmErr instanceof AccountChangedError,
+                            );
+                            return { error: changed ? ACCOUNT_CHANGED() : getErrorMessage(err) };
                         }
                     },
                     isCurrent: live,
@@ -557,20 +570,28 @@ export class CommitChecksCoordinator {
                         ((update) => {
                             const updateNumber = ++newestUpdate;
                             void (async () => {
-                                // Re-read through the 1 h cache (K21), so an update after the hour
-                                // carries the current rule, not the one the scan started with.
-                                const rule = await this.readRequired(match, account, confirm, live);
-                                const marked = markRequired(update, rule);
-                                await confirm();
-                                // No await from the account check to the publish, so the account
-                                // just confirmed is the one that receives the update.
-                                if (
+                                const stale = (): boolean =>
                                     updateNumber !== newestUpdate ||
-                                    !this.isCurrent(ctx, providerGeneration)
-                                ) {
-                                    return;
+                                    !this.isCurrent(ctx, providerGeneration);
+                                try {
+                                    // Re-read through the 1 h cache (K21), so an update after the
+                                    // hour carries the current rule, not the one the scan started with.
+                                    const rule = await scoped(() =>
+                                        this.readRequired(match, account, confirm, live),
+                                    );
+                                    const marked = markRequired(update, rule);
+                                    await confirm();
+                                    // No await from the account check to the publish, so the account
+                                    // just confirmed is the one that receives the update.
+                                    if (stale()) return;
+                                    onScanUpdate(marked);
+                                } catch (err) {
+                                    // Another window's sign-in stopped this scan, so the view hears
+                                    // it stopped rather than waiting on it (#473). This window's own
+                                    // sign-in change fails isCurrent: its invalidation re-reads the view.
+                                    if (!(err instanceof AccountChangedError) || stale()) return;
+                                    onScanUpdate(unavailable(ACCOUNT_CHANGED()));
                                 }
-                                onScanUpdate(marked);
                             })().catch(() => undefined);
                         }),
                 };
@@ -985,9 +1006,12 @@ export class CommitChecksCoordinator {
      * saved: a change by then makes the cache remove that saved answer. The account is
      * read once more when `run` returns (a saved answer read from disk may finish after a
      * switch). A sign-in change counts even when the same account is back by the next read
-     * (A to B and back to A), so the auth generation is compared as well as the account. Any change
-     * starts the operation over under the new account; when the tries run out the caller
-     * gets `unavailable` and no try's answer stays saved.
+     * (A to B and back to A), so the auth generation is compared as well as the account. Another
+     * window's switch is invisible to that generation, so each try's requests also run in a
+     * {@link withTokenAccount} scope: the gate refuses one whose token is not this account's, and
+     * `confirm` then throws (#467). Any change starts the operation over under the new account;
+     * when the tries run out the caller gets `unavailable` and no try's answer stays saved.
+     * `scoped` binds later requests of this try (scan pages) to the same account.
      */
     private async withAccount<R, T>(
         match: ProviderMatch,
@@ -996,6 +1020,7 @@ export class CommitChecksCoordinator {
             account: string | undefined,
             checkedFetch: () => Promise<R>,
             confirm: () => Promise<void>,
+            scoped: <V>(work: () => Promise<V>) => Promise<V>,
         ) => Promise<T>,
         unavailable: (error: string) => T,
     ): Promise<T> {
@@ -1003,9 +1028,25 @@ export class CommitChecksCoordinator {
             // Captured before the account read, so a switch during that read also counts.
             const signIns = this.signInGeneration();
             const account = await this.readAccount(match);
+            // A read nested in another (a detail's snapshot fallback) serves that read, so it runs
+            // under that read's account or not at all; the outer read then starts over (#467).
+            const outer = enclosingTokenAccount();
+            if (outer && account !== outer.account) {
+                outer.refused = true;
+                throw new AccountChangedError();
+            }
+            // A provider without accounts sends no credential to check.
+            const scope: TokenAccountScope | undefined =
+                account === undefined ? undefined : { account, refused: false };
+            const scoped = <V>(work: () => Promise<V>): Promise<V> =>
+                scope ? withTokenAccount(scope, work) : work();
+            // The gate can refuse during any await, so this is read fresh each time.
+            const refused = (): boolean => scope?.refused === true;
             const confirm = async (): Promise<void> => {
+                // Checked before the lookup too, so a failed lookup cannot hide a refusal.
+                if (refused()) throw new AccountChangedError();
                 const current = await this.readAccount(match);
-                if (current !== account || this.signInGeneration() !== signIns) {
+                if (refused() || current !== account || this.signInGeneration() !== signIns) {
                     throw new AccountChangedError();
                 }
             };
@@ -1015,7 +1056,7 @@ export class CommitChecksCoordinator {
                 return result;
             };
             try {
-                const result = await run(account, checkedFetch, confirm);
+                const result = await scoped(() => run(account, checkedFetch, confirm, scoped));
                 await confirm();
                 return result;
             } catch (err) {

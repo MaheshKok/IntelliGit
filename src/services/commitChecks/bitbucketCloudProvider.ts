@@ -62,7 +62,7 @@ import type {
     ProviderRepoRef,
 } from "./types";
 import type { CiOperationContext } from "./ciGenerations";
-import { tokenAccountKey, type CredentialStore } from "./credentialStore";
+import { tokenAccountKey, tokenHeaders, type CredentialStore } from "./credentialStore";
 
 /** Built-in Bitbucket Cloud git host (the only host this provider serves). */
 const CLOUD_HOST = "bitbucket.org";
@@ -266,7 +266,7 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
         // Bitbucket Cloud uses Bearer tokens (repository/project/workspace access tokens
         // or OAuth). App passwords are not supported: the store holds one value per host
         // with no username slot, and Atlassian is sunsetting them.
-        const headers = { Authorization: `Bearer ${token}` };
+        const headers = authHeaders(token);
         const first = `${API_BASE}/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repo)}/commit/${encodeURIComponent(hash)}/statuses?pagelen=100`;
         const commitKey = `${this.keyFor(ref)}@${hash}`;
 
@@ -836,7 +836,7 @@ function repoApiUrl(ref: BitbucketCloudRepoRef): string {
 }
 
 function authHeaders(token: string): Record<string, string> {
-    return { Authorization: `Bearer ${token}` };
+    return tokenHeaders(token, { Authorization: `Bearer ${token}` });
 }
 
 /**

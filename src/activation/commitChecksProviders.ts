@@ -17,6 +17,7 @@ import {
 } from "../services/commitChecks/http";
 import {
     type CommitChecksRequestGateRegistry,
+    credentialOf,
     gatedFetchWithMeta,
 } from "../services/commitChecks/requestGate";
 import type { CommitChecksProvider, ProviderId } from "../services/commitChecks/types";
@@ -65,17 +66,25 @@ export function createCommitChecksProviders(
     const fetchFor =
         (providerId: ProviderId): FetchJson =>
         (url, headers) =>
-            requestGateRegistry.run(providerId, url, (generation) => {
-                const fetchJson = createHttpGetJson((response) => {
-                    requestGateRegistry.observeResponse(providerId, response, generation);
-                });
-                return fetchJson(url, headers);
-            });
+            requestGateRegistry.run(
+                providerId,
+                url,
+                (generation) => {
+                    const fetchJson = createHttpGetJson((response) => {
+                        requestGateRegistry.observeResponse(providerId, response, generation);
+                    });
+                    return fetchJson(url, headers);
+                },
+                credentialOf(headers),
+            );
     const downloadFor =
         (providerId: ProviderId): DownloadCiLog =>
         (url, headers, signal, credentialScope, credentialHeaders) =>
-            requestGateRegistry.run(providerId, url, () =>
-                downloadCiLog(url, headers, signal, credentialScope, credentialHeaders),
+            requestGateRegistry.run(
+                providerId,
+                url,
+                () => downloadCiLog(url, headers, signal, credentialScope, credentialHeaders),
+                credentialOf(headers),
             );
     const writeFor =
         (providerId: ProviderId): WriteJson =>
@@ -91,27 +100,32 @@ export function createCommitChecksProviders(
                     );
                 }
             };
-            return requestGateRegistry.run(providerId, url, async (generation) => {
-                requireSignIn();
-                // Admitted, so no cooldown refused it: only now is the fence written and the
-                // caller's repository and provider checks run, after any wait in the queue.
-                // Its own re-reads (is the pipeline still the one shown) share this slot.
-                await requestGateRegistry.holding(providerId, url, async () => beforeSend?.());
-                requireSignIn();
-                // Admitted again: the checks' own reads, or any other answer meanwhile, may have
-                // started a cooldown.
-                if (requestGateRegistry.cooldownEnd(providerId, url) > 0) {
-                    throw new RequestNotSentError(
-                        vscode.l10n.t(
-                            "Commit-check requests are temporarily paused due to rate limiting.",
-                        ),
-                        false,
-                    );
-                }
-                return createHttpRequestJson((response) => {
-                    requestGateRegistry.observeResponse(providerId, response, generation);
-                })(method, url, headers, body);
-            });
+            return requestGateRegistry.run(
+                providerId,
+                url,
+                async (generation) => {
+                    requireSignIn();
+                    // Admitted, so no cooldown refused it: only now is the fence written and the
+                    // caller's repository and provider checks run, after any wait in the queue.
+                    // Its own re-reads (is the pipeline still the one shown) share this slot.
+                    await requestGateRegistry.holding(providerId, url, async () => beforeSend?.());
+                    requireSignIn();
+                    // Admitted again: the checks' own reads, or any other answer meanwhile, may have
+                    // started a cooldown.
+                    if (requestGateRegistry.cooldownEnd(providerId, url) > 0) {
+                        throw new RequestNotSentError(
+                            vscode.l10n.t(
+                                "Commit-check requests are temporarily paused due to rate limiting.",
+                            ),
+                            false,
+                        );
+                    }
+                    return createHttpRequestJson((response) => {
+                        requestGateRegistry.observeResponse(providerId, response, generation);
+                    })(method, url, headers, body);
+                },
+                credentialOf(headers),
+            );
         };
     return [
         new GitHubProvider(

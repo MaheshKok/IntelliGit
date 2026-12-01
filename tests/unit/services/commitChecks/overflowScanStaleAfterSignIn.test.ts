@@ -3,7 +3,10 @@
 // HEAD change during that wait must still stop the scan before its first request.
 
 import { describe, expect, it, vi } from "vitest";
-import type { CredentialStore } from "../../../../src/services/commitChecks/credentialStore";
+import {
+    type CredentialStore,
+    tokenAccountKey,
+} from "../../../../src/services/commitChecks/credentialStore";
 import type {
     FetchJson,
     FetchJsonWithMeta,
@@ -86,6 +89,8 @@ interface Case {
     id: ProviderId;
     ref: ProviderRepoRef;
     cursor: CiFailedScanCursor;
+    /** The account key the real provider reports for its token, which its headers are tagged with. */
+    accountKey(): Promise<string>;
     /** The forge's answers: the run is unchanged and the overflow page holds one failed job. */
     respond(url: string): FetchResponse;
     /** The real provider; its sign-in waits on `signIn`, its requests go to `json` and `meta`. */
@@ -138,6 +143,8 @@ const CASES: Case[] = [
                 : url.endsWith("/actions/runs/1")
                   ? ok({ id: 1, run_attempt: 1 })
                   : ok({}),
+        // The session below: GitHub keys an account by its id.
+        accountKey: async () => "account-account",
         make: (signIn, entered, json, meta) => {
             ui.session.mockImplementation(async () => {
                 entered();
@@ -165,6 +172,7 @@ const CASES: Case[] = [
             url.includes("/jobs?")
                 ? ok([{ id: 901, name: OVERFLOW_JOB, status: "failed", stage: "test" }])
                 : ok({ id: 7, status: "failed", updated_at: "2026-11-29T01:00:00Z" }),
+        accountKey: () => tokenAccountKey(async () => "glpat-token"),
         make: (signIn, entered, json, meta) =>
             new GitLabProvider(json, heldStore(signIn, entered, "glpat-token"), undefined, meta),
     },
@@ -186,6 +194,7 @@ const CASES: Case[] = [
                       ],
                   })
                 : ok({ uuid: PIPE, run_number: 1, state: FAILED_STATE }),
+        accountKey: () => tokenAccountKey(async () => "bb-token"),
         make: (signIn, entered, json, meta) =>
             new BitbucketCloudProvider(json, heldStore(signIn, entered, "bb-token"), meta),
     },
@@ -237,7 +246,7 @@ async function scan(
         capabilities: CAPS,
         match: () => c.ref,
         keyFor: () => `${c.id}:o/r`,
-        accountKey: async () => "account",
+        accountKey: c.accountKey,
         getChecks: async () => ({ hash: HASH, state: "failure", summary: "", items: [] }),
         getDetail: async () => ({
             ...boundDetail(c.id, c.cursor.runId),
