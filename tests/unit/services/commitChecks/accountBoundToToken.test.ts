@@ -110,16 +110,15 @@ function signIn(initial: Who = "A") {
 }
 
 /**
- * Which account's token a request carried; the forge answers what that account may see, and
- * refuses a request that carries neither token.
+ * Which account's token a request carried, or undefined when it carried neither or both; the
+ * forge answers what that account may see.
  */
-const sentBy = (headers: Record<string, string> | undefined): Who => {
+const sentBy = (headers: Record<string, string> | undefined): Who | undefined => {
     const sent = Object.values(headers ?? {});
     const who = (["A", "B"] as const).filter((each) =>
         sent.some((value) => value.includes(`token-${each}`)),
     );
-    if (who.length !== 1) throw new Error("The forge refuses a request without one known token.");
-    return who[0];
+    return who.length === 1 ? who[0] : undefined;
 };
 
 const ok = (body: unknown): FetchResponse => ({ statusCode: 200, headers: {}, body });
@@ -267,10 +266,13 @@ function window(
     send: (headers: Record<string, string>) => Record<string, string> = (headers) => headers,
     { withDetail = true }: { withDetail?: boolean } = {},
 ) {
-    const requests: { url: string; who: Who }[] = [];
+    const requests: { url: string; who: Who | undefined }[] = [];
     const transport = async (url: string, headers?: Record<string, string>) => {
         const who = sentBy(headers);
+        // Recorded before it is refused, so "never reaches the forge" sees a tokenless request too.
         requests.push({ url, who });
+        if (who === undefined)
+            throw new Error("The forge refuses a request without one known token.");
         return ok(forge(url, who));
     };
     const registry = new CommitChecksRequestGateRegistry("paused");
