@@ -688,7 +688,11 @@ vi.mock("../../../src/services/commitChecks/requestGate", async () => {
                     providerId: Parameters<ActualRegistry["run"]>[0],
                     url: string,
                     task: () => Promise<unknown>,
-                ) => (this.realRegistry ? this.realRegistry.run(providerId, url, task) : task()),
+                    credential?: string,
+                ) =>
+                    this.realRegistry
+                        ? this.realRegistry.run(providerId, url, task, credential)
+                        : task(),
             );
 
             constructor(
@@ -5351,7 +5355,10 @@ describe("view providers integration", () => {
                 index.toString(16).padStart(40, "0"),
             );
             useRealGitHubCommitChecks.value = true;
-            githubSessionGet.mockResolvedValue({ accessToken: "gh-token" });
+            githubSessionGet.mockResolvedValue({
+                accessToken: "gh-token",
+                account: { id: "gh-user", label: "gh-user" },
+            });
             createHttpGetJsonSpy.mockImplementation(
                 (onResponse: (metadata: { headers: Record<string, string> }) => void) =>
                     async (url: string, headers: Record<string, string>) => {
@@ -5492,7 +5499,10 @@ describe("view providers integration", () => {
             );
             const repositories = [{ root: "/workspace/active", label: "active" }];
             useRealGitHubCommitChecks.value = true;
-            githubSessionGet.mockResolvedValue({ accessToken: "gh-token" });
+            githubSessionGet.mockResolvedValue({
+                accessToken: "gh-token",
+                account: { id: "gh-user", label: "gh-user" },
+            });
             createHttpGetJsonSpy.mockImplementation(
                 (onResponse: (metadata: { headers: Record<string, string> }) => void) =>
                     async (url: string, headers: Record<string, string>) => {

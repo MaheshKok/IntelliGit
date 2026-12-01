@@ -26,6 +26,13 @@ export interface HttpResponseMetadata {
     headers: Record<string, string | string[] | undefined>;
 }
 
+/**
+ * GitHub documents only that the message says the request "exceeded a secondary rate limit". If
+ * that wording changes, such a 403 gets no pause and the merge-rule read keeps it for the hour as
+ * a refusal: the side that does not ask again (#432).
+ */
+export const SECONDARY_RATE_LIMIT = /secondary rate limit/i;
+
 /** HTTP failure that keeps response metadata needed for provider backoff. */
 export class HttpError extends Error {
     /**
@@ -37,6 +44,8 @@ export class HttpError extends Error {
      * @param url - The URL that answered, when a redirect may have moved it off the requested one.
      * @param credentialSent - Set together with `url`: whether the request `url` answered still
      *     carried the credential headers, which a redirect to another origin removes for good.
+     * @param namesSecondaryRateLimit - The whole response body named a secondary rate limit,
+     *     which `message` keeps only the start of.
      */
     constructor(
         readonly statusCode: number,
@@ -44,6 +53,7 @@ export class HttpError extends Error {
         readonly headers: Record<string, string | string[] | undefined>,
         readonly url?: string,
         readonly credentialSent?: boolean,
+        readonly namesSecondaryRateLimit?: boolean,
     ) {
         super(message);
         this.name = "HttpError";
@@ -349,7 +359,14 @@ function toFetchResponse(
 ): FetchResponse {
     const { statusCode, headers, data } = response;
     if (statusCode < 200 || statusCode >= 300) {
-        throw new HttpError(statusCode, `HTTP ${statusCode}: ${data.slice(0, 200)}`, headers);
+        throw new HttpError(
+            statusCode,
+            `HTTP ${statusCode}: ${data.slice(0, 200)}`,
+            headers,
+            undefined,
+            undefined,
+            SECONDARY_RATE_LIMIT.test(data),
+        );
     }
     const body = parseJson(data);
     const etag = headers.etag;

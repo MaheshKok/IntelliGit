@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.40] - 2026-11-30
+## [0.43.43] - 2026-12-01
 
 ### Fixed
 
 - Groundwork for the coming Checks tab: the CI status in the status bar no longer stops updating, and the "CI finished" notification no longer goes missing, when you run "Refresh Commit Check Badges" while VS Code is also noticing a change in the repository.
+
+## [0.43.42] - 2026-11-30
+
+### Fixed
+
+- Groundwork for the coming Checks tab: CI results read with one account's sign-in are never shown or saved under another account, even when another VS Code window switches accounts in the middle of a read and back again. Any CI request whose sign-in belongs to a different account than the read it serves is now stopped before it is sent, and the view says the signed-in account changed. A view whose Refresh failed now hears that its search for more failed jobs stopped when another window's sign-in change ends it. A GitHub "secondary rate limit" answer now pauses reads wherever the phrase appears in the reply, not only at its start. Nothing else changes in the extension yet.
 
 ## [0.43.39] - 2026-11-30
 

@@ -5,6 +5,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type * as vscode from "vscode";
+import { tagCredential } from "./requestGate";
 
 /** Prefix for every secret key this store owns; the host is appended verbatim. */
 const KEY_PREFIX = "intelligit.commitChecks.token:";
@@ -22,10 +23,26 @@ export async function tokenAccountKey(
     try {
         const token = await readToken();
         if (!token) return "signed-out";
-        return createHash("sha256").update(token).digest("hex").slice(0, 16);
+        return tokenFingerprint(token);
     } catch {
         return `unresolved-${randomUUID()}`;
     }
+}
+
+function tokenFingerprint(token: string): string {
+    return createHash("sha256").update(token).digest("hex").slice(0, 16);
+}
+
+/**
+ * Tags the headers that carry `token` with that token's account key, the same one
+ * {@link tokenAccountKey} reads, so an account-bound read refuses them under another account.
+ *
+ * @param token - The token the headers carry.
+ * @param headers - The header object that carries it.
+ * @returns `headers`, tagged.
+ */
+export function tokenHeaders<H extends object>(token: string, headers: H): H {
+    return tagCredential(headers, tokenFingerprint(token));
 }
 
 /**

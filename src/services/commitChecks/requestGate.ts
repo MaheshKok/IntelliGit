@@ -7,6 +7,7 @@ import {
     createConditionalRequest,
     HttpError,
     recoverBodylessNotModified,
+    SECONDARY_RATE_LIMIT,
     type FetchJsonWithMeta,
     type HttpResponseMetadata,
 } from "./http";
@@ -36,11 +37,6 @@ const MIN_PRIMARY_RESERVE = 100;
 const PRIMARY_RESERVE_RATIO = 0.1;
 // GitHub: with no usable wait time, "wait for at least one minute before retrying".
 const FALLBACK_COOLDOWN_MS = 60_000;
-// GitHub documents only that the message says the request "exceeded a secondary rate limit". If
-// that wording changes, or the phrase falls past the 200 characters of body an HttpError keeps,
-// such a 403 gets no pause and the merge-rule read keeps it for the hour as a refusal: the side
-// that does not ask again (#432).
-const SECONDARY_RATE_LIMIT = /secondary rate limit/i;
 
 /**
  * Registry of provider and API-origin request gates.
@@ -71,6 +67,9 @@ export class CommitChecksRequestGateRegistry {
      * @param task - HTTP task; never invoked while its bucket is blocked. It receives the bucket
      *   generation captured after acquiring capacity, which response observers use to reject stale
      *   metadata after a reset.
+     * @param credential - The account key the request's headers were tagged with
+     *   ({@link credentialOf}); inside a {@link withTokenAccount} scope a missing or different one
+     *   is refused.
      * @returns The HTTP task result.
      * @throws HttpError with status 429 while the bucket is cooling down. A refusal another host
      *   sent (a signed log link a redirect led to) is that host's limit and never cools this bucket.
@@ -79,8 +78,13 @@ export class CommitChecksRequestGateRegistry {
         providerId: ProviderId,
         url: string,
         task: (generation: number) => Promise<T>,
+        credential?: string,
     ): Promise<T> {
-        return this.gateFor(providerId, url).run(task, new URL(url).origin.toLowerCase());
+        return this.gateFor(providerId, url).run(
+            task,
+            new URL(url).origin.toLowerCase(),
+            credential,
+        );
     }
 
     /**
@@ -189,13 +193,18 @@ export function gatedFetchWithMeta(
     create: typeof createConditionalRequest = createConditionalRequest,
 ): FetchJsonWithMeta {
     return recoverBodylessNotModified((url, headers, conditional, revalidate, beforeSend) =>
-        registry.run(providerId, url, async (generation) => {
-            // Admitted: only now does the caller's check run, after any wait in the queue.
-            await beforeSend?.();
-            return create((response) => {
-                registry.observeResponse(providerId, response, generation);
-            })(url, headers, conditional, revalidate);
-        }),
+        registry.run(
+            providerId,
+            url,
+            async (generation) => {
+                // Admitted: only now does the caller's check run, after any wait in the queue.
+                await beforeSend?.();
+                return create((response) => {
+                    registry.observeResponse(providerId, response, generation);
+                })(url, headers, conditional, revalidate);
+            },
+            credentialOf(headers),
+        ),
     );
 }
 
@@ -276,6 +285,63 @@ export class RequestGateCooldownError extends HttpError {
 
 const sendGuards = new AsyncLocalStorage<() => boolean>();
 
+/** The account key each credential-bearing header object was built for. */
+const credentialAccounts = new WeakMap<object, string>();
+
+/**
+ * Records the account the credential in `headers` belongs to, read from the same sign-in the
+ * token came from. Inside a {@link withTokenAccount} scope the gate refuses a request whose headers
+ * carry no tag or another account's, so a token read after a switch in another window is never
+ * sent for this account's read (#467). A copy of the headers (`{ ...headers }`) has no tag.
+ *
+ * @param headers - The header object that carries the credential.
+ * @param accountKey - The provider's account key for that credential.
+ * @returns `headers`, tagged.
+ */
+export function tagCredential<H extends object>(headers: H, accountKey: string): H {
+    credentialAccounts.set(headers, accountKey);
+    return headers;
+}
+
+/**
+ * The account key `headers` was tagged with by {@link tagCredential}.
+ *
+ * @param headers - A request's header object, if any.
+ * @returns The key, or undefined for untagged or missing headers.
+ */
+export function credentialOf(headers: object | undefined): string | undefined {
+    return headers === undefined ? undefined : credentialAccounts.get(headers);
+}
+
+/** One account-bound read: the account its requests must carry, and whether one was refused. */
+export interface TokenAccountScope {
+    readonly account: string;
+    refused: boolean;
+}
+
+const tokenAccounts = new AsyncLocalStorage<TokenAccountScope>();
+
+/**
+ * Runs `work` so that every request it starts through a request gate must carry a credential
+ * tagged with `scope.account`. A request that does not is refused before it is sent or counted,
+ * and `scope.refused` turns true, so the caller can throw the whole read away and ask again.
+ * Outside a scope the gate checks nothing.
+ *
+ * @param scope - The account the read runs under; `refused` is set by the gate.
+ * @param work - The reads to bind to that account.
+ */
+export function withTokenAccount<T>(scope: TokenAccountScope, work: () => Promise<T>): Promise<T> {
+    return tokenAccounts.run(scope, work);
+}
+
+/** The {@link withTokenAccount} scope the caller runs in, if any. */
+export function enclosingTokenAccount(): TokenAccountScope | undefined {
+    return tokenAccounts.getStore();
+}
+
+/** Inside a {@link withTokenAccount} scope, a request's credential was not tagged for its account. */
+class CredentialAccountError extends Error {}
+
 /** One admitted task's slot; `active` turns false when the slot is released. */
 interface SlotLease {
     readonly gate: ProviderRequestGate;
@@ -353,11 +419,15 @@ class ProviderRequestGate {
         private readonly now: () => number,
     ) {}
 
-    async run<T>(task: (generation: number) => Promise<T>, origin?: string): Promise<T> {
+    async run<T>(
+        task: (generation: number) => Promise<T>,
+        origin?: string,
+        credential?: string,
+    ): Promise<T> {
         // Inside `holding`, a read shares the slot its caller holds: queuing for another could
         // wait on that very slot.
         const shared = sharedSlots.getStore()?.find((slot) => slot.gate === this && slot.active);
-        if (shared) return this.runShared(shared, task, origin);
+        if (shared) return this.runShared(shared, task, origin, credential);
         this.pruneStartedAt();
         this.throwIfCoolingDown();
         this.throwIfRequestBudgetExhausted();
@@ -365,7 +435,7 @@ class ProviderRequestGate {
         const lease: SlotLease = { gate: this, active: true, tail: Promise.resolve() };
         try {
             return await ownedSlots.run([...(ownedSlots.getStore() ?? []), lease], () =>
-                this.start(task, origin),
+                this.start(task, origin, credential),
             );
         } finally {
             lease.active = false;
@@ -380,6 +450,7 @@ class ProviderRequestGate {
         lease: SlotLease,
         task: (generation: number) => Promise<T>,
         origin: string | undefined,
+        credential: string | undefined,
     ): Promise<T> {
         const previous = lease.tail;
         let done!: () => void;
@@ -392,9 +463,9 @@ class ProviderRequestGate {
             // no longer waits for it, and queues for a slot of its own.
             if (!lease.active) {
                 done();
-                return await this.run(task, origin);
+                return await this.run(task, origin, credential);
             }
-            return await this.start(task, origin);
+            return await this.start(task, origin, credential);
         } finally {
             done();
         }
@@ -404,6 +475,7 @@ class ProviderRequestGate {
     private async start<T>(
         task: (generation: number) => Promise<T>,
         origin: string | undefined,
+        credential: string | undefined,
     ): Promise<T> {
         let taskGeneration: number | undefined;
         try {
@@ -413,6 +485,15 @@ class ProviderRequestGate {
             // Before the start is counted: a refused request never reached the provider.
             if (sendGuards.getStore()?.() === false) {
                 throw new SendRefusedError("The request was cancelled.");
+            }
+            const scope = tokenAccounts.getStore();
+            if (scope && credential !== scope.account) {
+                scope.refused = true;
+                throw new CredentialAccountError(
+                    credential === undefined
+                        ? "The request had no account key bound to its credential (tagCredential), so it was not sent."
+                        : "The request's credential is bound to another account than its read, so it was not sent.",
+                );
             }
             const generation = this.generation;
             taskGeneration = generation;
@@ -660,13 +741,14 @@ function isCooldownError(reason: unknown, providerId: ProviderId): reason is Htt
  * `retry-after`, no quota left, or a body that names a secondary rate limit.
  */
 export function isGitHubRateLimit(
-    error: Pick<HttpError, "statusCode" | "headers" | "message">,
+    error: Pick<HttpError, "statusCode" | "headers" | "message" | "namesSecondaryRateLimit">,
 ): boolean {
     if (error.statusCode === 429) return true;
     return (
         error.statusCode === 403 &&
         (headerValue(error.headers, "retry-after") !== undefined ||
             headerValue(error.headers, "x-ratelimit-remaining") === "0" ||
+            error.namesSecondaryRateLimit === true ||
             SECONDARY_RATE_LIMIT.test(error.message))
     );
 }
