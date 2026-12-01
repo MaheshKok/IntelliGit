@@ -15,7 +15,7 @@ import { aggregateState, redactSecret, summaryForItems, unavailableSnapshot } fr
 import { isStatusPage, toStatusItem, type BitbucketStatus } from "./bitbucketShared";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
 import type { CommitChecksProvider, HostMap, ProviderRepoRef } from "./types";
-import { tokenAccountKey, type CredentialStore } from "./credentialStore";
+import { tokenAccountKey, tokenHeaders, type CredentialStore } from "./credentialStore";
 
 /** Page size requested from the Server build-status endpoint. */
 const PAGE_LIMIT = 100;
@@ -204,7 +204,7 @@ export class BitbucketServerProvider implements CommitChecksProvider {
         }
 
         // Bitbucket Server / Data Center uses HTTP access tokens sent as a Bearer header.
-        const headers = { Authorization: `Bearer ${token}` };
+        const headers = tokenHeaders(token, { Authorization: `Bearer ${token}` });
         // The build-status endpoint is keyed by host and commit alone, and so is its state.
         const commitKey = `bitbucket-server:${host.toLowerCase()}@${hash}`;
 

@@ -53,7 +53,7 @@ import {
     paginate,
     type PaginateResult,
 } from "./paginate";
-import { isGitHubRateLimit, RequestGateCooldownError } from "./requestGate";
+import { isGitHubRateLimit, RequestGateCooldownError, tagCredential } from "./requestGate";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
 import { UNKNOWN_REQUIRED, type RequiredChecks } from "./requiredChecks";
 import { spanMs, uniqueJobDurations, type UsualDuration } from "./ciTiming";
@@ -1087,13 +1087,17 @@ async function openScanSession(
     return { error: session.error ?? summaryForState(session.state) };
 }
 
+/** Tagged with the session's account key, the one `accountKey` reads, for account-bound reads. */
 function githubHeaders(session: vscode.AuthenticationSession): Record<string, string> {
-    return {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${session.accessToken}`,
-        "User-Agent": "vscode-intelligit",
-        "X-GitHub-Api-Version": "2022-11-28",
-    };
+    return tagCredential(
+        {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${session.accessToken}`,
+            "User-Agent": "vscode-intelligit",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        `account-${session.account.id}`,
+    );
 }
 
 /** REST API origin for the remote's host (github.com → api.github.com). */
