@@ -2,7 +2,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+
+const actual = vi.hoisted(() => ({
+    realpath: undefined as unknown as typeof import("node:fs/promises").realpath,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const original = await importOriginal<typeof import("node:fs/promises")>();
+    actual.realpath = original.realpath;
+    return { ...original, realpath: vi.fn(original.realpath) };
+});
 import { GitExecutor } from "../../../src/git/executor";
 import {
     PartialChangesUnsupportedError,
@@ -13,6 +22,7 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 let root: string;
 
 afterEach(async () => {
+    vi.mocked(realpath).mockImplementation(actual.realpath);
     await removeScratchDirectories(root);
 });
 
@@ -48,6 +58,32 @@ it("reads a staged blob that differs from HEAD", async () => {
     expect(snapshot.indexed).toBe("base\nstaged\n");
     expect(snapshot.view.base).toBe("base\n");
 });
+
+// Only Windows paths ignore letter case; a lexical root keeps whatever case its caller used.
+it.runIf(process.platform === "win32")(
+    "accepts the repository root in another letter case when realpath reports an unrecognized volume",
+    async () => {
+        const executor = await repository("sha1");
+        await writeFile(path.join(root, "text.txt"), "base\nworking\n");
+        const top = path.resolve(
+            execFileSync("git", ["rev-parse", "--show-toplevel"], {
+                cwd: root,
+                encoding: "utf8",
+            }).trim(),
+        );
+        const drive = top[0];
+        const respelled =
+            (drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase()) +
+            top.slice(1);
+        vi.mocked(realpath).mockRejectedValue(
+            Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
+        );
+
+        const snapshot = await readPartialSnapshot(executor, respelled, "text.txt", "working");
+
+        expect(snapshot.working).toBe("base\nworking\n");
+    },
+);
 
 it("refuses an assume-unchanged file", async () => {
     const executor = await repository("sha1");

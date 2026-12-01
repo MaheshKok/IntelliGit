@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { changeFingerprint } from "../changes/parseDiff";
@@ -7,6 +7,7 @@ import { changeIds, selectedContent, validateSelection } from "../changes/select
 import type { ChangeFileView, SelectedFileChanges } from "../webviews/protocol/changeSelection";
 import type { GitExecutor } from "./executor";
 import { mapWithConcurrency } from "../utils/concurrency";
+import { realpathOrResolve } from "../utils/realpath";
 import {
     assertPartialSnapshotCurrent,
     MAX_PARTIAL_TEXT_BYTES,
@@ -490,12 +491,12 @@ export class PartialChanges {
         });
     }
     private async recoveryLocation(): Promise<{ root: string; gitDir: string }> {
-        const root = await realpath(this.root);
-        const actual = await realpath(
+        const root = await realpathOrResolve(this.root);
+        const actual = await realpathOrResolve(
             (await this.executor.run(["rev-parse", "--show-toplevel"])).trim(),
         );
         if (actual !== root) throw new Error("The repository changed.");
-        const gitDir = await realpath(
+        const gitDir = await realpathOrResolve(
             (await this.executor.run(["rev-parse", "--absolute-git-dir"])).trim(),
         );
         return { root, gitDir };

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Groundwork for the coming Checks tab: the CI status in the status bar no longer stops updating, and the "CI finished" notification no longer goes missing, when you run "Refresh Commit Check Badges" while VS Code is also noticing a change in the repository.
 
+## [0.43.39] - 2026-11-30
+
+### Fixed
+
+- IntelliGit now loads and works on repositories kept on WinFsp drives, such as an encrypted vault opened as a folder, instead of failing to start. Shelves, changelists and recovery work there too, including when your VS Code data folder sits behind a folder link, and one repository whose shelf cannot be set up no longer stops IntelliGit for your other repositories. On these drives IntelliGit still refuses to write through a folder link that leads outside your repository or into Git's own files, and never overwrites a file another program has just created. Exporting selected changes as a patch also works on these drives now, and IntelliGit still notices an unsaved editor there even when the drive letter is spelled in a different case.
+
 ## [0.43.38] - 2026-11-30
 
 ### Fixed

@@ -1,17 +1,8 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import {
-    chmod,
-    lstat,
-    open,
-    readFile,
-    readdir,
-    realpath,
-    rename,
-    rm,
-    stat,
-} from "node:fs/promises";
+import { chmod, lstat, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
 import { GitExecutor } from "../git/executor";
 import type { RepositoryMutationGate } from "../git/repositoryMutationGate";
 import type {
@@ -167,7 +158,8 @@ export class ShelfReverter {
         },
     ): Promise<{ readonly baseOid: string; readonly recoveryDirectory: string }> {
         if (
-            (await realpath(input.repositoryRoot)) !== (await realpath(this.options.repositoryRoot))
+            (await realpathOrResolve(input.repositoryRoot)) !==
+            (await realpathOrResolve(this.options.repositoryRoot))
         )
             throw new RecoverySafetyError("Selected removal belongs to a different repository.");
         const directories = await this.options.gitOps.getGitDirectories();
