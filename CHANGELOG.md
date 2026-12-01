@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.43] - 2026-12-01
+
+### Fixed
+
+- Groundwork for the coming Checks tab: the CI status in the status bar no longer stops updating, and the "CI finished" notification no longer goes missing, when you run "Refresh Commit Check Badges" while VS Code is also noticing a change in the repository.
+
 ## [0.43.42] - 2026-11-30
 
 ### Fixed

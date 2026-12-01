@@ -387,3 +387,53 @@ describe("HeadCiStatus review round 2", () => {
         expect(set.has(REPO, HASH)).toBe(false);
     });
 });
+
+describe("HeadCiStatus restart", () => {
+    it("still restarts when a repository-change lookup overtakes it on the same HEAD", async () => {
+        const s = setup({ detail: async () => undefined, snapshot: "pending" });
+        const lookups: Array<ReturnType<typeof deferred<string>>> = [];
+        s.deps.headHash = () => {
+            const lookup = deferred<string>();
+            lookups.push(lookup);
+            return lookup.promise;
+        };
+        const snapshot = vi.fn(async () => snapshotOf("pending"));
+        s.deps.snapshot = snapshot;
+        const status = track(new HeadCiStatus(s.deps));
+        const first = status.onRepositoryChanged();
+        lookups[0]!.resolve(HASH);
+        await first;
+        expect(snapshot).toHaveBeenCalledTimes(1);
+
+        // "Refresh Commit Check Badges": the auth bump makes the running poll stale, then restarts.
+        s.generations.bumpAuth();
+        const restart = status.restart();
+        const changed = status.onRepositoryChanged();
+        lookups[1]!.resolve(HASH);
+        lookups[2]!.resolve(HASH);
+        await Promise.all([restart, changed]);
+        await settle();
+
+        expect(
+            snapshot,
+            "a restart overtaken by a same-HEAD repository change must still poll again",
+        ).toHaveBeenCalledTimes(2);
+    });
+
+    it("ignores a same-HEAD repository change once a restart has run", async () => {
+        const snapshot = vi.fn(async () => snapshotOf("pending"));
+        const s = setup({ detail: async () => undefined });
+        s.deps.snapshot = snapshot;
+        const status = track(new HeadCiStatus(s.deps));
+        await status.onRepositoryChanged();
+        await status.restart();
+        expect(snapshot).toHaveBeenCalledTimes(2);
+
+        await status.onRepositoryChanged();
+
+        expect(
+            snapshot,
+            "a finished restart must not restart the next same-HEAD change",
+        ).toHaveBeenCalledTimes(2);
+    });
+});
