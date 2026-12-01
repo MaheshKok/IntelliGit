@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On drives that cannot make hard links, such as WinFsp drives, a file IntelliGit was saving when VS Code closed or crashed no longer blocks undoing an operation or saving changelists afterwards. IntelliGit now finishes the half-saved file the next time instead of stopping with an error you had to fix by hand.
+
+## [0.43.43] - 2026-12-01
+
+### Fixed
+
 - Groundwork for the coming Checks tab: the CI status in the status bar no longer stops updating, and the "CI finished" notification no longer goes missing, when you run "Refresh Commit Check Badges" while VS Code is also noticing a change in the repository.
 
 ## [0.43.42] - 2026-11-30
