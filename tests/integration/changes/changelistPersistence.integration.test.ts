@@ -20,9 +20,24 @@ vi.mock("node:fs", async (importOriginal) => {
     return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
 });
 
+const linkMock = vi.hoisted(() => ({
+    implementation: undefined as typeof import("node:fs/promises").link | undefined,
+    realpath: undefined as typeof import("node:fs/promises").realpath | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    linkMock.implementation = actual.link;
+    linkMock.realpath = actual.realpath;
+    return { ...actual, link: vi.fn(actual.link), realpath: vi.fn(actual.realpath) };
+});
+
 let root: string;
 let gitDir: string;
+// A Windows directory symlink needs Developer Mode or admin rights; a junction does not.
+const directoryLink = process.platform === "win32" ? "junction" : "dir";
 beforeEach(async () => {
+    vi.mocked(fs.link).mockImplementation(linkMock.implementation!);
+    vi.mocked(fs.realpath).mockImplementation(linkMock.realpath!);
     root = await mkdtemp(path.join(tmpdir(), "intelligit-changelist-storage-"));
     gitDir = path.join(root, ".git");
     await mkdir(gitDir);
@@ -214,6 +229,86 @@ describe("authoritative worktree changelist persistence", () => {
             });
         },
     );
+
+    it("publishes a migration backup when the filesystem rejects hard links", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const value = { root, legacy: undefined, state: new ChangelistStore().get(root) };
+        vi.mocked(fs.link).mockRejectedValueOnce(
+            Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" }),
+        );
+
+        await persistence.backup(value);
+
+        const filename = path.join(persistence.directory, "migration.json");
+        expect(JSON.parse(await readFile(filename, "utf8"))).toEqual({
+            root,
+            state: value.state,
+        });
+        await persistence.backup(value);
+        expect(JSON.parse(await readFile(filename, "utf8"))).toEqual({
+            root,
+            state: value.state,
+        });
+    });
+
+    it.each(["intelligit", path.join("intelligit", "changelists")])(
+        "refuses a linked %s directory when realpath reports an unrecognized volume",
+        async (linked) => {
+            const outside = await mkdtemp(path.join(tmpdir(), "intelligit-changelist-outside-"));
+            await mkdir(path.dirname(path.join(gitDir, linked)), { recursive: true });
+            await fs.symlink(outside, path.join(gitDir, linked), directoryLink);
+            vi.mocked(fs.realpath).mockRejectedValue(
+                Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
+            );
+            try {
+                await expect(ChangelistPersistence.open(root, gitDir)).rejects.toThrow(
+                    "Changelist storage requires review.",
+                );
+                expect(await readdir(outside), "nothing is created through the link").toEqual([]);
+            } finally {
+                await removeScratchDirectories(outside);
+            }
+        },
+    );
+
+    it("refuses a linked evidence directory when realpath reports an unrecognized volume", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const outside = await mkdtemp(path.join(tmpdir(), "intelligit-evidence-outside-"));
+        await fs.symlink(outside, path.join(persistence.directory, "evidence"), directoryLink);
+        vi.mocked(fs.realpath).mockRejectedValue(
+            Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
+        );
+        try {
+            await expect(
+                persistence.storeTargetOperationObject(Buffer.from("recovery bytes")),
+            ).rejects.toThrow("Changelist metadata requires review and will not be overwritten.");
+            expect(await readdir(outside), "no evidence is written through the link").toEqual([]);
+        } finally {
+            await removeScratchDirectories(outside);
+        }
+    });
+
+    it("opens plain metadata directories when realpath reports an unrecognized volume", async () => {
+        vi.mocked(fs.realpath).mockRejectedValue(
+            Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" }),
+        );
+
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+
+        expect(persistence.directory).toBe(path.join(gitDir, "intelligit", "changelists"));
+    });
+
+    it("connects and writes a draft when the filesystem rejects hard links", async () => {
+        const store = new ChangelistStore();
+        vi.mocked(fs.link).mockRejectedValue(
+            Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" }),
+        );
+
+        await store.connect(root, gitDir);
+        await store.saveDraft(root, "all", "", "Draft without hard links");
+
+        expect(store.draft(root, "all")).toBe("Draft without hard links");
+    });
 
     it("hydrates native SCM from disk before attaching after a workspace reload", async () => {
         const legacy = storage();

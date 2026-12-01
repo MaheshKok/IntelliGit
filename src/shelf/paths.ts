@@ -1,12 +1,19 @@
 import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { realpathFollowingLinks, realpathOrResolve } from "../utils/realpath";
 
 /** Inputs for resolving one repository's private shelf storage. */
 export interface ResolveShelfPathsOptions {
     repositoryRoot: string;
     globalStoragePath: string;
     overridePath?: string;
+    /**
+     * Resolves existing directory links in the VS Code global storage path or configured
+     * override before the shelf root's no-symlink walk. Activation sets this because VS Code
+     * user data may live below a junction, such as a redirected `AppData\Roaming\Code`.
+     */
+    resolveStorageAliases?: boolean;
 }
 
 /** Resolved storage paths, all rooted under the stable repository identity. */
@@ -28,9 +35,12 @@ export class ShelfPathError extends Error {
 
 /** Resolves the per-repository shelf root without creating it. */
 export async function resolveShelfPaths(options: ResolveShelfPathsOptions): Promise<ShelfPaths> {
-    const repositoryRoot = path.normalize(await realpath(options.repositoryRoot));
+    const repositoryRoot = await resolveRepositoryIdentityPath(options.repositoryRoot);
     const repoId = createHash("sha256").update(repositoryRoot).digest("hex").slice(0, 16);
-    const scopeRoot = path.resolve(options.overridePath ?? options.globalStoragePath);
+    const storageRoot = options.overridePath ?? options.globalStoragePath;
+    const scopeRoot = options.resolveStorageAliases
+        ? await resolveExistingPath(storageRoot)
+        : path.resolve(storageRoot);
     const storageBase = options.overridePath ? scopeRoot : path.join(scopeRoot, "shelves");
 
     return {
@@ -39,6 +49,48 @@ export async function resolveShelfPaths(options: ResolveShelfPathsOptions): Prom
         scopeRoot,
         storageBase,
     };
+}
+
+/**
+ * Keeps shelf identity on the path the user opened when the repository root cannot be
+ * canonicalized, matching repository discovery. Windows reports an unrecognized volume for
+ * a WinFsp mount even though the directory is usable. A missing root keeps its lexical id as
+ * before; any other failure, such as a denied or looping path, still rejects.
+ */
+async function resolveRepositoryIdentityPath(repositoryRoot: string): Promise<string> {
+    try {
+        return path.normalize(await realpath(repositoryRoot));
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code !== "UNKNOWN" && code !== "ENOENT") throw error;
+        return path.resolve(repositoryRoot);
+    }
+}
+
+/**
+ * Resolves the longest existing prefix of a trusted storage path and appends any missing
+ * suffix. VS Code may keep its user-data directory behind a junction, and the shelf root
+ * walk intentionally refuses symlinked components; resolving the owned prefix first keeps
+ * that protection for the shelf directories while accepting the host-provided location.
+ * On a WinFsp volume the walk still refuses every link `lstat` reports, and the portable
+ * resolver follows exactly those, so a volume mount point stays on the configured path.
+ */
+async function resolveExistingPath(target: string): Promise<string> {
+    const absolute = path.resolve(target);
+    const missing: string[] = [];
+    let current = absolute;
+    for (;;) {
+        try {
+            const resolved = path.normalize(await realpathFollowingLinks(current));
+            return missing.length ? path.join(resolved, ...missing.reverse()) : resolved;
+        } catch (error) {
+            if (!isNotFound(error)) throw error;
+            const parent = path.dirname(current);
+            if (parent === current) return absolute;
+            missing.push(path.basename(current));
+            current = parent;
+        }
+    }
 }
 
 /** Creates the shelf root with owner-only permissions and rejects symlinked roots. */
@@ -149,7 +201,7 @@ async function verifyInternalParent(
     }
     // Revalidate the root before the direct-child fast path; it closes a symlink substitution window.
     // react-doctor-disable-next-line react-doctor/async-defer-await
-    const root = await realpath(rootPath);
+    const root = await realpathOrResolve(rootPath);
     if (relative === "") return;
     let current = root;
     for (const part of relative.split(path.sep)) {
@@ -167,7 +219,7 @@ async function verifyInternalParent(
         if (details.isSymbolicLink() || !details.isDirectory()) {
             throw new ShelfPathError(`Shelf artifact parent is not a real directory: ${candidate}`);
         }
-        current = await realpath(candidate);
+        current = await realpathOrResolve(candidate);
         assertContained(root, current);
     }
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { constants as fsConstants } from "node:fs";
 import {
     mkdtemp,
     readFile,
@@ -8,7 +9,10 @@ import {
     readdir,
     mkdir,
     link,
+    open,
     realpath,
+    stat,
+    symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,6 +22,23 @@ import {
     createCommitInfoVscodeDouble,
     createFakeExtensionUri,
 } from "../../visual/recorder/commitInfoVscodeDouble";
+const actualRealpath = vi.hoisted(() => ({
+    fn: undefined as unknown as typeof import("node:fs/promises").realpath,
+    stat: undefined as unknown as typeof import("node:fs/promises").stat,
+    open: undefined as unknown as typeof import("node:fs/promises").open,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    actualRealpath.fn = actual.realpath;
+    actualRealpath.stat = actual.stat;
+    actualRealpath.open = actual.open;
+    return {
+        ...actual,
+        realpath: vi.fn(actual.realpath),
+        stat: vi.fn(actual.stat),
+        open: vi.fn(actual.open),
+    };
+});
 vi.mock("vscode", () => {
     const double = createCommitInfoVscodeDouble();
     Object.defineProperty(double, "ProgressLocation", {
@@ -929,6 +950,231 @@ describe("selected shelf host operations", () => {
                 await readFile(path.join(root, ".git/index")),
                 "export preserves exact index bytes",
             ).toEqual(index);
+        }
+    });
+
+    it.each([
+        ["", false],
+        [" on a filesystem without file ids", true],
+    ])(
+        "selected export refuses a folder alias into Git metadata when realpath reports an unrecognized volume%s",
+        async (_label, zeroIds) => {
+            const editor = await selectedShelfEditor();
+            const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-alias-"));
+            const alias = path.join(outside, "alias");
+            // WinFsp has no short names, so the link names the long path a real one would.
+            await symlink(path.join(await actualRealpath.fn(root), ".git"), alias, "dir");
+            const configFile = path.join(root, ".git/config");
+            const config = await readFile(configFile);
+            vi.mocked(realpath).mockImplementation((async (target: string) => {
+                if (target === alias || target.startsWith(`${alias}${path.sep}`))
+                    throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+                return actualRealpath.fn(target);
+            }) as typeof realpath);
+            if (zeroIds)
+                vi.mocked(stat).mockImplementation((async (...args: Parameters<typeof stat>) => {
+                    const details = await actualRealpath.stat(...args);
+                    if (args[1]?.bigint) Object.assign(details, { ino: 0n });
+                    return details;
+                }) as typeof stat);
+            Object.defineProperty(vscode.window, "showSaveDialog", {
+                configurable: true,
+                value: vi
+                    .fn()
+                    .mockResolvedValue({ scheme: "file", fsPath: path.join(alias, "config") }),
+            });
+            try {
+                await editor.panel.receiveMessage({
+                    type: "exportSelection",
+                    selection: editor.selection,
+                });
+                expect(
+                    await readFile(configFile),
+                    "export must not overwrite Git config through a lexical folder alias",
+                ).toEqual(config);
+                expect(editor.messages).toContainEqual(
+                    expect.objectContaining({
+                        type: "partialError",
+                        message: expect.stringContaining("outside Git metadata"),
+                    }),
+                );
+            } finally {
+                vi.mocked(realpath).mockImplementation(actualRealpath.fn);
+                vi.mocked(stat).mockImplementation(actualRealpath.stat);
+                await removeScratchDirectories(outside);
+            }
+        },
+    );
+
+    it("selected export refuses Git metadata spelled in another case when realpath reports an unrecognized volume", async () => {
+        const editor = await selectedShelfEditor();
+        const respelled = path.join(root, ".GIT");
+        const configFile = path.join(root, ".git/config");
+        const config = await readFile(configFile);
+        vi.mocked(realpath).mockImplementation((async (target: string) => {
+            if (target === respelled || target.startsWith(`${respelled}${path.sep}`))
+                throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+            return actualRealpath.fn(target);
+        }) as typeof realpath);
+        Object.defineProperty(vscode.window, "showSaveDialog", {
+            configurable: true,
+            value: vi
+                .fn()
+                .mockResolvedValue({ scheme: "file", fsPath: path.join(respelled, "config") }),
+        });
+        try {
+            await editor.panel.receiveMessage({
+                type: "exportSelection",
+                selection: editor.selection,
+            });
+            expect(
+                await readFile(configFile),
+                "export must not overwrite Git config through a respelled path",
+            ).toEqual(config);
+            // On a case-sensitive runner `.GIT` does not exist, so only the spelling check can refuse it.
+            expect(editor.messages).toContainEqual(
+                expect.objectContaining({
+                    type: "partialError",
+                    message: expect.stringContaining("outside Git metadata"),
+                }),
+            );
+        } finally {
+            vi.mocked(realpath).mockImplementation(actualRealpath.fn);
+        }
+    });
+
+    /** Makes every stat, including an open handle's, report the file id 0 that WinFsp volumes can. */
+    function withoutFileIds(): () => void {
+        const zero = <T extends { ino: number | bigint }>(details: T): T =>
+            Object.assign(details, { ino: typeof details.ino === "bigint" ? 0n : 0 });
+        vi.mocked(stat).mockImplementation((async (...args: Parameters<typeof stat>) =>
+            zero(await actualRealpath.stat(...args))) as typeof stat);
+        vi.mocked(open).mockImplementation((async (...args: Parameters<typeof open>) => {
+            const handle = await actualRealpath.open(...args);
+            const original = handle.stat.bind(handle);
+            handle.stat = (async (options?: { bigint?: boolean }) =>
+                zero(await original(options as never))) as typeof handle.stat;
+            return handle;
+        }) as typeof open);
+        return () => {
+            vi.mocked(stat).mockImplementation(actualRealpath.stat);
+            vi.mocked(open).mockImplementation(actualRealpath.open);
+        };
+    }
+
+    it("selected export writes a separate patch on a filesystem without file ids", async () => {
+        const editor = await selectedShelfEditor();
+        const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-zero-ids-"));
+        const target = path.join(outside, "selection.patch");
+        const restore = withoutFileIds();
+        Object.defineProperty(vscode.window, "showSaveDialog", {
+            configurable: true,
+            value: vi.fn().mockResolvedValue({ scheme: "file", fsPath: target }),
+        });
+        try {
+            await editor.panel.receiveMessage({
+                type: "exportSelection",
+                selection: editor.selection,
+            });
+            expect(
+                editor.messages.filter((message) => message.type === "partialError"),
+                "file id 0 alone must not make a new patch look like the source or index",
+            ).toEqual([]);
+            expect(await readFile(target, "utf8")).toContain("@@");
+        } finally {
+            restore();
+            await removeScratchDirectories(outside);
+        }
+    });
+
+    it.each([
+        ["", false],
+        [" on a filesystem without file ids", true],
+    ])(
+        "selected export refuses the source reached through a folder alias%s",
+        async (_label, zeroIds) => {
+            const editor = await selectedShelfEditor();
+            const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-source-alias-"));
+            const alias = path.join(outside, "alias");
+            // WinFsp has no short names, so the link names the long path a real one would.
+            await symlink(
+                await actualRealpath.fn(root),
+                alias,
+                process.platform === "win32" ? "junction" : "dir",
+            );
+            vi.mocked(realpath).mockImplementation((async (target: string) => {
+                if (target === alias || target.startsWith(`${alias}${path.sep}`))
+                    throw Object.assign(new Error("unrecognized volume"), { code: "UNKNOWN" });
+                return actualRealpath.fn(target);
+            }) as typeof realpath);
+            const restore = zeroIds ? withoutFileIds() : () => undefined;
+            Object.defineProperty(vscode.window, "showSaveDialog", {
+                configurable: true,
+                value: vi
+                    .fn()
+                    .mockResolvedValue({ scheme: "file", fsPath: path.join(alias, "file.txt") }),
+            });
+            try {
+                await editor.panel.receiveMessage({
+                    type: "exportSelection",
+                    selection: editor.selection,
+                });
+                expect(
+                    await readFile(path.join(root, "file.txt"), "utf8"),
+                    "export must not overwrite the source through a folder alias",
+                ).toBe(working);
+                expect(editor.messages).toContainEqual(
+                    expect.objectContaining({
+                        type: "partialError",
+                        message: expect.stringContaining("separate regular patch file"),
+                    }),
+                );
+            } finally {
+                restore();
+                vi.mocked(realpath).mockImplementation(actualRealpath.fn);
+                await removeScratchDirectories(outside);
+            }
+        },
+    );
+
+    it("selected export refuses a file link into Git metadata where open cannot refuse links", async () => {
+        const editor = await selectedShelfEditor();
+        const outside = await mkdtemp(path.join(tmpdir(), "intelligit-export-file-link-"));
+        const target = path.join(outside, "config.patch");
+        const configFile = path.join(root, ".git/config");
+        const config = await readFile(configFile);
+        await symlink(configFile, target, "file");
+        // Windows has no O_NOFOLLOW, so open follows the link there; drop the flag to match.
+        vi.mocked(open).mockImplementation((async (...args: Parameters<typeof open>) => {
+            const [file, flags, mode] = args;
+            return actualRealpath.open(
+                file,
+                typeof flags === "number" ? flags & ~(fsConstants.O_NOFOLLOW ?? 0) : flags,
+                mode,
+            );
+        }) as typeof open);
+        Object.defineProperty(vscode.window, "showSaveDialog", {
+            configurable: true,
+            value: vi.fn().mockResolvedValue({ scheme: "file", fsPath: target }),
+        });
+        try {
+            await editor.panel.receiveMessage({
+                type: "exportSelection",
+                selection: editor.selection,
+            });
+            expect(
+                await readFile(configFile),
+                "export must not overwrite Git config through a file link",
+            ).toEqual(config);
+            expect(editor.messages).toContainEqual(
+                expect.objectContaining({
+                    type: "partialError",
+                    message: expect.stringContaining("separate regular patch file"),
+                }),
+            );
+        } finally {
+            vi.mocked(open).mockImplementation(actualRealpath.open);
+            await removeScratchDirectories(outside);
         }
     });
 

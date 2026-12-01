@@ -62,6 +62,21 @@ describe("shelf paths", () => {
         expect(direct.root).toBe(path.join(globalStoragePath, "shelves", expected));
     });
 
+    it("keeps a stable repository id when the repository root cannot be canonicalized", async () => {
+        const temporary = await temporaryDirectory();
+        const repositoryRoot = path.join(temporary, "missing-repository");
+        const globalStoragePath = path.join(temporary, "storage");
+        const expected = createHash("sha256")
+            .update(path.normalize(path.resolve(repositoryRoot)))
+            .digest("hex")
+            .slice(0, 16);
+
+        const paths = await resolveShelfPaths({ repositoryRoot, globalStoragePath });
+
+        expect(paths.repoId).toBe(expected);
+        expect(paths.root).toBe(path.join(globalStoragePath, "shelves", expected));
+    });
+
     it("appends the repository ID to a machine-scoped override and creates private artifacts", async () => {
         const temporary = await temporaryDirectory();
         const repositoryRoot = path.join(temporary, "repository");

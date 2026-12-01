@@ -1,14 +1,15 @@
 import * as vscode from "vscode";
-import { realpath } from "node:fs/promises";
 import path from "node:path";
+import { realpathOrResolve } from "../utils/realpath";
+import { areSameRepositoryRoot } from "../utils/repositoryRoot";
 
 /** Matches canonical file identities, including macOS /var and /private/var aliases. */
 export async function assertChangeBuffersSaved(
     root: string,
     files: readonly string[],
 ): Promise<void> {
-    const targets = new Set(
-        await Promise.all(files.map((file) => realpath(path.join(root, file)))),
+    const targets = await Promise.all(
+        files.map((file) => realpathOrResolve(path.join(root, file))),
     );
     const documents = [
         ...vscode.workspace.textDocuments,
@@ -16,15 +17,16 @@ export async function assertChangeBuffersSaved(
     ];
     for (const document of documents) {
         if (!document.isDirty || !["file", "vscode-remote"].includes(document.uri.scheme)) continue;
-        const current = await realpath(document.uri.fsPath)
+        const current = await realpathOrResolve(document.uri.fsPath)
             .catch(async () =>
                 path.join(
-                    await realpath(path.dirname(document.uri.fsPath)),
+                    await realpathOrResolve(path.dirname(document.uri.fsPath)),
                     path.basename(document.uri.fsPath),
                 ),
             )
             .catch(() => undefined);
-        if (current && targets.has(current)) {
+        // A lexical fallback keeps each caller's letter case, such as VS Code's lowercase drive.
+        if (current && targets.some((target) => areSameRepositoryRoot(target, current))) {
             throw new Error(
                 vscode.l10n.t("Save the native editor before selecting partial changes."),
             );
