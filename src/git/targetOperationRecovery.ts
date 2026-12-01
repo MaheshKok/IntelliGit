@@ -14,7 +14,7 @@ import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { realpathOrResolve } from "../utils/realpath";
-import { completeInterruptedCopy, linkOrCopyExclusive } from "../utils/exclusiveFile";
+import { linkOrCopyExclusive } from "../utils/exclusiveFile";
 import type { ChangelistPersistence } from "../changes/changelistPersistence";
 import type { ChangelistStore, TargetOperationLease } from "../changes/changelistStore";
 import type {
@@ -450,47 +450,10 @@ async function installAbortPath(
         await installBefore(persistence, entry);
         await fault?.(`afterInstall:${entry.path}`);
         original = await readPath(persistence, entry.path);
-    } else if (await finishInterruptedInstall(persistence, entry, original)) {
-        original = await readPath(persistence, entry.path);
     }
     if (!samePath(original, entry.desiredBefore, false))
         throw new Error("Native abort install collided with changed bytes.");
     return { ...entry, install: { state: "installed", observed: original } };
-}
-
-/**
- * A crash in the no-hard-link copy leaves the start of the saved bytes at the target and the
- * complete `.install` source beside it. That source proves the target is this copy's, so a file
- * another program is writing is never touched.
- */
-async function finishInterruptedInstall(
-    persistence: ChangelistPersistence,
-    entry: TargetAbortPathEvidence,
-    current: TargetPathState,
-): Promise<boolean> {
-    const desired = entry.desiredBefore;
-    if (
-        desired.kind !== "regular" ||
-        current.kind !== "regular" ||
-        current.executable !== desired.executable ||
-        samePath(current, desired, false)
-    )
-        return false;
-    const temp = `${path.join(persistence.root, entry.recoveryPath)}.install`;
-    if (
-        !samePath(
-            await readPath(persistence, path.relative(persistence.root, temp)),
-            desired,
-            false,
-        )
-    )
-        return false;
-    const target = path.join(persistence.root, entry.path);
-    const bytes = await persistence.loadTargetOperationObject(desired.content);
-    if (!(await completeInterruptedCopy(target, bytes))) return false;
-    await unlink(temp);
-    await syncParent(target);
-    return true;
 }
 
 /** Byte equality deliberately ignores inode changes caused by exclusive restoration. */

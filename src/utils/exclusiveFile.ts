@@ -39,26 +39,47 @@ export async function linkOrCopyExclusive(temporary: string, target: string): Pr
 /**
  * Finishes a `linkOrCopyExclusive` fallback copy that a crash interrupted. Such a target is a
  * regular file holding a prefix of `bytes`; it is completed in place and true is returned.
- * Anything else (a link, other bytes, a longer file) is left untouched and false is returned.
- * A power cut can leave zero-filled space at the end instead; that is not a prefix, so it stays
- * for the user to review.
+ * Anything else (a link, a hard-linked file, other bytes, a longer file) is left untouched and
+ * false is returned; a longer file is refused before it is read. A power cut can leave
+ * zero-filled space at the end instead; that is not a prefix, so it stays for the user to review.
+ * False is also returned when another writer grew the file while it was being finished.
  */
 export async function completeInterruptedCopy(target: string, bytes: Uint8Array): Promise<boolean> {
     const checked = await lstat(target, { bigint: true });
     if (!checked.isFile()) return false;
     const handle = await open(target, constants.O_RDWR | resolveNoFollowFlag());
     try {
-        // Windows has no no-follow open, so the opened file must be the one just checked.
-        const opened = await handle.stat({ bigint: true });
-        if (!opened.isFile() || opened.dev !== checked.dev || opened.ino !== checked.ino)
-            return false;
-        const existing = await handle.readFile();
         const expected = Buffer.from(bytes);
-        if (!expected.subarray(0, existing.length).equals(existing)) return false;
-        // readFile left the position at the end; writeFile keeps writing until every byte is down.
-        await handle.writeFile(expected.subarray(existing.length));
+        // Windows has no no-follow open, so the opened file must be the one just checked. A second
+        // hard link would carry the change to another path.
+        const opened = await handle.stat({ bigint: true });
+        if (
+            !opened.isFile() ||
+            opened.dev !== checked.dev ||
+            opened.ino !== checked.ino ||
+            opened.nlink > 1n ||
+            opened.size > BigInt(expected.length)
+        )
+            return false;
+        // The read stops at the expected length; the size check below catches a file that grew.
+        const existing = Buffer.alloc(expected.length);
+        let length = 0;
+        while (length < existing.length) {
+            const { bytesRead } = await handle.read(
+                existing,
+                length,
+                existing.length - length,
+                length,
+            );
+            if (bytesRead === 0) break;
+            length += bytesRead;
+        }
+        if (!expected.subarray(0, length).equals(existing.subarray(0, length))) return false;
+        for (let at = length; at < expected.length;)
+            at += (await handle.write(expected, at, expected.length - at, at)).bytesWritten;
         await handle.sync();
-        return true;
+        // No portable lock keeps other writers out, so growth during the repair is reported.
+        return (await handle.stat()).size === expected.length;
     } finally {
         await handle.close();
     }

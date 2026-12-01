@@ -1,4 +1,15 @@
-import { chmod, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import {
+    appendFile,
+    chmod,
+    link,
+    mkdir,
+    mkdtemp,
+    open,
+    readFile,
+    stat,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -145,5 +156,56 @@ describe("completeInterruptedCopy", () => {
         await symlink(elsewhere, target, "junction");
 
         expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+    });
+
+    it("leaves a hard-linked target untouched so another path never changes with it", async () => {
+        const { directory } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        const other = path.join(directory, "other");
+        await writeFile(target, bytes.subarray(0, 5));
+        await link(target, other);
+
+        expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+        expect(await readFile(other)).toEqual(bytes.subarray(0, 5));
+    });
+
+    it("refuses a target longer than the bytes without reading it", async () => {
+        const { directory, file } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, Buffer.alloc(bytes.length + 1));
+        const probe = await open(file);
+        const handle = Object.getPrototypeOf(probe) as typeof probe;
+        await probe.close();
+        const read = vi.spyOn(handle, "read");
+        const readWhole = vi.spyOn(handle, "readFile");
+        try {
+            expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+            expect(read, "an oversized target must not be read").not.toHaveBeenCalled();
+            expect(readWhole, "an oversized target must not be read").not.toHaveBeenCalled();
+        } finally {
+            read.mockRestore();
+            readWhole.mockRestore();
+        }
+    });
+
+    it("reports failure when another writer appends while the copy is finished", async () => {
+        const { directory, file } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, bytes.subarray(0, 5));
+        const probe = await open(file);
+        const handle = Object.getPrototypeOf(probe) as typeof probe;
+        await probe.close();
+        const realSync = handle.sync;
+        const sync = vi.spyOn(handle, "sync").mockImplementationOnce(async function (
+            this: typeof probe,
+        ) {
+            await appendFile(target, "!");
+            return realSync.call(this);
+        });
+        try {
+            expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+        } finally {
+            sync.mockRestore();
+        }
     });
 });

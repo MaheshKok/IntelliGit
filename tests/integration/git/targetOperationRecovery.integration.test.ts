@@ -346,8 +346,8 @@ it.each(cases)(
                                 path.join(root, ".intelligit-recovery", id, "0.install"),
                                 scenario === "partialInstall" ? "cur" : "foreign\n",
                             );
-                        // A crash in the no-hard-link copy leaves the start of the saved bytes
-                        // and the complete install source; an orphan has no source.
+                        // A half-written target looks the same whether the no-hard-link copy or
+                        // another program made it, with or without the install source beside it.
                         if (scenario.endsWith("Target") && point === "beforeInstall:affected") {
                             await writeFile(path.join(root, "affected"), "cur");
                             if (scenario === "partialTarget")
@@ -494,14 +494,18 @@ it.each(cases)(
                         revision: recovered.revision,
                         expectedPhase: recovered.pendingTargetOperation!.phase,
                     });
-                if (scenario === "orphanTarget") {
+                if (scenario.endsWith("Target")) {
                     await expect(
                         restarted(),
-                        "a prefix file without its install source belongs to someone else",
+                        "a prefix file at the target may be another program's, even beside a complete install source",
                     ).rejects.toThrow("collided with changed bytes");
                     await expect(readFile(path.join(root, "affected"), "utf8")).resolves.toBe(
                         "cur",
                     );
+                    expect(
+                        store.get(root).pendingTargetOperation,
+                        "refused recovery must retain the durable pending fence",
+                    ).toBeDefined();
                     return;
                 }
                 if (recovered.pendingTargetOperation)
@@ -509,11 +513,6 @@ it.each(cases)(
                         restarted(),
                         "a restarted abort must finish from the last durable checkpoint",
                     ).resolves.toBeUndefined();
-                if (scenario === "partialTarget")
-                    await expect(
-                        lstat(path.join(root, ".intelligit-recovery", id, "0.install")),
-                        "a finished copy removes its install source",
-                    ).rejects.toThrow("ENOENT");
             } else
                 await expect(
                     abort(),
