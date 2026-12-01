@@ -110,22 +110,22 @@ function signIn(initial: Who = "A") {
 }
 
 /**
- * Which account's token a request carried, or undefined when it carried neither or both; the
- * forge answers what that account may see.
+ * Which account's token a request carried in the forge's own auth header, or undefined when that
+ * header holds neither; the forge answers what that account may see.
  */
-const sentBy = (headers: Record<string, string> | undefined): Who | undefined => {
-    const sent = Object.values(headers ?? {});
-    const who = (["A", "B"] as const).filter((each) =>
-        sent.some((value) => value.includes(`token-${each}`)),
-    );
-    return who.length === 1 ? who[0] : undefined;
-};
+const sentBy = (auth: Case["auth"], headers: Record<string, string> | undefined): Who | undefined =>
+    (["A", "B"] as const).find((who) => {
+        const [name, value] = auth(`token-${who}`);
+        return headers?.[name] === value;
+    });
 
 const ok = (body: unknown): FetchResponse => ({ statusCode: 200, headers: {}, body });
 
 interface Case {
     id: ProviderId;
     ref: ProviderRepoRef;
+    /** The header (name, value) this forge's API documents for a token; it reads no other. */
+    auth(token: string): [string, string];
     /** The commit's statuses as `who` may see them. */
     checks(url: string, who: Who): unknown;
     /** For providers with a failed-jobs scan: its cursor and the forge's scan answers. */
@@ -141,6 +141,7 @@ const CASES: Case[] = [
     {
         id: "github",
         ref: { host: "github.com", owner: "o", repo: "r" } as ProviderRepoRef,
+        auth: (token) => ["Authorization", `Bearer ${token}`],
         checks: (url, who) =>
             url.includes("/check-runs")
                 ? {
@@ -181,6 +182,7 @@ const CASES: Case[] = [
     {
         id: "gitlab",
         ref: { host: "gitlab.com", owner: "group", repo: "app" } as ProviderRepoRef,
+        auth: (token) => ["PRIVATE-TOKEN", token],
         checks: (_url, who) => [{ name: BUILD[who], status: "success" }],
         scan: {
             cursor: {
@@ -199,6 +201,7 @@ const CASES: Case[] = [
     {
         id: "bitbucket-cloud",
         ref: { host: "bitbucket.org", workspace: "acme", repo: "app" } as ProviderRepoRef,
+        auth: (token) => ["Authorization", `Bearer ${token}`],
         checks: (_url, who) => ({
             values: [
                 {
@@ -232,6 +235,7 @@ const CASES: Case[] = [
     {
         id: "bitbucket-server",
         ref: { host: "bb.acme.com" } as ProviderRepoRef,
+        auth: (token) => ["Authorization", `Bearer ${token}`],
         checks: (_url, who) => ({
             values: [{ key: "CI", name: BUILD[who], state: "SUCCESSFUL" }],
             isLastPage: true,
@@ -268,7 +272,7 @@ function window(
 ) {
     const requests: { url: string; who: Who | undefined }[] = [];
     const transport = async (url: string, headers?: Record<string, string>) => {
-        const who = sentBy(headers);
+        const who = sentBy(c.auth, headers);
         // Recorded before it is refused, so "never reaches the forge" sees a tokenless request too.
         requests.push({ url, who });
         if (who === undefined)
