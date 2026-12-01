@@ -5,9 +5,7 @@ import {
     readFile,
     readlink,
     readdir,
-    realpath,
     rename,
-    link,
     unlink,
     symlink,
     type FileHandle,
@@ -15,6 +13,8 @@ import {
 import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { realpathOrResolve } from "../utils/realpath";
+import { linkOrCopyExclusive } from "../utils/exclusiveFile";
 import type { ChangelistPersistence } from "../changes/changelistPersistence";
 import type { ChangelistStore, TargetOperationLease } from "../changes/changelistStore";
 import type {
@@ -323,8 +323,8 @@ async function assertNativeRepository(
         .split("\n");
     if (
         lines.length !== (readHead ? 3 : 2) ||
-        (await realpath(lines[0])) !== persistence.root ||
-        (await realpath(lines[1])) !== persistence.gitDir
+        (await realpathOrResolve(lines[0])) !== persistence.root ||
+        (await realpathOrResolve(lines[1])) !== persistence.gitDir
     )
         throw new Error("Recovery repository identity changed.");
     return lines[2] ?? "";
@@ -602,7 +602,7 @@ async function installBefore(
             }
         }
         await safeParent(persistence.root, entry.path);
-        await link(temp, target);
+        await linkOrCopyExclusive(temp, target);
         await unlink(temp);
     }
     await syncParent(target);

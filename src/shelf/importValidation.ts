@@ -1,6 +1,7 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isSafeShelfRelativePath } from "./pathValidation";
+import { realpathOrResolve } from "../utils/realpath";
 
 /** Limits enforced before imported patch metadata can drive storage or worktree writes. */
 interface ShelfImportValidationLimits {
@@ -114,7 +115,7 @@ export async function resolveValidatedImportPath(
     relativePath: string,
 ): Promise<string> {
     const safeRelativePath = validateShelfManifestPath(relativePath);
-    const root = await realpath(repositoryRoot);
+    const root = await realpathOrResolve(repositoryRoot);
     const target = path.resolve(root, ...safeRelativePath.split("/"));
     assertLexicallyContained(root, target);
 
@@ -130,7 +131,7 @@ export async function resolveValidatedImportPath(
             throw error;
         }
         if (details.isSymbolicLink()) fail();
-        current = await realpath(candidate);
+        current = await realpathOrResolve(candidate);
         assertLexicallyContained(root, current);
     }
     return target;

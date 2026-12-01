@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, lstatSync, readFileSync, type BigIntStats } from "node:fs";
-import { link, lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { GitExecutor } from "../git/executor";
 import { RepositoryLock } from "../git/repositoryLock";
@@ -13,6 +13,8 @@ import type {
 } from "../webviews/protocol/changeSelection";
 import { changeFingerprint } from "./parseDiff";
 import { assertRepoRelativePath } from "../utils/repoRelativePath";
+import { realpathOrResolve } from "../utils/realpath";
+import { linkOrCopyExclusive } from "../utils/exclusiveFile";
 import { resolveNoFollowFlag } from "../shelf/noFollowFlag";
 import {
     snapshotReference,
@@ -109,17 +111,17 @@ export class ChangelistPersistence {
 
     /** Refuse symlinked metadata directories before acquiring or writing any record. */
     static async open(root: string, gitDir: string): Promise<ChangelistPersistence> {
-        const canonicalRoot = await realpath(root);
-        const canonicalGit = await realpath(gitDir);
+        const canonicalRoot = await realpathOrResolve(root);
+        const canonicalGit = await realpathOrResolve(gitDir);
         const parent = path.join(canonicalGit, "intelligit");
         const directory = path.join(parent, "changelists");
         await mkdir(parent, { recursive: true, mode: 0o700 });
-        if ((await realpath(parent)) !== parent)
+        if (!(await isPlainDirectory(parent)))
             throw new Error("Changelist storage requires review.");
         await mkdir(directory, { mode: 0o700 }).catch((error: unknown) => {
             if (!hasCode(error, "EEXIST")) throw error;
         });
-        if ((await realpath(directory)) !== directory)
+        if (!(await isPlainDirectory(directory)))
             throw new Error("Changelist storage requires review.");
         return new ChangelistPersistence(canonicalRoot, canonicalGit, directory);
     }
@@ -499,7 +501,10 @@ export class ChangelistPersistence {
 
     /** Revalidates the canonical parent chain before payload access; symbolic directories are refused. */
     private async evidenceDirectoryReady(create: boolean): Promise<void> {
-        if ((await realpath(this.directory)) !== this.directory)
+        if (
+            !(await isPlainDirectory(path.dirname(this.directory))) ||
+            !(await isPlainDirectory(this.directory))
+        )
             throw new ChangelistEvidenceError();
         if (create)
             await mkdir(this.evidenceDirectory, { mode: 0o700 })
@@ -509,8 +514,7 @@ export class ChangelistPersistence {
                 .catch((error: unknown) => {
                     if (!hasCode(error, "EEXIST")) throw error;
                 });
-        if ((await realpath(this.evidenceDirectory)) !== this.evidenceDirectory)
-            throw new ChangelistEvidenceError();
+        if (!(await isPlainDirectory(this.evidenceDirectory))) throw new ChangelistEvidenceError();
         if (create && !this.evidenceDirectoryDurable) {
             // The child directory entry must survive a crash before any manifest can name its files.
             await this.syncDirectory(this.directory);
@@ -947,7 +951,7 @@ export class ChangelistPersistence {
             await handle.writeFile(bytes);
             await handle.sync();
             await handle.close();
-            if (createOnly) await link(temporary, filename);
+            if (createOnly) await linkOrCopyExclusive(temporary, filename);
             else await rename(temporary, filename);
             await this.syncDirectory(path.dirname(filename));
         } finally {
@@ -973,6 +977,18 @@ function matchesGitObject(
 /** Nanosecond timestamps retain same-size edits; device and inode distinguish atomic replacements. */
 function recordIdentity(stat: BigIntStats): string {
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+/**
+ * A metadata directory must be its own canonical path and not a link. When Windows cannot
+ * canonicalize the volume, `realpathOrResolve` returns the lexical path, so only `lstat` can
+ * still see a symbolic link or junction at this component.
+ */
+async function isPlainDirectory(directory: string): Promise<boolean> {
+    return (
+        (await realpathOrResolve(directory)) === directory &&
+        !(await lstat(directory)).isSymbolicLink()
+    );
 }
 
 /** Error-code checks retain permission and malformed-state failures rather than treating them as absence. */

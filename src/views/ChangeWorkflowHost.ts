@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import path from "node:path";
-import { open, realpath, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { ShelfService } from "../services/shelfService";
@@ -26,6 +26,7 @@ import { assertRepoPathArray, assertString } from "./messageValidation";
 import { commitSelectedFromPanel, runGitOperationFromPanel } from "./commitPanelActions";
 import { showDiffFromPanel } from "./panelFileActions";
 import { getErrorMessage } from "../utils/errors";
+import { realpathFollowingLinks, realpathOrResolve } from "../utils/realpath";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { showTimedWarningMessage } from "../utils/notifications";
 import { PartialIndexPublicationError } from "../git/partialIndexTransaction";
@@ -33,6 +34,38 @@ import type { ChangelistState } from "../webviews/protocol/changeSelection";
 import type { PartialFileSnapshot } from "../git/partialSnapshot";
 import { ChangeRangeTracker } from "../changes/changeRangeTracker";
 import { rangeSnapshot } from "../changes/rangeMapping";
+
+/**
+ * True when `directory` or one of its ancestors is the same on-disk folder as one of `targets`.
+ * File identity ignores spelling, so letter case and Windows short names (`RUNNER~1`) cannot
+ * hide Git metadata. A file index of 0 means the filesystem has no stable ids, so it never matches.
+ */
+async function isWithinDirectories(
+    directory: string,
+    targets: readonly string[],
+): Promise<boolean> {
+    const ids = await Promise.all(targets.map((entry) => stat(entry, { bigint: true })));
+    for (let current = directory; ; current = path.dirname(current)) {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- Ancestors are checked from the parent upward.
+        const id = await stat(current, { bigint: true });
+        if (id.ino !== 0n && ids.some((entry) => entry.dev === id.dev && entry.ino === id.ino))
+            return true;
+        if (path.dirname(current) === current) return false;
+    }
+}
+
+/**
+ * True when `candidate` is one of `directories` or inside one. Case is ignored: the save dialog
+ * may spell a path differently from Git (such as a lowercase drive letter), and refusing a
+ * lookalike folder is harmless.
+ */
+function isInsideAny(candidate: string, directories: readonly string[]): boolean {
+    const lower = candidate.toLowerCase();
+    return directories.some((directory) => {
+        const parent = directory.toLowerCase();
+        return lower === parent || lower.startsWith(`${parent}${path.sep}`);
+    });
+}
 
 interface ChangeWorkflowDeps {
     root: string;
@@ -1368,17 +1401,21 @@ export class ChangeWorkflowHost {
             return { message: vscode.l10n.t("Patch export cancelled."), removed: false };
         if (destination.scheme !== "file") throw new Error("Choose a local patch file.");
         const target = path.join(
-            await realpath(path.dirname(destination.fsPath)),
+            await realpathOrResolve(path.dirname(destination.fsPath)),
             path.basename(destination.fsPath),
         );
         const source = path.join(snapshot.root, snapshot.view.path);
-        if (
-            target === source ||
-            [snapshot.gitDir, snapshot.commonDir].some(
-                (directory) => target === directory || target.startsWith(`${directory}${path.sep}`),
-            )
-        )
-            throw new Error("Export to a separate patch file outside Git metadata.");
+        const metadata = [snapshot.gitDir, snapshot.commonDir];
+        const outsideMetadata = "Export to a separate patch file outside Git metadata.";
+        if (target === source || isInsideAny(target, metadata)) throw new Error(outsideMetadata);
+        // `target` stays lexical when Windows cannot canonicalize the volume, but links still
+        // resolve there, so a folder alias into Git metadata resolves to a real folder inside it.
+        const parent = await realpathFollowingLinks(path.dirname(target));
+        const resolvedMetadata = await Promise.all(
+            metadata.map((entry) => realpathFollowingLinks(entry)),
+        );
+        if (isInsideAny(parent, resolvedMetadata) || (await isWithinDirectories(parent, metadata)))
+            throw new Error(outsideMetadata);
         const guard = (files: readonly string[]) => assertChangeBuffersSaved(this.deps.root, files);
         const patch = await this.partial.exportPatch(selection, guard);
         const handle = await open(
@@ -1388,12 +1425,23 @@ export class ChangeWorkflowHost {
         );
         try {
             const output = await handle.stat();
-            const protectedFiles = await Promise.all([stat(source), stat(snapshot.indexPath)]);
-            if (
-                !output.isFile() ||
-                output.nlink > 1 ||
-                protectedFiles.some((file) => file.dev === output.dev && file.ino === output.ino)
-            )
+            // Windows has no no-follow open, so a file link into Git metadata shows only by name.
+            const resolved = await realpathFollowingLinks(target);
+            const protectedPaths = [source, snapshot.indexPath];
+            // Without file ids every file reports 0, so only resolved names can tell them apart.
+            const aliasesProtected =
+                isInsideAny(resolved, resolvedMetadata) ||
+                (output.ino === 0
+                    ? isInsideAny(
+                          resolved,
+                          await Promise.all(
+                              protectedPaths.map((file) => realpathFollowingLinks(file)),
+                          ),
+                      )
+                    : (await Promise.all(protectedPaths.map((file) => stat(file)))).some(
+                          (file) => file.dev === output.dev && file.ino === output.ino,
+                      ));
+            if (!output.isFile() || output.nlink > 1 || aliasesProtected)
                 throw new Error("Export to a separate regular patch file.");
             await this.partial.validate(selection, guard);
             await handle.truncate(0);

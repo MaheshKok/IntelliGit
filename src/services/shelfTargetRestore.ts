@@ -4,7 +4,8 @@ import type { RepositoryMutationGate } from "../git/repositoryMutationGate";
 import type { ShelfStore } from "../shelf/store";
 import { pathFingerprint } from "./shelfServiceOperations";
 import { resolveShelfPaths } from "../shelf/paths";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { realpathOrResolve } from "../utils/realpath";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -292,8 +293,8 @@ class TargetShelfRestore {
         body: () => Promise<TargetShelfMutationResult>,
     ): Promise<TargetShelfMutationResult> {
         try {
-            const root = await realpath(this.deps.repositoryRoot);
-            const actual = await realpath(
+            const root = await realpathOrResolve(this.deps.repositoryRoot);
+            const actual = await realpathOrResolve(
                 (await this.deps.executor.run(["rev-parse", "--show-toplevel"])).trim(),
             );
             if (

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Groundwork for the coming Checks tab: CI results read with one account's sign-in are never shown or saved under another account, even when another VS Code window switches accounts in the middle of a read and back again. Any CI request whose sign-in belongs to a different account than the read it serves is now stopped before it is sent, and the view says the signed-in account changed. A view whose Refresh failed now hears that its search for more failed jobs stopped when another window's sign-in change ends it. A GitHub "secondary rate limit" answer now pauses reads wherever the phrase appears in the reply, not only at its start. Nothing else changes in the extension yet.
 
+## [0.43.39] - 2026-11-30
+
+### Fixed
+
+- IntelliGit now loads and works on repositories kept on WinFsp drives, such as an encrypted vault opened as a folder, instead of failing to start. Shelves, changelists and recovery work there too, including when your VS Code data folder sits behind a folder link, and one repository whose shelf cannot be set up no longer stops IntelliGit for your other repositories. On these drives IntelliGit still refuses to write through a folder link that leads outside your repository or into Git's own files, and never overwrites a file another program has just created. Exporting selected changes as a patch also works on these drives now, and IntelliGit still notices an unsaved editor there even when the drive letter is spelled in a different case.
+
 ## [0.43.38] - 2026-11-30
 
 ### Fixed
