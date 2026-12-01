@@ -196,6 +196,7 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         shown.push(reread);
         await flush();
 
+        expect(reread?.hash, "control: the re-read returned a detail").toBe(HASH);
         expect(reread?.error, "control: the re-read landed with the detail").toBeUndefined();
         expect(
             shown.at(-1)?.error,

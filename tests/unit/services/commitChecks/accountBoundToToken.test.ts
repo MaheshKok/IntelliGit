@@ -109,9 +109,18 @@ function signIn(initial: Who = "A") {
     };
 }
 
-/** Which account's token a request carried; the forge answers what that account may see. */
-const sentBy = (headers: Record<string, string> | undefined): Who =>
-    JSON.stringify(headers ?? {}).includes("token-B") ? "B" : "A";
+/**
+ * Which account's token a request carried; the forge answers what that account may see, and
+ * refuses a request that carries neither token.
+ */
+const sentBy = (headers: Record<string, string> | undefined): Who => {
+    const sent = Object.values(headers ?? {});
+    const who = (["A", "B"] as const).filter((each) =>
+        sent.some((value) => value.includes(`token-${each}`)),
+    );
+    if (who.length !== 1) throw new Error("The forge refuses a request without one known token.");
+    return who[0];
+};
 
 const ok = (body: unknown): FetchResponse => ({ statusCode: 200, headers: {}, body });
 
@@ -680,6 +689,10 @@ describe("a refused request is never hidden by the account check that follows it
                 JSON.stringify([first, posted, later]),
                 "neither the gate's nor the failed lookup's text reaches a view",
             ).not.toMatch(/was not sent|account lookup failed/);
+            expect(
+                JSON.stringify([first, posted, later]),
+                "the scan reports the account change",
+            ).toContain("The signed-in account changed during the request.");
         },
     );
 });
