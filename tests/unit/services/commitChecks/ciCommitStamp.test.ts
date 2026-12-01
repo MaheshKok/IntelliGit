@@ -15,7 +15,15 @@ import type {
     CommitCiDetail,
     CommitCiDetailData,
 } from "../../../../src/types";
-import type { CiDetailFetch, CiFailedScanPage } from "../../../../src/services/commitChecks/types";
+import type { GitOps } from "../../../../src/git/operations";
+import type {
+    CiDetailFetch,
+    CiFailedScanPage,
+    CommitChecksProvider,
+} from "../../../../src/services/commitChecks/types";
+import { CiGenerations } from "../../../../src/services/commitChecks/ciGenerations";
+import { CommitChecksCoordinator } from "../../../../src/services/commitChecks/coordinator";
+import type { RequiredChecks } from "../../../../src/services/commitChecks/requiredChecks";
 import {
     CiActionFenceStore,
     PERSISTED_MAX_AGE_MS,
@@ -34,6 +42,11 @@ import { CommitCiDetailService } from "../../../../src/services/commitChecks/det
 import { CommitChecksService } from "../../../../src/services/commitChecks/service";
 import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
 import { removeScratchDirectories } from "../../../helpers/scratchDirectories";
+
+// The coordinator's messages go through VS Code's l10n.
+vi.mock("vscode", () => ({
+    l10n: { t: (message: string) => message },
+}));
 
 const HASH = "abc1234";
 const REPO = "/repo";
@@ -916,6 +929,63 @@ describe("commit stamps: a read that spans another window's re-run", () => {
             "B's detail read that spanned A's re-run must hand back a fresh answer",
         ).toBe("success");
         expect(fetchB, "the spanning detail read is fetched again").toHaveBeenCalledTimes(2);
+    });
+
+    it("Codex #9: a coordinator reply whose merge-rule read spans the re-run is read again (#490)", async () => {
+        const global = memento();
+        const a = track(openWindow(global));
+        const b = track(openWindow(global));
+        const rule = deferred();
+        const getDetail = vi
+            .fn<() => Promise<CommitCiDetailData>>()
+            .mockResolvedValueOnce(OLD_DETAIL)
+            .mockResolvedValue(NEW_DETAIL);
+        const provider: CommitChecksProvider = {
+            id: "github",
+            capabilities: { ...NO_CI_CAPABILITIES, requiredChecks: true },
+            match: () => ({ host: "github.com", owner: "o", repo: "r" }),
+            keyFor: () => "github:github.com:o/r",
+            getChecks: vi.fn(),
+            getDetail,
+            getRequiredChecks: vi.fn(async (): Promise<RequiredChecks> => {
+                await rule.promise;
+                return { status: "known", names: ["test"] };
+            }),
+        };
+        const gitOps = {
+            getRemotes: vi.fn(async () => ["origin"]),
+            getRemoteUrl: vi.fn(async () => "https://github.com/o/r.git"),
+            readDefaultBranch: vi.fn(async () => ({ name: "main" })),
+        } as unknown as GitOps;
+        const generations = new CiGenerations();
+        const coordinator = new CommitChecksCoordinator(
+            gitOps,
+            [provider],
+            {},
+            {
+                detailService: b.details,
+                generations,
+            },
+        );
+        // The detail read finishes before the re-run; only the merge-rule read spans it.
+        const detailRead = deferred();
+        const read = b.details.getOrFetch.bind(b.details);
+        vi.spyOn(b.details, "getOrFetch").mockImplementation(async (...args) => {
+            const served = await read(...args);
+            detailRead.resolve();
+            return served;
+        });
+
+        const reply = coordinator.getDetail(HASH, {}, generations.capture(REPO));
+        await detailRead.promise;
+        await rerunInWindow(a);
+        await stampsSettled();
+        rule.resolve();
+        expect(
+            (await reply)?.outcome,
+            "a reply whose merge-rule read spanned another window's re-run must not carry the detail read before it",
+        ).toBe("success");
+        expect(getDetail, "the detail is fetched again after the re-run").toHaveBeenCalledTimes(2);
     });
 });
 

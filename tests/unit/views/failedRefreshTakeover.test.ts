@@ -577,6 +577,66 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         }
     });
 
+    it("Codex #8: a detail read while another window's re-run is starting reaches the view marked as possibly old (#490)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            await w.elsewhere.begin(rerun);
+            expect(isHeldStamp(w.fences.stampOf(HASH)), "setup: the commit is held").toBe(true);
+            const a = view(f.source);
+            void a.ask();
+            await settle();
+            expect(a.last()?.outcome, "setup: the view got the detail").toBe("failure");
+            expect(a.last()?.actionFence, "setup: this window began no action").toBeUndefined();
+            expect(
+                a.last(),
+                "a detail read while another window's re-run is starting must say it may be old",
+            ).toMatchObject({ mayBeOld: true });
+        } finally {
+            w.close();
+        }
+    });
+
+    it("Codex #10: a paused scan retired by another window's finished re-run reaches the view marked as possibly old (#490)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            const a = await openAndFail(f);
+            // Long enough that the fake-clock steps of the wait below cannot end the pause.
+            const pauseMs = 10 * 60_000;
+            pending.resolve({
+                pausedUntil: Date.now() + pauseMs,
+                next: { ...cursor, url: "page-12" },
+            });
+            await settle();
+            expect(state(a), "setup: the gate paused the scan").toBe("paused");
+            await w.elsewhere.begin(rerun);
+            await w.elsewhere.fail("/repo", HASH, "1");
+            // The end's stamp write is real disk work; switching clocks would drop the pause timer.
+            await vi.waitFor(() => {
+                const stamp = w.fences.stampOf(HASH);
+                expect(stamp !== undefined && !isHeldStamp(stamp), "setup: the re-run ended").toBe(
+                    true,
+                );
+            });
+            const before = a.post.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(pauseMs);
+            expect(
+                a.post,
+                "setup: the retired pause posted its stopped scan",
+            ).toHaveBeenCalledTimes(before + 1);
+            expect(["running", "paused"], "setup: the scan shows stopped").not.toContain(state(a));
+            expect(
+                a.last(),
+                "the job tree read before another window's re-run must not come back as current",
+            ).toMatchObject({ mayBeOld: true });
+        } finally {
+            w.close();
+        }
+    });
+
     it("a page the old scan requested before another window's re-run never lands in the new entry (#425)", async () => {
         const w = twoWindows();
         try {
