@@ -260,6 +260,11 @@ export class CiActionFenceStore implements CiActionFenceView {
     // This window's stamp writes not yet on disk, by lowercase hash: read before the file, so
     // this window sees its own begin and end at once, as it did when stamps were in a Memento.
     private readonly pendingStamps = new Map<string, CommitStampRecord>();
+    // A pending write's change, applied to the file as it is now.
+    private readonly pendingViews = new Map<
+        string,
+        (current: CommitStampRecord | undefined) => CommitStampRecord
+    >();
     // Each commit's last stamp write, which the next one waits for.
     private readonly stampWrites = new Map<string, Promise<void>>();
     // A 0.43.36 stamp whose file could not be written: its token stands in while the commit
@@ -458,7 +463,15 @@ export class CiActionFenceStore implements CiActionFenceView {
      */
     stampOf(hash: string): string | undefined {
         if (!this.stampFiles) return undefined;
-        const pending = this.pendingStamps.get(hash.toLowerCase());
+        const key = hash.toLowerCase();
+        const pending = this.pendingStamps.get(key);
+        const onDisk = this.pendingViews.get(key);
+        // The file may already hold another window's re-run that this window's pending write
+        // has not read yet: that counts as held too.
+        if (pending && onDisk && !this.isHeld(pending)) {
+            const disk = onDisk(this.recordOf(this.stampFiles.read(hash)));
+            if (this.isHeld(disk)) return `${HELD_PREFIX}${pending.token}`;
+        }
         const read = pending
             ? { kind: "record" as const, record: pending }
             : this.stampFiles.read(hash);
@@ -630,18 +643,35 @@ export class CiActionFenceStore implements CiActionFenceView {
         const token = randomUUID();
         const ours = new Set(ended.map((fence) => this.beginTokens.get(fence)));
         if (begun) this.beginTokens.set(begun, token);
-        const renewed = (current: CommitStampRecord | undefined): CommitStampRecord => {
+        const renewed = (
+            current: CommitStampRecord | undefined,
+            stamp: string,
+        ): CommitStampRecord => {
             const holds: Record<string, number> = Object.fromEntries(
                 Object.entries(current?.holds ?? {}).filter(
                     ([held, until]) => now < until && !ours.has(held),
                 ),
             );
             if (begun) holds[token] = begun.at + ACTION_FENCE_NOT_SEEN_MS;
-            return Object.keys(holds).length > 0 ? { token, at: now, holds } : { token, at: now };
+            return Object.keys(holds).length > 0
+                ? { token: stamp, at: now, holds }
+                : { token: stamp, at: now };
         };
         // This window reads its own view at once; the file gets the change of what is on disk.
-        await this.writeStamp(files, hash, renewed(this.currentRecord(hash)), () =>
-            files.update(hash, (read) => renewed(this.recordOf(read))),
+        // When another window wrote in between, the file gets a token of its own, so nothing
+        // saved under this window's view, which lacked that write, matches the file.
+        const seen = this.currentRecord(hash);
+        await this.writeStamp(
+            files,
+            hash,
+            renewed(seen, token),
+            () =>
+                files.update(hash, (read) => {
+                    const current = this.recordOf(read);
+                    const same = JSON.stringify(current) === JSON.stringify(seen);
+                    return renewed(current, same ? token : randomUUID());
+                }),
+            (current) => renewed(current, token),
         );
         // The keep age is read now, so a store's max age set after start still counts.
         Promise.resolve()
@@ -658,9 +688,12 @@ export class CiActionFenceStore implements CiActionFenceView {
         hash: string,
         record: CommitStampRecord,
         run: () => Promise<void>,
+        onDisk?: (current: CommitStampRecord | undefined) => CommitStampRecord,
     ): Promise<void> {
         const key = hash.toLowerCase();
         this.pendingStamps.set(key, record);
+        if (onDisk) this.pendingViews.set(key, onDisk);
+        else this.pendingViews.delete(key);
         // In call order: an earlier write still retrying must not land over a later one.
         const previous = this.stampWrites.get(key);
         const write = previous ? previous.then(run, run) : run();
@@ -668,7 +701,10 @@ export class CiActionFenceStore implements CiActionFenceView {
         try {
             await write;
         } finally {
-            if (this.pendingStamps.get(key) === record) this.pendingStamps.delete(key);
+            if (this.pendingStamps.get(key) === record) {
+                this.pendingStamps.delete(key);
+                this.pendingViews.delete(key);
+            }
             if (this.stampWrites.get(key) === write) this.stampWrites.delete(key);
         }
     }

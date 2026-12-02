@@ -103,6 +103,24 @@ export function detailAccount(detail: object): DetailAccount | undefined {
     return detailAccounts.get(detail);
 }
 
+/**
+ * `withAccount` reads the account once more after the reply is built, so this window's Refresh
+ * can outdate the reply then too: it is read again once, else sent marked possibly old.
+ */
+function recheckServed(
+    marked: CommitCiDetail | null | undefined,
+    outdated: boolean,
+    retried: boolean,
+    stillServable: (() => boolean) | undefined,
+): { marked: CommitCiDetail | null | undefined; outdated: boolean } {
+    if (!marked || marked.mayBeOld || stillServable?.() !== false) return { marked, outdated };
+    if (!retried) return { marked, outdated: true };
+    const copy = { ...marked, mayBeOld: true as const };
+    const account = detailAccount(marked);
+    if (account) detailAccounts.set(copy, account);
+    return { marked: copy, outdated };
+}
+
 /** Where a commit's served account is recorded: one view's coordinator follows repository switches. */
 function servedKey(match: ProviderMatch, hash: string): string {
     return `${match.provider.keyFor(match.ref)}@${hash}`;
@@ -626,9 +644,11 @@ export class CommitChecksCoordinator {
         // Set when a re-run or cancel in any window outdated the detail while the merge rule
         // was read: the first time it is read again, the second time it is sent marked.
         let outdated = false;
+        // Checks the served detail again after withAccount's last account read, which awaits.
+        let stillServable: (() => boolean) | undefined;
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
-        const marked = await this.withAccount(
+        let marked = await this.withAccount(
             match,
             fetchDetail,
             async (account, checkedFetch, confirm, scoped) => {
@@ -733,8 +753,8 @@ export class CommitChecksCoordinator {
                     ),
                     required,
                 ]);
-                // No await from this check to the reply.
-                const current = this.detailService.isStillServable(detail);
+                stillServable = () => this.detailService.isStillServable(detail);
+                const current = stillServable();
                 outdated = !current && !retried;
                 if (outdated) return undefined;
                 const served = markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
@@ -751,6 +771,7 @@ export class CommitChecksCoordinator {
             if (err instanceof StaleCallerError) return null;
             throw err;
         });
+        ({ marked, outdated } = recheckServed(marked, outdated, retried, stillServable));
         if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
         // Joined another caller's fetch that stopped: a caller still live starts its own.
         if (marked === null && live()) {

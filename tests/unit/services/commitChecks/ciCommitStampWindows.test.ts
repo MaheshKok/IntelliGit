@@ -366,16 +366,23 @@ describe("issue #499 item 1: two windows writing a commit's stamp at the same mo
             opened.push(fences);
             return fences;
         };
-        const a = window(new CommitStampFiles(folder, { fileSystem: paused.fileSystem }));
+        // A's clock stands still: however long B takes on a slow disk, A's write is not past
+        // its deadline, so the test checks the holds and never A's timeout.
+        const a = window(
+            new CommitStampFiles(folder, { fileSystem: paused.fileSystem, now: () => 0 }),
+        );
         const b = window(new CommitStampFiles(folder));
         const observer = window(new CommitStampFiles(folder));
 
         // A re-runs job 77: it reads the commit's stamp and starts writing its hold.
         const aBegun = a.begin(start());
         await paused.reached;
-        // B re-runs job 78 of the same commit; its hold lands first.
-        await b.begin({ ...start(), targetId: "78", runId: "78" });
-        paused.release();
+        try {
+            // B re-runs job 78 of the same commit; its hold lands first.
+            await b.begin({ ...start(), targetId: "78", runId: "78" });
+        } finally {
+            paused.release();
+        }
         await aBegun;
         const afterBoth = observer.stampOf(HASH);
 

@@ -171,7 +171,20 @@ export class CommitStampFiles {
         await this.fileSystem.mkdir(this.folder);
         await this.retry(deadline, () => this.takeLock(lock, owner), isLockBusy);
         try {
-            await this.replace(name, change(this.read(hash)), deadline);
+            let current = UNREADABLE;
+            // An open handle can refuse the read for a moment. A stamp never read is never
+            // replaced: it may hold other windows' re-runs, which they could then not end.
+            await this.retry(
+                deadline,
+                () => {
+                    current = this.read(hash);
+                    return current.kind === "unreadable"
+                        ? Promise.reject(new Error("The commit stamp could not be read."))
+                        : Promise.resolve();
+                },
+                () => true,
+            );
+            await this.replace(name, change(current), deadline);
         } finally {
             await this.releaseLock(lock, owner);
         }
@@ -194,34 +207,65 @@ export class CommitStampFiles {
     }
 
     // Creates the lock holding this update's own id; a stale one is removed and the create
-    // retried. Two windows removing the same stale lock at once can both end up holding it:
-    // that needs a crash mid-update and two updates of the commit in the same moment.
+    // retried.
     private async takeLock(lock: string, owner: string): Promise<void> {
         try {
             await this.fileSystem.create(lock, owner);
         } catch (error) {
             if (errorCode(error) === "EEXIST" && (await this.isStaleLock(lock))) {
-                await this.fileSystem.remove(lock);
+                await this.removeLockIf(lock, (_held, at) => this.isStaleAt(at));
             }
             throw error;
         }
     }
 
-    // Only this update's own lock is removed: one taken over as stale is the new holder's. A
-    // lock left behind goes stale and is taken over or cleaned up.
+    // Only this update's own lock is removed: one taken over as stale is the new holder's. An
+    // open handle's refusal is retried for one more deadline; a lock still left behind goes
+    // stale and is taken over or cleaned up.
     private async releaseLock(lock: string, owner: string): Promise<void> {
-        let held: string;
+        await this.retry(this.now() + STAMP_WRITE_DEADLINE_MS, () =>
+            this.removeLockIf(lock, (held) => held === owner),
+        ).catch(() => undefined);
+    }
+
+    /**
+     * Moves the lock aside before judging it, so a lock another window created after the
+     * caller looked is judged itself and put back, never deleted by its name. While it is
+     * aside a third window can take the lock; putting it back then fails and both hold it.
+     * That needs two windows acting on one lock in the same moment as this one.
+     */
+    private async removeLockIf(
+        lock: string,
+        removable: (held: string, at: number) => boolean,
+    ): Promise<void> {
+        const aside = `${lock.slice(0, -".lock".length)}.${randomUUID()}.tmp`;
         try {
-            held = this.fileSystem.readText(lock);
-        } catch {
+            await this.fileSystem.rename(lock, aside);
+        } catch (error) {
+            if (isTransient(error)) throw error;
+            // Released or taken over meanwhile: nothing to remove.
             return;
         }
-        if (held === owner) await this.fileSystem.remove(lock).catch(() => undefined);
+        let held: string;
+        let at: number;
+        try {
+            held = this.fileSystem.readText(aside);
+            at = await this.fileSystem.modifiedAt(aside);
+        } catch (error) {
+            // Unjudged: back as it was, for a later look.
+            await this.fileSystem.rename(aside, lock).catch(() => undefined);
+            throw error;
+        }
+        if (!removable(held, at)) await this.fileSystem.create(lock, held).catch(() => undefined);
+        await this.fileSystem.remove(aside);
     }
 
     private async isStaleLock(lock: string): Promise<boolean> {
         // A lock released meanwhile is not stale: the create is simply tried again.
-        const at = await this.fileSystem.modifiedAt(lock).catch(() => this.now());
+        return this.isStaleAt(await this.fileSystem.modifiedAt(lock).catch(() => this.now()));
+    }
+
+    private isStaleAt(at: number): boolean {
         return this.now() - at > STAMP_LOCK_STALE_MS;
     }
 
@@ -265,14 +309,22 @@ export class CommitStampFiles {
         const now = this.now();
         const temps = await Promise.all(
             names
-                .filter((name) => name.endsWith(".tmp") || name.endsWith(".lock"))
+                .filter((name) => name.endsWith(".tmp"))
                 .map(async (name) => {
                     const path = join(this.folder, name);
                     const at = await this.fileSystem.modifiedAt(path).catch(() => now);
-                    const staleAfter = name.endsWith(".tmp")
-                        ? STAMP_TEMP_STALE_MS
-                        : STAMP_LOCK_STALE_MS;
-                    return now - at > staleAfter ? [path] : [];
+                    return now - at > STAMP_TEMP_STALE_MS ? [path] : [];
+                }),
+        );
+        await Promise.all(
+            names
+                .filter((name) => name.endsWith(".lock"))
+                .map(async (name) => {
+                    const lock = join(this.folder, name);
+                    if (!(await this.isStaleLock(lock))) return;
+                    await this.removeLockIf(lock, (_held, at) => this.isStaleAt(at)).catch(
+                        () => undefined,
+                    );
                 }),
         );
         const stamps = names.filter((name) => STAMP_FILE.test(name));

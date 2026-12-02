@@ -79,12 +79,14 @@ const RUNNING_DETAIL = detail([run({ state: "running", jobs: [job({ state: "runn
 function setUp(
     getDetail: CommitChecksProvider["getDetail"],
     getRequiredChecks: () => Promise<RequiredChecks>,
+    accountKey?: CommitChecksProvider["accountKey"],
 ) {
     const provider: CommitChecksProvider = {
         id: "github",
         capabilities: { ...NO_CI_CAPABILITIES, requiredChecks: true, usualDuration: true },
         match: () => ({ host: "github.com", owner: "o", repo: "r" }),
         keyFor: () => "github:github.com:o/r",
+        accountKey,
         getChecks: vi.fn(),
         getDetail,
         getRequiredChecks: vi.fn(getRequiredChecks),
@@ -139,6 +141,45 @@ describe("issue #499 item 2: this window's invalidate() while the merge rule is 
         expect(getDetail, "the detail is fetched again after the invalidate").toHaveBeenCalledTimes(
             2,
         );
+    });
+
+    it("reads the detail again when the invalidate() lands during the last account check", async () => {
+        const checking = deferred();
+        const checked = deferred();
+        let holdNextCheck = false;
+        const accountKey = async (): Promise<string> => {
+            if (holdNextCheck) {
+                holdNextCheck = false;
+                checking.resolve();
+                await checked.promise;
+            }
+            return "account";
+        };
+        const getDetail = vi
+            .fn<() => Promise<CommitCiDetailData>>()
+            .mockResolvedValueOnce(OLD_DETAIL)
+            .mockResolvedValue(NEW_DETAIL);
+        const { coordinator, details, generations } = setUp(
+            getDetail,
+            async () => ({ status: "known", names: ["test"] }),
+            accountKey,
+        );
+        // The account is read once more after the reply is built; Refresh lands then.
+        const servable = details.isStillServable.bind(details);
+        vi.spyOn(details, "isStillServable").mockImplementationOnce((entry) => {
+            holdNextCheck = true;
+            return servable(entry);
+        });
+
+        const reply = coordinator.getDetail(HASH, {}, generations.capture(REPO));
+        await checking.promise;
+        await coordinator.invalidate(HASH);
+        checked.resolve();
+
+        expect(
+            (await reply)?.outcome,
+            "a reply whose detail this window invalidated during the last account check must not carry that detail",
+        ).toBe("success");
     });
 });
 
