@@ -60,13 +60,17 @@ function firstFailedJob(detail: CommitCiDetail): CiJob | undefined {
     return undefined;
 }
 
-/** "Re-run job" for the selected finished job, unless the provider cannot or an action is pending. */
+/**
+ * "Re-run job" for the selected finished job, unless the provider cannot, an action is pending,
+ * or the detail may be old.
+ */
 function rerunJobTarget(
     detail: CommitCiDetail | undefined,
     run: CiRun | undefined,
     job: CiJob | undefined,
 ): CiActionTarget | null {
-    if (!detail?.capabilities.rerunJob || detail.actionFence || !run || !job) return null;
+    if (!detail?.capabilities.rerunJob || detail.actionFence || detail.mayBeOld) return null;
+    if (!run || !job) return null;
     if (job.state === "queued" || job.state === "running") return null;
     return { action: "rerunJob", runId: run.id, jobId: job.id };
 }

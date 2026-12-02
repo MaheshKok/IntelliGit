@@ -556,6 +556,7 @@
     "commit.checks.tab.waitingCancel": "Warten, bis der Abbruch wirkt",
     "commit.checks.tab.rerunNotSeen": "Erneuter Lauf noch nicht sichtbar — Aktualisieren",
     "commit.checks.tab.cancelNotSeen": "Abbruch noch nicht sichtbar — Aktualisieren",
+    "commit.checks.tab.mayBeOld": "Ein anderes Fenster hat die CI für diesen Commit erneut ausgeführt oder abgebrochen. Die Ergebnisse sind möglicherweise veraltet.",
     "commit.checks.tab.actionFailed": "Die Aktion konnte nicht gestartet werden: {error}",
     "commit.checks.tab.actionUncertain": "Die Anfrage wurde möglicherweise gesendet; wird aktualisiert",
     "commit.checks.tab.writeScopeHelpGithub": "Sie haben keine Berechtigung, Workflows in diesem Repository erneut auszuführen oder abzubrechen.",

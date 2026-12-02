@@ -468,12 +468,14 @@ export class CommitChecksCoordinator {
      *   also yields undefined, so the caller publishes nothing.
      * @param onScanUpdate - Receives the detail again after each failed-job overflow scan
      *   page, while this is the newest request for the commit and `ctx` is still current.
+     * @param retried - Internal: this read already ran once and a re-run or cancel outdated it.
      */
     async getDetail(
         hash: string,
         options: LiveFetchOptions,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
+        retried = false,
     ): Promise<CommitCiDetail | undefined> {
         if (!this.enabled) return undefined;
         const seeded = this.fixture?.(hash);
@@ -509,6 +511,9 @@ export class CommitChecksCoordinator {
         const continueFailedScan = provider.continueFailedScan?.bind(provider);
         const unavailable = (error: string): CommitCiDetail =>
             attach(floorDetail(unavailableSnapshot(hash, error), provider.id), serve);
+        // Set when a re-run or cancel in any window outdated the detail while the merge rule
+        // was read: the first time it is read again, the second time it is sent marked.
+        let outdated = false;
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         const marked = await this.withAccount(
@@ -616,15 +621,23 @@ export class CommitChecksCoordinator {
                     ),
                     required,
                 ]);
-                return markRequired(detail, rule);
+                // No await from this check to the reply.
+                const current = this.detailService.isStillServable(detail);
+                outdated = !current && !retried;
+                if (outdated) return undefined;
+                return markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
             },
             unavailable,
         ).catch((err: unknown) => {
             if (err instanceof StaleCallerError) return null;
             throw err;
         });
+        if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
         // Joined another caller's fetch that stopped: a caller still live starts its own.
-        if (marked === null && live()) return this.getDetail(hash, options, ctx, onScanUpdate);
+        if (marked === null && live()) {
+            // Keeps the one re-read budget: a join that stopped is not a new read.
+            return this.getDetail(hash, options, ctx, onScanUpdate, retried);
+        }
         if (!live()) return this.discard(ctx, hash, provider.id);
         return marked ?? undefined;
     }

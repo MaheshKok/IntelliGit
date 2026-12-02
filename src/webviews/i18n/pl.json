@@ -576,6 +576,7 @@
     "commit.checks.tab.waitingCancel": "Oczekiwanie na zastosowanie anulowania",
     "commit.checks.tab.rerunNotSeen": "Ponowne uruchomienie jeszcze niewidoczne — Odśwież",
     "commit.checks.tab.cancelNotSeen": "Anulowanie jeszcze niewidoczne — Odśwież",
+    "commit.checks.tab.mayBeOld": "Inne okno ponownie uruchomiło lub anulowało CI dla tego commita. Wyniki mogą być nieaktualne.",
     "commit.checks.tab.actionFailed": "Nie można uruchomić akcji: {error}",
     "commit.checks.tab.actionUncertain": "Żądanie mogło zostać wysłane; odświeżanie",
     "commit.checks.tab.writeScopeHelpGithub": "Nie masz uprawnień do ponownego uruchamiania ani anulowania przepływów pracy w tym repozytorium.",

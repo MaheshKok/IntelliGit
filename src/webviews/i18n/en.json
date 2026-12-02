@@ -256,6 +256,7 @@
     "commit.checks.tab.waitingCancel": "Waiting for cancel to take effect",
     "commit.checks.tab.rerunNotSeen": "Re-run not seen yet — Refresh",
     "commit.checks.tab.cancelNotSeen": "Cancel not seen yet — Refresh",
+    "commit.checks.tab.mayBeOld": "Another window re-ran or canceled CI for this commit. Results may be out of date.",
     "commit.checks.tab.actionFailed": "Could not start the action: {error}",
     "commit.checks.tab.actionUncertain": "The request may have been sent; refreshing",
     "commit.checks.tab.writeScopeHelpGithub": "You don't have permission to re-run or cancel workflows in this repository.",

@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.44] - 2026-12-01
+## [0.43.46] - 2026-12-02
 
 ### Fixed
 
 - On drives that cannot make hard links, such as WinFsp drives, a changelist file that was only half saved when VS Code closed or crashed no longer stops your changelists from saving. IntelliGit now finishes that file the next time. If the file holds anything other than the start of what IntelliGit was saving, IntelliGit still stops and asks you to check it.
+
+## [0.43.45] - 2026-12-01
+
+### Fixed
+
+- Groundwork for the coming Checks tab: when another VS Code window re-runs or cancels CI for a commit while this window is reading its results, the view now says "Another window re-ran or canceled CI for this commit. Results may be out of date." instead of showing those results as current, hides Re-run and Cancel for them, and keeps checking for newer results. A read that another window's action overtakes is read once more before it is shown. Old CI re-run records are now kept exactly as long as the stored results that depend on them. Nothing else changes in the extension yet.
 
 ## [0.43.43] - 2026-12-01
 

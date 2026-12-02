@@ -101,11 +101,29 @@ export function entryOf(detail: CommitCiDetail): unknown {
     return (detail as { readonly [ENTRY]?: unknown })[ENTRY];
 }
 
-/** A copy of `detail` without its snapshot number and cache entry. */
+/**
+ * Says, when called, whether a re-run or cancel may have outdated a served detail since it was
+ * read (see {@link CommitCiDetail.mayBeOld}). A symbol key, like SNAPSHOT: a view keeps it
+ * beside the copy it shows and calls it at every post, since another window can act while a
+ * reply waits or before a re-post.
+ */
+const OUTDATED = Symbol("ciDetailOutdated");
+
+/** The outdated check of a served detail or scan page; undefined when it was not served here. */
+export function outdatedCheckOf(detail: CommitCiDetail | undefined): (() => boolean) | undefined {
+    return (detail as { readonly [OUTDATED]?: () => boolean } | undefined)?.[OUTDATED];
+}
+
+/** A copy of `detail` without its snapshot number, cache entry and outdated check. */
 export function withoutSnapshot(detail: CommitCiDetail): CommitCiDetail {
-    const next: CommitCiDetail & { [SNAPSHOT]?: number; [ENTRY]?: unknown } = { ...detail };
+    const next: CommitCiDetail & {
+        [SNAPSHOT]?: number;
+        [ENTRY]?: unknown;
+        [OUTDATED]?: unknown;
+    } = { ...detail };
     delete next[SNAPSHOT];
     delete next[ENTRY];
+    delete next[OUTDATED];
     return next;
 }
 
@@ -258,7 +276,36 @@ export class CommitCiDetailService {
                 data = stopScans(data);
             }
         }
-        return attach(data, serve, this.fences?.fenceFor(serve.repoKey, data.hash));
+        return this.attachNow(data, serve);
+    }
+
+    /**
+     * False once a store clear, or a re-run or cancel in any window, came after the entry `detail`
+     * was served from was read; true for a detail this service did not serve.
+     *
+     * @param detail - A detail this service served.
+     */
+    isStillServable(detail: CommitCiDetail): boolean {
+        const entry = (detail as ServedDetailData)[ENTRY];
+        return entry === undefined || this.isServable(entry);
+    }
+
+    /**
+     * {@link attach} with this window's fence for the commit, marked as possibly old while
+     * another window's re-run or cancel is starting (a held stamp with no fence here) or once
+     * the served entry is no longer servable.
+     */
+    private attachNow(data: ServedDetailData, serve: CiDetailServeContext): CommitCiDetail {
+        const { hash } = data;
+        const entry = data[ENTRY];
+        const outdated = (): boolean =>
+            (!this.fences?.fenceFor(serve.repoKey, hash) && isHeldStamp(this.stampOf(hash))) ||
+            (entry !== undefined && !this.isServable(entry));
+        const attached: CommitCiDetail & { [OUTDATED]: () => boolean } = {
+            ...attach(data, serve, this.fences?.fenceFor(serve.repoKey, hash)),
+            [OUTDATED]: outdated,
+        };
+        return outdated() ? { ...attached, mayBeOld: true } : attached;
     }
 
     private async getData(
@@ -415,10 +462,9 @@ export class CommitCiDetailService {
                         const reply = this.fanOutFetched(key, entry, data, serve);
                         // The reply's snapshot, so a view that also gets the reply drops one.
                         missed?.hooks.onUpdate?.(
-                            attach(
+                            this.attachNow(
                                 { ...served(entry), [SNAPSHOT]: reply[SNAPSHOT] },
                                 missed.serve,
-                                this.fences?.fenceFor(missed.serve.repoKey, data.hash),
                             ),
                         );
                         return reply;
@@ -894,9 +940,7 @@ export class CommitCiDetailService {
         // its snapshot, so a view that also holds a listed hook keeps the copy it was posted
         // first and drops this one.
         const plain = { ...served(entry), [SNAPSHOT]: copy[SNAPSHOT] };
-        hooks.onUpdate?.(
-            attach(plain, serve, this.fences?.fenceFor(serve.repoKey, entry.data.hash)),
-        );
+        hooks.onUpdate?.(this.attachNow(plain, serve));
     }
 
     /**
@@ -911,7 +955,7 @@ export class CommitCiDetailService {
         serve: CiDetailServeContext,
         skip: CiFailedScanHooks | undefined,
     ): CommitCiDetail {
-        const update = attach(data, serve, this.fences?.fenceFor(serve.repoKey, data.hash));
+        const update = this.attachNow(data, serve);
         for (const hooks of this.failedRefreshHooks.get(key) ?? []) {
             if (hooks !== skip && hooks.isCurrent()) hooks.onUpdate?.(update);
         }
@@ -944,7 +988,8 @@ export class CommitCiDetailService {
         const data: ServedDetailData = { ...stopScans(shown, runIds), [SNAPSHOT]: ++snapshots };
         delete data.refreshError;
         delete data.signInHost;
-        const update = attach(data, serve, this.fences?.fenceFor(serve.repoKey, shown.hash));
+        // Marked as possibly old when a re-run or cancel since is what stopped the scans.
+        const update = this.attachNow(data, serve);
         for (const hooks of listed) {
             if (hooks.isCurrent()) hooks.onUpdate?.(update);
         }

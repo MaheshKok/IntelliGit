@@ -21,6 +21,7 @@ import {
     CiActionFenceStore,
     PERSISTED_MAX_AGE_MS,
     isHeldStamp,
+    stampKeepAge,
     type CiActionFenceStart,
 } from "../../../../src/services/commitChecks/ciActionFence";
 import {
@@ -389,6 +390,35 @@ describe("review point: the stamp cleanup age comes from the stores' max age", (
         );
     });
 
+    it("the keep age follows the stores' own max age, not a fixed one (#490)", async () => {
+        const folder = stampFolder();
+        const now = Date.now();
+        const files = new CommitStampFiles(folder);
+        await files.write("aaaa111", { token: "old", at: now - 150 * HOUR_MS });
+        await files.write("bbbb222", { token: "young", at: now - 100 * HOUR_MS });
+        // A snapshot store keeping results 72 h and a detail store keeping them 24 h: 144 h.
+        const global = memento();
+        const longest = new CommitChecksPersistentCache(global, { maxAgeMs: 72 * HOUR_MS });
+        const shorter = new CiDetailPersistentCache(global, { maxAgeMs: 24 * HOUR_MS });
+        const cleanup = vi.spyOn(CommitStampFiles.prototype, "cleanup");
+        const fences = fenceStore(folder, {
+            keepMs: () => stampKeepAge([longest, shorter]),
+            stampLimit: 1,
+        });
+        await fences.begin(start());
+        await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+        await cleanup.mock.results[0]?.value;
+        expect(
+            existsSync(join(folder, "aaaa111.json")),
+            "a stamp older than twice the longest store max age is deleted",
+        ).toBe(false);
+        expect(
+            existsSync(join(folder, "bbbb222.json")),
+            "a stamp younger than twice the longest store max age (144 h) is kept",
+        ).toBe(true);
+        expect(() => stampKeepAge([]), "no store, no keep age").toThrow();
+    });
+
     it("each cleanup reads the keep age again", async () => {
         const folder = stampFolder();
         await new CommitStampFiles(folder).write("aaaa111", {
@@ -742,43 +772,79 @@ describe("held stamp: a re-run or cancel begun in another window", () => {
         ).toBe("success");
     });
 
-    it("a window's stamp writes for one commit land in the order it made them", async () => {
+    it("a window's stamp writes for one commit land in the order it made them, the retried one first", async () => {
         const folder = stampFolder();
-        // The first rename is refused once, as Windows does while another handle is open.
-        let refuseNext = false;
+        // An in-memory folder: every call settles within microtasks, so the only wait is the
+        // end's retry, which the test holds open while the next action begins.
+        const files = new Map<string, string>();
+        const landed: string[] = [];
+        const kind = (text: string): string =>
+            "holds" in (JSON.parse(text) as object) ? "begin" : "end";
+        // The end's first rename is refused once, as Windows does while another handle is open.
+        let refuseEnd = true;
         const fileSystem: CommitStampFileSystem = {
-            exists: (path) => existsSync(path),
-            readText: (path) => readFileSync(path, "utf8"),
-            mkdir: async (path) => {
-                await mkdir(path, { recursive: true });
+            exists: (path) => files.has(path),
+            readText: (path) => {
+                const text = files.get(path);
+                if (text === undefined) throw failure("ENOENT");
+                return text;
             },
-            create: (path, text) => writeFile(path, text, { flag: "wx" }),
+            mkdir: async () => {},
+            create: async (path, text) => {
+                if (files.has(path)) throw failure("EEXIST");
+                files.set(path, text);
+            },
             rename: async (from, to) => {
-                if (refuseNext) {
-                    refuseNext = false;
+                const text = files.get(from) as string;
+                if (refuseEnd && kind(text) === "end") {
+                    refuseEnd = false;
+                    landed.push("end refused");
                     throw failure("EPERM");
                 }
-                await rename(from, to);
+                files.delete(from);
+                files.set(to, text);
+                landed.push(kind(text));
             },
-            remove: (path) => rm(path, { force: true }),
-            list: (path) => readdir(path),
-            modifiedAt: async (path) => (await stat(path)).mtimeMs,
+            remove: async (path) => {
+                files.delete(path);
+            },
+            list: async () => [...files.keys()].map((path) => path.slice(folder.length + 1)),
+            modifiedAt: async () => Date.now(),
         };
+        let retrying!: () => void;
+        const retried = new Promise<void>((done) => (retrying = done));
+        let resume!: () => void;
+        const resumed = new Promise<void>((done) => (resume = done));
         const a = new CiActionFenceStore(memento(), {
-            stamps: new CommitStampFiles(folder, { fileSystem }),
+            stamps: new CommitStampFiles(folder, {
+                fileSystem,
+                sleep: async () => {
+                    retrying();
+                    await resumed;
+                },
+            }),
             stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
         });
         stores.push(a);
         await a.begin(start());
-        refuseNext = true;
         await a.fail(REPO, HASH, "77");
-        // The end's write is retrying when the next action on the commit begins.
-        await a.begin(start());
-        await vi.waitFor(() =>
-            expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]),
-        );
+        await retried;
+        // The next action on the commit begins while the end's write waits to retry its rename.
+        const next = a.begin(start());
+        // A write not queued behind the end's lands within these turns: nothing here does real IO.
+        for (let turn = 0; turn < 5; turn += 1) {
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop
+            await new Promise((done) => setTimeout(done, 0));
+        }
+        resume();
+        await next;
+        await vi.waitFor(() => expect(landed).toHaveLength(4));
         expect(
-            isHeldStamp(stampIn(folder)),
+            landed,
+            "the end's retried rename must land before the next begin's write, which waits for it",
+        ).toEqual(["begin", "end refused", "end", "begin"]);
+        expect(
+            isHeldStamp(a.stampOf(HASH)),
             "the new action's held stamp, written last, must be what other windows read",
         ).toBe(true);
     });

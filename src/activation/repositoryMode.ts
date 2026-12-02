@@ -47,7 +47,7 @@ import { CommitCiDetailService } from "../services/commitChecks/detailService";
 import { CiDetailPersistentCache } from "../services/commitChecks/detailPersistentCache";
 import { UsualDurationCache } from "../services/commitChecks/ciTiming";
 import { CiGenerations } from "../services/commitChecks/ciGenerations";
-import { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
+import { CiActionFenceStore, stampKeepAge } from "../services/commitChecks/ciActionFence";
 import { CommitStampFiles } from "../services/commitChecks/commitStampFiles";
 import { createCiTrace } from "../services/commitChecks/ciTrace";
 import { CiLogMemoryStore, type CiLogSource } from "../services/commitChecks/ciLogMemoryStore";
@@ -298,8 +298,7 @@ export async function activateRepositoryMode(
             ...(stampFolder && {
                 stamps: new CommitStampFiles(path.join(stampFolder, "ci-commit-stamps")),
                 // Read at each cleanup, once both stores below exist.
-                stampKeepMs: (): number =>
-                    2 * Math.max(commitChecksStore.maxAge(), commitCiDetailStore.maxAge()),
+                stampKeepMs: (): number => stampKeepAge([commitChecksStore, commitCiDetailStore]),
                 legacyState: context.globalState,
             }),
         });
