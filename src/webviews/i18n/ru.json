@@ -576,6 +576,7 @@
     "commit.checks.tab.waitingCancel": "Ожидание применения отмены",
     "commit.checks.tab.rerunNotSeen": "Перезапуск пока не виден — Обновить",
     "commit.checks.tab.cancelNotSeen": "Отмена пока не видна — Обновить",
+    "commit.checks.tab.mayBeOld": "Другое окно перезапустило или отменило CI для этого коммита. Результаты могут быть устаревшими.",
     "commit.checks.tab.actionFailed": "Не удалось запустить действие: {error}",
     "commit.checks.tab.actionUncertain": "Запрос, возможно, отправлен; обновление",
     "commit.checks.tab.writeScopeHelpGithub": "У вас нет прав на перезапуск или отмену рабочих процессов в этом репозитории.",

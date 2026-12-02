@@ -494,6 +494,55 @@ describe("Checks tab write actions", () => {
         expect(fenceLabel(container)).toBeUndefined();
     });
 
+    it("a detail that may be old says so and offers no action on it (#490)", () => {
+        const { container } = openPane(failedDetail({ mayBeOld: true }));
+        expect(
+            container.querySelector('[data-testid="ci-may-be-old"]')?.textContent,
+            "the view says another window's action may have outdated the detail",
+        ).toBe("Another window re-ran or canceled CI for this commit. Results may be out of date.");
+        expect(
+            button(container, "Re-run failed"),
+            "no re-run of a possibly old run",
+        ).toBeUndefined();
+        expect(button(container, "Re-run job"), "no re-run of a possibly old job").toBeUndefined();
+
+        replyDetail(failedDetail());
+        expect(container.querySelector('[data-testid="ci-may-be-old"]')).toBeNull();
+        expect(
+            button(container, "Re-run failed"),
+            "a current detail offers it again",
+        ).toBeDefined();
+    });
+
+    it("a possibly old complete detail keeps polling on the pending ladder (#490)", () => {
+        vi.useFakeTimers();
+        openPane(failedDetail({ mayBeOld: true }));
+        const before = posted("requestCommitCiDetail").length;
+        act(() => vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]!));
+        expect(
+            posted("requestCommitCiDetail"),
+            "a possibly old detail keeps the ladder going",
+        ).toHaveLength(before + 1);
+
+        replyDetail(failedDetail());
+        const settled = posted("requestCommitCiDetail").length;
+        act(() => vi.advanceTimersByTime(10 * 60_000));
+        expect(posted("requestCommitCiDetail"), "a current complete detail stops it").toHaveLength(
+            settled,
+        );
+    });
+
+    it("a possibly old 'no checks' answer keeps polling on the pending ladder (#490)", () => {
+        vi.useFakeTimers();
+        openPane(failedDetail({ outcome: "none", runs: [], mayBeOld: true }));
+        const before = posted("requestCommitCiDetail").length;
+        act(() => vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]!));
+        expect(
+            posted("requestCommitCiDetail"),
+            "a 'no checks' answer read while another window acted keeps the ladder going",
+        ).toHaveLength(before + 1);
+    });
+
     it("sign-in invalidation releases the busy action the host discards", () => {
         const { container } = openPane(failedDetail());
         click(button(container, "Re-run failed"));

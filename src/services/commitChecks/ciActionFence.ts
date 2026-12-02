@@ -72,6 +72,18 @@ export function isHeldStamp(stamp: string | undefined): boolean {
     return stamp?.startsWith(HELD_PREFIX) === true;
 }
 
+/**
+ * How long a stamp is kept: twice the longest max age of the stores, read now, so every entry
+ * saved before a stamp is past its own max age before that stamp can be deleted.
+ *
+ * @param stores - The stores whose entries carry stamps; at least one.
+ * @throws Error when no store is given, since no keep age can be read then.
+ */
+export function stampKeepAge(stores: readonly { maxAge(): number }[]): number {
+    if (stores.length === 0) throw new Error("stampKeepAge needs at least one store");
+    return 2 * Math.max(...stores.map((store) => store.maxAge()));
+}
+
 /** The target's state when the user clicked; the evidence rules compare against it. */
 interface CiActionFenceBefore {
     readonly attempt?: number;

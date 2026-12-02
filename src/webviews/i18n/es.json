@@ -566,6 +566,7 @@
     "commit.checks.tab.waitingCancel": "Esperando a que se aplique la cancelación",
     "commit.checks.tab.rerunNotSeen": "Aún no se ve la nueva ejecución — Actualizar",
     "commit.checks.tab.cancelNotSeen": "Aún no se ve la cancelación — Actualizar",
+    "commit.checks.tab.mayBeOld": "Otra ventana volvió a ejecutar o canceló la CI de este commit. Es posible que los resultados estén desactualizados.",
     "commit.checks.tab.actionFailed": "No se pudo iniciar la acción: {error}",
     "commit.checks.tab.actionUncertain": "Es posible que la solicitud se haya enviado; actualizando",
     "commit.checks.tab.writeScopeHelpGithub": "No tiene permiso para volver a ejecutar ni cancelar flujos de trabajo en este repositorio.",

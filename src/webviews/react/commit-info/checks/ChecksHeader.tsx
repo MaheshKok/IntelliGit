@@ -138,6 +138,14 @@ function HeaderActions({
     const [confirming, setConfirming] = React.useState<string | null>(null);
     const fence = detail?.actionFence;
     if (fence) return <FenceLabel fence={fence} onRefresh={onRefresh} />;
+    // Another window's re-run or cancel may have outdated this detail: no action on it.
+    if (detail?.mayBeOld) {
+        return (
+            <span role="status" data-testid="ci-may-be-old" style={runLineStyle}>
+                {t("commit.checks.tab.mayBeOld")}
+            </span>
+        );
+    }
     const capabilities = detail?.capabilities;
     const run = onAction ? actionRun : undefined;
     if (!run || !capabilities) return null;

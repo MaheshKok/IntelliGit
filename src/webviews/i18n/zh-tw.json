@@ -546,6 +546,7 @@
     "commit.checks.tab.waitingCancel": "正在等待取消生效",
     "commit.checks.tab.rerunNotSeen": "尚未看到重新執行 — 重新整理",
     "commit.checks.tab.cancelNotSeen": "尚未看到取消 — 重新整理",
+    "commit.checks.tab.mayBeOld": "另一個視窗重新執行或取消了此提交的 CI。結果可能已過時。",
     "commit.checks.tab.actionFailed": "無法啟動該動作：{error}",
     "commit.checks.tab.actionUncertain": "要求可能已傳送；正在重新整理",
     "commit.checks.tab.writeScopeHelpGithub": "你沒有權限在此存放庫中重新執行或取消工作流程。",

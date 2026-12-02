@@ -566,6 +566,7 @@
     "commit.checks.tab.waitingCancel": "A aguardar que o cancelamento tenha efeito",
     "commit.checks.tab.rerunNotSeen": "Nova execução ainda não visível — Atualizar",
     "commit.checks.tab.cancelNotSeen": "Cancelamento ainda não visível — Atualizar",
+    "commit.checks.tab.mayBeOld": "Outra janela voltou a executar ou cancelou a CI deste commit. Os resultados podem estar desatualizados.",
     "commit.checks.tab.actionFailed": "Não foi possível iniciar a ação: {error}",
     "commit.checks.tab.actionUncertain": "O pedido pode ter sido enviado; a atualizar",
     "commit.checks.tab.writeScopeHelpGithub": "Não tem permissão para executar novamente ou cancelar workflows neste repositório.",

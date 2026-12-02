@@ -13,7 +13,12 @@ import type {
 import type { CiGenerations, CiOperationContext } from "../services/commitChecks/ciGenerations";
 import type { CiLogMemoryStore } from "../services/commitChecks/ciLogMemoryStore";
 import type { CiLogTarget } from "../services/commitChecks/coordinator";
-import { entryOf, snapshotOf, withoutSnapshot } from "../services/commitChecks/detailService";
+import {
+    entryOf,
+    outdatedCheckOf,
+    snapshotOf,
+    withoutSnapshot,
+} from "../services/commitChecks/detailService";
 import type { CommitChecksFetchOptions } from "../services/commitChecks/service";
 import type { CiActionRequest, CiLogJob } from "../services/commitChecks/types";
 import { isValidGitHash } from "../services/gitHelpers";
@@ -86,6 +91,22 @@ async function rereadAnnotations(
     await annotations.refresh({ ...target, detail });
     const latest = shown();
     if (latest) post(latest);
+}
+
+/**
+ * The copy of the shown detail a view is sent. The annotations ride on it only, never on a
+ * cached detail. The outdated check is read with no await before the post: another window's
+ * re-run or cancel may have begun while the reply waited, or since the detail was first posted.
+ */
+function postedCopy(
+    detail: CommitCiDetail,
+    view: CommitCiDetail["annotations"] | undefined,
+    outdated: (() => boolean) | undefined,
+): CommitCiDetail {
+    const annotated = view ? { ...detail, annotations: view } : detail;
+    return !annotated.mayBeOld && outdated?.() === true
+        ? { ...annotated, mayBeOld: true }
+        : annotated;
 }
 
 /** A host's way to run CI write actions for the repository it shows. */
@@ -177,6 +198,8 @@ export async function answerCommitCiDetailRequest(
     let detail: CommitCiDetail | undefined;
     let newest = -1;
     let shownEntry: unknown;
+    // The shown detail's outdated check, kept here because the shown copy drops it.
+    let shownCheck: (() => boolean) | undefined;
     let held: ReturnType<typeof requestOutcome>;
     // Set when any update carries a failed Refresh's outcome, even one dropped below for newer data.
     let refreshFailed = false;
@@ -194,6 +217,8 @@ export async function answerCommitCiDetailRequest(
         } else if (snapshot !== undefined) {
             newest = snapshot;
         }
+        // A re-post of the shown copy, or a dropped page's outcome on it, keeps the shown check.
+        if (next === update && update !== detail) shownCheck = outdatedCheckOf(update);
         if (entry !== undefined) {
             if (entry !== shownEntry) held = undefined;
             shownEntry = entry;
@@ -203,9 +228,8 @@ export async function answerCommitCiDetailRequest(
         detail =
             next &&
             withoutSnapshot(fences ? withFence(next, fences.fenceFor(repoKey, hash)) : next);
-        // The annotations ride on the posted copy only, never on a cached detail.
-        const view = detail && source.annotations?.viewFor(repoKey, hash);
-        const posted = detail && view ? { ...detail, annotations: view } : detail;
+        const posted =
+            detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
     };
     const read = async (
