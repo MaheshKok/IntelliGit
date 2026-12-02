@@ -1514,48 +1514,64 @@ describe("issue #499 item 1: the commit's lock around a stamp update", () => {
         );
     });
 
-    it("keeps another window's lock that replaced the stale one cleanup saw", async () => {
-        const disk = memoryDisk();
-        disk.files.set(LOCK, { text: "crashed", at: 0 });
-        disk.advance(STAMP_LOCK_STALE_MS + 1);
-        let judged!: () => void;
-        const cleanupJudged = new Promise<void>((resolve) => (judged = resolve));
-        let resume!: () => void;
-        const cleanupResumes = new Promise<void>((resolve) => (resume = resolve));
-        const cleaner = new CommitStampFiles(FOLDER, {
-            ...disk,
-            fileSystem: {
-                ...disk.fileSystem,
-                // Cleanup has judged the crashed lock stale and waits before acting on it.
-                modifiedAt: async (path) => {
-                    const at = await disk.fileSystem.modifiedAt(path);
-                    if (path === LOCK && at === 0) {
-                        judged();
-                        await cleanupResumes;
-                    }
-                    return at;
+    it.each([
+        ["", false],
+        [", even when putting it back is refused once", true],
+    ])(
+        "keeps another window's lock that replaced the stale one cleanup saw%s",
+        async (_, refuse) => {
+            const disk = memoryDisk();
+            disk.files.set(LOCK, { text: "crashed", at: 0 });
+            disk.advance(STAMP_LOCK_STALE_MS + 1);
+            let judged!: () => void;
+            const cleanupJudged = new Promise<void>((resolve) => (judged = resolve));
+            let resume!: () => void;
+            const cleanupResumes = new Promise<void>((resolve) => (resume = resolve));
+            let refused = !refuse;
+            const cleaner = new CommitStampFiles(FOLDER, {
+                ...disk,
+                fileSystem: {
+                    ...disk.fileSystem,
+                    // Windows refuses the create while the moved-aside file's handle closes.
+                    create: async (path, text) => {
+                        if (path === LOCK && !refused) {
+                            refused = true;
+                            throw failure("EBUSY");
+                        }
+                        await disk.fileSystem.create(path, text);
+                    },
+                    // Cleanup has judged the crashed lock stale and waits before acting on it.
+                    modifiedAt: async (path) => {
+                        const at = await disk.fileSystem.modifiedAt(path);
+                        if (path === LOCK && at === 0) {
+                            judged();
+                            await cleanupResumes;
+                        }
+                        return at;
+                    },
                 },
-            },
-        });
-        const cleanup = cleaner.cleanup(2 * PERSISTED_MAX_AGE_MS, 1_000);
-        await cleanupJudged;
-        // Window B takes the crashed lock over and is writing.
-        const bPaused = disk.pauseNext(isTemp);
-        const bUpdate = new CommitStampFiles(FOLDER, disk).update(HASH, () => ({
-            token: "b",
-            at: 1,
-        }));
-        await bPaused.reached;
-        const bLock = disk.files.get(LOCK)?.text;
-        resume();
-        await cleanup;
-        expect(
-            disk.files.get(LOCK)?.text,
-            "cleanup must not delete window B's live lock in place of the crashed one it judged",
-        ).toBe(bLock);
-        bPaused.release();
-        await bUpdate;
-    });
+            });
+            const cleanup = cleaner.cleanup(2 * PERSISTED_MAX_AGE_MS, 1_000);
+            await cleanupJudged;
+            // Window B takes the crashed lock over and is writing.
+            const bPaused = disk.pauseNext(isTemp);
+            const bUpdate = new CommitStampFiles(FOLDER, disk).update(HASH, () => ({
+                token: "b",
+                at: 1,
+            }));
+            await bPaused.reached;
+            const bLock = disk.files.get(LOCK)?.text;
+            resume();
+            await cleanup;
+            expect(refused, "the put-back was refused when the case says so").toBe(true);
+            expect(
+                disk.files.get(LOCK)?.text,
+                "cleanup must not delete window B's live lock in place of the crashed one it judged",
+            ).toBe(bLock);
+            bPaused.release();
+            await bUpdate;
+        },
+    );
 
     it("never removes a lock taken over from it while its release was under way", async () => {
         const disk = memoryDisk();

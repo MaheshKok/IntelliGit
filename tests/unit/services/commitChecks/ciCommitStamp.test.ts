@@ -622,8 +622,8 @@ describe("commit stamp cleanup and size limit", () => {
         const b = track(openWindow(global, memento(), { now: () => now }));
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
         await rerunInWindow(a);
-        // The re-run's end lands first: a write still in flight when the clock jumps two days
-        // is past its deadline and is refused.
+        // The re-run's end has landed before the clock jumps two days: this case is about the
+        // cleanup of that expired stamp, not about a write the jump would put past its deadline.
         await stampsSettled();
 
         now += 2 * PERSISTED_MAX_AGE_MS + 1;

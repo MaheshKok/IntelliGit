@@ -256,7 +256,18 @@ export class CommitStampFiles {
             await this.fileSystem.rename(aside, lock).catch(() => undefined);
             throw error;
         }
-        if (!removable(held, at)) await this.fileSystem.create(lock, held).catch(() => undefined);
+        if (!removable(held, at)) {
+            try {
+                await this.fileSystem.create(lock, held);
+            } catch (error) {
+                // EEXIST: a newer lock is in place, the race described above. Anything else:
+                // moved back as it was, and the caller tries again or leaves it.
+                if (errorCode(error) !== "EEXIST") {
+                    await this.fileSystem.rename(aside, lock).catch(() => undefined);
+                    throw error;
+                }
+            }
+        }
         await this.fileSystem.remove(aside);
     }
 

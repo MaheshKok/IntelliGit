@@ -7,7 +7,10 @@ import type { CiJob, CiRun, CommitCiDetailData } from "../../../../src/types";
 import type { GitOps } from "../../../../src/git/operations";
 import type { CommitChecksProvider } from "../../../../src/services/commitChecks/types";
 import { CiGenerations } from "../../../../src/services/commitChecks/ciGenerations";
-import { CommitChecksCoordinator } from "../../../../src/services/commitChecks/coordinator";
+import {
+    ACCOUNT_ATTEMPTS,
+    CommitChecksCoordinator,
+} from "../../../../src/services/commitChecks/coordinator";
 import type { RequiredChecks } from "../../../../src/services/commitChecks/requiredChecks";
 import { CommitCiDetailService } from "../../../../src/services/commitChecks/detailService";
 import { NO_CI_CAPABILITIES } from "../../../../src/shared/ci/capabilities";
@@ -180,6 +183,39 @@ describe("issue #499 item 2: this window's invalidate() while the merge rule is 
             (await reply)?.outcome,
             "a reply whose detail this window invalidated during the last account check must not carry that detail",
         ).toBe("success");
+    });
+
+    it("sends the account-change answer, not a re-read, once every account try has ended", async () => {
+        let account = 0;
+        let switchNext = false;
+        // Each try's last account read sees another account: the sign-in changed every time.
+        const accountKey = async (): Promise<string> => {
+            if (switchNext) {
+                switchNext = false;
+                account += 1;
+            }
+            return `account-${account}`;
+        };
+        const getDetail = vi.fn<() => Promise<CommitCiDetailData>>().mockResolvedValue(OLD_DETAIL);
+        const { coordinator, details, generations } = setUp(
+            getDetail,
+            async () => ({ status: "known", names: ["test"] }),
+            accountKey,
+        );
+        let checks = 0;
+        vi.spyOn(details, "isStillServable").mockImplementation(() => {
+            checks += 1;
+            if (checks > ACCOUNT_ATTEMPTS) return false;
+            switchNext = true;
+            return true;
+        });
+
+        await coordinator.getDetail(HASH, {}, generations.capture(REPO));
+
+        expect(
+            getDetail,
+            "the account-change answer ends the read: an earlier try's detail starts no new one",
+        ).toHaveBeenCalledTimes(ACCOUNT_ATTEMPTS);
     });
 });
 
