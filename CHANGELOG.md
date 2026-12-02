@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.46] - 2026-12-02
+
+### Fixed
+
+- On drives that cannot make hard links, such as WinFsp drives, a changelist file that was only half saved when VS Code closed or crashed no longer stops your changelists from saving. IntelliGit now finishes that file the next time. If the file holds anything other than the start of what IntelliGit was saving, IntelliGit still stops and asks you to check it.
+
 ## [0.43.45] - 2026-12-01
 
 ### Fixed

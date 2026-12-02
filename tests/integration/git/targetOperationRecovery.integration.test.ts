@@ -157,6 +157,8 @@ const cases: {
         candidate: "replaced",
     },
     { kind: "cherry-pick", scenario: "partialInstall", stop: "beforeInstall:affected" },
+    { kind: "cherry-pick", scenario: "partialTarget", stop: "beforeInstall:affected" },
+    { kind: "cherry-pick", scenario: "orphanTarget", stop: "beforeInstall:affected" },
     ...[
         "markerless",
         "unrelatedAtLock",
@@ -344,6 +346,16 @@ it.each(cases)(
                                 path.join(root, ".intelligit-recovery", id, "0.install"),
                                 scenario === "partialInstall" ? "cur" : "foreign\n",
                             );
+                        // A half-written target looks the same whether the no-hard-link copy or
+                        // another program made it, with or without the install source beside it.
+                        if (scenario.endsWith("Target") && point === "beforeInstall:affected") {
+                            await writeFile(path.join(root, "affected"), "cur");
+                            if (scenario === "partialTarget")
+                                await writeFile(
+                                    path.join(root, ".intelligit-recovery", id, "0.install"),
+                                    "current\n",
+                                );
+                        }
                         if (scenario === "affectedAtPublication" && point === "beforeIndexPublish")
                             await writeFile(path.join(root, "affected"), "external\n");
                         if (scenario === "nativeAtQuit" && point === "beforeQuit")
@@ -476,13 +488,29 @@ it.each(cases)(
                 await store.connect(root, gitDir);
                 lease = await store.acquireTargetOperationLease(root);
                 const recovered = store.get(root);
+                const restarted = () =>
+                    abortTargetNativeOperation(git, persistence, store, lease, {
+                        id,
+                        revision: recovered.revision,
+                        expectedPhase: recovered.pendingTargetOperation!.phase,
+                    });
+                if (scenario.endsWith("Target")) {
+                    await expect(
+                        restarted(),
+                        "a prefix file at the target may be another program's, even beside a complete install source",
+                    ).rejects.toThrow("collided with changed bytes");
+                    await expect(readFile(path.join(root, "affected"), "utf8")).resolves.toBe(
+                        "cur",
+                    );
+                    expect(
+                        store.get(root).pendingTargetOperation,
+                        "refused recovery must retain the durable pending fence",
+                    ).toBeDefined();
+                    return;
+                }
                 if (recovered.pendingTargetOperation)
                     await expect(
-                        abortTargetNativeOperation(git, persistence, store, lease, {
-                            id,
-                            revision: recovered.revision,
-                            expectedPhase: recovered.pendingTargetOperation.phase,
-                        }),
+                        restarted(),
                         "a restarted abort must finish from the last durable checkpoint",
                     ).resolves.toBeUndefined();
             } else

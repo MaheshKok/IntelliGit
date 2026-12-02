@@ -251,6 +251,44 @@ describe("authoritative worktree changelist persistence", () => {
         });
     });
 
+    it("finishes a recovery object that a crash left half-written", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const bytes = Buffer.from("recovery bytes");
+        const hash = await persistence.storeTargetOperationObject(bytes);
+        const filename = path.join(persistence.evidenceDirectory, `${hash}.bin`);
+        await writeFile(filename, bytes.subarray(0, 4));
+
+        await expect(persistence.storeTargetOperationObject(bytes)).resolves.toBe(hash);
+
+        expect(await readFile(filename)).toEqual(bytes);
+    });
+
+    it("finishes a migration backup that a crash left half-written", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const value = { root, legacy: undefined, state: new ChangelistStore().get(root) };
+        await persistence.backup(value);
+        const filename = path.join(persistence.directory, "migration.json");
+        const bytes = await readFile(filename);
+        await writeFile(filename, bytes.subarray(0, 10));
+
+        await persistence.backup(value);
+
+        expect(await readFile(filename)).toEqual(bytes);
+    });
+
+    it("still refuses a recovery object that holds other bytes", async () => {
+        const persistence = await ChangelistPersistence.open(root, gitDir);
+        const bytes = Buffer.from("recovery bytes");
+        const hash = await persistence.storeTargetOperationObject(bytes);
+        const filename = path.join(persistence.evidenceDirectory, `${hash}.bin`);
+        await writeFile(filename, "rescue");
+
+        await expect(persistence.storeTargetOperationObject(bytes)).rejects.toThrow(
+            "Changelist metadata requires review and will not be overwritten.",
+        );
+        expect(await readFile(filename, "utf8")).toBe("rescue");
+    });
+
     it.each(["intelligit", path.join("intelligit", "changelists")])(
         "refuses a linked %s directory when realpath reports an unrecognized volume",
         async (linked) => {
