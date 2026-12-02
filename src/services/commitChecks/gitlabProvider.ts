@@ -49,7 +49,7 @@ import {
     paginate,
     type PaginateResult,
 } from "./paginate";
-import { RequestGateCooldownError } from "./requestGate";
+import { RequestGateCooldownError, requireSignedInAccount } from "./requestGate";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
 import { UNKNOWN_REQUIRED, type RequiredChecks } from "./requiredChecks";
 import { uniqueJobDurations, type UsualDuration } from "./ciTiming";
@@ -358,7 +358,14 @@ export class GitLabProvider implements CommitChecksProvider {
         const token = await this.readToken(gitLabRef.host, "");
         if (typeof token !== "string") throw new Error(token.error ?? token.summary);
         const url = `${projectApiUrl(gitLabRef)}/jobs/${encodeURIComponent(job.jobId)}/trace`;
-        return this.downloadLog(url, gitlabHeaders(token), signal);
+        const headers = gitlabHeaders(token);
+        return this.downloadLog(url, headers, signal, undefined, undefined, async () =>
+            requireSignedInAccount(
+                headers,
+                await this.accountKey(ref),
+                vscode.l10n.t("The signed-in account changed during the request."),
+            ),
+        );
     }
 
     /**

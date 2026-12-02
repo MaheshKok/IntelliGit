@@ -666,6 +666,8 @@ describe("createCommitChecksProviders", () => {
             signal,
             `${cloudBase}/`,
             ["authorization"],
+            // The account check each redirect hop that keeps the token runs first (#496 item 2).
+            expect.any(Function),
         );
     });
 });

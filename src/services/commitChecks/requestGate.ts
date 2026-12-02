@@ -342,6 +342,28 @@ export function enclosingTokenAccount(): TokenAccountScope | undefined {
 /** Inside a {@link withTokenAccount} scope, a request's credential was not tagged for its account. */
 class CredentialAccountError extends Error {}
 
+/**
+ * Before `headers` are sent again (a redirect hop), refuses them unless `current`, the account read
+ * right now, is still the one they were tagged with: another window may have switched since the
+ * token was read. Flags the enclosing {@link withTokenAccount} scope like a refusal in the gate.
+ *
+ * @param headers - The tagged headers the request would carry.
+ * @param current - The signed-in account, read right before the request.
+ * @param message - The user-facing (localized) failure text; this module has no l10n of its own.
+ * @throws CredentialAccountError when the accounts differ or the headers carry no tag.
+ */
+export function requireSignedInAccount(
+    headers: object,
+    current: string | undefined,
+    message: string,
+): void {
+    const credential = credentialOf(headers);
+    if (credential !== undefined && credential === current) return;
+    const scope = tokenAccounts.getStore();
+    if (scope) scope.refused = true;
+    throw new CredentialAccountError(message);
+}
+
 /** One admitted task's slot; `active` turns false when the slot is released. */
 interface SlotLease {
     readonly gate: ProviderRequestGate;

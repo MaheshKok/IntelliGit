@@ -6,6 +6,7 @@ import { createHash } from "crypto";
 import type { ProviderId } from "../../types";
 import { buildCiLogExcerpt, findFirstErrorLine, type CiLogErrorRules } from "./firstErrorLine";
 import type { DownloadedText } from "./http";
+import { withTokenAccount } from "./requestGate";
 import type { ProviderRepoRef } from "./types";
 
 /** Logs one window keeps in memory (a design constant; each log is at most 50 MB). */
@@ -22,6 +23,11 @@ export interface CiLogSource {
     attempt?: number;
     /** Name of the job's first failed step, when the detail lists one. */
     failedStep?: string;
+    /**
+     * The signed-in account the job was listed under; the download refuses a token of another.
+     * Absent for a provider without accounts and for an E2E fixture's log.
+     */
+    account?: string;
 }
 
 /** A stored log. */
@@ -175,7 +181,13 @@ export class CiLogMemoryStore {
     private startDownload(key: string, source: CiLogSource): InflightLoad {
         const controller = new AbortController();
         const generation = this.generation;
-        const promise = this.options.download(source, controller.signal).then(
+        const download = () => this.options.download(source, controller.signal);
+        const { account } = source;
+        const downloaded =
+            account === undefined
+                ? download()
+                : withTokenAccount({ account, refused: false }, download);
+        const promise = downloaded.then(
             (downloaded) => {
                 if (generation !== this.generation) throw abortError();
                 this.inflight.delete(key);

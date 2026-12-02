@@ -10,6 +10,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitOps } from "../../../src/git/operations";
+import type { ChangedSinceGreen } from "../../../src/services/commitChecks/changedSinceGreen";
 import type { CredentialStore } from "../../../src/services/commitChecks/credentialStore";
 import type {
     CiActionRequest,
@@ -28,13 +29,20 @@ vi.mock("vscode", () => ({
 }));
 
 import { createCommitChecksProviders } from "../../../src/activation/commitChecksProviders";
+import { BitbucketCloudProvider } from "../../../src/services/commitChecks/bitbucketCloudProvider";
 import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
 import { runCiAction } from "../../../src/services/commitChecks/ciActions";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
-import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
+import { CiLogMemoryStore } from "../../../src/services/commitChecks/ciLogMemoryStore";
+import {
+    ACCOUNT_ATTEMPTS,
+    ACCOUNT_CHANGED,
+    CommitChecksCoordinator,
+} from "../../../src/services/commitChecks/coordinator";
 import { CiDetailPersistentCache } from "../../../src/services/commitChecks/detailPersistentCache";
 import { CommitCiDetailService } from "../../../src/services/commitChecks/detailService";
 import { GitHubProvider } from "../../../src/services/commitChecks/githubProvider";
+import { GitLabProvider } from "../../../src/services/commitChecks/gitlabProvider";
 import { CommitChecksPersistentCache } from "../../../src/services/commitChecks/persistentCache";
 import {
     CommitChecksRequestGateRegistry,
@@ -109,7 +117,9 @@ function forge(route: (url: string, who: Who | undefined) => Answer): Sent[] {
         cb: (response: unknown) => void,
     ) => {
         const who = (["A", "B"] as const).find(
-            (account) => headers.Authorization === `Bearer token-${account}`,
+            (account) =>
+                headers.Authorization === `Bearer token-${account}` ||
+                headers["PRIVATE-TOKEN"] === `token-${account}`,
         );
         sent.push({ method, url, who, headers });
         const answer = route(url, who);
@@ -420,14 +430,16 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         );
         expect(target?.source.ref, "control: the coordinator names a log target").toBeDefined();
 
+        // The window's log store with the loader src/activation/repositoryMode.ts:329-340 gives it.
+        const store = new CiLogMemoryStore({
+            download: (source, abort) => w.provider.getJobLog!(source.ref!, source, abort),
+        });
+
         // Another window has B signed in just as the download reads its token.
         auth.switchForOneRead("B");
-        // The call src/activation/repositoryMode.ts:339 makes for the window's log store.
-        const log = await w.provider.getJobLog!(
-            target!.source.ref!,
-            target!.source,
-            signal(),
-        ).catch((reason: unknown) => reason);
+        const log = await store
+            .load(target!.key, target!.source)
+            .catch((reason: unknown) => reason);
 
         expect(auth.state.readsOfB, "control: the download's token read saw B").toBe(1);
         expect(
@@ -502,6 +514,53 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         ).not.toContain("B");
     });
 
+    it("#496 item 1 (a) (attempt history, bounded retry): with the account flipping on every read, the read is tried ACCOUNT_ATTEMPTS times, then answers unavailable", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        // Every provider read's token read sees B, so no attempt can finish under A.
+        w.hooks.onAttemptHistory = () => {
+            auth.state.oneRead = "B";
+        };
+
+        const answer = await w.coordinator.attemptHistory(SEL, () => true);
+
+        expect(
+            w.reads.filter((read) => read === `getAttemptHistory ${SEL}`).length,
+            "the read is tried ACCOUNT_ATTEMPTS times, then stops",
+        ).toBe(ACCOUNT_ATTEMPTS);
+        expect(answer, "the read answers unavailable").toBeNull();
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge",
+        ).not.toContain("B");
+    });
+
+    it("#496 item 1 (c) (annotations, bounded retry): with the account flipping on every read, the read is tried ACCOUNT_ATTEMPTS times, then fails", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        w.hooks.onAnnotations = () => {
+            auth.state.oneRead = "B";
+        };
+
+        const answer = await w.coordinator
+            .annotations(SEL, CHECK_RUN, () => true)
+            .catch((reason: unknown) => reason);
+
+        expect(
+            w.reads.filter((read) => read === `getAnnotations ${CHECK_RUN}`).length,
+            "the read is tried ACCOUNT_ATTEMPTS times, then stops",
+        ).toBe(ACCOUNT_ATTEMPTS);
+        expect(answer, "the read fails with the account-changed reason").toEqual(
+            new Error(ACCOUNT_CHANGED()),
+        );
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge",
+        ).not.toContain("B");
+    });
+
     /** The Checks tab's "changed since last green" ask for the failed job. */
     const sinceGreen = {
         hash: SEL,
@@ -525,7 +584,7 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         // A cache miss under B is what would tempt a walk to fetch.
         w.hooks.onAccount = () => auth.switchForOneRead("B");
 
-        await w.coordinator.changedSinceGreen(sinceGreen, REPO);
+        await w.coordinator.changedSinceGreen(sinceGreen, REPO).catch(() => undefined);
 
         expect(auth.state.readsOfB, "control: a walk account read saw B").toBe(1);
         expect(sent, "the walk reads caches and git only").toEqual([]);
@@ -549,28 +608,32 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         const auth = signIn();
         forge(githubReads);
         const w = windowOver();
-        // This window read the ancestor under both accounts earlier: each answer is saved under
-        // its own account's key. The selected commit's detail is A's.
-        auth.state.current = "B";
-        await w.coordinator.getChecks(ANC);
-        auth.state.current = "A";
-        await w.coordinator.getChecks(ANC);
-        await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+        // This window read both commits under both accounts earlier: each answer is saved under
+        // its own account's key.
+        for (const who of ["B", "A"] as const) {
+            auth.state.current = who;
+            await w.coordinator.getChecks(ANC);
+            await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+        }
         auth.state.readsOfB = 0;
-        // On 7073c762 the walk reads the account once per cache read: the selected commit's
-        // detail first, then the ancestor's checks.
+        // The other window has B signed in for the walk's second and third account reads, then A
+        // again. A walk that reads the account once per cache read (7073c762) reads the selected
+        // commit's detail and then the ancestor's checks; whichever of them lands on B, B's saved
+        // pass is in reach.
         let accountReads = 0;
         w.hooks.onAccount = () => {
             accountReads += 1;
-            if (accountReads === 2) auth.switchForOneRead("B");
+            if (accountReads === 2 || accountReads === 3) auth.state.oneRead = "B";
         };
 
-        const answer = await w.coordinator.changedSinceGreen(sinceGreen, REPO);
+        const answer = await w.coordinator
+            .changedSinceGreen(sinceGreen, REPO)
+            .catch((reason: unknown) => reason);
 
-        expect(auth.state.readsOfB, "control: one walk account read saw B").toBe(1);
+        expect(auth.state.readsOfB, "control: a walk account read saw B").toBeGreaterThan(0);
         expect(
-            answer?.lastGreen,
-            "the job failed at the ancestor for A, so A has no last green; B's saved pass must not answer",
+            answer instanceof Error ? null : (answer as ChangedSinceGreen | undefined)?.lastGreen,
+            "the job failed at the ancestor for A, so A has no last green (or the walk fails); B's saved pass must not answer",
         ).toBeNull();
     });
 });
@@ -629,6 +692,131 @@ describe("#496 item 2: a job-log download checks the account on every redirect h
             });
             expect(
                 sent.filter((request) => request.url === moved).map((request) => request.who),
+                "the hop after the switch never carries A's stale token",
+            ).not.toContain("A");
+        },
+    );
+
+    it("#496 item 2 (same-origin redirect) control: with no switch the hop is sent with A's token and the log downloads", async () => {
+        const { github, logsUrl, read } = logOver();
+        const moved = new URL(`/_moved/${JOB_ID}`, github.apiUrl(REF)).href;
+        const sent = forge((url, who) => {
+            if (url === logsUrl) return { statusCode: 302, headers: { location: moved } };
+            if (url === moved) return who ? { body: LOG[who] } : { statusCode: 401 };
+            throw new Error(`unexpected request ${url}`);
+        });
+
+        const log = await read();
+
+        expect(log).toEqual({ text: LOG.A, truncated: false });
+        expect(sent.map(({ url, who }) => ({ url, who }))).toEqual([
+            { url: logsUrl, who: "A" },
+            { url: moved, who: "A" },
+        ]);
+    });
+
+    it("#496 item 2 (same-origin redirect, this window signs out and back in as A): the hop after the sign-in change is not sent", async () => {
+        const { generations, github, logsUrl, read } = logOver();
+        const moved = new URL(`/_moved/${JOB_ID}`, github.apiUrl(REF)).href;
+        const sent = forge((url, who) => {
+            if (url === logsUrl) {
+                // The account stays A; only this window's sign-in generation moves.
+                generations.bumpAuth();
+                return { statusCode: 302, headers: { location: moved } };
+            }
+            if (url === moved) return who ? { body: LOG[who] } : { statusCode: 401 };
+            throw new Error(`unexpected request ${url}`);
+        });
+
+        await read();
+
+        expect(sent[0], "control: hop 1 went out with A's token").toMatchObject({
+            url: logsUrl,
+            who: "A",
+        });
+        expect(
+            sent.filter((request) => request.url === moved),
+            "the token read before the sign-in change is not carried to the next hop",
+        ).toEqual([]);
+    });
+
+    /** The providers that read a stored token, built by activation over one store every window shares. */
+    const tokenProviders = [
+        [
+            "GitLab",
+            (provider: CommitChecksProvider) => provider instanceof GitLabProvider,
+            { host: "gitlab.com", owner: "o", repo: "r" },
+        ],
+        [
+            "Bitbucket Cloud",
+            (provider: CommitChecksProvider) => provider instanceof BitbucketCloudProvider,
+            { host: "bitbucket.org", workspace: "o", repo: "r" },
+        ],
+    ] as const;
+
+    function tokenLogOver(isProvider: (provider: CommitChecksProvider) => boolean) {
+        const stored = { current: "A" as Who };
+        const store = { get: async () => `token-${stored.current}` } as unknown as CredentialStore;
+        const provider = createCommitChecksProviders(
+            new CommitChecksRequestGateRegistry("paused"),
+            store,
+            undefined,
+            new CiGenerations(),
+        ).find(isProvider);
+        if (!provider?.getJobLog) throw new Error("activation built no such provider");
+        return { stored, provider };
+    }
+
+    it.each(tokenProviders)(
+        "#496 item 2 (%s, same-origin redirect) control: with no switch the hop is sent with A's token and the log downloads",
+        async (_name, isProvider, ref) => {
+            const { provider } = tokenLogOver(isProvider);
+            let first: string | undefined;
+            const sent = forge((url, who) => {
+                first ??= url;
+                if (url === first)
+                    return { statusCode: 302, headers: { location: `${first}/moved` } };
+                if (url === `${first}/moved`) return who ? { body: LOG[who] } : { statusCode: 401 };
+                throw new Error(`unexpected request ${url}`);
+            });
+
+            const log = await provider.getJobLog!(
+                ref as ProviderRepoRef,
+                { runId: RUN, jobId: JOB_ID, attempt: 1 },
+                signal(),
+            );
+
+            expect(log).toEqual({ text: LOG.A, truncated: false });
+            expect(sent.map(({ who }) => who)).toEqual(["A", "A"]);
+        },
+    );
+
+    it.each(tokenProviders)(
+        "#496 item 2 (%s, same-origin redirect, another window stores another token): the hop after the switch is not sent with A's token",
+        async (_name, isProvider, ref) => {
+            const { stored, provider } = tokenLogOver(isProvider);
+            let first: string | undefined;
+            const sent = forge((url, who) => {
+                first ??= url;
+                if (url === first) {
+                    stored.current = "B";
+                    return { statusCode: 302, headers: { location: `${first}/moved` } };
+                }
+                if (url === `${first}/moved`) return who ? { body: LOG[who] } : { statusCode: 401 };
+                throw new Error(`unexpected request ${url}`);
+            });
+
+            await provider.getJobLog!(
+                ref as ProviderRepoRef,
+                { runId: RUN, jobId: JOB_ID, attempt: 1 },
+                signal(),
+            ).catch((reason: unknown) => reason);
+
+            expect(sent[0]?.who, "control: hop 1 went out with A's token").toBe("A");
+            expect(
+                sent
+                    .filter((request) => request.url === `${first}/moved`)
+                    .map((request) => request.who),
                 "the hop after the switch never carries A's stale token",
             ).not.toContain("A");
         },
@@ -761,26 +949,76 @@ describe("#496 item 5: writes and log downloads carry their account to the reque
         for (const fences of fenceStores.splice(0)) fences.dispose();
     });
 
+    /** The forge for a write: the action endpoints accept it; every read is GitHub's. */
+    const writeRoutes = (url: string, who: Who | undefined): Answer =>
+        url.endsWith("/cancel") || url.endsWith("/rerun-failed-jobs")
+            ? { statusCode: 202, body: {} }
+            : githubReads(url, who);
+
+    /** Runs the write from the Checks tab of `w`, with its own fence store. */
+    function act(w: ReturnType<typeof windowOver>, request: CiActionRequest) {
+        const fences = new CiActionFenceStore(memento());
+        fenceStores.push(fences);
+        return runCiAction(
+            { coordinator: w.coordinator, fences },
+            SEL,
+            request,
+            w.generations.capture(REPO),
+        );
+    }
+
+    it.each(writes)(
+        "#496 item 5 (%s) control: with no switch the write is sent once with A's token and reaches the caller as done",
+        async (_name, request, runState) => {
+            signIn();
+            const sent = forge(writeRoutes);
+            const w = windowOver(runState);
+
+            const outcome = await act(w, request);
+
+            expect(outcome).toEqual({ outcome: "ok" });
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST").map((post) => post.who),
+            ).toEqual(["A"]);
+        },
+    );
+
+    it.each(writes)(
+        "#496 item 5 (%s, refused): a write refused for another account's token sends nothing, is not retried, and reaches the caller as a failure",
+        async (_name, request, runState) => {
+            const auth = signIn();
+            const sent = forge(writeRoutes);
+            const w = windowOver(runState);
+            let attempts = 0;
+            w.hooks.onAction = () => {
+                attempts += 1;
+                auth.switchForOneRead("B");
+            };
+
+            const outcome = await act(w, request);
+
+            expect(auth.state.readsOfB, "control: the write's token read saw B").toBe(1);
+            expect(attempts, "the refused write is attempted once, never again").toBe(1);
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST"),
+                "the refused write sends nothing",
+            ).toEqual([]);
+            expect(outcome, "the user sees the refused write as a failure").toEqual({
+                outcome: "failed",
+                message: ACCOUNT_CHANGED(),
+            });
+        },
+    );
+
     it.each(writes)(
         "#496 item 5 (%s, bug): a write confirmed under A is never sent with B's token when another window switches just before it reads its token",
         async (_name, request, runState) => {
             const auth = signIn();
-            const sent = forge((url, who) =>
-                url.endsWith("/cancel") || url.endsWith("/rerun-failed-jobs")
-                    ? { statusCode: 202, body: {} }
-                    : githubReads(url, who),
-            );
+            const sent = forge(writeRoutes);
             const w = windowOver(runState);
-            const fences = new CiActionFenceStore(memento());
-            fenceStores.push(fences);
             w.hooks.onAction = () => auth.switchForOneRead("B");
 
-            await runCiAction(
-                { coordinator: w.coordinator, fences },
-                SEL,
-                request,
-                w.generations.capture(REPO),
-            );
+            await act(w, request);
 
             expect(auth.state.readsOfB, "control: the write's token read saw B").toBe(1);
             expect(

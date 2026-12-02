@@ -430,6 +430,11 @@ export interface RedirectOptions {
     credentialScope?: string;
     /** Aborts the request in flight and rejects with an `AbortError`. */
     signal?: AbortSignal;
+    /**
+     * Runs before every redirect hop that still carries the credential headers; a throw sends
+     * nothing more. The first request is checked by the caller's request gate.
+     */
+    beforeCredentialedHop?: () => Promise<void>;
 }
 
 /** The final, non-redirect response of a redirect chain, with its body not yet read. */
@@ -469,6 +474,7 @@ export async function followRedirects(
     let current = parseHttpsUrl(url);
     let sentHeaders = headers;
     for (let hops = 0; ; hops++) {
+        if (hops > 0 && sentHeaders === headers) await options.beforeCredentialedHop?.();
         const opened = await openResponse(current.href, sentHeaders, options.signal);
         const status = opened.response.statusCode ?? 0;
         if (!REDIRECT_STATUSES.has(status)) {
@@ -505,6 +511,7 @@ export async function followRedirects(
  * @param signal - Aborts the download.
  * @param credentialHeaders - Extra credential headers of the provider for redirects.
  * @param credentialScope - URL prefix the credentials may stay on across redirects.
+ * @param beforeCredentialedHop - Runs before each redirect hop that still carries credentials.
  */
 export async function downloadToString(
     url: string,
@@ -513,6 +520,7 @@ export async function downloadToString(
     signal: AbortSignal,
     credentialHeaders?: readonly string[],
     credentialScope?: string,
+    beforeCredentialedHop?: () => Promise<void>,
 ): Promise<DownloadedText> {
     const {
         response,
@@ -524,6 +532,7 @@ export async function downloadToString(
         credentialHeaders,
         credentialScope,
         signal,
+        beforeCredentialedHop,
     });
     const status = response.statusCode ?? 0;
     if (status < 200 || status >= 300) {
@@ -533,13 +542,17 @@ export async function downloadToString(
     return readBounded(response, request, maxBytes, signal);
 }
 
-/** Downloads one CI job log: a URL and its request headers in, the bounded text out. */
+/**
+ * Downloads one CI job log: a URL and its request headers in, the bounded text out.
+ * `beforeCredentialedHop` runs before each redirect hop that still carries the credentials.
+ */
 export type DownloadCiLog = (
     url: string,
     headers: Record<string, string>,
     signal: AbortSignal,
     credentialScope?: string,
     credentialHeaders?: readonly string[],
+    beforeCredentialedHop?: () => Promise<void>,
 ) => Promise<DownloadedText>;
 
 /**
@@ -551,6 +564,7 @@ export type DownloadCiLog = (
  * @param signal - Aborts the download.
  * @param credentialScope - URL prefix the credentials may stay on across redirects.
  * @param credentialHeaders - The provider's credential headers, stripped with the shared ones.
+ * @param beforeCredentialedHop - Runs before each redirect hop that still carries credentials.
  */
 export const downloadCiLog: DownloadCiLog = (
     url,
@@ -558,7 +572,17 @@ export const downloadCiLog: DownloadCiLog = (
     signal,
     credentialScope,
     credentialHeaders,
-) => downloadToString(url, headers, CI_LOG_MAX_BYTES, signal, credentialHeaders, credentialScope);
+    beforeCredentialedHop,
+) =>
+    downloadToString(
+        url,
+        headers,
+        CI_LOG_MAX_BYTES,
+        signal,
+        credentialHeaders,
+        credentialScope,
+        beforeCredentialedHop,
+    );
 
 /** One HTTPS GET resolved at its response head; the idle timeout stays armed for the body. */
 function openResponse(

@@ -71,13 +71,13 @@ export interface CiLogTarget {
  * try sees a change (an account that cannot be read gets a fresh `unresolved-` id on
  * every read), the caller gets an unavailable answer, never one of another account.
  */
-const ACCOUNT_ATTEMPTS = 2;
+export const ACCOUNT_ATTEMPTS = 2;
 
 /** A fetch finished under another account than the one its cache key was built for. */
 class AccountChangedError extends Error {}
 
 /** What a request, or a scan page, that saw a sign-in change reports instead of its answer. */
-const ACCOUNT_CHANGED = (): string =>
+export const ACCOUNT_CHANGED = (): string =>
     vscode.l10n.t("The signed-in account changed during the request.");
 
 /**
@@ -144,6 +144,9 @@ export interface CommitChecksCoordinatorOptions {
           }
         | undefined;
 }
+
+/** The account a cache read's key ends in. */
+type CacheAccount = (match: ProviderMatch) => Promise<string | undefined>;
 
 /** The commit a "flaky n/m" line starts from, and the Git Log's loaded commits. */
 interface CiHistoryLineRequest {
@@ -320,8 +323,10 @@ export class CommitChecksCoordinator {
     /**
      * The newest first-parent ancestor inside the loaded commits where a failed job passed,
      * and the files changed since (PLAN.md §14). Snapshots and the selected commit's detail
-     * are read from the caches only: nothing here sends a request. `undefined` when checks
-     * are off. A git failure rejects.
+     * are read from the caches only: nothing here sends a request. Every cache read is under
+     * the account read when the walk starts, so one account's commit is never joined with
+     * another's saved ancestor. `undefined` when checks are off. A git failure rejects, and so
+     * does a walk that ends under another account than it started with.
      *
      * @param request - The job, the selected commit and the Git Log's loaded commits.
      * @param repoKey - The repository the Checks tab asks about.
@@ -331,15 +336,22 @@ export class CommitChecksCoordinator {
         repoKey: string,
     ): Promise<ChangedSinceGreen | undefined> {
         if (!this.enabled) return undefined;
-        return changedSinceGreen(
+        const match = await this.resolveEnabledMatch().catch(() => null);
+        const account = match ? await this.readAccount(match) : undefined;
+        const walkAccount = (): Promise<string | undefined> => Promise.resolve(account);
+        const answer = await changedSinceGreen(
             {
-                cachedChecks: (hash) => this.cachedSnapshot(hash),
-                cachedDetail: (hash) => this.cachedDetail(hash, repoKey),
+                cachedChecks: (hash) => this.cachedSnapshot(hash, walkAccount),
+                cachedDetail: (hash) => this.cachedDetail(hash, repoKey, walkAccount),
                 diffNameStatus: (from, to) => this.gitOps.diffNameStatus(from, to),
                 diffNumstat: (from, to) => this.gitOps.diffNumstat(from, to),
             },
             request,
         );
+        if (match && (await this.readAccount(match)) !== account) {
+            throw new Error(ACCOUNT_CHANGED());
+        }
+        return answer;
     }
 
     /**
@@ -363,8 +375,9 @@ export class CommitChecksCoordinator {
     /**
      * A commit's attempt histories from the provider, remembered briefly per account so repeated
      * badge requests share one read. Empty when the provider lists no re-runs; `null` (unread,
-     * never an empty history) when the read failed or the account changed meanwhile. A failure
-     * is not remembered, so the next request (Refresh) reads it again.
+     * never an empty history) when the read failed or the account kept changing meanwhile: the
+     * read runs under the account its key ends in and starts over after a switch (withAccount).
+     * A failure is not remembered, so the next request (Refresh) reads it again.
      *
      * @param hash - Full Git commit hash.
      * @param sendGuard - The caller's guard. The shared read is sent while any caller that joined
@@ -381,33 +394,48 @@ export class CommitChecksCoordinator {
             const { provider, ref } = match;
             const getAttemptHistory = provider.getAttemptHistory?.bind(provider);
             if (!getAttemptHistory) return [];
-            const key = this.snapshotKey(match, await this.readAccount(match), hash);
-            const now = this.now();
-            const kept = this.attemptReads.get(key);
-            let entry = kept && now - kept.at < ATTEMPT_HISTORY_TTL_MS ? kept : undefined;
-            // Guards matter only while the read is pending; settling empties the set, so a
-            // settled hit (an empty set) adds none and a never-revisited commit holds no closure.
-            if (entry) {
-                if (entry.guards.size > 0) entry.guards.add(sendGuard);
-            } else {
-                const guards = new Set([sendGuard]);
-                const fresh = withSendGuard(
-                    () => [...guards].some((guard) => guard()),
-                    () => getAttemptHistory(ref, hash),
-                );
-                entry = { at: now, read: fresh, guards };
-                this.attemptReads.set(key, entry);
-                const settle = (histories?: CiAttemptHistory[]): void => {
-                    guards.clear();
-                    // A failed or partial read is not remembered: a Retry must read it again.
-                    const complete = histories?.every(({ coverage }) => coverage === "full");
-                    if (!complete && this.attemptReads.get(key)?.read === fresh) {
-                        this.attemptReads.delete(key);
+            const answer = await this.withAccount(
+                match,
+                () => getAttemptHistory(ref, hash),
+                async (account, checkedFetch, confirm) => {
+                    const key = this.snapshotKey(match, account, hash);
+                    const now = this.now();
+                    const kept = this.attemptReads.get(key);
+                    let entry = kept && now - kept.at < ATTEMPT_HISTORY_TTL_MS ? kept : undefined;
+                    // Guards matter only while the read is pending; settling empties the set, so a
+                    // settled hit (an empty set) adds none and a never-revisited commit holds no closure.
+                    if (entry) {
+                        if (entry.guards.size > 0) entry.guards.add(sendGuard);
+                    } else {
+                        const guards = new Set([sendGuard]);
+                        const fresh = withSendGuard(
+                            () => [...guards].some((guard) => guard()),
+                            () =>
+                                checkedFetch().catch(async (err: unknown) => {
+                                    // A request the gate refused for its account fails the read:
+                                    // the switch then starts it over for every caller that joined.
+                                    await confirm();
+                                    throw err;
+                                }),
+                        );
+                        entry = { at: now, read: fresh, guards };
+                        this.attemptReads.set(key, entry);
+                        const settle = (histories?: CiAttemptHistory[]): void => {
+                            guards.clear();
+                            // A failed or partial read is not remembered: a Retry must read it again.
+                            const complete = histories?.every(
+                                ({ coverage }) => coverage === "full",
+                            );
+                            if (!complete && this.attemptReads.get(key)?.read === fresh) {
+                                this.attemptReads.delete(key);
+                            }
+                        };
+                        fresh.then(settle, () => settle());
                     }
-                };
-                fresh.then(settle, () => settle());
-            }
-            const answer = await entry.read;
+                    return entry.read;
+                },
+                () => null,
+            );
             return providerGeneration === this.providerGeneration ? answer : null;
         } catch {
             return null;
@@ -418,15 +446,19 @@ export class CommitChecksCoordinator {
      * A commit's cached snapshot (L1, then L2), or `undefined`; never asks the provider. An
      * E2E-seeded commit is served from its fixture, which sends nothing either.
      */
-    private cachedSnapshot(hash: string): Promise<CommitChecksSnapshot | undefined> {
+    private cachedSnapshot(
+        hash: string,
+        account?: CacheAccount,
+    ): Promise<CommitChecksSnapshot | undefined> {
         if (this.fixture?.(hash)) return this.getChecks(hash);
-        return this.fromCache((key) => this.service.getCached(key), hash);
+        return this.fromCache((key) => this.service.getCached(key), hash, account);
     }
 
     /** A commit's cached detail (L1, then L2), or `undefined`; never asks the provider. */
     private async cachedDetail(
         hash: string,
         repoKey: string,
+        account?: CacheAccount,
     ): Promise<CommitCiDetailData | undefined> {
         const seeded = this.fixture?.(hash);
         if (seeded) return seeded.detail;
@@ -437,18 +469,23 @@ export class CommitChecksCoordinator {
                     capabilities: match.provider.capabilities,
                 }),
             hash,
+            account,
         );
     }
 
-    /** Reads a commit's cache entry under the signed-in account; `undefined` on a miss. */
+    /**
+     * Reads a commit's cache entry under `account` (the signed-in account read now when none is
+     * given); `undefined` on a miss.
+     */
     private async fromCache<T>(
         read: (key: string, match: ProviderMatch) => Promise<T>,
         hash: string,
+        account: CacheAccount = (match) => this.readAccount(match),
     ): Promise<T | undefined> {
         try {
             const match = await this.resolveEnabledMatch();
             if (!match) return undefined;
-            return await read(this.snapshotKey(match, await this.readAccount(match), hash), match);
+            return await read(this.snapshotKey(match, await account(match), hash), match);
         } catch {
             return undefined;
         }
@@ -770,6 +807,7 @@ export class CommitChecksCoordinator {
         }
         const match = await this.resolveEnabledMatch();
         if (!match?.provider.getJobLog || !match.provider.capabilities.logs) return undefined;
+        const account = await this.readAccount(match);
         return {
             key: ciLogKey(match.provider.keyFor(match.ref), runId, jobId, attempt),
             source: {
@@ -780,6 +818,7 @@ export class CommitChecksCoordinator {
                 jobId,
                 attempt,
                 failedStep,
+                ...(account !== undefined && { account }),
             },
         };
     }
@@ -871,7 +910,9 @@ export class CommitChecksCoordinator {
 
     /**
      * One check run's annotations (an E2E fixture's seeded ones). Empty when checks are off or
-     * the provider reads none; rejects before the request once `isCurrent` turns false.
+     * the provider reads none; rejects before the request once `isCurrent` turns false. The read
+     * runs under one account and starts over after a switch; it rejects when the account kept
+     * changing.
      *
      * @param hash - The commit the check run belongs to.
      * @param checkRunId - The failed job's check-run id.
@@ -894,7 +935,20 @@ export class CommitChecksCoordinator {
             return none;
         }
         if (!(await isCurrent())) throw new StaleCallerError();
-        return match.provider.getAnnotations(match.ref, checkRunId, isCurrent);
+        const getAnnotations = match.provider.getAnnotations.bind(match.provider);
+        return this.withAccount(
+            match,
+            () => getAnnotations(match.ref, checkRunId, isCurrent),
+            (_account, checkedFetch, confirm) =>
+                checkedFetch().catch(async (err: unknown) => {
+                    // A request the gate refused for its account fails the read: start over.
+                    await confirm();
+                    throw err;
+                }),
+            (error) => {
+                throw new Error(error);
+            },
+        );
     }
 
     /**
