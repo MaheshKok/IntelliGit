@@ -145,11 +145,12 @@ export function useCommitCiDetail(
         ) {
             return;
         }
-        // Pending work is re-polled; a failed fetch and "no checks" are not. A failed forced
-        // Refresh comes back as the previous pending detail carrying `refreshError`.
+        // Pending work is re-polled; a failed fetch and "no checks" are not, unless "no checks"
+        // may be old. A failed forced Refresh comes back as the previous pending detail
+        // carrying `refreshError`.
         if (
             detail.outcome === "unavailable" ||
-            detail.outcome === "none" ||
+            (detail.outcome === "none" && !detail.mayBeOld) ||
             detail.refreshError !== undefined
         ) {
             return;

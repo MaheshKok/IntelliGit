@@ -101,11 +101,29 @@ export function entryOf(detail: CommitCiDetail): unknown {
     return (detail as { readonly [ENTRY]?: unknown })[ENTRY];
 }
 
-/** A copy of `detail` without its snapshot number and cache entry. */
+/**
+ * Says, when called, whether a re-run or cancel may have outdated a served detail since it was
+ * read (see {@link CommitCiDetail.mayBeOld}). A symbol key, like SNAPSHOT: a view keeps it
+ * beside the copy it shows and calls it at every post, since another window can act while a
+ * reply waits or before a re-post.
+ */
+const OUTDATED = Symbol("ciDetailOutdated");
+
+/** The outdated check of a served detail or scan page; undefined when it was not served here. */
+export function outdatedCheckOf(detail: CommitCiDetail | undefined): (() => boolean) | undefined {
+    return (detail as { readonly [OUTDATED]?: () => boolean } | undefined)?.[OUTDATED];
+}
+
+/** A copy of `detail` without its snapshot number, cache entry and outdated check. */
 export function withoutSnapshot(detail: CommitCiDetail): CommitCiDetail {
-    const next: CommitCiDetail & { [SNAPSHOT]?: number; [ENTRY]?: unknown } = { ...detail };
+    const next: CommitCiDetail & {
+        [SNAPSHOT]?: number;
+        [ENTRY]?: unknown;
+        [OUTDATED]?: unknown;
+    } = { ...detail };
     delete next[SNAPSHOT];
     delete next[ENTRY];
+    delete next[OUTDATED];
     return next;
 }
 
@@ -278,13 +296,16 @@ export class CommitCiDetailService {
      * the served entry is no longer servable.
      */
     private attachNow(data: ServedDetailData, serve: CiDetailServeContext): CommitCiDetail {
-        const actionFence = this.fences?.fenceFor(serve.repoKey, data.hash);
+        const { hash } = data;
         const entry = data[ENTRY];
-        const mayBeOld =
-            (!actionFence && isHeldStamp(this.stampOf(data.hash))) ||
+        const outdated = (): boolean =>
+            (!this.fences?.fenceFor(serve.repoKey, hash) && isHeldStamp(this.stampOf(hash))) ||
             (entry !== undefined && !this.isServable(entry));
-        const attached = attach(data, serve, actionFence);
-        return mayBeOld ? { ...attached, mayBeOld: true } : attached;
+        const attached: CommitCiDetail & { [OUTDATED]: () => boolean } = {
+            ...attach(data, serve, this.fences?.fenceFor(serve.repoKey, hash)),
+            [OUTDATED]: outdated,
+        };
+        return outdated() ? { ...attached, mayBeOld: true } : attached;
     }
 
     private async getData(

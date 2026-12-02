@@ -634,7 +634,10 @@ export class CommitChecksCoordinator {
         });
         if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
         // Joined another caller's fetch that stopped: a caller still live starts its own.
-        if (marked === null && live()) return this.getDetail(hash, options, ctx, onScanUpdate);
+        if (marked === null && live()) {
+            // Keeps the one re-read budget: a join that stopped is not a new read.
+            return this.getDetail(hash, options, ctx, onScanUpdate, retried);
+        }
         if (!live()) return this.discard(ctx, hash, provider.id);
         return marked ?? undefined;
     }

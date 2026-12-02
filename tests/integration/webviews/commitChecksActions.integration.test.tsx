@@ -532,6 +532,17 @@ describe("Checks tab write actions", () => {
         );
     });
 
+    it("a possibly old 'no checks' answer keeps polling on the pending ladder (#490)", () => {
+        vi.useFakeTimers();
+        openPane(failedDetail({ outcome: "none", runs: [], mayBeOld: true }));
+        const before = posted("requestCommitCiDetail").length;
+        act(() => vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]!));
+        expect(
+            posted("requestCommitCiDetail"),
+            "a 'no checks' answer read while another window acted keeps the ladder going",
+        ).toHaveLength(before + 1);
+    });
+
     it("sign-in invalidation releases the busy action the host discards", () => {
         const { container } = openPane(failedDetail());
         click(button(container, "Re-run failed"));

@@ -597,6 +597,66 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         }
     });
 
+    it("review round: a re-post after another window's re-run began is marked as possibly old (#490)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            let annotationsChanged: (() => void) | undefined;
+            const source = {
+                ...(f.source as object),
+                annotations: {
+                    viewFor: () => undefined,
+                    onDidChange: (listener: () => void) => {
+                        annotationsChanged = listener;
+                        return { dispose: () => undefined };
+                    },
+                    open: vi.fn(),
+                    refresh: vi.fn(async () => undefined),
+                },
+            } as never;
+            const a = view(source);
+            void a.ask();
+            await settle();
+            expect(a.last()?.outcome, "setup: the view got the detail").toBe("failure");
+            expect(a.last()?.mayBeOld, "setup: the first post is current").toBeUndefined();
+            await w.elsewhere.begin(rerun);
+            const before = a.post.mock.calls.length;
+            annotationsChanged?.();
+            expect(
+                a.post,
+                "setup: the annotations change re-posts the shown detail",
+            ).toHaveBeenCalledTimes(before + 1);
+            expect(
+                a.last(),
+                "a re-post after another window's re-run began must say it may be old",
+            ).toMatchObject({ mayBeOld: true });
+        } finally {
+            w.close();
+        }
+    });
+
+    it("review round: this window's own re-run shows as waiting, not as possibly old (#490)", async () => {
+        const w = twoWindows();
+        try {
+            const f = fixture({}, w.fences);
+            await w.fences.begin(rerun);
+            expect(isHeldStamp(w.fences.stampOf(HASH)), "setup: the commit is held").toBe(true);
+            const a = view(f.source);
+            void a.ask();
+            await settle();
+            expect(
+                a.last()?.actionFence,
+                "setup: this window's fence rides on the detail",
+            ).toBeDefined();
+            expect(
+                a.last()?.mayBeOld,
+                "this window's own re-run must not mark its own detail as possibly old",
+            ).toBeUndefined();
+        } finally {
+            w.close();
+        }
+    });
+
     it("Codex #10: a paused scan retired by another window's finished re-run reaches the view marked as possibly old (#490)", async () => {
         const w = twoWindows();
         try {
