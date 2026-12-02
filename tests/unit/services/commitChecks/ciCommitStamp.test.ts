@@ -237,6 +237,7 @@ function stampFile(hash = HASH): string {
 function holdNextStampWrite() {
     let armed = false;
     let held: (() => Promise<void>) | undefined;
+    let lockRefusals = 0;
     const hold = (path: string, operation: () => Promise<void>): Promise<void> => {
         if (!armed || basename(path) !== `${HASH}.json`) return operation();
         armed = false;
@@ -246,6 +247,14 @@ function holdNextStampWrite() {
     };
     const fileSystem: CommitStampFileSystem = {
         ...nodeFileSystem,
+        create: async (path, text) => {
+            try {
+                await nodeFileSystem.create(path, text);
+            } catch (error) {
+                if (basename(path) === `${HASH}.lock`) lockRefusals += 1;
+                throw error;
+            }
+        },
         rename: (from, to) => hold(to, () => nodeFileSystem.rename(from, to)),
         remove: (path) => hold(path, () => nodeFileSystem.remove(path)),
     };
@@ -255,6 +264,8 @@ function holdNextStampWrite() {
             armed = true;
         },
         holding: () => held !== undefined,
+        /** True once this window has found the commit's lock taken. */
+        lockRefused: () => lockRefusals > 0,
         async release() {
             armed = false;
             const write = held;
@@ -765,6 +776,11 @@ describe("commit stamps across windows: writes landing in either order", () => {
                 expect(first.holding(), "the first stamp is in flight").toBe(true),
             );
             const secondBegun = aFirst ? beginB() : beginA();
+            await vi.waitFor(() =>
+                expect(second.lockRefused(), "the second window found the commit locked").toBe(
+                    true,
+                ),
+            );
             await first.release();
             await vi.waitFor(() =>
                 expect(second.holding(), "the second stamp is in flight").toBe(true),

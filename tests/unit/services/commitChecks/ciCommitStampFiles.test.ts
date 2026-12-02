@@ -1462,6 +1462,14 @@ describe("issue #499 item 1: the commit's lock around a stamp update", () => {
                 disk.files.has(LOCK),
                 "a busy lock file is retried, not left to block the commit's next write",
             ).toBe(false);
+            // A refused removal leaves the moved-aside file behind; cleanup sweeps it once old.
+            disk.advance(STAMP_TEMP_STALE_MS + 1);
+            await new CommitStampFiles(FOLDER, disk).cleanup(2 * PERSISTED_MAX_AGE_MS, 1_000);
+            expect(
+                [...disk.files.keys()].filter(isTemp),
+                "no moved-aside lock file outlives cleanup",
+            ).toEqual([]);
+            expect(tokenOn(disk), "cleanup keeps the stamp itself").toBe("mine");
         },
     );
 
