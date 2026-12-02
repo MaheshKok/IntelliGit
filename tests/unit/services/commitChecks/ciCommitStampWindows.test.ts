@@ -4,17 +4,23 @@
 // in globalState can come back old (case 1), be missed by a window that has not received it
 // yet (case 2), and never end when the window that began a fence is gone (case 3).
 
+import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CiJob, CiRun, CommitChecksSnapshot, CommitCiDetailData } from "../../../../src/types";
 import {
     CiActionFenceStore,
     PERSISTED_MAX_AGE_MS,
+    isHeldStamp,
     type CiActionFenceStart,
 } from "../../../../src/services/commitChecks/ciActionFence";
-import { CommitStampFiles } from "../../../../src/services/commitChecks/commitStampFiles";
+import {
+    CommitStampFiles,
+    type CommitStampFileSystem,
+} from "../../../../src/services/commitChecks/commitStampFiles";
 import { CommitChecksPersistentCache } from "../../../../src/services/commitChecks/persistentCache";
 import { CiDetailPersistentCache } from "../../../../src/services/commitChecks/detailPersistentCache";
 import { CommitCiDetailService } from "../../../../src/services/commitChecks/detailService";
@@ -295,5 +301,91 @@ describe("issue #425 case 3: the window that began a fence is gone before the fe
             shown?.outcome,
             "the pre-action failure window B fetched during window A's re-run must not be saved",
         ).toBeUndefined();
+    });
+});
+
+describe("issue #499 item 7: the detail service's own mark", () => {
+    it("serves a detail read while another window's re-run is starting marked possibly old", async () => {
+        const global = extensionGlobalState();
+        const folder = globalStorageFolder();
+        const a = openWindow(global.window(), folder);
+        const b = openWindow(global.window(), folder);
+        await a.fences.begin(start());
+
+        const served = await b.details.getOrFetch(DETAIL_KEY, async () => OLD_DETAIL, SERVE, {
+            hash: HASH,
+        });
+        expect(
+            served.mayBeOld,
+            "the detail service itself must mark a detail read while another window's re-run is starting",
+        ).toBe(true);
+    });
+});
+
+/**
+ * The real file system, except that the first file it creates waits until the test releases
+ * it: the window has read the commit's stamp and its write is under way but not landed.
+ */
+function pausedFirstWrite() {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => (reach = resolve));
+    let paused = false;
+    const fileSystem: CommitStampFileSystem = {
+        exists: (path) => fs.statSync(path, { throwIfNoEntry: false }) !== undefined,
+        readText: (path) => fs.readFileSync(path, "utf8"),
+        mkdir: async (path) => {
+            await fsp.mkdir(path, { recursive: true });
+        },
+        create: async (path, text) => {
+            if (!paused) {
+                paused = true;
+                reach();
+                await released;
+            }
+            await fsp.writeFile(path, text, { flag: "wx" });
+        },
+        rename: (from, to) => fsp.rename(from, to),
+        remove: (path) => fsp.rm(path, { force: true }),
+        list: (path) => fsp.readdir(path),
+        modifiedAt: async (path) => (await fsp.stat(path)).mtimeMs,
+    };
+    return { fileSystem, reached, release };
+}
+
+describe("issue #499 item 1: two windows writing a commit's stamp at the same moment", () => {
+    it("keeps window B's hold when window A's begin, read before B's, lands after it", async () => {
+        const folder = globalStorageFolder();
+        const paused = pausedFirstWrite();
+        const window = (stamps: CommitStampFiles) => {
+            const fences = new CiActionFenceStore(workspaceState(), {
+                stamps,
+                stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+            });
+            opened.push(fences);
+            return fences;
+        };
+        const a = window(new CommitStampFiles(folder, { fileSystem: paused.fileSystem }));
+        const b = window(new CommitStampFiles(folder));
+        const observer = window(new CommitStampFiles(folder));
+
+        // A re-runs job 77: it reads the commit's stamp and starts writing its hold.
+        const aBegun = a.begin(start());
+        await paused.reached;
+        // B re-runs job 78 of the same commit; its hold lands first.
+        await b.begin({ ...start(), targetId: "78", runId: "78" });
+        paused.release();
+        await aBegun;
+        const afterBoth = observer.stampOf(HASH);
+
+        // A's request fails, so A's hold ends; B's re-run is still starting.
+        await a.fail(REPO, HASH, "77");
+        await vi.waitFor(() => expect(observer.stampOf(HASH)).not.toBe(afterBoth));
+
+        expect(
+            isHeldStamp(observer.stampOf(HASH)),
+            "window B's re-run is still starting, so the commit must stay held after window A's hold ends",
+        ).toBe(true);
     });
 });
