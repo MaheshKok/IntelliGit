@@ -179,14 +179,11 @@ export class CiDiagnostics implements CiAnnotationsAccess {
             return;
         }
         const all = await placeAll(repoKey, read);
-        // HEAD and the account are read last, together: a switch while the files were placed
-        // retires the batch too.
-        const [head, signedIn] = await Promise.all([
-            this.deps.headHash(),
-            bound?.signedIn().catch(() => undefined),
-        ]);
+        // A switch while the files were placed retires the batch too. HEAD is read after the
+        // account, so nothing is awaited between its check and the publish below.
+        const signedIn = await bound?.signedIn().catch(() => undefined);
         // Ships hidden until Phase 18: nothing reaches the Problems panel while the switch is off.
-        if (!live(head)) return;
+        if (!live(await this.deps.headHash())) return;
         if (bound && signedIn !== bound.account) {
             fail({ reason: ACCOUNT_CHANGED() });
             return;

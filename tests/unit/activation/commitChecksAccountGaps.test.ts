@@ -950,12 +950,58 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         }
     });
 
+    it("#496 PR500 H (Problems panel batch, HEAD moves while the account is read last): nothing is published for the old HEAD", async () => {
+        signIn();
+        forge(githubReads);
+        const w = windowOver("failure", true);
+        const repo = await mkdtemp(join(tmpdir(), "intelligit-496-"));
+        try {
+            await mkdir(join(repo, "src"));
+            await writeFile(join(repo, "src", "a.ts"), "export {};\n");
+            const ctx = w.generations.capture(repo);
+            const detail = await w.coordinator.getDetail(SEL, {}, ctx);
+            const bound = detailAccount(detail!)!;
+            const signedIn = bound.signedIn.bind(bound);
+            let head = SEL;
+            let checks = 0;
+            // A stays signed in; HEAD moves to another commit while the last account check reads.
+            bound.signedIn = async () => {
+                const who = await signedIn();
+                checks += 1;
+                if (checks === 2) head = "f".repeat(40);
+                return who;
+            };
+            const placed: string[] = [];
+            const diagnostics = new CiDiagnostics({
+                switchOn: () => true,
+                enabled: () => true,
+                repoKey: () => repo,
+                headHash: async () => head,
+                generations: w.generations,
+                collection: {
+                    set: (_uri: unknown, list: unknown) => placed.push(JSON.stringify(list)),
+                    clear: () => {},
+                },
+                annotations: (hash, checkRunId, isCurrent) =>
+                    w.coordinator.annotations(hash, checkRunId, isCurrent),
+            });
+
+            await diagnostics.show({ repoKey: repo, hash: SEL, ctx, detail: detail! });
+
+            expect(checks, "control: the last account check ran").toBe(2);
+            expect(placed, "nothing is published once HEAD moved to another commit").toEqual([]);
+        } finally {
+            await removeScratchDirectories(repo);
+        }
+    });
+
     it("#496 PR500 D (job logs, discarded tries): a refresh whose every try under B is thrown away leaves A's listed job openable by A", async () => {
         const auth = signIn();
         forge(githubReads);
         const w = windowOver();
         const ctx = w.generations.capture(REPO);
         await w.coordinator.getDetail(SEL, {}, ctx);
+        const keyA = await w.github.accountKey();
         // Each try reads B as it starts and A as it confirms its answer (both outside the try's
         // account scope), so every try under B is thrown away.
         let outside = 0;
@@ -974,8 +1020,8 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
             .ciLogTarget(SEL, { runId: RUN, jobId: JOB_ID, attempt: 1 }, ctx)
             .catch((reason: unknown) => reason);
 
-        expect(target, "A opens the log of the job A's detail listed").toMatchObject({
-            source: { runId: RUN, jobId: JOB_ID },
+        expect(target, "A opens the log of the job A's detail listed, bound to A").toMatchObject({
+            source: { runId: RUN, jobId: JOB_ID, account: keyA },
         });
     });
 
@@ -989,6 +1035,7 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
         w.provider.match = () => fork;
         w.coordinator.clearProviderResolution();
         auth.state.current = "B";
+        const keyB = await w.github.accountKey();
 
         const target = await w.coordinator
             .ciLogTarget(
@@ -998,8 +1045,8 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
             )
             .catch((reason: unknown) => reason);
 
-        expect(target, "the fork's job gets a log target under B").toMatchObject({
-            source: { ref: fork },
+        expect(target, "the fork's job gets a log target bound to B").toMatchObject({
+            source: { ref: fork, account: keyB },
         });
     });
 });
