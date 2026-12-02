@@ -1,0 +1,792 @@
+// #496: before the Checks tab can Re-run and Cancel, every part of one CI answer must come from the
+// one account it was asked for. Here the real GitHub provider runs over the real request gate as
+// activation builds it, and `https` is the forge: it answers what the token's account may see.
+//
+// The GitHub provider reads its token once per provider call, so a switch "between two requests of
+// one read" lands between the coordinator's account read and the provider's token read. The other
+// window's switch is the #467 one: B for exactly one token read, A before and after, and this
+// window's sign-in generation never moves.
+
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GitOps } from "../../../src/git/operations";
+import type { CredentialStore } from "../../../src/services/commitChecks/credentialStore";
+import type {
+    CiActionRequest,
+    CommitChecksProvider,
+    ProviderRepoRef,
+} from "../../../src/services/commitChecks/types";
+import type { CiState, CommitCiDetailData } from "../../../src/types";
+
+const ui = vi.hoisted(() => ({ session: vi.fn(), httpsGet: vi.fn(), httpsRequest: vi.fn() }));
+vi.mock("https", () => ({ get: ui.httpsGet, request: ui.httpsRequest }));
+vi.mock("vscode", () => ({
+    authentication: { getSession: ui.session },
+    l10n: { t: (message: string) => message },
+    window: {},
+    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+}));
+
+import { createCommitChecksProviders } from "../../../src/activation/commitChecksProviders";
+import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
+import { runCiAction } from "../../../src/services/commitChecks/ciActions";
+import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
+import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
+import { CiDetailPersistentCache } from "../../../src/services/commitChecks/detailPersistentCache";
+import { CommitCiDetailService } from "../../../src/services/commitChecks/detailService";
+import { GitHubProvider } from "../../../src/services/commitChecks/githubProvider";
+import { CommitChecksPersistentCache } from "../../../src/services/commitChecks/persistentCache";
+import {
+    CommitChecksRequestGateRegistry,
+    withTokenAccount,
+} from "../../../src/services/commitChecks/requestGate";
+import { CommitChecksService } from "../../../src/services/commitChecks/service";
+
+type Who = "A" | "B";
+
+const REF = { host: "github.com", owner: "o", repo: "r" } as ProviderRepoRef;
+const REPO = "/repo";
+/** The commit the Checks tab shows, and its first parent. */
+const SEL = "c".repeat(40);
+const ANC = "a".repeat(40);
+const RUN = "5";
+const JOB_ID = "77";
+const CHECK_RUN = "901";
+const CHECK = "test";
+
+/** What only that account may see: its re-run job names, annotation texts and log texts. */
+const JOB: Record<Who, string> = { A: "a-only-job", B: "b-only-job" };
+const NOTE: Record<Who, string> = { A: "a-only-note", B: "b-only-note" };
+const LOG: Record<Who, string> = { A: "a-only-log", B: "b-only-log" };
+
+/** The signed-in VS Code GitHub session every window shares; A is signed in. */
+function signIn() {
+    let switched = false;
+    const state = { current: "A" as Who, oneRead: undefined as Who | undefined, readsOfB: 0 };
+    ui.session.mockImplementation(async () => {
+        const who = state.oneRead ?? state.current;
+        state.oneRead = undefined;
+        if (who === "B") state.readsOfB += 1;
+        return {
+            id: `session-${who}`,
+            accessToken: `token-${who}`,
+            account: { id: who, label: who },
+            scopes: ["repo"],
+        };
+    });
+    return {
+        state,
+        /** Another window has `who` signed in for exactly the next token read; once per test. */
+        switchForOneRead: (who: Who) => {
+            if (switched) return;
+            switched = true;
+            state.oneRead = who;
+        },
+    };
+}
+
+interface Answer {
+    statusCode?: number;
+    headers?: Record<string, string>;
+    body?: unknown;
+}
+
+interface Sent {
+    method: string;
+    url: string;
+    /** The account whose token the request carried, or undefined when it carried none. */
+    who: Who | undefined;
+    headers: Record<string, string>;
+}
+
+/** Stubs `https` with `route` as the forge and records every request that reaches it. */
+function forge(route: (url: string, who: Who | undefined) => Answer): Sent[] {
+    const sent: Sent[] = [];
+    const respond = (
+        method: string,
+        url: string,
+        headers: Record<string, string> = {},
+        cb: (response: unknown) => void,
+    ) => {
+        const who = (["A", "B"] as const).find(
+            (account) => headers.Authorization === `Bearer token-${account}`,
+        );
+        sent.push({ method, url, who, headers });
+        const answer = route(url, who);
+        const request = Object.assign(new EventEmitter(), {
+            setTimeout: vi.fn(),
+            destroy: vi.fn(),
+            end: vi.fn(),
+        });
+        const response = Object.assign(new EventEmitter(), {
+            statusCode: answer.statusCode ?? 200,
+            headers: answer.headers ?? {},
+            destroy: vi.fn(),
+            resume: vi.fn(),
+        });
+        queueMicrotask(() => {
+            cb(response);
+            // A macrotask later, so a reader that awaits before listening still gets the body.
+            setImmediate(() => {
+                if (answer.body !== undefined) {
+                    const body =
+                        typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
+                    response.emit("data", Buffer.from(body));
+                }
+                response.emit("end");
+            });
+        });
+        return request;
+    };
+    ui.httpsGet.mockImplementation(
+        (url: string, options: { headers?: Record<string, string> }, cb: () => void) =>
+            respond("GET", url, options.headers, cb),
+    );
+    ui.httpsRequest.mockImplementation(
+        (
+            url: string,
+            options: { method?: string; headers?: Record<string, string> },
+            cb: () => void,
+        ) => respond(options.method ?? "GET", url, options.headers, cb),
+    );
+    return sent;
+}
+
+/** GitHub's REST answers for the reads below, as `who` may see them; no token is a 401. */
+function githubReads(url: string, who: Who | undefined): Answer {
+    if (who === undefined) return { statusCode: 401, body: { message: "Requires authentication" } };
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/actions/runs") && searchParams.has("head_sha")) {
+        return {
+            body: {
+                total_count: 1,
+                workflow_runs: [
+                    {
+                        id: Number(RUN),
+                        name: "CI",
+                        run_attempt: 2,
+                        status: "completed",
+                        conclusion: "success",
+                        repository: { id: 9 },
+                    },
+                ],
+            },
+        };
+    }
+    if (pathname.endsWith(`/actions/runs/${RUN}/jobs`)) {
+        return {
+            body: {
+                total_count: 2,
+                jobs: [1, 2].map((attempt) => ({
+                    id: 700 + attempt,
+                    name: JOB[who],
+                    status: "completed",
+                    conclusion: attempt === 1 ? "failure" : "success",
+                    run_attempt: attempt,
+                    steps: [],
+                })),
+            },
+        };
+    }
+    if (pathname.endsWith(`/check-runs/${CHECK_RUN}/annotations`)) {
+        return {
+            body: [
+                {
+                    path: "src/a.ts",
+                    start_line: 1,
+                    end_line: 1,
+                    annotation_level: "failure",
+                    message: NOTE[who],
+                },
+            ],
+        };
+    }
+    if (pathname.endsWith("/check-runs")) {
+        // The job failed at the ancestor for A; B sees it pass there.
+        return {
+            body: {
+                total_count: 1,
+                check_runs: [
+                    {
+                        id: Number(CHECK_RUN),
+                        name: CHECK,
+                        status: "completed",
+                        conclusion: who === "A" ? "failure" : "success",
+                    },
+                ],
+            },
+        };
+    }
+    return { body: { state: "success", total_count: 0, statuses: [] } };
+}
+
+/** A workspace or global state store. */
+function memento() {
+    const values = new Map<string, unknown>();
+    return {
+        keys: () => [...values.keys()],
+        get: <T>(key: string) => values.get(key) as T | undefined,
+        update: async (key: string, value: unknown) => {
+            if (value === undefined) values.delete(key);
+            else values.set(key, value);
+        },
+    };
+}
+
+/** The GitHub provider exactly as activation builds it, over one request gate. */
+function githubOver(generations: CiGenerations) {
+    const registry = new CommitChecksRequestGateRegistry("paused");
+    const github = createCommitChecksProviders(
+        registry,
+        {} as CredentialStore,
+        undefined,
+        generations,
+    ).find((provider): provider is GitHubProvider => provider instanceof GitHubProvider);
+    if (!github) throw new Error("activation built no GitHub provider");
+    return github;
+}
+
+/** The selected commit's detail as A's read returned it: run 5 with job 77, failed. */
+function detailOf(hash: string, runState: CiState): CommitCiDetailData {
+    return {
+        hash,
+        provider: "github",
+        complete: true,
+        outcome: "failure",
+        runs: [
+            {
+                id: RUN,
+                attempt: 1,
+                name: "CI",
+                state: runState,
+                jobs: [
+                    {
+                        id: JOB_ID,
+                        logicalId: "job:CI/test",
+                        name: CHECK,
+                        checkName: CHECK,
+                        checkRunId: CHECK_RUN,
+                        state: "failure",
+                        steps: [],
+                    },
+                ],
+                jobsCoverage: "full",
+            },
+        ],
+        runsCoverage: "full",
+        otherChecks: [],
+        otherChecksCoverage: "full",
+        scanCursors: [],
+    };
+}
+
+/**
+ * One window: the coordinator over the activation-built GitHub provider. The detail is served
+ * from `detailOf`; every other read is the real provider's. Hooks run as the coordinator calls
+ * into the provider, before the provider reads its token.
+ */
+function windowOver(runState: CiState = "failure") {
+    const generations = new CiGenerations();
+    const github = githubOver(generations);
+    const hooks = {
+        onAccount: () => {},
+        onAttemptHistory: () => {},
+        onAnnotations: () => {},
+        onAction: () => {},
+    };
+    /** Every provider read the coordinator started. */
+    const reads: string[] = [];
+    const provider = {
+        id: github.id,
+        capabilities: github.capabilities,
+        match: () => REF,
+        keyFor: (ref: ProviderRepoRef) => github.keyFor(ref),
+        apiUrl: (ref: ProviderRepoRef) => github.apiUrl(ref),
+        actionEvidence: (action: CiActionRequest["action"]) => github.actionEvidence(action),
+        accountKey: async () => {
+            hooks.onAccount();
+            return github.accountKey();
+        },
+        getChecks: (ref: ProviderRepoRef, hash: string) => {
+            reads.push(`getChecks ${hash}`);
+            return github.getChecks(ref, hash);
+        },
+        getDetail: async (_ref: ProviderRepoRef, hash: string) => {
+            reads.push(`getDetail ${hash}`);
+            return detailOf(hash, runState);
+        },
+        getAttemptHistory: (ref: ProviderRepoRef, hash: string) => {
+            reads.push(`getAttemptHistory ${hash}`);
+            hooks.onAttemptHistory();
+            return github.getAttemptHistory(ref, hash);
+        },
+        getAnnotations: (
+            ref: ProviderRepoRef,
+            checkRunId: string,
+            isCurrent: () => boolean | Promise<boolean>,
+        ) => {
+            reads.push(`getAnnotations ${checkRunId}`);
+            hooks.onAnnotations();
+            return github.getAnnotations(ref, checkRunId, isCurrent);
+        },
+        getJobLog: github.getJobLog.bind(github),
+        runAction: (
+            ref: ProviderRepoRef,
+            request: CiActionRequest,
+            beforeSend: () => Promise<void>,
+        ) => {
+            hooks.onAction();
+            return github.runAction(ref, request, beforeSend);
+        },
+    } as unknown as CommitChecksProvider;
+    const store = memento();
+    const coordinator = new CommitChecksCoordinator(
+        {
+            getRemotes: async () => ["origin"],
+            getRemoteUrl: async () => "https://github.com/o/r.git",
+            readDefaultBranch: async () => null,
+            diffNameStatus: async () => "M\0src/a.ts\0",
+            diffNumstat: async () => "1\t0\tsrc/a.ts\0",
+        } as unknown as GitOps,
+        [provider],
+        {},
+        {
+            generations,
+            service: new CommitChecksService({
+                persistentCache: new CommitChecksPersistentCache(store),
+            }),
+            detailService: new CommitCiDetailService({
+                persistentCache: new CiDetailPersistentCache(store),
+            }),
+        },
+    );
+    return { coordinator, generations, github, provider, hooks, reads };
+}
+
+const signal = () => new AbortController().signal;
+
+describe("#496 item 1: every CI lookup the Checks tab makes answers from one account", () => {
+    it("#496 item 1 (a) (attempt history) control: with no switch, A's read returns A's re-runs", async () => {
+        signIn();
+        forge(githubReads);
+        const w = windowOver();
+
+        const answer = await w.coordinator.attemptHistory(SEL, () => true);
+
+        expect(JSON.stringify(answer)).toContain(JOB.A);
+    });
+
+    it("#496 item 1 (a) (attempt history): a switch to B after the read's account read never answers A with B's re-runs", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        w.hooks.onAttemptHistory = () => auth.switchForOneRead("B");
+
+        const answer = await w.coordinator.attemptHistory(SEL, () => true);
+        w.hooks.onAttemptHistory = () => {};
+        const again = await w.coordinator.attemptHistory(SEL, () => true);
+
+        expect(auth.state.readsOfB, "control: the provider's token read saw B").toBe(1);
+        expect(
+            JSON.stringify(answer),
+            "A's read answers with A's re-runs (asked again) or unavailable (null), never B's",
+        ).not.toContain(JOB.B);
+        expect(JSON.stringify(again), "B's answer is not kept under A's key").not.toContain(JOB.B);
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge for A's read",
+        ).not.toContain("B");
+    });
+
+    it("#496 item 1 (b) (job logs): a switch to B between the listed job and its download never shows A B's log", async () => {
+        const auth = signIn();
+        const w = windowOver();
+        const logsUrl = `${w.github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const sent = forge((url, who) =>
+            url === logsUrl
+                ? who
+                    ? { body: LOG[who] }
+                    : { statusCode: 401 }
+                : githubReads(url, who),
+        );
+        const ctx = w.generations.capture(REPO);
+        // The Checks tab lists the job from A's detail, then asks where its log lives.
+        const detail = await w.coordinator.getDetail(SEL, {}, ctx);
+        const job = detail?.runs[0]?.jobs[0];
+        const target = await w.coordinator.ciLogTarget(
+            SEL,
+            { runId: RUN, jobId: job?.id ?? "", attempt: 1 },
+            ctx,
+        );
+        expect(target?.source.ref, "control: the coordinator names a log target").toBeDefined();
+
+        // Another window has B signed in just as the download reads its token.
+        auth.switchForOneRead("B");
+        // The call src/activation/repositoryMode.ts:339 makes for the window's log store.
+        const log = await w.provider.getJobLog!(
+            target!.source.ref!,
+            target!.source,
+            signal(),
+        ).catch((reason: unknown) => reason);
+
+        expect(auth.state.readsOfB, "control: the download's token read saw B").toBe(1);
+        expect(
+            JSON.stringify(log),
+            "A's job shows A's log (asked again) or an error, never B's",
+        ).not.toContain(LOG.B);
+        expect(
+            sent.filter((request) => request.url === logsUrl).map((request) => request.who),
+            "B's token never fetches the log of A's job",
+        ).not.toContain("B");
+    });
+
+    it("#496 item 1 (c) (annotations) control: with no switch, A's read returns A's annotations", async () => {
+        signIn();
+        forge(githubReads);
+        const w = windowOver();
+
+        const answer = await w.coordinator.annotations(SEL, CHECK_RUN, () => true);
+
+        expect(JSON.stringify(answer)).toContain(NOTE.A);
+    });
+
+    it("#496 item 1 (c) (annotations): a switch to B as the read starts never answers A with B's annotations", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        w.hooks.onAnnotations = () => auth.switchForOneRead("B");
+
+        const answer = await w.coordinator
+            .annotations(SEL, CHECK_RUN, () => true)
+            .catch((reason: unknown) => reason);
+
+        expect(auth.state.readsOfB, "control: the provider's token read saw B").toBe(1);
+        expect(
+            JSON.stringify(answer),
+            "A's read answers with A's annotations (asked again) or fails, never B's",
+        ).not.toContain(NOTE.B);
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge for A's read",
+        ).not.toContain("B");
+    });
+
+    it("#496 item 1 (d) (history): one history answer never joins A's parent checks with B's ancestor re-runs", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        // The parent snapshot is read under A (bound); the first-parent line's re-runs are read
+        // after it, and the other window has B signed in for that read's token.
+        w.hooks.onAttemptHistory = () => auth.switchForOneRead("B");
+
+        const history = await w.coordinator.ciHistory([ANC], {
+            hash: SEL,
+            loaded: [
+                { hash: SEL, parents: [ANC] },
+                { hash: ANC, parents: [] },
+            ],
+        });
+
+        expect(
+            history.parent?.items?.map((item) => item.state),
+            "control: the parent's checks are A's (B sees the job pass)",
+        ).toEqual(["failure"]);
+        expect(auth.state.readsOfB, "control: the ancestor re-run read's token saw B").toBe(1);
+        expect(
+            JSON.stringify(history.line),
+            "the ancestor's re-runs are A's (asked again) or unavailable, never B's beside A's parent",
+        ).not.toContain(JOB.B);
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge for A's history",
+        ).not.toContain("B");
+    });
+
+    /** The Checks tab's "changed since last green" ask for the failed job. */
+    const sinceGreen = {
+        hash: SEL,
+        logicalCheckId: "job:CI/test",
+        scopeName: "CI",
+        checkName: CHECK,
+        loaded: [
+            { hash: SEL, parents: [ANC] },
+            { hash: ANC, parents: [] },
+        ],
+    };
+
+    it("#496 item 1 (e) (changed since green) evidence, not a bug: the walk sends no request and starts no provider read, even across a switch", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        await w.coordinator.getChecks(ANC);
+        await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+        sent.length = 0;
+        w.reads.length = 0;
+        // A cache miss under B is what would tempt a walk to fetch.
+        w.hooks.onAccount = () => auth.switchForOneRead("B");
+
+        await w.coordinator.changedSinceGreen(sinceGreen, REPO);
+
+        expect(auth.state.readsOfB, "control: a walk account read saw B").toBe(1);
+        expect(sent, "the walk reads caches and git only").toEqual([]);
+        expect(w.reads, "the walk asks the provider nothing").toEqual([]);
+    });
+
+    it("#496 item 1 (e) (changed since green) control: B's own walk finds the ancestor where B sees the job pass", async () => {
+        const auth = signIn();
+        forge(githubReads);
+        const w = windowOver();
+        auth.state.current = "B";
+        await w.coordinator.getChecks(ANC);
+        await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+
+        const answer = await w.coordinator.changedSinceGreen(sinceGreen, REPO);
+
+        expect(answer?.lastGreen).toBe(ANC);
+    });
+
+    it("#496 item 1 (e) (changed since green): a switch to B between the walk's cache reads never joins A's failed job with B's saved pass", async () => {
+        const auth = signIn();
+        forge(githubReads);
+        const w = windowOver();
+        // This window read the ancestor under both accounts earlier: each answer is saved under
+        // its own account's key. The selected commit's detail is A's.
+        auth.state.current = "B";
+        await w.coordinator.getChecks(ANC);
+        auth.state.current = "A";
+        await w.coordinator.getChecks(ANC);
+        await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+        auth.state.readsOfB = 0;
+        // On 7073c762 the walk reads the account once per cache read: the selected commit's
+        // detail first, then the ancestor's checks.
+        let accountReads = 0;
+        w.hooks.onAccount = () => {
+            accountReads += 1;
+            if (accountReads === 2) auth.switchForOneRead("B");
+        };
+
+        const answer = await w.coordinator.changedSinceGreen(sinceGreen, REPO);
+
+        expect(auth.state.readsOfB, "control: one walk account read saw B").toBe(1);
+        expect(
+            answer?.lastGreen,
+            "the job failed at the ancestor for A, so A has no last green; B's saved pass must not answer",
+        ).toBeNull();
+    });
+});
+
+describe("#496 item 2: a job-log download checks the account on every redirect hop", () => {
+    const switches = [
+        [
+            "this window's sign-in changes",
+            (auth: ReturnType<typeof signIn>, generations: CiGenerations) => {
+                auth.state.current = "B";
+                generations.bumpAuth();
+            },
+        ],
+        [
+            "another window switches the account",
+            (auth: ReturnType<typeof signIn>, _generations: CiGenerations) => {
+                auth.state.current = "B";
+            },
+        ],
+    ] as const;
+    const BLOB = "https://results-receiver.actions.githubusercontent.com/logs/77?sig=abc";
+
+    function logOver() {
+        const auth = signIn();
+        const generations = new CiGenerations();
+        const github = githubOver(generations);
+        const logsUrl = `${github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const read = () =>
+            github
+                .getJobLog(REF, { runId: RUN, jobId: JOB_ID, attempt: 1 }, signal())
+                .catch((reason: unknown) => reason);
+        return { auth, generations, github, logsUrl, read };
+    }
+
+    it.each(switches)(
+        "#496 item 2 (same-origin redirect, %s): the hop after the switch is not sent with A's token",
+        async (_name, switchToB) => {
+            const { auth, generations, github, logsUrl, read } = logOver();
+            // Same origin, so the download keeps the credential for this hop.
+            const moved = new URL(`/_moved/${JOB_ID}`, github.apiUrl(REF)).href;
+            const sent = forge((url, who) => {
+                if (url === logsUrl) {
+                    // The switch lands while hop 1 is with the forge.
+                    switchToB(auth, generations);
+                    return { statusCode: 302, headers: { location: moved } };
+                }
+                if (url === moved) return who ? { body: LOG[who] } : { statusCode: 401 };
+                throw new Error(`unexpected request ${url}`);
+            });
+
+            await read();
+
+            expect(sent[0], "control: hop 1 went out with A's token").toMatchObject({
+                url: logsUrl,
+                who: "A",
+            });
+            expect(
+                sent.filter((request) => request.url === moved).map((request) => request.who),
+                "the hop after the switch never carries A's stale token",
+            ).not.toContain("A");
+        },
+    );
+
+    it.each(switches)(
+        "#496 item 2 (expired-link retry, %s): the retry after the switch is not sent with A's token",
+        async (_name, switchToB) => {
+            const { auth, generations, logsUrl, read } = logOver();
+            let logsAsks = 0;
+            const sent = forge((url, who) => {
+                if (url === logsUrl) {
+                    logsAsks += 1;
+                    if (logsAsks === 1) return { statusCode: 302, headers: { location: BLOB } };
+                    return who ? { body: LOG[who] } : { statusCode: 401 };
+                }
+                if (url === BLOB) {
+                    // The signed link expired; the switch lands before the provider asks again.
+                    switchToB(auth, generations);
+                    return { statusCode: 410 };
+                }
+                throw new Error(`unexpected request ${url}`);
+            });
+
+            await read();
+
+            const asks = sent.filter((request) => request.url === logsUrl);
+            expect(asks[0]?.who, "control: the first ask went out with A's token").toBe("A");
+            expect(
+                asks.slice(1).map((request) => request.who),
+                "the retry for a fresh link never carries A's stale token",
+            ).not.toContain("A");
+        },
+    );
+
+    it("#496 item 2 evidence, not a bug: a cross-origin redirect target never receives the token", async () => {
+        const { logsUrl, read } = logOver();
+        const sent = forge((url) => {
+            if (url === logsUrl) return { statusCode: 302, headers: { location: BLOB } };
+            if (url === BLOB) return { body: "the log" };
+            throw new Error(`unexpected request ${url}`);
+        });
+
+        const log = await read();
+
+        expect(log).toEqual({ text: "the log", truncated: false });
+        expect(sent.map(({ url, who }) => ({ url, who }))).toEqual([
+            { url: logsUrl, who: "A" },
+            { url: BLOB, who: undefined },
+        ]);
+        expect(
+            JSON.stringify(sent[1]?.headers),
+            "no header to the signed host holds the token",
+        ).not.toContain("token-A");
+    });
+});
+
+describe("#496 item 5: writes and log downloads carry their account to the request gate", () => {
+    const writes: readonly (readonly [string, CiActionRequest, CiState])[] = [
+        ["Re-run", { action: "rerunFailed", runId: RUN, attempt: 1 }, "failure"],
+        ["Cancel", { action: "cancel", runId: RUN, attempt: 1 }, "running"],
+    ];
+
+    /** The account keys the provider itself builds for A and B. */
+    async function keysOf(auth: ReturnType<typeof signIn>, github: GitHubProvider) {
+        const keyA = await github.accountKey();
+        auth.state.current = "B";
+        const keyB = await github.accountKey();
+        auth.state.current = "A";
+        return { keyA, keyB };
+    }
+
+    it.each(writes)(
+        "#496 item 5 (%s): bound to the signed-in account the write is sent; bound to another it is refused unsent",
+        async (_name, request) => {
+            const auth = signIn();
+            const github = githubOver(new CiGenerations());
+            const { keyA, keyB } = await keysOf(auth, github);
+            const sent = forge(() => ({ statusCode: 202, body: {} }));
+
+            const own = { account: keyA, refused: false };
+            const failure = await withTokenAccount(own, () =>
+                github.runAction(REF, request, async () => {}),
+            ).catch((reason: unknown) => reason);
+            expect(own.refused, "the gate accepts the write's own account").toBe(false);
+            expect(failure).toBeUndefined();
+            expect(sent.map(({ method, who }) => [method, who])).toEqual([["POST", "A"]]);
+
+            sent.length = 0;
+            const other = { account: keyB, refused: false };
+            await withTokenAccount(other, () =>
+                github.runAction(REF, request, async () => {}),
+            ).catch(() => undefined);
+            expect(other.refused, "the gate saw A's account on the write and refused it").toBe(
+                true,
+            );
+            expect(sent, "a write bound to B sends nothing with A's token").toEqual([]);
+        },
+    );
+
+    it("#496 item 5 (log download): bound to the signed-in account the download is sent; bound to another it is refused unsent", async () => {
+        const auth = signIn();
+        const github = githubOver(new CiGenerations());
+        const { keyA, keyB } = await keysOf(auth, github);
+        const logsUrl = `${github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const sent = forge((url, who) =>
+            url === logsUrl && who ? { body: LOG[who] } : { statusCode: 401 },
+        );
+        const job = { runId: RUN, jobId: JOB_ID, attempt: 1 };
+
+        const own = { account: keyA, refused: false };
+        const log = await withTokenAccount(own, () => github.getJobLog(REF, job, signal())).catch(
+            (reason: unknown) => reason,
+        );
+        expect(own.refused, "the gate accepts the download's own account").toBe(false);
+        expect(log).toEqual({ text: LOG.A, truncated: false });
+        expect(sent.map(({ url, who }) => [url, who])).toEqual([[logsUrl, "A"]]);
+
+        sent.length = 0;
+        const other = { account: keyB, refused: false };
+        await withTokenAccount(other, () => github.getJobLog(REF, job, signal())).catch(
+            () => undefined,
+        );
+        expect(other.refused, "the gate saw A's account on the download and refused it").toBe(true);
+        expect(sent, "a download bound to B sends nothing with A's token").toEqual([]);
+    });
+
+    const fenceStores: CiActionFenceStore[] = [];
+    afterEach(() => {
+        for (const fences of fenceStores.splice(0)) fences.dispose();
+    });
+
+    it.each(writes)(
+        "#496 item 5 (%s, bug): a write confirmed under A is never sent with B's token when another window switches just before it reads its token",
+        async (_name, request, runState) => {
+            const auth = signIn();
+            const sent = forge((url, who) =>
+                url.endsWith("/cancel") || url.endsWith("/rerun-failed-jobs")
+                    ? { statusCode: 202, body: {} }
+                    : githubReads(url, who),
+            );
+            const w = windowOver(runState);
+            const fences = new CiActionFenceStore(memento());
+            fenceStores.push(fences);
+            w.hooks.onAction = () => auth.switchForOneRead("B");
+
+            await runCiAction(
+                { coordinator: w.coordinator, fences },
+                SEL,
+                request,
+                w.generations.capture(REPO),
+            );
+
+            expect(auth.state.readsOfB, "control: the write's token read saw B").toBe(1);
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST").map((post) => post.who),
+                "the write the user confirmed under A is never sent with B's token",
+            ).not.toContain("B");
+        },
+    );
+});
