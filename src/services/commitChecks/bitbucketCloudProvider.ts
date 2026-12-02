@@ -47,7 +47,7 @@ import {
     unavailableSnapshot,
 } from "./normalize";
 import { CI_MAX_PAGES, CI_PAGE_SIZE, isUnderApiPrefix, paginate } from "./paginate";
-import { RequestGateCooldownError } from "./requestGate";
+import { RequestGateCooldownError, requireSignedInAccount } from "./requestGate";
 import { uniqueJobDurations, type UsualDuration } from "./ciTiming";
 import { isStatusPage, toStatusItem, type BitbucketStatus } from "./bitbucketShared";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
@@ -637,14 +637,21 @@ export class BitbucketCloudProvider implements CommitChecksProvider {
         const token = await this.readToken(cloudRef.host, "");
         if (typeof token !== "string") throw new Error(token.error ?? token.summary);
         const url = `${repoApiUrl(cloudRef)}/pipelines/${encodeURIComponent(job.runId)}/steps/${encodeURIComponent(job.jobId)}/log`;
+        const headers = authHeaders(token);
         // The redirect to storage drops the token, and so does one that stays on the API origin
         // but leaves this repository.
         return this.downloadLog(
             url,
-            authHeaders(token),
+            headers,
             signal,
             `${repoApiUrl(cloudRef)}/`,
             CREDENTIAL_HEADERS,
+            async () =>
+                requireSignedInAccount(
+                    headers,
+                    await this.accountKey(ref),
+                    vscode.l10n.t("The signed-in account changed during the request."),
+                ),
         );
     }
 

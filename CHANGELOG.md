@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.47] - 2026-12-02
+
+### Fixed
+
+- If you switch GitHub, GitLab or Bitbucket accounts, in this window or another one, while IntelliGit is loading CI details, CI results no longer mix in the other account's runs, logs or problems. IntelliGit now loads them again for the account you are signed in with, or says the account changed. Re-run and Cancel are never sent as the other account: they stop and tell you the account changed, so you can try again.
+
 ## [0.43.46] - 2026-12-02
 
 ### Fixed

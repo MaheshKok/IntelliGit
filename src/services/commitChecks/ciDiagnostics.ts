@@ -14,7 +14,9 @@ import type {
 } from "../../types";
 import { getErrorMessage } from "../../utils/errors";
 import type { CiGenerations, CiOperationContext } from "./ciGenerations";
+import { ACCOUNT_CHANGED, detailAccount } from "./coordinator";
 import { HttpError } from "./http";
+import { withTokenAccount } from "./requestGate";
 import type { CiAnnotation, CiAnnotations, ProviderId } from "./types";
 
 /** The Problems panel collection the annotations live in. */
@@ -138,31 +140,54 @@ export class CiDiagnostics implements CiAnnotationsAccess {
             this.deps.generations.isCurrent(ctx, this.deps.repoKey() ?? "");
         const current = async (): Promise<boolean> => live(await this.deps.headHash());
         const read: { job: CiJob; result: CiAnnotations }[] = [];
-        try {
+        const readAll = async (): Promise<boolean> => {
             for (const job of jobs) {
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
-                if (!(await current())) return;
+                if (!(await current())) return false;
                 // Serial: each request takes a slot of the provider's request gate.
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
                 const result = await this.deps.annotations(hash, job.checkRunId as string, current);
                 read.push({ job, result });
             }
-        } catch (error) {
-            // The same final check as a success: the failure belongs to this HEAD only while it is HEAD.
-            if (!live(await this.deps.headHash())) return;
+            return true;
+        };
+        // The batch is read under the account the detail was read under: a job's read that sees
+        // another account fails instead of starting over under it, and a switch by the end
+        // retires the whole batch, so no account's annotations are published beside another's.
+        const bound = detailAccount(detail);
+        const scope = bound && { account: bound.account, refused: false };
+        const fail = (unavailable: CiAnnotationsView["unavailable"]): void => {
             this.deps.collection.clear();
-            const forbidden = error instanceof HttpError && error.statusCode === 403;
             this.publish(repoKey, hash, live, new Map(), {
                 items: [],
                 rejected: 0,
                 coverage: "full",
-                unavailable: forbidden ? { forbidden: true } : { reason: getErrorMessage(error) },
+                unavailable,
             });
+        };
+        try {
+            if (!(await (scope ? withTokenAccount(scope, readAll) : readAll()))) return;
+            if (bound && (scope?.refused === true || (await bound.signedIn()) !== bound.account)) {
+                throw new Error(ACCOUNT_CHANGED());
+            }
+        } catch (error) {
+            // The same final check as a success: the failure belongs to this HEAD only while it is HEAD.
+            if (!live(await this.deps.headHash())) return;
+            const forbidden = error instanceof HttpError && error.statusCode === 403;
+            const reason = scope?.refused ? ACCOUNT_CHANGED() : getErrorMessage(error);
+            fail(forbidden ? { forbidden: true } : { reason });
             return;
         }
         const all = await placeAll(repoKey, read);
+        // A switch while the files were placed retires the batch too. HEAD is read after the
+        // account, so nothing is awaited between its check and the publish below.
+        const signedIn = await bound?.signedIn().catch(() => undefined);
         // Ships hidden until Phase 18: nothing reaches the Problems panel while the switch is off.
         if (!live(await this.deps.headHash())) return;
+        if (bound && signedIn !== bound.account) {
+            fail({ reason: ACCOUNT_CHANGED() });
+            return;
+        }
         // A file swapped for a symlink since placement no longer resolves to itself. Synchronous,
         // so nothing can change between these checks and the publish below.
         const placed = all.placed.filter((item) => resolvesToItself(item.real));

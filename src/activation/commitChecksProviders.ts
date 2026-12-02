@@ -79,13 +79,38 @@ export function createCommitChecksProviders(
             );
     const downloadFor =
         (providerId: ProviderId): DownloadCiLog =>
-        (url, headers, signal, credentialScope, credentialHeaders) =>
-            requestGateRegistry.run(
+        (url, headers, signal, credentialScope, credentialHeaders, beforeCredentialedHop) => {
+            const asked = generations.capture("");
+            // A sign-in change since the download began (its wait in the gate included), even one
+            // back to the same account, retires the token.
+            const requireSignIn = () => {
+                if (!generations.isCurrent(asked, "")) {
+                    throw new RequestNotSentError(
+                        "The sign-in changed before the request was sent.",
+                        true,
+                    );
+                }
+            };
+            return requestGateRegistry.run(
                 providerId,
                 url,
-                () => downloadCiLog(url, headers, signal, credentialScope, credentialHeaders),
+                () =>
+                    downloadCiLog(
+                        url,
+                        headers,
+                        signal,
+                        credentialScope,
+                        credentialHeaders,
+                        async () => {
+                            requireSignIn();
+                            await beforeCredentialedHop?.();
+                            // The provider's own check reads the session: a change during it counts.
+                            requireSignIn();
+                        },
+                    ),
                 credentialOf(headers),
             );
+        };
     const writeFor =
         (providerId: ProviderId): WriteJson =>
         (method, url, headers, body, beforeSend) => {

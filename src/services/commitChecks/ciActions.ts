@@ -8,8 +8,14 @@ import type { CiActionEvidence, CiJob, CiRun, CommitCiDetail } from "../../types
 import { getErrorMessage } from "../../utils/errors";
 import { evidenceFor, type CiActionFenceStart, type CiActionFenceStore } from "./ciActionFence";
 import type { CiOperationContext } from "./ciGenerations";
-import type { CommitChecksCoordinator, ProviderMatch } from "./coordinator";
+import {
+    ACCOUNT_CHANGED,
+    detailAccount,
+    type CommitChecksCoordinator,
+    type ProviderMatch,
+} from "./coordinator";
 import { HttpError, RequestNotSentError } from "./http";
+import { type TokenAccountScope, withTokenAccount } from "./requestGate";
 import type { CiActionRequest } from "./types";
 
 /**
@@ -50,7 +56,7 @@ export async function runCiAction(
     const stillCurrent = deps.coordinator.actionGuard(ctx, currentRepoKey);
     const begun = await actionStart(deps, hash, ctx);
     if (begun.stop) return begun.stop;
-    const { match, current } = begun;
+    const { match, account, current } = begun;
     const provider = match?.provider;
     const evidence = provider && evidenceFor(provider, request.action);
     if (!match || !provider?.runAction || !provider.capabilities[request.action] || !evidence) {
@@ -84,22 +90,30 @@ export async function runCiAction(
     };
     let fenced = false;
     let stale = false;
+    const runAction = provider.runAction.bind(provider);
     try {
         // The attempt the user confirmed, never one the fresh read adopted for a request without it.
-        await provider.runAction(match.ref, request, async () => {
-            // A provider that reads the run again after the fence calls this once more right
-            // before sending: the fence is written once, the check below runs each time.
-            if (!fenced) {
-                await deps.fences.begin(start);
-                fenced = true;
-            }
-            // Runs once the request gate admitted the write: the sign-in or repository may have
-            // changed while it queued or while the fence was written, so send nothing then.
-            if (!stillCurrent()) {
-                stale = true;
-                throw new Error("Remote data changed.");
-            }
-        });
+        const send = () =>
+            runAction(match.ref, request, async () => {
+                // A provider that reads the run again after the fence calls this once more right
+                // before sending: the fence is written once, the check below runs each time.
+                if (!fenced) {
+                    await deps.fences.begin(start);
+                    fenced = true;
+                }
+                // Another window may have switched the account while the write queued or the fence
+                // was written: the write is not sent, never retried, and its fence is removed below.
+                if (account !== undefined && (await provider.accountKey?.(match.ref)) !== account) {
+                    throw new RequestNotSentError(ACCOUNT_CHANGED(), false);
+                }
+                // Runs once the request gate admitted the write: the sign-in or repository may have
+                // changed while it queued or while the fence was written, so send nothing then.
+                if (!stillCurrent()) {
+                    stale = true;
+                    throw new Error("Remote data changed.");
+                }
+            });
+        await sendAs(account, send);
     } catch (err) {
         if (stale) {
             await failFence(deps, start);
@@ -147,6 +161,22 @@ export async function refreshCiDetail(
     return deps.coordinator.getDetail(hash, { force: true }, ctx, onScanUpdate);
 }
 
+/**
+ * Sends the write bound to the account the action started under: the request gate refuses a token
+ * another window's switch put in its place before anything is sent. The refusal is never retried;
+ * it fails the action as a request that was not sent.
+ */
+async function sendAs(account: string | undefined, send: () => Promise<void>): Promise<void> {
+    if (account === undefined) return send();
+    const scope: TokenAccountScope = { account, refused: false };
+    try {
+        await withTokenAccount(scope, send);
+    } catch (err) {
+        if (!scope.refused) throw err;
+        throw new RequestNotSentError(ACCOUNT_CHANGED(), false, { cause: err });
+    }
+}
+
 /** What the target looked like when the action started, as far as its evidence rule needs. */
 function beforeOf(
     run: CiRun,
@@ -163,9 +193,10 @@ function beforeOf(
 }
 
 /**
- * The action's provider and its click-time detail, which is the fence's baseline: read fresh so
- * it never predates an external re-run. A failed fresh read (served from the cache, or with
- * nothing cached the provider's unavailable detail) stops the action with the provider's error.
+ * The action's provider, the signed-in account it starts under, and its click-time detail, which
+ * is the fence's baseline: read fresh so it never predates an external re-run. A failed fresh
+ * read (served from the cache, or with nothing cached the provider's unavailable detail) stops the
+ * action with the provider's error.
  */
 async function actionStart(
     deps: CiActionDeps,
@@ -176,19 +207,29 @@ async function actionStart(
     | {
           readonly stop?: undefined;
           readonly match: ProviderMatch | null;
+          readonly account: string | undefined;
           readonly current: CommitCiDetail | undefined;
       }
 > {
     let match: ProviderMatch | null;
+    let account: string | undefined;
     let detail: CommitCiDetail | undefined;
     try {
         match = await deps.coordinator.actionTarget(hash);
+        account = match ? await match.provider.accountKey?.(match.ref) : undefined;
         detail = await deps.coordinator.getDetail(hash, { force: true }, ctx);
     } catch (err) {
         return { stop: failed(getErrorMessage(err)) };
     }
     if (detail?.refreshError === undefined && detail?.outcome !== "unavailable") {
-        return { match, current: detail };
+        // The baseline must be the action's own account's: one read under another (A to B and
+        // back to A in another window) would fence and act on what that account sees. Only a
+        // detail the coordinator served under an account carries one to compare.
+        const bound = detail && detailAccount(detail);
+        if (bound && bound.account !== account) {
+            return { stop: failed(ACCOUNT_CHANGED()) };
+        }
+        return { match, account, current: detail };
     }
     // A missing or expired credential takes the sign-in path, as a 401 from the write does.
     if (detail.signInHost) return { stop: await signedOut(deps, hash, ctx, detail.signInHost) };

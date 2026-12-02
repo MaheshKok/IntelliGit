@@ -53,7 +53,12 @@ import {
     paginate,
     type PaginateResult,
 } from "./paginate";
-import { isGitHubRateLimit, RequestGateCooldownError, tagCredential } from "./requestGate";
+import {
+    isGitHubRateLimit,
+    RequestGateCooldownError,
+    requireSignedInAccount,
+    tagCredential,
+} from "./requestGate";
 import { NO_CI_CAPABILITIES } from "../../shared/ci/capabilities";
 import { UNKNOWN_REQUIRED, type RequiredChecks } from "./requiredChecks";
 import { spanMs, uniqueJobDurations, type UsualDuration } from "./ciTiming";
@@ -301,14 +306,25 @@ export class GitHubProvider implements CommitChecksProvider {
         job: CiLogJob,
         signal: AbortSignal,
     ): Promise<DownloadedText> {
-        const session = await openSession("");
-        if (!isSession(session)) {
-            throw new Error(session.error ?? summaryForState(session.state));
-        }
         const url = `${repoApiUrl(ref as GitHubRepoRef)}/actions/jobs/${encodeURIComponent(job.jobId)}/logs`;
-        const headers = githubHeaders(session);
+        // Each ask reads the token afresh, and every request that carries it (the first one and
+        // each redirect hop that keeps it) is sent only while its account is still the signed-in one.
+        const download = async (): Promise<DownloadedText> => {
+            const session = await openSession("");
+            if (!isSession(session)) {
+                throw new Error(session.error ?? summaryForState(session.state));
+            }
+            const headers = githubHeaders(session);
+            return this.downloadLog(url, headers, signal, undefined, undefined, async () =>
+                requireSignedInAccount(
+                    headers,
+                    await this.accountKey(),
+                    vscode.l10n.t("The signed-in account changed during the request."),
+                ),
+            );
+        };
         try {
-            return await this.downloadLog(url, headers, signal);
+            return await download();
         } catch (err) {
             const fromSignedLink =
                 err instanceof HttpError &&
@@ -316,7 +332,7 @@ export class GitHubProvider implements CommitChecksProvider {
                 err.url !== undefined &&
                 err.url !== new URL(url).href;
             if (!fromSignedLink) throw err;
-            return this.downloadLog(url, headers, signal);
+            return download();
         }
     }
 

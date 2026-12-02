@@ -29,7 +29,12 @@ import {
 import { applyUsual, usualCacheKey } from "./ciTiming";
 import { ciLogKey, type CiLogSource } from "./ciLogMemoryStore";
 import type { CiTrace } from "./ciTrace";
-import { attach, CommitCiDetailService, type CiFailedScanHooks } from "./detailService";
+import {
+    attach,
+    CommitCiDetailService,
+    MAX_DETAIL_ENTRIES,
+    type CiFailedScanHooks,
+} from "./detailService";
 import { floorDetail, summaryForState, unavailableSnapshot } from "./normalize";
 import {
     applyRequired,
@@ -71,14 +76,58 @@ export interface CiLogTarget {
  * try sees a change (an account that cannot be read gets a fresh `unresolved-` id on
  * every read), the caller gets an unavailable answer, never one of another account.
  */
-const ACCOUNT_ATTEMPTS = 2;
+export const ACCOUNT_ATTEMPTS = 2;
 
 /** A fetch finished under another account than the one its cache key was built for. */
 class AccountChangedError extends Error {}
 
 /** What a request, or a scan page, that saw a sign-in change reports instead of its answer. */
-const ACCOUNT_CHANGED = (): string =>
+export const ACCOUNT_CHANGED = (): string =>
     vscode.l10n.t("The signed-in account changed during the request.");
+
+/** The account a served detail was read under, and the signed-in account read now. */
+export interface DetailAccount {
+    readonly account: string;
+    signedIn(): Promise<string | undefined>;
+}
+
+const detailAccounts = new WeakMap<object, DetailAccount>();
+
+/**
+ * The account `detail` was read under, when a coordinator served it under one: a read composed
+ * with it (HEAD's annotations) is held to that account.
+ *
+ * @param detail - A detail object exactly as `getDetail` returned it.
+ */
+export function detailAccount(detail: object): DetailAccount | undefined {
+    return detailAccounts.get(detail);
+}
+
+/** Where a commit's served account is recorded: one view's coordinator follows repository switches. */
+function servedKey(match: ProviderMatch, hash: string): string {
+    return `${match.provider.keyFor(match.ref)}@${hash}`;
+}
+
+/** The history with nothing read in it: the answer of a lookup that ended under another account. */
+function unread(history: CiHistory): CiHistory {
+    const { parent, defaultBranch, line } = history;
+    return {
+        parent: parent && { hash: parent.hash, items: null },
+        defaultBranch: defaultBranch && {
+            name: defaultBranch.name,
+            tipHash: defaultBranch.tipHash,
+            items: null,
+        },
+        ...(line && {
+            line: line.map(({ hash }) => ({
+                hash,
+                items: null,
+                attempts: [],
+                attemptsUnavailable: true as const,
+            })),
+        }),
+    };
+}
 
 /**
  * The caller that started a shared fetch went stale before a provider request: nothing is
@@ -145,6 +194,9 @@ export interface CommitChecksCoordinatorOptions {
         | undefined;
 }
 
+/** The account a cache read's key ends in. */
+type CacheAccount = (match: ProviderMatch) => Promise<string | undefined>;
+
 /** The commit a "flaky n/m" line starts from, and the Git Log's loaded commits. */
 interface CiHistoryLineRequest {
     hash: string;
@@ -172,6 +224,9 @@ export class CommitChecksCoordinator {
             guards: Set<() => boolean>;
         }
     >();
+    // The account each repository's commit detail was last served under, oldest first. clear() keeps it:
+    // a log opened after a sign-in change is still held to the account that listed its job.
+    private readonly servedAccounts = new Map<string, string>();
     private resolvedProvider = false;
     private providerMatch: ProviderMatch | null = null;
     private providerGeneration = 0;
@@ -276,13 +331,36 @@ export class CommitChecksCoordinator {
 
     /**
      * The snapshots a commit's checks are compared with: its first parent's and the default
-     * branch tip's, both cache first; `origin/HEAD` is read for this request.
+     * branch tip's, both cache first; `origin/HEAD` is read for this request. All of it is read
+     * under the account signed in when the lookup starts; a switch by the end answers it unread.
      *
      * @param parents - The commit's parent hashes, first parent first.
      * @param line - The commit and the Git Log's loaded commits: their first-parent line is
      *   read from the caches only, for "flaky n/m".
      */
     async ciHistory(parents: readonly string[], line?: CiHistoryLineRequest): Promise<CiHistory> {
+        const match = await this.resolveEnabledMatch().catch(() => null);
+        const account = match ? await this.readAccount(match) : undefined;
+        // Every part of the answer is read under the account read here: a nested provider read
+        // that sees another one answers unavailable instead of starting over under it
+        // (withAccount), and the cache reads use this account's keys.
+        const scope: TokenAccountScope | undefined =
+            account === undefined ? undefined : { account, refused: false };
+        const lookup = () => this.readHistory(parents, line, () => Promise.resolve(account));
+        const history = await (scope ? withTokenAccount(scope, lookup) : lookup());
+        // A switch by the end retires the whole answer: unread, never mixed.
+        if (match && (scope?.refused || (await this.readAccount(match)) !== account)) {
+            return unread(history);
+        }
+        return history;
+    }
+
+    /** {@link ciHistory}'s reads, with every cache read under `account`. */
+    private async readHistory(
+        parents: readonly string[],
+        line: CiHistoryLineRequest | undefined,
+        account: CacheAccount,
+    ): Promise<CiHistory> {
         const history = await readCiHistory(
             {
                 getChecks: (hash) => this.getChecks(hash),
@@ -295,8 +373,8 @@ export class CommitChecksCoordinator {
         const ancestors = await Promise.all(
             firstParentLine(line.hash, line.loaded).map(async (hash) => {
                 const [snapshot, detail] = await Promise.all([
-                    this.cachedSnapshot(hash),
-                    this.cachedDetail(hash, ""),
+                    this.cachedSnapshot(hash, account),
+                    this.cachedDetail(hash, "", account),
                 ]);
                 const items = snapshot && snapshot.state !== "unavailable" ? snapshot.items : null;
                 // A cached detail that read its re-runs holds them; any other commit whose checks
@@ -320,8 +398,10 @@ export class CommitChecksCoordinator {
     /**
      * The newest first-parent ancestor inside the loaded commits where a failed job passed,
      * and the files changed since (PLAN.md §14). Snapshots and the selected commit's detail
-     * are read from the caches only: nothing here sends a request. `undefined` when checks
-     * are off. A git failure rejects.
+     * are read from the caches only: nothing here sends a request. Every cache read is under
+     * the account read when the walk starts, so one account's commit is never joined with
+     * another's saved ancestor. `undefined` when checks are off. A git failure rejects, and so
+     * does a walk that ends under another account than it started with.
      *
      * @param request - The job, the selected commit and the Git Log's loaded commits.
      * @param repoKey - The repository the Checks tab asks about.
@@ -331,15 +411,22 @@ export class CommitChecksCoordinator {
         repoKey: string,
     ): Promise<ChangedSinceGreen | undefined> {
         if (!this.enabled) return undefined;
-        return changedSinceGreen(
+        const match = await this.resolveEnabledMatch().catch(() => null);
+        const account = match ? await this.readAccount(match) : undefined;
+        const walkAccount = (): Promise<string | undefined> => Promise.resolve(account);
+        const answer = await changedSinceGreen(
             {
-                cachedChecks: (hash) => this.cachedSnapshot(hash),
-                cachedDetail: (hash) => this.cachedDetail(hash, repoKey),
+                cachedChecks: (hash) => this.cachedSnapshot(hash, walkAccount),
+                cachedDetail: (hash) => this.cachedDetail(hash, repoKey, walkAccount),
                 diffNameStatus: (from, to) => this.gitOps.diffNameStatus(from, to),
                 diffNumstat: (from, to) => this.gitOps.diffNumstat(from, to),
             },
             request,
         );
+        if (match && (await this.readAccount(match)) !== account) {
+            throw new Error(ACCOUNT_CHANGED());
+        }
+        return answer;
     }
 
     /**
@@ -363,8 +450,9 @@ export class CommitChecksCoordinator {
     /**
      * A commit's attempt histories from the provider, remembered briefly per account so repeated
      * badge requests share one read. Empty when the provider lists no re-runs; `null` (unread,
-     * never an empty history) when the read failed or the account changed meanwhile. A failure
-     * is not remembered, so the next request (Refresh) reads it again.
+     * never an empty history) when the read failed or the account kept changing meanwhile: the
+     * read runs under the account its key ends in and starts over after a switch (withAccount).
+     * A failure is not remembered, so the next request (Refresh) reads it again.
      *
      * @param hash - Full Git commit hash.
      * @param sendGuard - The caller's guard. The shared read is sent while any caller that joined
@@ -381,33 +469,48 @@ export class CommitChecksCoordinator {
             const { provider, ref } = match;
             const getAttemptHistory = provider.getAttemptHistory?.bind(provider);
             if (!getAttemptHistory) return [];
-            const key = this.snapshotKey(match, await this.readAccount(match), hash);
-            const now = this.now();
-            const kept = this.attemptReads.get(key);
-            let entry = kept && now - kept.at < ATTEMPT_HISTORY_TTL_MS ? kept : undefined;
-            // Guards matter only while the read is pending; settling empties the set, so a
-            // settled hit (an empty set) adds none and a never-revisited commit holds no closure.
-            if (entry) {
-                if (entry.guards.size > 0) entry.guards.add(sendGuard);
-            } else {
-                const guards = new Set([sendGuard]);
-                const fresh = withSendGuard(
-                    () => [...guards].some((guard) => guard()),
-                    () => getAttemptHistory(ref, hash),
-                );
-                entry = { at: now, read: fresh, guards };
-                this.attemptReads.set(key, entry);
-                const settle = (histories?: CiAttemptHistory[]): void => {
-                    guards.clear();
-                    // A failed or partial read is not remembered: a Retry must read it again.
-                    const complete = histories?.every(({ coverage }) => coverage === "full");
-                    if (!complete && this.attemptReads.get(key)?.read === fresh) {
-                        this.attemptReads.delete(key);
+            const answer = await this.withAccount(
+                match,
+                () => getAttemptHistory(ref, hash),
+                async (account, checkedFetch, confirm) => {
+                    const key = this.snapshotKey(match, account, hash);
+                    const now = this.now();
+                    const kept = this.attemptReads.get(key);
+                    let entry = kept && now - kept.at < ATTEMPT_HISTORY_TTL_MS ? kept : undefined;
+                    // Guards matter only while the read is pending; settling empties the set, so a
+                    // settled hit (an empty set) adds none and a never-revisited commit holds no closure.
+                    if (entry) {
+                        if (entry.guards.size > 0) entry.guards.add(sendGuard);
+                    } else {
+                        const guards = new Set([sendGuard]);
+                        const fresh = withSendGuard(
+                            () => [...guards].some((guard) => guard()),
+                            () =>
+                                checkedFetch().catch(async (err: unknown) => {
+                                    // A request the gate refused for its account fails the read:
+                                    // the switch then starts it over for every caller that joined.
+                                    await confirm();
+                                    throw err;
+                                }),
+                        );
+                        entry = { at: now, read: fresh, guards };
+                        this.attemptReads.set(key, entry);
+                        const settle = (histories?: CiAttemptHistory[]): void => {
+                            guards.clear();
+                            // A failed or partial read is not remembered: a Retry must read it again.
+                            const complete = histories?.every(
+                                ({ coverage }) => coverage === "full",
+                            );
+                            if (!complete && this.attemptReads.get(key)?.read === fresh) {
+                                this.attemptReads.delete(key);
+                            }
+                        };
+                        fresh.then(settle, () => settle());
                     }
-                };
-                fresh.then(settle, () => settle());
-            }
-            const answer = await entry.read;
+                    return entry.read;
+                },
+                () => null,
+            );
             return providerGeneration === this.providerGeneration ? answer : null;
         } catch {
             return null;
@@ -418,15 +521,19 @@ export class CommitChecksCoordinator {
      * A commit's cached snapshot (L1, then L2), or `undefined`; never asks the provider. An
      * E2E-seeded commit is served from its fixture, which sends nothing either.
      */
-    private cachedSnapshot(hash: string): Promise<CommitChecksSnapshot | undefined> {
+    private cachedSnapshot(
+        hash: string,
+        account?: CacheAccount,
+    ): Promise<CommitChecksSnapshot | undefined> {
         if (this.fixture?.(hash)) return this.getChecks(hash);
-        return this.fromCache((key) => this.service.getCached(key), hash);
+        return this.fromCache((key) => this.service.getCached(key), hash, account);
     }
 
     /** A commit's cached detail (L1, then L2), or `undefined`; never asks the provider. */
     private async cachedDetail(
         hash: string,
         repoKey: string,
+        account?: CacheAccount,
     ): Promise<CommitCiDetailData | undefined> {
         const seeded = this.fixture?.(hash);
         if (seeded) return seeded.detail;
@@ -437,18 +544,23 @@ export class CommitChecksCoordinator {
                     capabilities: match.provider.capabilities,
                 }),
             hash,
+            account,
         );
     }
 
-    /** Reads a commit's cache entry under the signed-in account; `undefined` on a miss. */
+    /**
+     * Reads a commit's cache entry under `account` (the signed-in account read now when none is
+     * given); `undefined` on a miss.
+     */
     private async fromCache<T>(
         read: (key: string, match: ProviderMatch) => Promise<T>,
         hash: string,
+        account: CacheAccount = (match) => this.readAccount(match),
     ): Promise<T | undefined> {
         try {
             const match = await this.resolveEnabledMatch();
             if (!match) return undefined;
-            return await read(this.snapshotKey(match, await this.readAccount(match), hash), match);
+            return await read(this.snapshotKey(match, await account(match), hash), match);
         } catch {
             return undefined;
         }
@@ -625,7 +737,14 @@ export class CommitChecksCoordinator {
                 const current = this.detailService.isStillServable(detail);
                 outdated = !current && !retried;
                 if (outdated) return undefined;
-                return markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
+                const served = markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
+                if (account !== undefined) {
+                    detailAccounts.set(served, {
+                        account,
+                        signedIn: () => this.readAccount(match),
+                    });
+                }
+                return served;
             },
             unavailable,
         ).catch((err: unknown) => {
@@ -639,7 +758,22 @@ export class CommitChecksCoordinator {
             return this.getDetail(hash, options, ctx, onScanUpdate, retried);
         }
         if (!live()) return this.discard(ctx, hash, provider.id);
+        // Only the answer that passed every account check and reaches the caller records its account.
+        const servedUnder = marked ? detailAccount(marked)?.account : undefined;
+        if (servedUnder !== undefined) {
+            this.recordServedAccount(servedKey(match, hash), servedUnder);
+        }
         return marked ?? undefined;
+    }
+
+    /** Records `account` as the one a detail was last served under, dropping the oldest past the cap. */
+    private recordServedAccount(key: string, account: string): void {
+        this.servedAccounts.delete(key);
+        this.servedAccounts.set(key, account);
+        const [oldest] = this.servedAccounts.keys();
+        if (this.servedAccounts.size > MAX_DETAIL_ENTRIES && oldest !== undefined) {
+            this.servedAccounts.delete(oldest);
+        }
     }
 
     /**
@@ -745,6 +879,8 @@ export class CommitChecksCoordinator {
      * @param job - The job, with its run and attempt as the detail names them.
      * @param ctx - The operation's context; its repository is recorded with the source.
      * @returns Undefined when no enabled provider with logs serves the repository.
+     * @throws When the commit's detail was last served under another account than the one
+     *   signed in now: its jobs were listed before a switch.
      */
     async ciLogTarget(
         hash: string,
@@ -770,8 +906,16 @@ export class CommitChecksCoordinator {
         }
         const match = await this.resolveEnabledMatch();
         if (!match?.provider.getJobLog || !match.provider.capabilities.logs) return undefined;
+        const account = await this.readAccount(match);
+        // The download runs as `account`, so a job listed under another account gets no target.
+        const listedUnder = this.servedAccounts.get(servedKey(match, hash));
+        if (listedUnder !== undefined && listedUnder !== account) {
+            throw new Error(ACCOUNT_CHANGED());
+        }
+        const suffix = account === undefined ? "" : `|${account}`;
         return {
-            key: ciLogKey(match.provider.keyFor(match.ref), runId, jobId, attempt),
+            // Per account, so another account never joins or reads this one's log in the store.
+            key: ciLogKey(`${match.provider.keyFor(match.ref)}${suffix}`, runId, jobId, attempt),
             source: {
                 repoKey: ctx.repoKey,
                 provider: match.provider.id,
@@ -780,6 +924,7 @@ export class CommitChecksCoordinator {
                 jobId,
                 attempt,
                 failedStep,
+                ...(account !== undefined && { account }),
             },
         };
     }
@@ -871,7 +1016,9 @@ export class CommitChecksCoordinator {
 
     /**
      * One check run's annotations (an E2E fixture's seeded ones). Empty when checks are off or
-     * the provider reads none; rejects before the request once `isCurrent` turns false.
+     * the provider reads none; rejects before the request once `isCurrent` turns false. The read
+     * runs under one account and starts over after a switch; it rejects when the account kept
+     * changing.
      *
      * @param hash - The commit the check run belongs to.
      * @param checkRunId - The failed job's check-run id.
@@ -894,7 +1041,20 @@ export class CommitChecksCoordinator {
             return none;
         }
         if (!(await isCurrent())) throw new StaleCallerError();
-        return match.provider.getAnnotations(match.ref, checkRunId, isCurrent);
+        const getAnnotations = match.provider.getAnnotations.bind(match.provider);
+        return this.withAccount(
+            match,
+            () => getAnnotations(match.ref, checkRunId, isCurrent),
+            (_account, checkedFetch, confirm) =>
+                checkedFetch().catch(async (err: unknown) => {
+                    // A request the gate refused for its account fails the read: start over.
+                    await confirm();
+                    throw err;
+                }),
+            (error) => {
+                throw new Error(error);
+            },
+        );
     }
 
     /**
