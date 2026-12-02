@@ -8,7 +8,12 @@ import type { CiActionEvidence, CiJob, CiRun, CommitCiDetail } from "../../types
 import { getErrorMessage } from "../../utils/errors";
 import { evidenceFor, type CiActionFenceStart, type CiActionFenceStore } from "./ciActionFence";
 import type { CiOperationContext } from "./ciGenerations";
-import { ACCOUNT_CHANGED, type CommitChecksCoordinator, type ProviderMatch } from "./coordinator";
+import {
+    ACCOUNT_CHANGED,
+    detailAccount,
+    type CommitChecksCoordinator,
+    type ProviderMatch,
+} from "./coordinator";
 import { HttpError, RequestNotSentError } from "./http";
 import { type TokenAccountScope, withTokenAccount } from "./requestGate";
 import type { CiActionRequest } from "./types";
@@ -95,6 +100,11 @@ export async function runCiAction(
                 if (!fenced) {
                     await deps.fences.begin(start);
                     fenced = true;
+                }
+                // Another window may have switched the account while the write queued or the fence
+                // was written: the write is not sent, never retried, and its fence is removed below.
+                if (account !== undefined && (await provider.accountKey?.(match.ref)) !== account) {
+                    throw new RequestNotSentError(ACCOUNT_CHANGED(), false);
                 }
                 // Runs once the request gate admitted the write: the sign-in or repository may have
                 // changed while it queued or while the fence was written, so send nothing then.
@@ -212,6 +222,13 @@ async function actionStart(
         return { stop: failed(getErrorMessage(err)) };
     }
     if (detail?.refreshError === undefined && detail?.outcome !== "unavailable") {
+        // The baseline must be the action's own account's: one read under another (A to B and
+        // back to A in another window) would fence and act on what that account sees. Only a
+        // detail the coordinator served under an account carries one to compare.
+        const bound = detail && detailAccount(detail);
+        if (bound && bound.account !== account) {
+            return { stop: failed(ACCOUNT_CHANGED()) };
+        }
         return { match, account, current: detail };
     }
     // A missing or expired credential takes the sign-in path, as a 401 from the write does.

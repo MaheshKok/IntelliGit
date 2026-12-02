@@ -103,6 +103,11 @@ export function detailAccount(detail: object): DetailAccount | undefined {
     return detailAccounts.get(detail);
 }
 
+/** Where a commit's served account is recorded: one view's coordinator follows repository switches. */
+function servedKey(match: ProviderMatch, hash: string): string {
+    return `${match.provider.keyFor(match.ref)}@${hash}`;
+}
+
 /** The history with nothing read in it: the answer of a lookup that ended under another account. */
 function unread(history: CiHistory): CiHistory {
     const { parent, defaultBranch, line } = history;
@@ -219,7 +224,7 @@ export class CommitChecksCoordinator {
             guards: Set<() => boolean>;
         }
     >();
-    // The account each commit's detail was last served under, oldest first. clear() keeps it:
+    // The account each repository's commit detail was last served under, oldest first. clear() keeps it:
     // a log opened after a sign-in change is still held to the account that listed its job.
     private readonly servedAccounts = new Map<string, string>();
     private resolvedProvider = false;
@@ -738,7 +743,6 @@ export class CommitChecksCoordinator {
                         account,
                         signedIn: () => this.readAccount(match),
                     });
-                    this.recordServedAccount(hash, account);
                 }
                 return served;
             },
@@ -754,13 +758,18 @@ export class CommitChecksCoordinator {
             return this.getDetail(hash, options, ctx, onScanUpdate, retried);
         }
         if (!live()) return this.discard(ctx, hash, provider.id);
+        // Only the answer that passed every account check and reaches the caller records its account.
+        const servedUnder = marked ? detailAccount(marked)?.account : undefined;
+        if (servedUnder !== undefined) {
+            this.recordServedAccount(servedKey(match, hash), servedUnder);
+        }
         return marked ?? undefined;
     }
 
-    /** Records `account` as the one `hash`'s detail was last served under, dropping the oldest past the cap. */
-    private recordServedAccount(hash: string, account: string): void {
-        this.servedAccounts.delete(hash);
-        this.servedAccounts.set(hash, account);
+    /** Records `account` as the one a detail was last served under, dropping the oldest past the cap. */
+    private recordServedAccount(key: string, account: string): void {
+        this.servedAccounts.delete(key);
+        this.servedAccounts.set(key, account);
         const [oldest] = this.servedAccounts.keys();
         if (this.servedAccounts.size > MAX_DETAIL_ENTRIES && oldest !== undefined) {
             this.servedAccounts.delete(oldest);
@@ -899,7 +908,7 @@ export class CommitChecksCoordinator {
         if (!match?.provider.getJobLog || !match.provider.capabilities.logs) return undefined;
         const account = await this.readAccount(match);
         // The download runs as `account`, so a job listed under another account gets no target.
-        const listedUnder = this.servedAccounts.get(hash);
+        const listedUnder = this.servedAccounts.get(servedKey(match, hash));
         if (listedUnder !== undefined && listedUnder !== account) {
             throw new Error(ACCOUNT_CHANGED());
         }

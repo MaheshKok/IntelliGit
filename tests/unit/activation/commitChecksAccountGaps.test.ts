@@ -53,6 +53,7 @@ import {
     ACCOUNT_ATTEMPTS,
     ACCOUNT_CHANGED,
     CommitChecksCoordinator,
+    detailAccount,
 } from "../../../src/services/commitChecks/coordinator";
 import { CiDetailPersistentCache } from "../../../src/services/commitChecks/detailPersistentCache";
 import {
@@ -64,6 +65,7 @@ import { GitLabProvider } from "../../../src/services/commitChecks/gitlabProvide
 import { CommitChecksPersistentCache } from "../../../src/services/commitChecks/persistentCache";
 import {
     CommitChecksRequestGateRegistry,
+    enclosingTokenAccount,
     withSendGuard,
     withTokenAccount,
 } from "../../../src/services/commitChecks/requestGate";
@@ -848,6 +850,158 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
             vi.useRealTimers();
         }
     });
+
+    it("#496 PR500 A (expired-link retry through the log store, persistent switch): the retry for a fresh link never fetches with B's token", async () => {
+        const auth = signIn();
+        const w = windowOver();
+        const logsUrl = `${w.github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const signedLink = "https://results-receiver.actions.githubusercontent.com/logs/77?sig=abc";
+        let asks = 0;
+        const sent = forge((url, who) => {
+            if (url === logsUrl) {
+                asks += 1;
+                if (asks === 1) return { statusCode: 302, headers: { location: signedLink } };
+                return who ? { body: LOG[who] } : { statusCode: 401 };
+            }
+            if (url === signedLink) {
+                // The signed link expired; B stays signed in from here on.
+                auth.state.current = "B";
+                return { statusCode: 410 };
+            }
+            return githubReads(url, who);
+        });
+        const ctx = w.generations.capture(REPO);
+        await w.coordinator.getDetail(SEL, {}, ctx);
+        const target = await w.coordinator.ciLogTarget(
+            SEL,
+            { runId: RUN, jobId: JOB_ID, attempt: 1 },
+            ctx,
+        );
+        expect(target?.source.account, "control: the source is stamped with A's account").toBe(
+            await w.github.accountKey(),
+        );
+        const store = new CiLogMemoryStore({
+            download: (source, abort) => w.provider.getJobLog!(source.ref!, source, abort),
+        });
+
+        const log = await store
+            .load(target!.key, target!.source)
+            .catch((reason: unknown) => reason);
+
+        expect(
+            sent.filter((request) => request.url === signedLink).length,
+            "control: the signed link was asked for and had expired",
+        ).toBe(1);
+        expect(
+            sent.filter((request) => request.url === logsUrl).map((request) => request.who),
+            "the retry for a fresh link never fetches with B's token",
+        ).not.toContain("B");
+        expect(JSON.stringify(log), "A's job never shows B's log").not.toContain(LOG.B);
+    });
+
+    it("#496 PR500 C (Problems panel batch, switch while the annotations are placed): nothing of A's is published once B is signed in", async () => {
+        const auth = signIn();
+        forge(githubReads);
+        const w = windowOver("failure", true);
+        const repo = await mkdtemp(join(tmpdir(), "intelligit-496-"));
+        try {
+            await mkdir(join(repo, "src"));
+            await writeFile(join(repo, "src", "a.ts"), "export {};\n");
+            const ctx = w.generations.capture(repo);
+            const detail = await w.coordinator.getDetail(SEL, {}, ctx);
+            const bound = detailAccount(detail!)!;
+            const signedIn = bound.signedIn.bind(bound);
+            let checks = 0;
+            // The batch's end check still reads A; B is signed in from then on, while the files are placed.
+            bound.signedIn = async () => {
+                const who = await signedIn();
+                checks += 1;
+                if (checks === 1) auth.state.current = "B";
+                return who;
+            };
+            const placed: string[] = [];
+            const diagnostics = new CiDiagnostics({
+                switchOn: () => true,
+                enabled: () => true,
+                repoKey: () => repo,
+                headHash: async () => SEL,
+                generations: w.generations,
+                collection: {
+                    set: (_uri: unknown, list: unknown) => placed.push(JSON.stringify(list)),
+                    clear: () => {},
+                },
+                annotations: (hash, checkRunId, isCurrent) =>
+                    w.coordinator.annotations(hash, checkRunId, isCurrent),
+            });
+
+            await diagnostics.show({ repoKey: repo, hash: SEL, ctx, detail: detail! });
+
+            expect(checks, "control: the batch's end check ran").toBeGreaterThan(0);
+            expect(
+                JSON.stringify(placed),
+                "the Problems panel gets none of A's annotations once B is signed in",
+            ).not.toContain(NOTE.A);
+            expect(
+                diagnostics.viewFor(repo, SEL)?.unavailable,
+                "the Checks tab shows the account change",
+            ).toEqual({ reason: ACCOUNT_CHANGED() });
+        } finally {
+            await removeScratchDirectories(repo);
+        }
+    });
+
+    it("#496 PR500 D (job logs, discarded tries): a refresh whose every try under B is thrown away leaves A's listed job openable by A", async () => {
+        const auth = signIn();
+        forge(githubReads);
+        const w = windowOver();
+        const ctx = w.generations.capture(REPO);
+        await w.coordinator.getDetail(SEL, {}, ctx);
+        // Each try reads B as it starts and A as it confirms its answer (both outside the try's
+        // account scope), so every try under B is thrown away.
+        let outside = 0;
+        w.hooks.onAccount = () => {
+            if (enclosingTokenAccount()) return;
+            outside += 1;
+            auth.state.current = outside % 2 === 1 ? "B" : "A";
+        };
+        const refreshed = await w.coordinator.getDetail(SEL, { force: true }, ctx);
+        w.hooks.onAccount = () => {};
+        expect(JSON.stringify(refreshed), "control: every try was thrown away").toContain(
+            ACCOUNT_CHANGED(),
+        );
+
+        const target = await w.coordinator
+            .ciLogTarget(SEL, { runId: RUN, jobId: JOB_ID, attempt: 1 }, ctx)
+            .catch((reason: unknown) => reason);
+
+        expect(target, "A opens the log of the job A's detail listed").toMatchObject({
+            source: { runId: RUN, jobId: JOB_ID },
+        });
+    });
+
+    it("#496 PR500 E (job logs, same commit in another repository): a fork's log opens under its own account after the commit was listed for A in the first repository", async () => {
+        const auth = signIn();
+        forge(githubReads);
+        const w = windowOver();
+        await w.coordinator.getDetail(SEL, {}, w.generations.capture(REPO));
+        // The view switches to a fork that has the same commit, with B signed in by then.
+        const fork = { ...REF, repo: "fork" } as ProviderRepoRef;
+        w.provider.match = () => fork;
+        w.coordinator.clearProviderResolution();
+        auth.state.current = "B";
+
+        const target = await w.coordinator
+            .ciLogTarget(
+                SEL,
+                { runId: RUN, jobId: JOB_ID, attempt: 1 },
+                w.generations.capture("/fork"),
+            )
+            .catch((reason: unknown) => reason);
+
+        expect(target, "the fork's job gets a log target under B").toMatchObject({
+            source: { ref: fork },
+        });
+    });
 });
 
 describe("#496 item 2: a job-log download checks the account on every redirect hop", () => {
@@ -1133,6 +1287,27 @@ describe("#496 item 2: a job-log download checks the account on every redirect h
         );
     });
 
+    it("#496 PR500 B (first request, this window's sign-in changes during the provider's own account read): nothing is sent", async () => {
+        const { generations, logsUrl, read } = logOver();
+        const sent = forge((url, who) =>
+            url === logsUrl && who ? { body: LOG[who] } : { statusCode: 401 },
+        );
+        const session = ui.session.getMockImplementation()!;
+        let reads = 0;
+        ui.session.mockImplementation(async (...args: unknown[]) => {
+            reads += 1;
+            // Read 1 is the download's token; read 2 is the provider's own account read right
+            // before the first request. The account stays A; only the sign-in generation moves.
+            if (reads === 2) generations.bumpAuth();
+            return session(...args);
+        });
+
+        await read();
+
+        expect(reads, "control: the provider read the account again before the request").toBe(2);
+        expect(sent, "nothing is sent with the token read before the sign-in change").toEqual([]);
+    });
+
     it.each(switches)(
         "#496 item 2 (expired-link retry, %s): the retry after the switch is not sent with A's token",
         async (_name, switchToB) => {
@@ -1414,6 +1589,73 @@ describe("#496 item 5: writes and log downloads carry their account to the reque
                 sent.filter((sentRequest) => sentRequest.method === "POST").map((post) => post.who),
                 "the write the user confirmed under A is never sent with B's token",
             ).not.toContain("B");
+        },
+    );
+
+    it.each(writes)(
+        "#496 PR500 F (%s, A to B to A around the fresh read): an action whose fresh detail was read under B stops with the account change and sends nothing",
+        async (_name, request, runState) => {
+            const auth = signIn();
+            const sent = forge(writeRoutes);
+            const w = windowOver(runState);
+            let accountReads = 0;
+            // The action reads A; another window has B signed in from the fresh detail read on,
+            // and A again by the time the write starts.
+            w.hooks.onAccount = () => {
+                accountReads += 1;
+                if (accountReads === 2) auth.state.current = "B";
+            };
+            w.hooks.onAction = () => {
+                auth.state.current = "A";
+            };
+
+            const outcome = await act(w, request);
+
+            expect(
+                auth.state.readsOfB,
+                "control: the fresh detail was read under B",
+            ).toBeGreaterThan(0);
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST"),
+                "nothing is sent for a baseline read under B",
+            ).toEqual([]);
+            expect(outcome, "the user sees the account change").toEqual({
+                outcome: "failed",
+                message: ACCOUNT_CHANGED(),
+            });
+        },
+    );
+
+    it.each(writes)(
+        "#496 PR500 G (%s, another window switches while the fence is written): nothing is sent, the action fails with the account change, and no fence is left",
+        async (_name, request, runState) => {
+            const auth = signIn();
+            const sent = forge(writeRoutes);
+            const w = windowOver(runState);
+            const fences = new CiActionFenceStore(memento());
+            fenceStores.push(fences);
+            const begin = fences.begin.bind(fences);
+            fences.begin = async (start) => {
+                auth.state.current = "B";
+                return begin(start);
+            };
+
+            const outcome = await runCiAction(
+                { coordinator: w.coordinator, fences },
+                SEL,
+                request,
+                w.generations.capture(REPO),
+            );
+
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST"),
+                "nothing is sent once B is signed in",
+            ).toEqual([]);
+            expect(outcome, "the user sees the account change").toEqual({
+                outcome: "failed",
+                message: ACCOUNT_CHANGED(),
+            });
+            expect(fences.fenceFor(REPO, SEL), "no fence is left behind").toBeUndefined();
         },
     );
 });

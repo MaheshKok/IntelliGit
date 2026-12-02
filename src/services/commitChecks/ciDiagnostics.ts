@@ -156,6 +156,15 @@ export class CiDiagnostics implements CiAnnotationsAccess {
         // retires the whole batch, so no account's annotations are published beside another's.
         const bound = detailAccount(detail);
         const scope = bound && { account: bound.account, refused: false };
+        const fail = (unavailable: CiAnnotationsView["unavailable"]): void => {
+            this.deps.collection.clear();
+            this.publish(repoKey, hash, live, new Map(), {
+                items: [],
+                rejected: 0,
+                coverage: "full",
+                unavailable,
+            });
+        };
         try {
             if (!(await (scope ? withTokenAccount(scope, readAll) : readAll()))) return;
             if (bound && (scope?.refused === true || (await bound.signedIn()) !== bound.account)) {
@@ -164,20 +173,24 @@ export class CiDiagnostics implements CiAnnotationsAccess {
         } catch (error) {
             // The same final check as a success: the failure belongs to this HEAD only while it is HEAD.
             if (!live(await this.deps.headHash())) return;
-            this.deps.collection.clear();
             const forbidden = error instanceof HttpError && error.statusCode === 403;
             const reason = scope?.refused ? ACCOUNT_CHANGED() : getErrorMessage(error);
-            this.publish(repoKey, hash, live, new Map(), {
-                items: [],
-                rejected: 0,
-                coverage: "full",
-                unavailable: forbidden ? { forbidden: true } : { reason },
-            });
+            fail(forbidden ? { forbidden: true } : { reason });
             return;
         }
         const all = await placeAll(repoKey, read);
+        // HEAD and the account are read last, together: a switch while the files were placed
+        // retires the batch too.
+        const [head, signedIn] = await Promise.all([
+            this.deps.headHash(),
+            bound?.signedIn().catch(() => undefined),
+        ]);
         // Ships hidden until Phase 18: nothing reaches the Problems panel while the switch is off.
-        if (!live(await this.deps.headHash())) return;
+        if (!live(head)) return;
+        if (bound && signedIn !== bound.account) {
+            fail({ reason: ACCOUNT_CHANGED() });
+            return;
+        }
         // A file swapped for a symlink since placement no longer resolves to itself. Synchronous,
         // so nothing can change between these checks and the publish below.
         const placed = all.placed.filter((item) => resolvesToItself(item.real));
