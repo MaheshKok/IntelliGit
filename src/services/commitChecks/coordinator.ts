@@ -29,7 +29,12 @@ import {
 import { applyUsual, usualCacheKey } from "./ciTiming";
 import { ciLogKey, type CiLogSource } from "./ciLogMemoryStore";
 import type { CiTrace } from "./ciTrace";
-import { attach, CommitCiDetailService, type CiFailedScanHooks } from "./detailService";
+import {
+    attach,
+    CommitCiDetailService,
+    MAX_DETAIL_ENTRIES,
+    type CiFailedScanHooks,
+} from "./detailService";
 import { floorDetail, summaryForState, unavailableSnapshot } from "./normalize";
 import {
     applyRequired,
@@ -79,6 +84,45 @@ class AccountChangedError extends Error {}
 /** What a request, or a scan page, that saw a sign-in change reports instead of its answer. */
 export const ACCOUNT_CHANGED = (): string =>
     vscode.l10n.t("The signed-in account changed during the request.");
+
+/** The account a served detail was read under, and the signed-in account read now. */
+export interface DetailAccount {
+    readonly account: string;
+    signedIn(): Promise<string | undefined>;
+}
+
+const detailAccounts = new WeakMap<object, DetailAccount>();
+
+/**
+ * The account `detail` was read under, when a coordinator served it under one: a read composed
+ * with it (HEAD's annotations) is held to that account.
+ *
+ * @param detail - A detail object exactly as `getDetail` returned it.
+ */
+export function detailAccount(detail: object): DetailAccount | undefined {
+    return detailAccounts.get(detail);
+}
+
+/** The history with nothing read in it: the answer of a lookup that ended under another account. */
+function unread(history: CiHistory): CiHistory {
+    const { parent, defaultBranch, line } = history;
+    return {
+        parent: parent && { hash: parent.hash, items: null },
+        defaultBranch: defaultBranch && {
+            name: defaultBranch.name,
+            tipHash: defaultBranch.tipHash,
+            items: null,
+        },
+        ...(line && {
+            line: line.map(({ hash }) => ({
+                hash,
+                items: null,
+                attempts: [],
+                attemptsUnavailable: true as const,
+            })),
+        }),
+    };
+}
 
 /**
  * The caller that started a shared fetch went stale before a provider request: nothing is
@@ -175,6 +219,9 @@ export class CommitChecksCoordinator {
             guards: Set<() => boolean>;
         }
     >();
+    // The account each commit's detail was last served under, oldest first. clear() keeps it:
+    // a log opened after a sign-in change is still held to the account that listed its job.
+    private readonly servedAccounts = new Map<string, string>();
     private resolvedProvider = false;
     private providerMatch: ProviderMatch | null = null;
     private providerGeneration = 0;
@@ -279,13 +326,36 @@ export class CommitChecksCoordinator {
 
     /**
      * The snapshots a commit's checks are compared with: its first parent's and the default
-     * branch tip's, both cache first; `origin/HEAD` is read for this request.
+     * branch tip's, both cache first; `origin/HEAD` is read for this request. All of it is read
+     * under the account signed in when the lookup starts; a switch by the end answers it unread.
      *
      * @param parents - The commit's parent hashes, first parent first.
      * @param line - The commit and the Git Log's loaded commits: their first-parent line is
      *   read from the caches only, for "flaky n/m".
      */
     async ciHistory(parents: readonly string[], line?: CiHistoryLineRequest): Promise<CiHistory> {
+        const match = await this.resolveEnabledMatch().catch(() => null);
+        const account = match ? await this.readAccount(match) : undefined;
+        // Every part of the answer is read under the account read here: a nested provider read
+        // that sees another one answers unavailable instead of starting over under it
+        // (withAccount), and the cache reads use this account's keys.
+        const scope: TokenAccountScope | undefined =
+            account === undefined ? undefined : { account, refused: false };
+        const lookup = () => this.readHistory(parents, line, () => Promise.resolve(account));
+        const history = await (scope ? withTokenAccount(scope, lookup) : lookup());
+        // A switch by the end retires the whole answer: unread, never mixed.
+        if (match && (scope?.refused || (await this.readAccount(match)) !== account)) {
+            return unread(history);
+        }
+        return history;
+    }
+
+    /** {@link ciHistory}'s reads, with every cache read under `account`. */
+    private async readHistory(
+        parents: readonly string[],
+        line: CiHistoryLineRequest | undefined,
+        account: CacheAccount,
+    ): Promise<CiHistory> {
         const history = await readCiHistory(
             {
                 getChecks: (hash) => this.getChecks(hash),
@@ -298,8 +368,8 @@ export class CommitChecksCoordinator {
         const ancestors = await Promise.all(
             firstParentLine(line.hash, line.loaded).map(async (hash) => {
                 const [snapshot, detail] = await Promise.all([
-                    this.cachedSnapshot(hash),
-                    this.cachedDetail(hash, ""),
+                    this.cachedSnapshot(hash, account),
+                    this.cachedDetail(hash, "", account),
                 ]);
                 const items = snapshot && snapshot.state !== "unavailable" ? snapshot.items : null;
                 // A cached detail that read its re-runs holds them; any other commit whose checks
@@ -662,7 +732,15 @@ export class CommitChecksCoordinator {
                 const current = this.detailService.isStillServable(detail);
                 outdated = !current && !retried;
                 if (outdated) return undefined;
-                return markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
+                const served = markRequired(current ? detail : { ...detail, mayBeOld: true }, rule);
+                if (account !== undefined) {
+                    detailAccounts.set(served, {
+                        account,
+                        signedIn: () => this.readAccount(match),
+                    });
+                    this.recordServedAccount(hash, account);
+                }
+                return served;
             },
             unavailable,
         ).catch((err: unknown) => {
@@ -677,6 +755,16 @@ export class CommitChecksCoordinator {
         }
         if (!live()) return this.discard(ctx, hash, provider.id);
         return marked ?? undefined;
+    }
+
+    /** Records `account` as the one `hash`'s detail was last served under, dropping the oldest past the cap. */
+    private recordServedAccount(hash: string, account: string): void {
+        this.servedAccounts.delete(hash);
+        this.servedAccounts.set(hash, account);
+        const [oldest] = this.servedAccounts.keys();
+        if (this.servedAccounts.size > MAX_DETAIL_ENTRIES && oldest !== undefined) {
+            this.servedAccounts.delete(oldest);
+        }
     }
 
     /**
@@ -782,6 +870,8 @@ export class CommitChecksCoordinator {
      * @param job - The job, with its run and attempt as the detail names them.
      * @param ctx - The operation's context; its repository is recorded with the source.
      * @returns Undefined when no enabled provider with logs serves the repository.
+     * @throws When the commit's detail was last served under another account than the one
+     *   signed in now: its jobs were listed before a switch.
      */
     async ciLogTarget(
         hash: string,
@@ -808,8 +898,15 @@ export class CommitChecksCoordinator {
         const match = await this.resolveEnabledMatch();
         if (!match?.provider.getJobLog || !match.provider.capabilities.logs) return undefined;
         const account = await this.readAccount(match);
+        // The download runs as `account`, so a job listed under another account gets no target.
+        const listedUnder = this.servedAccounts.get(hash);
+        if (listedUnder !== undefined && listedUnder !== account) {
+            throw new Error(ACCOUNT_CHANGED());
+        }
+        const suffix = account === undefined ? "" : `|${account}`;
         return {
-            key: ciLogKey(match.provider.keyFor(match.ref), runId, jobId, attempt),
+            // Per account, so another account never joins or reads this one's log in the store.
+            key: ciLogKey(`${match.provider.keyFor(match.ref)}${suffix}`, runId, jobId, attempt),
             source: {
                 repoKey: ctx.repoKey,
                 provider: match.provider.id,

@@ -8,6 +8,9 @@
 // window's sign-in generation never moves.
 
 import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitOps } from "../../../src/git/operations";
 import type { ChangedSinceGreen } from "../../../src/services/commitChecks/changedSinceGreen";
@@ -26,12 +29,24 @@ vi.mock("vscode", () => ({
     l10n: { t: (message: string) => message },
     window: {},
     workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+    // What the Problems panel entries of the CI diagnostics are built from.
+    Diagnostic: class {
+        source?: string;
+        constructor(
+            readonly range: unknown,
+            readonly message: string,
+        ) {}
+    },
+    Range: class {},
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+    Uri: { file: (fsPath: string) => ({ fsPath }) },
 }));
 
 import { createCommitChecksProviders } from "../../../src/activation/commitChecksProviders";
 import { BitbucketCloudProvider } from "../../../src/services/commitChecks/bitbucketCloudProvider";
 import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
 import { runCiAction } from "../../../src/services/commitChecks/ciActions";
+import { CiDiagnostics } from "../../../src/services/commitChecks/ciDiagnostics";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CiLogMemoryStore } from "../../../src/services/commitChecks/ciLogMemoryStore";
 import {
@@ -40,15 +55,20 @@ import {
     CommitChecksCoordinator,
 } from "../../../src/services/commitChecks/coordinator";
 import { CiDetailPersistentCache } from "../../../src/services/commitChecks/detailPersistentCache";
-import { CommitCiDetailService } from "../../../src/services/commitChecks/detailService";
+import {
+    CommitCiDetailService,
+    DETAIL_PENDING_TTL_MS,
+} from "../../../src/services/commitChecks/detailService";
 import { GitHubProvider } from "../../../src/services/commitChecks/githubProvider";
 import { GitLabProvider } from "../../../src/services/commitChecks/gitlabProvider";
 import { CommitChecksPersistentCache } from "../../../src/services/commitChecks/persistentCache";
 import {
     CommitChecksRequestGateRegistry,
+    withSendGuard,
     withTokenAccount,
 } from "../../../src/services/commitChecks/requestGate";
 import { CommitChecksService } from "../../../src/services/commitChecks/service";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 type Who = "A" | "B";
 
@@ -198,7 +218,7 @@ function githubReads(url: string, who: Who | undefined): Answer {
             },
         };
     }
-    if (pathname.endsWith(`/check-runs/${CHECK_RUN}/annotations`)) {
+    if (/\/check-runs\/\d+\/annotations$/.test(pathname)) {
         return {
             body: [
                 {
@@ -256,8 +276,20 @@ function githubOver(generations: CiGenerations) {
     return github;
 }
 
-/** The selected commit's detail as A's read returned it: run 5 with job 77, failed. */
-function detailOf(hash: string, runState: CiState): CommitCiDetailData {
+/**
+ * The selected commit's detail as A's read returned it: run 5 with job 77, failed. `annotated`
+ * gives job 77 annotations and adds a second annotated failed job, for the Problems panel batch.
+ */
+function detailOf(hash: string, runState: CiState, annotated = false): CommitCiDetailData {
+    const job = {
+        id: JOB_ID,
+        logicalId: "job:CI/test",
+        name: CHECK,
+        checkName: CHECK,
+        checkRunId: CHECK_RUN,
+        state: "failure" as const,
+        steps: [],
+    };
     return {
         hash,
         provider: "github",
@@ -269,17 +301,20 @@ function detailOf(hash: string, runState: CiState): CommitCiDetailData {
                 attempt: 1,
                 name: "CI",
                 state: runState,
-                jobs: [
-                    {
-                        id: JOB_ID,
-                        logicalId: "job:CI/test",
-                        name: CHECK,
-                        checkName: CHECK,
-                        checkRunId: CHECK_RUN,
-                        state: "failure",
-                        steps: [],
-                    },
-                ],
+                jobs: annotated
+                    ? [
+                          { ...job, annotationCount: 1 },
+                          {
+                              ...job,
+                              id: "78",
+                              logicalId: "job:CI/lint",
+                              name: "lint",
+                              checkName: "lint",
+                              checkRunId: "902",
+                              annotationCount: 1,
+                          },
+                      ]
+                    : [job],
                 jobsCoverage: "full",
             },
         ],
@@ -295,7 +330,7 @@ function detailOf(hash: string, runState: CiState): CommitCiDetailData {
  * from `detailOf`; every other read is the real provider's. Hooks run as the coordinator calls
  * into the provider, before the provider reads its token.
  */
-function windowOver(runState: CiState = "failure") {
+function windowOver(runState: CiState = "failure", annotated = false) {
     const generations = new CiGenerations();
     const github = githubOver(generations);
     const hooks = {
@@ -323,7 +358,7 @@ function windowOver(runState: CiState = "failure") {
         },
         getDetail: async (_ref: ProviderRepoRef, hash: string) => {
             reads.push(`getDetail ${hash}`);
-            return detailOf(hash, runState);
+            return detailOf(hash, runState, annotated);
         },
         getAttemptHistory: (ref: ProviderRepoRef, hash: string) => {
             reads.push(`getAttemptHistory ${hash}`);
@@ -349,8 +384,14 @@ function windowOver(runState: CiState = "failure") {
             return github.runAction(ref, request, beforeSend);
         },
     } as unknown as CommitChecksProvider;
+    const coordinator = coordinatorOver(provider, generations);
+    return { coordinator, generations, github, provider, hooks, reads };
+}
+
+/** A window's coordinator over `provider`, the only one, which serves the repository's remote. */
+function coordinatorOver(provider: CommitChecksProvider, generations: CiGenerations) {
     const store = memento();
-    const coordinator = new CommitChecksCoordinator(
+    return new CommitChecksCoordinator(
         {
             getRemotes: async () => ["origin"],
             getRemoteUrl: async () => "https://github.com/o/r.git",
@@ -370,7 +411,6 @@ function windowOver(runState: CiState = "failure") {
             }),
         },
     );
-    return { coordinator, generations, github, provider, hooks, reads };
 }
 
 const signal = () => new AbortController().signal;
@@ -636,6 +676,178 @@ describe("#496 item 1: every CI lookup the Checks tab makes answers from one acc
             "the job failed at the ancestor for A, so A has no last green (or the walk fails); B's saved pass must not answer",
         ).toBeNull();
     });
+
+    it("#496 review 1 (history, persistent switch): another window switches to B and stays during an ancestor's re-run read; the history never holds B's re-runs beside A's parent", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver();
+        // B stays signed in from the ancestor's first token read on: the read's retry would be B's.
+        w.hooks.onAttemptHistory = () => {
+            auth.state.current = "B";
+        };
+
+        const history = await w.coordinator.ciHistory([ANC], {
+            hash: SEL,
+            loaded: [
+                { hash: SEL, parents: [ANC] },
+                { hash: ANC, parents: [] },
+            ],
+        });
+
+        expect(auth.state.readsOfB, "control: a token read saw B").toBeGreaterThan(0);
+        expect(
+            JSON.stringify(history),
+            "the history holds A's answers or unread ones, never B's re-runs",
+        ).not.toContain(JOB.B);
+        expect(
+            sent.map((request) => request.who),
+            "B's token never reaches the forge for A's history",
+        ).not.toContain("B");
+    });
+
+    it("#496 review 2 (Problems panel batch, persistent switch): another window switches to B and stays between two jobs' annotation reads; the batch publishes none of B's annotations", async () => {
+        const auth = signIn();
+        const sent = forge(githubReads);
+        const w = windowOver("failure", true);
+        // The annotations are placed on a real file of the repository, as the Problems panel needs.
+        const repo = await mkdtemp(join(tmpdir(), "intelligit-496-"));
+        try {
+            await mkdir(join(repo, "src"));
+            await writeFile(join(repo, "src", "a.ts"), "export {};\n");
+            const ctx = w.generations.capture(repo);
+            const detail = await w.coordinator.getDetail(SEL, {}, ctx);
+            let reads = 0;
+            w.hooks.onAnnotations = () => {
+                reads += 1;
+                if (reads === 2) auth.state.current = "B";
+            };
+            const diagnostics = new CiDiagnostics({
+                switchOn: () => true,
+                enabled: () => true,
+                repoKey: () => repo,
+                headHash: async () => SEL,
+                generations: w.generations,
+                collection: { set: () => {}, clear: () => {} },
+                annotations: (hash, checkRunId, isCurrent) =>
+                    w.coordinator.annotations(hash, checkRunId, isCurrent),
+            });
+
+            await diagnostics.show({ repoKey: repo, hash: SEL, ctx, detail: detail! });
+
+            expect(reads, "control: the second job's annotations were asked for").toBeGreaterThan(
+                1,
+            );
+            expect(
+                JSON.stringify(diagnostics.viewFor(repo, SEL)),
+                "the batch holds A's annotations or none, never B's",
+            ).not.toContain(NOTE.B);
+            expect(
+                sent.map((request) => request.who),
+                "B's token never reaches the forge for A's batch",
+            ).not.toContain("B");
+        } finally {
+            await removeScratchDirectories(repo);
+        }
+    });
+
+    /** The forge for a log download of job 77; every other read is GitHub's. */
+    const logRoutes =
+        (logsUrl: string) =>
+        (url: string, who: Who | undefined): Answer =>
+            url === logsUrl
+                ? who
+                    ? { body: LOG[who] }
+                    : { statusCode: 401 }
+                : githubReads(url, who);
+
+    it("#496 review 3 (job logs, persistent switch): another window switches to B and stays after A's detail listed the job; the log of A's job is never B's", async () => {
+        const auth = signIn();
+        const w = windowOver();
+        const logsUrl = `${w.github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const sent = forge(logRoutes(logsUrl));
+        const ctx = w.generations.capture(REPO);
+        await w.coordinator.getDetail(SEL, {}, ctx);
+        // B stays signed in from here on: the log is opened under B for a job only A listed.
+        auth.state.current = "B";
+        const store = new CiLogMemoryStore({
+            download: (source, abort) => w.provider.getJobLog!(source.ref!, source, abort),
+        });
+
+        const target = await w.coordinator
+            .ciLogTarget(SEL, { runId: RUN, jobId: JOB_ID, attempt: 1 }, ctx)
+            .catch((reason: unknown) => reason);
+        const log =
+            target && typeof target === "object" && "source" in target
+                ? await store
+                      .load(target.key as string, target.source as never)
+                      .catch((reason: unknown) => reason)
+                : target;
+
+        expect(
+            JSON.stringify(log),
+            "A's job shows no log (or an account change), never B's",
+        ).not.toContain(LOG.B);
+        expect(
+            sent.filter((request) => request.url === logsUrl).map((request) => request.who),
+            "B's token never fetches the log of a job only A listed",
+        ).not.toContain("B");
+    });
+
+    it("#496 review 3 (log store): a log kept in memory for A is never served to B after a switch", async () => {
+        const auth = signIn();
+        const w = windowOver();
+        const logsUrl = `${w.github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        forge(logRoutes(logsUrl));
+        const ctx = w.generations.capture(REPO);
+        const job = { runId: RUN, jobId: JOB_ID, attempt: 1 };
+        const store = new CiLogMemoryStore({
+            download: (source, abort) => w.provider.getJobLog!(source.ref!, source, abort),
+        });
+        await w.coordinator.getDetail(SEL, {}, ctx);
+        const targetA = await w.coordinator.ciLogTarget(SEL, job, ctx);
+        expect(
+            await store.load(targetA!.key, targetA!.source),
+            "control: A's log is kept",
+        ).toMatchObject({ text: LOG.A });
+
+        // B stays signed in and lists the same job in B's own detail.
+        auth.state.current = "B";
+        await w.coordinator.getDetail(SEL, {}, ctx);
+        const targetB = await w.coordinator.ciLogTarget(SEL, job, ctx);
+        const logB = await store
+            .load(targetB!.key, targetB!.source)
+            .catch((reason: unknown) => reason);
+
+        expect(JSON.stringify(logB), "B never gets the log kept for A").not.toContain(LOG.A);
+    });
+
+    it("#496 review 3 (job logs, no switch): A opens the log of A's running job after the pending TTL of its detail", async () => {
+        // Before the window is built: the detail service keeps the clock it finds then.
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            signIn();
+            forge(githubReads);
+            const w = windowOver();
+            // A running commit's detail is incomplete, so memory keeps it only for the pending TTL.
+            w.provider.getDetail = async (_ref, hash) => ({
+                ...detailOf(hash, "running"),
+                complete: false,
+            });
+            const ctx = w.generations.capture(REPO);
+            await w.coordinator.getDetail(SEL, {}, ctx);
+            vi.setSystemTime(Date.now() + DETAIL_PENDING_TTL_MS);
+
+            const target = await w.coordinator
+                .ciLogTarget(SEL, { runId: RUN, jobId: JOB_ID, attempt: 1 }, ctx)
+                .catch((reason: unknown) => reason);
+
+            expect(target, "with no switch, A gets a log target for A's listed job").toMatchObject({
+                source: { runId: RUN, jobId: JOB_ID },
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe("#496 item 2: a job-log download checks the account on every redirect hop", () => {
@@ -823,6 +1035,105 @@ describe("#496 item 2: a job-log download checks the account on every redirect h
     );
 
     it.each(switches)(
+        "#496 review 4 (first request, %s): a download the gate admits after the switch is not sent with A's token",
+        async (_name, switchToB) => {
+            const { auth, generations, logsUrl, read } = logOver();
+            const sent = forge((url, who) =>
+                url === logsUrl && who ? { body: LOG[who] } : { statusCode: 401 },
+            );
+            const readsBefore = ui.session.mock.calls.length;
+            let tokenReads = 0;
+
+            // The switch lands once the gate admits the download, after it read A's token.
+            await withSendGuard(() => {
+                tokenReads = ui.session.mock.calls.length - readsBefore;
+                switchToB(auth, generations);
+                return true;
+            }, read);
+
+            expect(tokenReads, "control: the token was read before the gate admitted it").toBe(1);
+            expect(
+                sent.map((request) => request.who),
+                "the first request never carries A's stale token",
+            ).not.toContain("A");
+        },
+    );
+
+    it("#496 review 5a (two same-origin redirects, another window switches before the third request): the third request carries no stale token", async () => {
+        const { auth, github, logsUrl, read } = logOver();
+        const moved = (n: number) => new URL(`/_moved/${n}/${JOB_ID}`, github.apiUrl(REF)).href;
+        const sent = forge((url, who) => {
+            if (url === logsUrl) return { statusCode: 302, headers: { location: moved(1) } };
+            if (url === moved(1)) {
+                auth.state.current = "B";
+                return { statusCode: 302, headers: { location: moved(2) } };
+            }
+            if (url === moved(2)) return who ? { body: LOG[who] } : { statusCode: 401 };
+            throw new Error(`unexpected request ${url}`);
+        });
+
+        await read();
+
+        expect(
+            sent.slice(0, 2).map((request) => request.who),
+            "control: the first two requests carried A's token",
+        ).toEqual(["A", "A"]);
+        expect(
+            sent.filter((request) => request.url === moved(2)).map((request) => request.who),
+            "the third request never carries A's stale token",
+        ).not.toContain("A");
+    });
+
+    it.each(switches)(
+        "#496 review 5b (cross-origin signed link, %s): a hop that carries no token is not refused after the switch, so the log downloads",
+        async (_name, switchToB) => {
+            const { auth, generations, logsUrl, read } = logOver();
+            const sent = forge((url) => {
+                if (url === logsUrl) {
+                    switchToB(auth, generations);
+                    return { statusCode: 302, headers: { location: BLOB } };
+                }
+                if (url === BLOB) return { body: "the log" };
+                throw new Error(`unexpected request ${url}`);
+            });
+
+            const log = await read();
+
+            expect(log).toEqual({ text: "the log", truncated: false });
+            expect(sent.map(({ url, who }) => ({ url, who }))).toEqual([
+                { url: logsUrl, who: "A" },
+                { url: BLOB, who: undefined },
+            ]);
+        },
+    );
+
+    it("#496 review 5c (same-origin redirect in an account-bound read, another window switches): the refused hop marks the read refused", async () => {
+        const auth = signIn();
+        const github = githubOver(new CiGenerations());
+        const keyA = await github.accountKey();
+        const logsUrl = `${github.apiUrl(REF)}/repos/o/r/actions/jobs/${JOB_ID}/logs`;
+        const moved = new URL(`/_moved/${JOB_ID}`, github.apiUrl(REF)).href;
+        const sent = forge((url, who) => {
+            if (url === logsUrl) {
+                auth.state.current = "B";
+                return { statusCode: 302, headers: { location: moved } };
+            }
+            if (url === moved) return who ? { body: LOG[who] } : { statusCode: 401 };
+            throw new Error(`unexpected request ${url}`);
+        });
+        const scope = { account: keyA, refused: false };
+
+        await withTokenAccount(scope, () =>
+            github.getJobLog(REF, { runId: RUN, jobId: JOB_ID, attempt: 1 }, signal()),
+        ).catch(() => undefined);
+
+        expect(sent[0]?.who, "control: hop 1 went out with A's token").toBe("A");
+        expect(scope.refused, "the hop refused for another account marks the read refused").toBe(
+            true,
+        );
+    });
+
+    it.each(switches)(
         "#496 item 2 (expired-link retry, %s): the retry after the switch is not sent with A's token",
         async (_name, switchToB) => {
             const { auth, generations, logsUrl, read } = logOver();
@@ -956,7 +1267,10 @@ describe("#496 item 5: writes and log downloads carry their account to the reque
             : githubReads(url, who);
 
     /** Runs the write from the Checks tab of `w`, with its own fence store. */
-    function act(w: ReturnType<typeof windowOver>, request: CiActionRequest) {
+    function act(
+        w: Pick<ReturnType<typeof windowOver>, "coordinator" | "generations">,
+        request: CiActionRequest,
+    ) {
         const fences = new CiActionFenceStore(memento());
         fenceStores.push(fences);
         return runCiAction(
@@ -966,6 +1280,81 @@ describe("#496 item 5: writes and log downloads carry their account to the reque
             w.generations.capture(REPO),
         );
     }
+
+    /** The writes of the providers that read a stored token, each from its own window. */
+    const tokenWrites = [
+        [
+            "GitLab, Re-run",
+            (provider: CommitChecksProvider) => provider instanceof GitLabProvider,
+            { host: "gitlab.com", owner: "o", repo: "r" },
+            { action: "rerunFailed", runId: RUN, attempt: 1 },
+            "failure",
+        ],
+        [
+            "Bitbucket Cloud, Cancel",
+            (provider: CommitChecksProvider) => provider instanceof BitbucketCloudProvider,
+            { host: "bitbucket.org", workspace: "o", repo: "r" },
+            { action: "cancel", runId: RUN, attempt: 1 },
+            "running",
+        ],
+    ] as const;
+
+    it.each(tokenWrites)(
+        "#496 review 6 (%s) evidence, not a bug: with no switch the write is sent once with A's token and reaches the caller as done",
+        async (_name, isProvider, ref, request, runState) => {
+            const generations = new CiGenerations();
+            const store = { get: async () => "token-A" } as unknown as CredentialStore;
+            const real = createCommitChecksProviders(
+                new CommitChecksRequestGateRegistry("paused"),
+                store,
+                undefined,
+                generations,
+            ).find(isProvider);
+            if (!real?.runAction) throw new Error("activation built no such provider");
+            let attempts = 0;
+            const provider = {
+                id: real.id,
+                capabilities: real.capabilities,
+                match: () => ref,
+                keyFor: (repoRef: ProviderRepoRef) => real.keyFor(repoRef),
+                apiUrl: real.apiUrl?.bind(real),
+                actionEvidence: real.actionEvidence?.bind(real),
+                accountKey: real.accountKey?.bind(real),
+                getChecks: real.getChecks.bind(real),
+                getDetail: async (_ref: ProviderRepoRef, hash: string) => detailOf(hash, runState),
+                runAction: (
+                    repoRef: ProviderRepoRef,
+                    action: CiActionRequest,
+                    beforeSend: () => Promise<void>,
+                ) => {
+                    attempts += 1;
+                    return real.runAction!(repoRef, action, beforeSend);
+                },
+            } as unknown as CommitChecksProvider;
+            const sent = forge((url) => {
+                const { pathname } = new URL(url);
+                // Bitbucket Cloud reads the pipeline before its Stop: still running, the attempt shown.
+                if (pathname.endsWith(`/pipelines/${RUN}`)) {
+                    return { body: { uuid: RUN, state: { name: "IN_PROGRESS" }, run_number: 1 } };
+                }
+                if (pathname.endsWith("/retry") || pathname.endsWith("/stopPipeline")) {
+                    return { statusCode: 202, body: {} };
+                }
+                return { statusCode: 404, body: {} };
+            });
+
+            const outcome = await act(
+                { coordinator: coordinatorOver(provider, generations), generations },
+                request as CiActionRequest,
+            );
+
+            expect(outcome).toEqual({ outcome: "ok" });
+            expect(attempts, "the provider is asked once").toBe(1);
+            expect(
+                sent.filter((sentRequest) => sentRequest.method === "POST").map((post) => post.who),
+            ).toEqual(["A"]);
+        },
+    );
 
     it.each(writes)(
         "#496 item 5 (%s) control: with no switch the write is sent once with A's token and reaches the caller as done",

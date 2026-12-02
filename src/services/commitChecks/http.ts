@@ -431,8 +431,9 @@ export interface RedirectOptions {
     /** Aborts the request in flight and rejects with an `AbortError`. */
     signal?: AbortSignal;
     /**
-     * Runs before every redirect hop that still carries the credential headers; a throw sends
-     * nothing more. The first request is checked by the caller's request gate.
+     * Runs before every request that still carries the credential headers, the first one
+     * included (it may have waited in the request gate since the token was read); a throw sends
+     * nothing more. A hop that dropped the credentials is not checked.
      */
     beforeCredentialedHop?: () => Promise<void>;
 }
@@ -474,7 +475,7 @@ export async function followRedirects(
     let current = parseHttpsUrl(url);
     let sentHeaders = headers;
     for (let hops = 0; ; hops++) {
-        if (hops > 0 && sentHeaders === headers) await options.beforeCredentialedHop?.();
+        if (sentHeaders === headers) await options.beforeCredentialedHop?.();
         const opened = await openResponse(current.href, sentHeaders, options.signal);
         const status = opened.response.statusCode ?? 0;
         if (!REDIRECT_STATUSES.has(status)) {
@@ -511,7 +512,7 @@ export async function followRedirects(
  * @param signal - Aborts the download.
  * @param credentialHeaders - Extra credential headers of the provider for redirects.
  * @param credentialScope - URL prefix the credentials may stay on across redirects.
- * @param beforeCredentialedHop - Runs before each redirect hop that still carries credentials.
+ * @param beforeCredentialedHop - Runs before each request that still carries credentials.
  */
 export async function downloadToString(
     url: string,
@@ -544,7 +545,7 @@ export async function downloadToString(
 
 /**
  * Downloads one CI job log: a URL and its request headers in, the bounded text out.
- * `beforeCredentialedHop` runs before each redirect hop that still carries the credentials.
+ * `beforeCredentialedHop` runs before each request that still carries the credentials.
  */
 export type DownloadCiLog = (
     url: string,
@@ -564,7 +565,7 @@ export type DownloadCiLog = (
  * @param signal - Aborts the download.
  * @param credentialScope - URL prefix the credentials may stay on across redirects.
  * @param credentialHeaders - The provider's credential headers, stripped with the shared ones.
- * @param beforeCredentialedHop - Runs before each redirect hop that still carries credentials.
+ * @param beforeCredentialedHop - Runs before each request that still carries credentials.
  */
 export const downloadCiLog: DownloadCiLog = (
     url,

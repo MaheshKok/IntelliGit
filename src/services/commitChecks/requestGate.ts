@@ -343,9 +343,10 @@ export function enclosingTokenAccount(): TokenAccountScope | undefined {
 class CredentialAccountError extends Error {}
 
 /**
- * Before `headers` are sent again (a redirect hop), refuses them unless `current`, the account read
- * right now, is still the one they were tagged with: another window may have switched since the
- * token was read. Flags the enclosing {@link withTokenAccount} scope like a refusal in the gate.
+ * Before `headers` are sent (the first request, after its wait in the gate, or a redirect hop),
+ * refuses them unless `current`, the account read right now, is still the one they were tagged
+ * with: another window may have switched since the token was read. Flags the enclosing
+ * {@link withTokenAccount} scope like a refusal in the gate.
  *
  * @param headers - The tagged headers the request would carry.
  * @param current - The signed-in account, read right before the request.

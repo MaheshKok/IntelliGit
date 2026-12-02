@@ -307,8 +307,8 @@ export class GitHubProvider implements CommitChecksProvider {
         signal: AbortSignal,
     ): Promise<DownloadedText> {
         const url = `${repoApiUrl(ref as GitHubRepoRef)}/actions/jobs/${encodeURIComponent(job.jobId)}/logs`;
-        // Each ask reads the token afresh, and a redirect hop that keeps it is sent only while its
-        // account is still the signed-in one.
+        // Each ask reads the token afresh, and every request that carries it (the first one and
+        // each redirect hop that keeps it) is sent only while its account is still the signed-in one.
         const download = async (): Promise<DownloadedText> => {
             const session = await openSession("");
             if (!isSession(session)) {

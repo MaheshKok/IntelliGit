@@ -92,8 +92,8 @@ export function createCommitChecksProviders(
                         credentialScope,
                         credentialHeaders,
                         async () => {
-                            // A sign-in change since the download began, even one back to the same
-                            // account, retires the token a redirect would carry on.
+                            // A sign-in change since the download began (its wait in the gate
+                            // included), even one back to the same account, retires the token.
                             if (!generations.isCurrent(asked, "")) {
                                 throw new RequestNotSentError(
                                     "The sign-in changed before the request was sent.",

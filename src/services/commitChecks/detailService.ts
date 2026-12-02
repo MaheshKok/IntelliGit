@@ -134,6 +134,12 @@ export interface CiDetailServeContext {
     readonly capabilities: ProviderCiCapabilities;
 }
 
+/** How long an incomplete detail stays fresh in memory, unless `ttlMs` overrides it. */
+export const DETAIL_PENDING_TTL_MS = 30_000;
+
+/** The most details kept in memory, unless `maxEntries` overrides it. */
+export const MAX_DETAIL_ENTRIES = 1_000;
+
 /** Runtime and persistent detail cache tuning. */
 export interface CommitCiDetailServiceOptions {
     /** TTL for incomplete details (including an incomplete failure or unknown settlement). */
@@ -206,10 +212,10 @@ export class CommitCiDetailService {
      * @param options - TTL, capacity, clock, persistence and trace overrides.
      */
     constructor(options: CommitCiDetailServiceOptions = {}) {
-        this.pendingTtlMs = options.ttlMs ?? 30_000;
+        this.pendingTtlMs = options.ttlMs ?? DETAIL_PENDING_TTL_MS;
         this.noneTtlMs = options.noneTtlMs ?? 60 * 60 * 1000;
         this.unavailableTtlMs = options.unavailableTtlMs ?? 15 * 60 * 1000;
-        this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? 1_000));
+        this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? MAX_DETAIL_ENTRIES));
         this.now = options.now ?? Date.now;
         this.persistentCache = options.persistentCache;
         this.trace = options.trace;
