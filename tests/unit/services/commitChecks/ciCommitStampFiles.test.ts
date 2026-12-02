@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommitChecksSnapshot, CommitCiDetailData } from "../../../../src/types";
 import {
@@ -26,6 +26,7 @@ import {
 } from "../../../../src/services/commitChecks/ciActionFence";
 import {
     CommitStampFiles,
+    STAMP_LOCK_STALE_MS,
     STAMP_TEMP_STALE_MS,
     STAMP_WRITE_DEADLINE_MS,
     type CommitStampFileSystem,
@@ -300,7 +301,7 @@ describe("review point: a synchronous throw from the stamp write", () => {
         const folder = stampFolder();
         const workspace = memento();
         const files = new CommitStampFiles(folder);
-        vi.spyOn(files, "write").mockImplementation(() => {
+        vi.spyOn(files, "update").mockImplementation(() => {
             throw new Error("disk gone");
         });
         const fences = new CiActionFenceStore(workspace, {
@@ -1197,5 +1198,203 @@ describe("an end that cannot read the stamp file", () => {
             isHeldStamp(stampIn(folder)),
             "B's re-run is still waiting, so the commit stays held",
         ).toBe(true);
+    });
+});
+
+/**
+ * A stamp folder in memory on a test clock: each file keeps the time it was created, and a
+ * test can pause the next create whose path matches until it releases it.
+ */
+function memoryDisk() {
+    let now = 0;
+    const files = new Map<string, { text: string; at: number }>();
+    const pauses: {
+        match: (path: string) => boolean;
+        reach: () => void;
+        released: Promise<void>;
+    }[] = [];
+    const read = (path: string) => {
+        const file = files.get(path);
+        if (!file) throw failure("ENOENT");
+        return file;
+    };
+    const fileSystem: CommitStampFileSystem = {
+        exists: (path) => files.has(path),
+        readText: (path) => read(path).text,
+        mkdir: async () => undefined,
+        create: async (path, text) => {
+            const pause = pauses.find((each) => each.match(path));
+            if (pause) {
+                pauses.splice(pauses.indexOf(pause), 1);
+                pause.reach();
+                await pause.released;
+            }
+            if (files.has(path)) throw failure("EEXIST");
+            files.set(path, { text, at: now });
+        },
+        rename: async (from, to) => {
+            const file = read(from);
+            files.delete(from);
+            files.set(to, file);
+        },
+        remove: async (path) => {
+            files.delete(path);
+        },
+        list: async (folder) =>
+            [...files.keys()]
+                .filter((path) => dirname(path) === folder)
+                .map((path) => basename(path)),
+        modifiedAt: async (path) => read(path).at,
+    };
+    return {
+        files,
+        fileSystem,
+        now: () => now,
+        sleep: async (ms: number) => {
+            now += ms;
+        },
+        advance(ms: number) {
+            now += ms;
+        },
+        /** Pauses the next create whose path matches; `reached` once it is waiting. */
+        pauseNext(match: (path: string) => boolean) {
+            let reach!: () => void;
+            const reached = new Promise<void>((resolve) => (reach = resolve));
+            let release!: () => void;
+            const released = new Promise<void>((resolve) => (release = resolve));
+            pauses.push({ match, reach, released });
+            return { reached, release };
+        },
+    };
+}
+
+describe("issue #499 item 1: the commit's lock around a stamp update", () => {
+    const FOLDER = join(tmpdir(), "stamps");
+    const LOCK = join(FOLDER, `${HASH}.lock`);
+    const STAMP = join(FOLDER, `${HASH}.json`);
+    const isTemp = (path: string) => path.endsWith(".tmp");
+    const tokenOn = (disk: ReturnType<typeof memoryDisk>) =>
+        (JSON.parse(disk.files.get(STAMP)?.text ?? "{}") as { token?: string }).token;
+    // Settled to a value, so a failing check names its own message (`.rejects` drops it).
+    const outcome = (work: Promise<unknown>): Promise<string> =>
+        work.then(
+            () => "done",
+            (error: unknown) => String(error),
+        );
+
+    it("takes over a lock older than the stale age", async () => {
+        const disk = memoryDisk();
+        disk.files.set(LOCK, { text: "crashed", at: 0 });
+        disk.advance(STAMP_LOCK_STALE_MS + 1);
+        await new CommitStampFiles(FOLDER, disk).update(HASH, () => ({ token: "new", at: 1 }));
+        expect(tokenOn(disk), "a lock left by a crashed window is taken over").toBe("new");
+        expect(disk.files.has(LOCK), "the update removes its own lock").toBe(false);
+    });
+
+    it("waits on a live lock and updates once its holder releases it", async () => {
+        const disk = memoryDisk();
+        disk.files.set(LOCK, { text: "other", at: 0 });
+        const files = new CommitStampFiles(FOLDER, {
+            ...disk,
+            sleep: async (ms) => {
+                disk.advance(ms);
+                disk.files.delete(LOCK);
+            },
+        });
+        await files.update(HASH, () => ({ token: "mine", at: 1 }));
+        expect(tokenOn(disk), "the update lands once the lock is free").toBe("mine");
+    });
+
+    it("never takes over a live lock: at the deadline the update rejects and writes nothing", async () => {
+        const disk = memoryDisk();
+        disk.files.set(LOCK, { text: "other", at: 0 });
+        const result = await outcome(
+            new CommitStampFiles(FOLDER, disk).update(HASH, () => ({ token: "mine", at: 1 })),
+        );
+        expect(disk.files.get(LOCK)?.text, "a live lock is left to its holder").toBe("other");
+        expect(disk.files.has(STAMP), "nothing is written without the lock").toBe(false);
+        expect(result, "an update that cannot take the lock by its deadline fails").toContain(
+            "EEXIST",
+        );
+    });
+
+    it("leaves a lock taken over from it to the new holder", async () => {
+        const disk = memoryDisk();
+        const aPaused = disk.pauseNext(isTemp);
+        const aUpdate = new CommitStampFiles(FOLDER, disk).update(HASH, () => ({
+            token: "a",
+            at: 1,
+        }));
+        await aPaused.reached;
+        // A stalls mid-update past the stale age; B takes its lock over and is writing.
+        disk.advance(STAMP_LOCK_STALE_MS + 1);
+        const bPaused = disk.pauseNext(isTemp);
+        const bUpdate = new CommitStampFiles(FOLDER, disk).update(HASH, () => ({
+            token: "b",
+            at: 1,
+        }));
+        await bPaused.reached;
+        const bLock = disk.files.get(LOCK)?.text;
+
+        aPaused.release();
+        const aResult = await outcome(aUpdate);
+        expect(
+            disk.files.get(LOCK)?.text,
+            "window A must not remove the lock window B took over from it",
+        ).toBe(bLock);
+        expect(aResult, "A's write is past its deadline and refused").toContain("deadline");
+        bPaused.release();
+        await bUpdate;
+        expect(tokenOn(disk), "B's update lands").toBe("b");
+        expect(disk.files.has(LOCK), "B removes its own lock").toBe(false);
+    });
+
+    it("a holder past its deadline never writes over the stamp written after it", async () => {
+        const disk = memoryDisk();
+        const aPaused = disk.pauseNext(isTemp);
+        const aUpdate = new CommitStampFiles(FOLDER, disk).update(HASH, () => ({
+            token: "a",
+            at: 1,
+        }));
+        await aPaused.reached;
+        disk.advance(STAMP_LOCK_STALE_MS + 1);
+        await new CommitStampFiles(FOLDER, disk).update(HASH, () => ({ token: "b", at: 1 }));
+
+        aPaused.release();
+        const aResult = await outcome(aUpdate);
+        expect(
+            tokenOn(disk),
+            "window A, late past its deadline, must not write over window B's newer stamp",
+        ).toBe("b");
+        expect(aResult, "A's write is past its deadline and refused").toContain("deadline");
+    });
+
+    it("cleanup removes only locks past the stale age", async () => {
+        const disk = memoryDisk();
+        const old = join(FOLDER, "def5678.lock");
+        const atStaleAge = join(FOLDER, "0123abc.lock");
+        disk.files.set(old, { text: "crashed", at: 0 });
+        disk.files.set(atStaleAge, { text: "slow", at: 1 });
+        disk.files.set(LOCK, { text: "live", at: STAMP_LOCK_STALE_MS });
+        disk.advance(STAMP_LOCK_STALE_MS + 1);
+        await new CommitStampFiles(FOLDER, disk).cleanup(2 * PERSISTED_MAX_AGE_MS, 1_000);
+        expect(disk.files.has(old), "a lock past the stale age is removed").toBe(false);
+        expect(disk.files.has(atStaleAge), "a lock just at the stale age is kept").toBe(true);
+        expect(disk.files.has(LOCK), "a live lock is kept").toBe(true);
+    });
+
+    it("a re-run whose stamp cannot take the commit's lock by the deadline is not sent", async () => {
+        const disk = memoryDisk();
+        disk.files.set(LOCK, { text: "other", at: 0 });
+        const fences = new CiActionFenceStore(memento(), {
+            stamps: new CommitStampFiles(FOLDER, disk),
+            stampKeepMs: () => 2 * PERSISTED_MAX_AGE_MS,
+        });
+        stores.push(fences);
+        expect(
+            await outcome(fences.begin(start())),
+            "the action must not be sent while another window holds the commit's lock",
+        ).toContain("EEXIST");
+        expect(fences.isFenced(HASH), "the fence is rolled back").toBe(false);
     });
 });

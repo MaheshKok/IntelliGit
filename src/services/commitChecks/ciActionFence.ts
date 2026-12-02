@@ -22,7 +22,12 @@ import type {
     ProviderId,
 } from "../../types";
 import type { CiTrace } from "./ciTrace";
-import { isStampRecord, type CommitStampFiles, type CommitStampRecord } from "./commitStampFiles";
+import {
+    isStampRecord,
+    type CommitStampFiles,
+    type CommitStampRead,
+    type CommitStampRecord,
+} from "./commitStampFiles";
 import type { CommitChecksProvider } from "./types";
 
 /**
@@ -606,8 +611,9 @@ export class CiActionFenceStore implements CiActionFenceView {
      * then deletes old stamps once there are too many. A begin adds a hold under its token,
      * until the fence's not-seen time; an end removes the holds of the fences it ends. Every
      * other unexpired hold is kept: another fence on the commit, in any window, has not ended
-     * yet. That read and write are not atomic across windows; two writes landing together can
-     * drop such a hold.
+     * yet. The file is read and written under the commit's lock, so two windows writing
+     * together keep both holds; a window of an older version takes no lock and can still drop
+     * one.
      *
      * @param hash - The commit.
      * @param ended - The commit's fences this write ends.
@@ -623,18 +629,20 @@ export class CiActionFenceStore implements CiActionFenceView {
         const now = this.now();
         const token = randomUUID();
         const ours = new Set(ended.map((fence) => this.beginTokens.get(fence)));
-        const holds: Record<string, number> = Object.fromEntries(
-            Object.entries(this.currentRecord(hash)?.holds ?? {}).filter(
-                ([held, until]) => now < until && !ours.has(held),
-            ),
+        if (begun) this.beginTokens.set(begun, token);
+        const renewed = (current: CommitStampRecord | undefined): CommitStampRecord => {
+            const holds: Record<string, number> = Object.fromEntries(
+                Object.entries(current?.holds ?? {}).filter(
+                    ([held, until]) => now < until && !ours.has(held),
+                ),
+            );
+            if (begun) holds[token] = begun.at + ACTION_FENCE_NOT_SEEN_MS;
+            return Object.keys(holds).length > 0 ? { token, at: now, holds } : { token, at: now };
+        };
+        // This window reads its own view at once; the file gets the change of what is on disk.
+        await this.writeStamp(files, hash, renewed(this.currentRecord(hash)), () =>
+            files.update(hash, (read) => renewed(this.recordOf(read))),
         );
-        if (begun) {
-            this.beginTokens.set(begun, token);
-            holds[token] = begun.at + ACTION_FENCE_NOT_SEEN_MS;
-        }
-        const record: CommitStampRecord =
-            Object.keys(holds).length > 0 ? { token, at: now, holds } : { token, at: now };
-        await this.writeStamp(files, hash, record);
         // The keep age is read now, so a store's max age set after start still counts.
         Promise.resolve()
             .then(() => files.cleanup((this.stampKeepMs as () => number)(), this.stampLimit))
@@ -649,7 +657,7 @@ export class CiActionFenceStore implements CiActionFenceView {
         files: CommitStampFiles,
         hash: string,
         record: CommitStampRecord,
-        run: () => Promise<void> = () => files.write(hash, record),
+        run: () => Promise<void>,
     ): Promise<void> {
         const key = hash.toLowerCase();
         this.pendingStamps.set(key, record);
@@ -671,7 +679,10 @@ export class CiActionFenceStore implements CiActionFenceView {
     private currentRecord(hash: string): CommitStampRecord | undefined {
         const pending = this.pendingStamps.get(hash.toLowerCase());
         if (pending) return pending;
-        const read = this.stampFiles?.read(hash);
+        return this.recordOf(this.stampFiles?.read(hash));
+    }
+
+    private recordOf(read: CommitStampRead | undefined): CommitStampRecord | undefined {
         if (read?.kind === "unreadable") {
             const now = this.now();
             return {
