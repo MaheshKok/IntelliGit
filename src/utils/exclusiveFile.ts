@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { link, lstat, open } from "node:fs/promises";
+import { link, lstat, open, type FileHandle } from "node:fs/promises";
 import { resolveNoFollowFlag } from "../shelf/noFollowFlag";
 
 /**
@@ -42,7 +42,7 @@ export async function linkOrCopyExclusive(temporary: string, target: string): Pr
  * Anything else (a link, a hard-linked file, other bytes, a longer file) is left untouched and
  * false is returned; a longer file is refused before it is read. A power cut can leave
  * zero-filled space at the end instead; that is not a prefix, so it stays for the user to review.
- * False is also returned when another writer grew the file while it was being finished.
+ * False is also returned when the finished file, read back, does not hold exactly `bytes`.
  */
 export async function completeInterruptedCopy(target: string, bytes: Uint8Array): Promise<boolean> {
     const checked = await lstat(target, { bigint: true });
@@ -61,28 +61,32 @@ export async function completeInterruptedCopy(target: string, bytes: Uint8Array)
             opened.size > BigInt(expected.length)
         )
             return false;
-        // The read stops at the expected length; the size check below catches a file that grew.
-        const existing = Buffer.alloc(expected.length);
-        let length = 0;
-        while (length < existing.length) {
-            const { bytesRead } = await handle.read(
-                existing,
-                length,
-                existing.length - length,
-                length,
-            );
-            if (bytesRead === 0) break;
-            length += bytesRead;
-        }
-        if (!expected.subarray(0, length).equals(existing.subarray(0, length))) return false;
-        for (let at = length; at < expected.length;)
+        const existing = await readUpTo(handle, expected.length);
+        if (!expected.subarray(0, existing.length).equals(existing)) return false;
+        for (let at = existing.length; at < expected.length;)
             at += (await handle.write(expected, at, expected.length - at, at)).bytesWritten;
         await handle.sync();
-        // No portable lock keeps other writers out, so growth during the repair is reported.
-        return (await handle.stat()).size === expected.length;
+        // No portable lock keeps other writers out, so the finished file is read back. A writer
+        // that changes it after this last check is still not seen.
+        return (
+            (await handle.stat()).size === expected.length &&
+            (await readUpTo(handle, expected.length)).equals(expected)
+        );
     } finally {
         await handle.close();
     }
+}
+
+/** Reads from the start, never past `limit` bytes, so a growing file cannot grow the buffer. */
+async function readUpTo(handle: FileHandle, limit: number): Promise<Buffer> {
+    const buffer = Buffer.alloc(limit);
+    let length = 0;
+    while (length < limit) {
+        const { bytesRead } = await handle.read(buffer, length, limit - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+    }
+    return buffer.subarray(0, length);
 }
 
 function isHardLinkUnsupported(error: unknown): boolean {

@@ -208,4 +208,31 @@ describe("completeInterruptedCopy", () => {
             sync.mockRestore();
         }
     });
+
+    it("reports failure when another writer changes the checked start while the copy is finished", async () => {
+        const { directory, file } = await temporaryFile("");
+        const target = path.join(directory, "target");
+        await writeFile(target, bytes.subarray(0, 5));
+        const probe = await open(file);
+        const handle = Object.getPrototypeOf(probe) as typeof probe;
+        await probe.close();
+        const realSync = handle.sync;
+        // Same length, different first byte: a size check alone cannot see it.
+        const sync = vi.spyOn(handle, "sync").mockImplementationOnce(async function (
+            this: typeof probe,
+        ) {
+            const other = await open(target, "r+");
+            try {
+                await other.write("X", 0);
+            } finally {
+                await other.close();
+            }
+            return realSync.call(this);
+        });
+        try {
+            expect(await completeInterruptedCopy(target, bytes)).toBe(false);
+        } finally {
+            sync.mockRestore();
+        }
+    });
 });
