@@ -187,6 +187,10 @@ class TrackedStampFiles extends CommitStampFiles {
         return tracked(super.write(...args));
     }
 
+    override update(...args: Parameters<CommitStampFiles["update"]>): Promise<void> {
+        return tracked(super.update(...args));
+    }
+
     override cleanup(...args: Parameters<CommitStampFiles["cleanup"]>): Promise<void> {
         return tracked(super.cleanup(...args));
     }
@@ -233,6 +237,7 @@ function stampFile(hash = HASH): string {
 function holdNextStampWrite() {
     let armed = false;
     let held: (() => Promise<void>) | undefined;
+    let lockRefusals = 0;
     const hold = (path: string, operation: () => Promise<void>): Promise<void> => {
         if (!armed || basename(path) !== `${HASH}.json`) return operation();
         armed = false;
@@ -242,6 +247,14 @@ function holdNextStampWrite() {
     };
     const fileSystem: CommitStampFileSystem = {
         ...nodeFileSystem,
+        create: async (path, text) => {
+            try {
+                await nodeFileSystem.create(path, text);
+            } catch (error) {
+                if (basename(path) === `${HASH}.lock`) lockRefusals += 1;
+                throw error;
+            }
+        },
         rename: (from, to) => hold(to, () => nodeFileSystem.rename(from, to)),
         remove: (path) => hold(path, () => nodeFileSystem.remove(path)),
     };
@@ -251,6 +264,8 @@ function holdNextStampWrite() {
             armed = true;
         },
         holding: () => held !== undefined,
+        /** True once this window has found the commit's lock taken. */
+        lockRefused: () => lockRefusals > 0,
         async release() {
             armed = false;
             const write = held;
@@ -592,6 +607,8 @@ describe("commit stamp cleanup and size limit", () => {
         const b = track(openWindow(global, memento(), { now: () => now }));
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
         await rerunInWindow(a);
+        // The re-run's end lands before the clock jumps, as it would within milliseconds.
+        await stampsSettled();
 
         now += HOUR_MS;
         // A second commit's action passes the limit, which runs the cleanup.
@@ -616,6 +633,9 @@ describe("commit stamp cleanup and size limit", () => {
         const b = track(openWindow(global, memento(), { now: () => now }));
         await b.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
         await rerunInWindow(a);
+        // The re-run's end has landed before the clock jumps two days: this case is about the
+        // cleanup of that expired stamp, not about a write the jump would put past its deadline.
+        await stampsSettled();
 
         now += 2 * PERSISTED_MAX_AGE_MS + 1;
         await a.fences.begin({ ...start(), hash: OTHER_HASH });
@@ -746,20 +766,27 @@ describe("commit stamps across windows: writes landing in either order", () => {
 
             diskA.arm();
             diskB.arm();
-            const begun = Promise.all([
-                a.fences.begin(start()),
-                b.fences.begin({ ...start(), ...OTHER_TARGET }),
-            ]);
-            await vi.waitFor(() =>
-                expect(
-                    [diskA.holding(), diskB.holding()],
-                    "both windows' stamps are in flight",
-                ).toEqual([true, true]),
-            );
-            // The last rename wins the file.
+            // The first window's stamp is held on its way to the disk; the second waits on the
+            // commit's lock until it lands, then writes its own.
             const [first, second] = aFirst ? [diskA, diskB] : [diskB, diskA];
+            const beginA = () => a.fences.begin(start());
+            const beginB = () => b.fences.begin({ ...start(), ...OTHER_TARGET });
+            const firstBegun = aFirst ? beginA() : beginB();
+            await vi.waitFor(() =>
+                expect(first.holding(), "the first stamp is in flight").toBe(true),
+            );
+            const secondBegun = aFirst ? beginB() : beginA();
+            await vi.waitFor(() =>
+                expect(second.lockRefused(), "the second window found the commit locked").toBe(
+                    true,
+                ),
+            );
             await first.release();
+            await vi.waitFor(() =>
+                expect(second.holding(), "the second stamp is in flight").toBe(true),
+            );
             await second.release();
+            const begun = Promise.all([firstBegun, secondBegun]);
             await begun;
 
             const shown = await c.snapshots.getOrFetch(SNAPSHOT_KEY, async () => newSnapshot(), {

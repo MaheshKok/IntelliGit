@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.48] - 2026-12-02
+
+### Fixed
+
+- Groundwork for the coming Checks tab: when two VS Code windows re-run or cancel CI for the same commit at the same moment, neither window's action is forgotten any more, so no window shows an old CI result as current while either action is still starting. CI details you refresh in this window while IntelliGit is still loading them are now loaded again, instead of the older answer being shown. Nothing else changes in the extension yet.
+
 ## [0.43.47] - 2026-12-02
 
 ### Fixed

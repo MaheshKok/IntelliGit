@@ -24,6 +24,8 @@ interface DetailEntry {
     fetchedAt: number;
     /** The store's clear generation the entry was read or fetched under. */
     storeGeneration: string | undefined;
+    /** Its cache key and every generation it was read or fetched under; see isStillServable. */
+    readUnder: { readonly key: string; readonly generation: Generation };
     /** The commit's stamp when the entry's fetch started. */
     stamp: string | undefined;
     /** Failed-job overflow scans by run id; in memory only, never persisted. */
@@ -286,14 +288,19 @@ export class CommitCiDetailService {
     }
 
     /**
-     * False once a store clear, or a re-run or cancel in any window, came after the entry `detail`
-     * was served from was read; true for a detail this service did not serve.
+     * False once a store clear, this window's invalidate() or clear() of its key, or a re-run or
+     * cancel in any window, came after the entry `detail` was served from was read; true for a
+     * detail this service did not serve.
      *
      * @param detail - A detail this service served.
      */
     isStillServable(detail: CommitCiDetail): boolean {
         const entry = (detail as ServedDetailData)[ENTRY];
-        return entry === undefined || this.isServable(entry);
+        return (
+            entry === undefined ||
+            (this.isServable(entry) &&
+                this.isCurrentGeneration(entry.readUnder.key, entry.readUnder.generation))
+        );
     }
 
     /**
@@ -362,6 +369,7 @@ export class CommitCiDetailService {
                         data: persisted,
                         fetchedAt: this.now(),
                         storeGeneration: readGeneration[2],
+                        readUnder: { key, generation: readGeneration },
                         stamp: stored.stamp,
                     };
                     this.keepStoredRead(key, entry);
@@ -420,6 +428,7 @@ export class CommitCiDetailService {
                         data,
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
+                        readUnder: { key, generation },
                         stamp,
                         scans: carryScans(data, scanCursors, previous, stamp),
                         ...(confirm && { confirming: true as const }),
