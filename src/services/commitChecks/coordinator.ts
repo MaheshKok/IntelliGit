@@ -105,6 +105,15 @@ export function detailAccount(detail: object): DetailAccount | undefined {
     return detailAccounts.get(detail);
 }
 
+/**
+ * One detail read as its receiver's newest: the account it ran under, and the account-changed
+ * post held for it, sent if that read brings nothing back.
+ */
+interface NewestRead {
+    account: string | undefined;
+    held?: () => void;
+}
+
 /** A reply `getDetail` built, and the check of the detail it was built from. */
 interface ServedReply {
     readonly reply: object;
@@ -244,14 +253,8 @@ export class CommitChecksCoordinator {
     private readonly fixture?: CommitChecksCoordinatorOptions["fixture"];
     private readonly requiredChecks: RequiredChecksCache;
     private readonly now: () => number;
-    /**
-     * Each scan-update receiver's newest detail read: the account it ran under, and the
-     * account-changed post skipped for it, sent if that read brings nothing back.
-     */
-    private readonly readAccounts = new WeakMap<
-        (detail: CommitCiDetail) => void,
-        { account: string | undefined; held?: () => void }
-    >();
+    /** Each scan-update receiver's newest detail read. */
+    private readonly readAccounts = new WeakMap<(detail: CommitCiDetail) => void, NewestRead>();
     private readonly attemptReads = new Map<
         string,
         {
@@ -668,9 +671,7 @@ export class CommitChecksCoordinator {
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
         // This read, as its receiver's newest; a newer read replaces it and drops what it holds.
-        const thisRead: { account: string | undefined; held?: () => void } = {
-            account: undefined,
-        };
+        const thisRead: NewestRead = { account: undefined };
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         let marked = await this.withAccount(
@@ -760,25 +761,20 @@ export class CommitChecksCoordinator {
                                     // the error waits on it and goes out only if it brings nothing.
                                     if (!(err instanceof AccountChangedError) || stale() || !live())
                                         return;
-                                    const post = (): void =>
-                                        onScanUpdate(
-                                            inPlaceOf(update, unavailable(ACCOUNT_CHANGED())),
-                                        );
-                                    const newest = this.readAccounts.get(onScanUpdate);
-                                    if (newest && newest.account !== account) {
-                                        newest.held = () => {
-                                            // A provider reset fails stale() and live() yet leaves
-                                            // the view current, so the current generation is used.
-                                            if (
-                                                updateNumber === newestUpdate &&
-                                                this.isCurrent(ctx, this.providerGeneration) &&
-                                                options.isCurrent?.() !== false
-                                            )
-                                                post();
-                                        };
-                                        return;
-                                    }
-                                    post();
+                                    this.postOrHold(
+                                        onScanUpdate,
+                                        account,
+                                        () =>
+                                            onScanUpdate(
+                                                inPlaceOf(update, unavailable(ACCOUNT_CHANGED())),
+                                            ),
+                                        // A provider reset fails stale() and live() yet leaves
+                                        // the view current, so the current generation is used.
+                                        () =>
+                                            updateNumber === newestUpdate &&
+                                            this.isCurrent(ctx, this.providerGeneration) &&
+                                            options.isCurrent?.() !== false,
+                                    );
                                 }
                             })().catch(() => undefined);
                         }),
@@ -831,11 +827,7 @@ export class CommitChecksCoordinator {
             return this.getDetail(hash, options, ctx, onScanUpdate, retried);
         }
         if (!live()) {
-            // Brings nothing back: an error held for this read, while still the newest, goes out once.
-            const held = onScanUpdate && this.readAccounts.get(onScanUpdate) === thisRead;
-            const release = held ? thisRead.held : undefined;
-            thisRead.held = undefined;
-            release?.();
+            this.releaseHeld(onScanUpdate, thisRead);
             return this.discard(ctx, hash, provider.id);
         }
         // Only the answer that passed every account check and reaches the caller records its account.
@@ -1033,6 +1025,37 @@ export class CommitChecksCoordinator {
             providerGeneration === this.providerGeneration &&
             (this.generations?.isCurrent(ctx, currentRepoKey()) ??
                 ctx.repoKey === currentRepoKey());
+    }
+
+    /**
+     * Sends `post` now, or holds it on the receiver's newest read when that read ran under
+     * another account: that read brings newer data, so `post` goes out only if it brings nothing.
+     */
+    private postOrHold(
+        receiver: (detail: CommitCiDetail) => void,
+        account: string | undefined,
+        post: () => void,
+        stillWanted: () => boolean,
+    ): void {
+        const newest = this.readAccounts.get(receiver);
+        if (newest && newest.account !== account) {
+            newest.held = () => {
+                if (stillWanted()) post();
+            };
+            return;
+        }
+        post();
+    }
+
+    /** A read that brought nothing back sends, once, what it holds while still the newest. */
+    private releaseHeld(
+        receiver: ((detail: CommitCiDetail) => void) | undefined,
+        read: NewestRead,
+    ): void {
+        const release =
+            receiver && this.readAccounts.get(receiver) === read ? read.held : undefined;
+        read.held = undefined;
+        release?.();
     }
 
     private discard(ctx: CiOperationContext, hash: string, provider?: ProviderId): undefined {
