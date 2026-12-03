@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.49] - 2026-12-03
+
+### Changed
+
+- Nothing changes in the extension itself. A new automated test, for the coming Checks tab, checks that after a failed Refresh the CI details end on the newest result, even when two updates arrive in a different order than they were sent.
+
 ## [0.43.48] - 2026-12-02
 
 ### Fixed
