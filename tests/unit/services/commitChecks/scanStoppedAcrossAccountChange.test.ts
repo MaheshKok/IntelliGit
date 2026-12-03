@@ -213,7 +213,10 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         let closeOnBranchRead = false;
         const c = setup({
             onBranchRead: () => {
-                if (closeOnBranchRead) viewOpen = false;
+                if (!closeOnBranchRead) return;
+                viewOpen = false;
+                // Another window signs in too, so the update's account check then fails.
+                c.signInBeforeRead(1, "admin");
             },
         });
         const shown: CommitCiDetail[] = [];
@@ -224,8 +227,8 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         );
         await vi.waitFor(() => expect(c.continueFailedScan).toHaveBeenCalledTimes(1));
 
-        // The scan's last page lands; the view closes while its update reads the merge rule, so
-        // that read stops before sending (no account changed).
+        // The scan's last page lands; the view closes while its update reads the merge rule, and
+        // another window signs in at the same time.
         closeOnBranchRead = true;
         c.landPage();
         await flush();

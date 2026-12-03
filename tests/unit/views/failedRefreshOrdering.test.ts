@@ -28,7 +28,10 @@ import { setE2eControlChannelActive } from "../../../src/e2e/activationState";
 import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
-import { CommitCiDetailService } from "../../../src/services/commitChecks/detailService";
+import {
+    CommitCiDetailService,
+    snapshotOf,
+} from "../../../src/services/commitChecks/detailService";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
 import { PENDING_CHECK_RETRY_DELAYS_MS } from "../../../src/shared/ci/pollSchedule";
 import {
@@ -361,6 +364,12 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await flush();
         const copies = c.delivered.slice(deliveredBefore);
         expect(copies, "setup: both copies of the page reach A").toHaveLength(2);
+        expect(snapshotOf(copies[1]!), "the two copies carry one snapshot number").toBe(
+            snapshotOf(copies[0]!),
+        );
+        expect(copies[1]!.runs, "the copy that arrives second holds the first's runs").toEqual(
+            copies[0]!.runs,
+        );
         expect(states(copies[1]), "the copy that arrives second shows what the first did").toEqual(
             states(copies[0]),
         );
@@ -466,14 +475,25 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "running",
             ]);
 
-            // 4. The old account's page returns; 5. its scan stops and publishes; 6. the wrapper
-            // fails its account check and posts in place of that stop.
-            c.pages[0]!.land({ failed: [] });
+            // 4. The old account's page returns with more to read; 5. its account check stops the
+            // scan, which publishes; 6. the wrapper fails its account check too.
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
             await flush();
+            expect(
+                c.pages,
+                "setup: the old account's scan stopped at its account check, asking no next page",
+            ).toHaveLength(4);
             expect(
                 a.last()?.error,
                 "A keeps the re-read detail after the old account's scan stops",
             ).toBeUndefined();
+            expect(states(a.last()), "A still shows the re-read's scans running").toEqual([
+                "running",
+                "running",
+            ]);
         } finally {
             vi.useRealTimers();
         }
