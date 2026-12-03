@@ -622,4 +622,37 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             vi.useRealTimers();
         }
     });
+
+    it("#473 item 2: a re-read that runs out of account tries tells a view that holds only older data", async () => {
+        // The ladder's wait is faked and never advanced, so no other read reaches A.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(a.last()?.error, "setup: A shows its first read").toBeUndefined();
+
+            // The fence end's re-read: the account changes during each try's fetch.
+            const firstTry = c.holdNextDetail();
+            const fenceEnded = c.endFence();
+            await flush();
+            c.signInElsewhere("admin");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns("CI 2 old"));
+            await flush();
+            c.signInElsewhere("reader");
+            secondTry(twoRuns("CI 2 admin"));
+            await fenceEnded;
+            await flush();
+            expect(
+                c.provider.getDetail,
+                "setup: the first read and the re-read's two tries each fetched",
+            ).toHaveBeenCalledTimes(3);
+            expect(a.last()?.error, "A hears the account changed during its re-read").toBe(
+                ACCOUNT_CHANGED,
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
