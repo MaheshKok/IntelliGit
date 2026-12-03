@@ -1,15 +1,15 @@
 // #473 item 2 (#469 case 3 ordering). A view whose forced Refresh failed keeps its hooks on the
 // failed-Refresh list. When an action fence ends, the same request re-reads the detail and its new
-// hooks become the scan's newest plain requester. A page of one scan, sent while another scan
-// (its sibling) has no page loop, then reaches that view twice under one snapshot number: the
-// failed-Refresh copy shows the idle sibling "stopped", the plain copy shows it "running", and the
-// view keeps whichever arrives first. The coordinator's update wrapper reads the merge rule and
-// the account before each post, so the order they arrive in is not the order they were sent.
+// hooks become the scan's newest plain requester. A scan page then reaches that view twice under
+// one snapshot number, as the failed-Refresh copy and as the plain copy, and the view keeps
+// whichever arrives first. The coordinator's update wrapper reads the merge rule and the account
+// before each post, so the order they arrive in is not the order they were sent. The worry was
+// that a page sent while a sibling scan has no page loop shows that sibling "stopped" in one copy
+// and "running" in the other, so the view's state would depend on that order.
 //
-// These tests force both orders through the real coordinator, detail service and view handler,
-// holding one wrapper's merge-rule read. Either order only decides what the view shows while its
-// own re-read is still loading. That re-read's reply is built later, after the idle sibling's loop
-// restarts, under a larger snapshot number, so the view ends on the same reply either way.
+// These tests run the real coordinator, detail service, view handler and fence store, wired as
+// the extension wires them (the detail service gets the fence store too). They force the order by
+// holding one wrapper's merge-rule read.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitOps } from "../../../src/git/operations";
@@ -37,7 +37,7 @@ import {
 
 const HASH = "a".repeat(40);
 const ref = { host: "github.com", owner: "octo", repo: "app" } as ProviderRepoRef;
-const TTL_MS = 1_000;
+const ACCOUNT_CHANGED = "The signed-in account changed during the request.";
 
 /** Two runs stopped at the job page bound, so each gets a failed-job scan. */
 function twoRuns(secondName = "CI 2"): CommitCiDetailData {
@@ -76,7 +76,7 @@ function deferred<T>() {
 }
 
 function setup() {
-    let clock = 1_000_000;
+    let account = "reader";
     let refreshFails = false;
     let nextDetail: Promise<CommitCiDetailData> | undefined;
     // Merge-rule reads to hold, counted from the next one; each held read waits for the test.
@@ -97,7 +97,7 @@ function setup() {
         }),
         match: () => ref,
         keyFor: () => "github:github.com:octo/app",
-        accountKey: async () => "account-reader",
+        accountKey: async () => `account-${account}`,
         getChecks: vi.fn(),
         getDetail: vi.fn(async () => {
             if (refreshFails) throw new Error("forge unreachable");
@@ -107,32 +107,37 @@ function setup() {
         }),
         continueFailedScan,
     } as unknown as CommitChecksProvider;
-    const readDefaultBranch = vi.fn(async () => {
-        if (holdReads > 0) {
-            holdReads -= 1;
-            await new Promise<void>((release) => held.push(release));
-        }
-        return { name: "main" };
-    });
     const gitOps = {
         getRemotes: vi.fn(async () => ["origin"]),
         getRemoteUrl: vi.fn(async () => "https://github.com/octo/app.git"),
-        readDefaultBranch,
+        readDefaultBranch: vi.fn(async () => {
+            if (holdReads > 0) {
+                holdReads -= 1;
+                await new Promise<void>((release) => held.push(release));
+            }
+            return { name: "main" };
+        }),
     } as unknown as GitOps;
     const generations = new CiGenerations();
+    const fences = new CiActionFenceStore({
+        get: () => undefined,
+        keys: () => [],
+        update: async () => {},
+    });
     const coordinator = new CommitChecksCoordinator(
         gitOps,
         [provider],
         {},
-        {
-            generations,
-            detailService: new CommitCiDetailService({ ttlMs: TTL_MS, now: () => clock }),
-        },
+        { generations, detailService: new CommitCiDetailService({ fences }) },
     );
-    const fences = new CiActionFenceStore(
-        { get: () => undefined, keys: () => [], update: async () => {} },
-        { now: () => clock },
-    );
+    // Every update the coordinator hands a view, before the view's own drop rule.
+    const delivered: CommitCiDetail[] = [];
+    const deliver =
+        (update?: (detail: CommitCiDetail) => void) =>
+        (detail: CommitCiDetail): void => {
+            delivered.push(detail);
+            update?.(detail);
+        };
     const source = {
         generations,
         repoKey: () => "/repo",
@@ -141,24 +146,26 @@ function setup() {
             options: { force?: boolean },
             ctx: never,
             update?: (detail: CommitCiDetail) => void,
-        ) => coordinator.getDetail(hash, options, ctx, update),
+        ) => coordinator.getDetail(hash, options, ctx, update && deliver(update)),
         actions: {
             fences,
             run: vi.fn(),
             refresh: (hash: string, ctx: never, update?: (detail: CommitCiDetail) => void) =>
-                coordinator.getDetail(hash, { force: true }, ctx, update),
+                coordinator.getDetail(hash, { force: true }, ctx, update && deliver(update)),
         },
     };
     const loops: CommitCiDetailLoops[] = [];
     return {
         pages,
         held,
+        delivered,
         fences,
         provider,
         loops,
         failRefresh: (fails: boolean) => (refreshFails = fails),
         holdNextReads: (count: number) => (holdReads = count),
-        expireCache: () => (clock += TTL_MS + 1),
+        // Another window signs in as `next`; this window's sign-in generation does not move.
+        signInElsewhere: (next: string) => (account = next),
         holdNextDetail: () => {
             const next = deferred<CommitCiDetailData>();
             nextDetail = next.promise;
@@ -188,19 +195,36 @@ function setup() {
                     ),
             };
         },
+        /** Ends a fence on this commit; not awaited, as the end waits on the views' re-reads. */
+        endFence: async () => {
+            await fences.begin({
+                repoKey: "/repo",
+                hash: HASH,
+                provider: "github",
+                action: "rerunFailed",
+                targetId: "9",
+                runId: "9",
+                before: { attempt: 1, state: "failure" },
+                evidence: "runAttempt",
+            });
+            const effect = {
+                ...twoRuns(),
+                runs: [{ id: "9", name: "Other", attempt: 2, state: "queued", jobs: [] }],
+            } as unknown as CommitCiDetailData;
+            return fences.resolve("/repo", HASH, effect);
+        },
     };
 }
 
 const states = (detail: CommitCiDetail | undefined) =>
     detail?.runs.map((run) => run.failedScan?.state);
+const names = (detail: CommitCiDetail | undefined) => detail?.runs.map((run) => run.name);
 
 /**
- * Builds the case: view A's forced Refresh fails while run 1's scan has no page loop and run 2's
- * page is in flight, then an action fence ends, so A re-reads and its re-read's fetch is held.
- * Returns the view, the release of that fetch, and the fence end, which settles after it.
+ * View A's forced Refresh fails while run 1's scan has no page loop (the idle sibling) and run 2's
+ * page is in flight, so A's hooks are listed and A shows run 1 stopped.
  */
-async function failedRefreshViewHoldingBothHooks(c: ReturnType<typeof setup>) {
-    // A reader opens the detail: both scans start, each waiting on its first page.
+async function failedRefreshViewWithIdleSibling(c: ReturnType<typeof setup>) {
     let open = true;
     await c.openReader(() => open);
     await flush();
@@ -208,17 +232,14 @@ async function failedRefreshViewHoldingBothHooks(c: ReturnType<typeof setup>) {
         c.pages.map((page) => page.runId),
         "setup: both scans wait on a page",
     ).toEqual(["1", "2"]);
-
     // The reader goes away, so run 1's loop exits after its page: run 1 stays "running" in the
-    // cache with no loop (the idle sibling). Run 2's page is still in flight.
+    // cache with no loop. Run 2's page is still in flight.
     open = false;
     c.pages[0]!.land({
         failed: [],
         next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
     });
     await flush();
-
-    // View A's forced Refresh fails: its hooks are listed, and its copy shows run 1 stopped.
     const a = c.view();
     c.failRefresh(true);
     await a.ask(true);
@@ -229,109 +250,132 @@ async function failedRefreshViewHoldingBothHooks(c: ReturnType<typeof setup>) {
         "stopped",
         "running",
     ]);
+    return a;
+}
 
-    // The cached entry expires and a fence on this commit ends, so A re-reads: its new hooks
-    // become the newest plain requester while its fetch is held.
-    c.expireCache();
+/** Then a fence on the commit ends, A re-reads, and the re-read's fetch lands. */
+async function afterFenceEndReread(c: ReturnType<typeof setup>) {
+    const a = await failedRefreshViewWithIdleSibling(c);
     const releaseReread = c.holdNextDetail();
-    const fetches = vi.mocked(c.provider.getDetail!).mock.calls.length;
-    await c.fences.begin({
-        repoKey: "/repo",
-        hash: HASH,
-        provider: "github",
-        action: "rerunFailed",
-        targetId: "9",
-        runId: "9",
-        before: { attempt: 1, state: "failure" },
-        evidence: "runAttempt",
-    });
-    const effect = {
-        ...twoRuns(),
-        runs: [{ id: "9", name: "Other", attempt: 2, state: "queued", jobs: [] }],
-    } as unknown as CommitCiDetailData;
-    // Not awaited here: the fence end waits on its listeners, A's re-read among them.
-    const fenceEnded = c.fences.resolve("/repo", HASH, effect);
+    const fenceEnded = c.endFence();
     await flush();
-    expect(
-        vi.mocked(c.provider.getDetail!).mock.calls.length,
-        "setup: A's fence-end re-read is fetching",
-    ).toBe(fetches + 1);
-    return { a, releaseReread, fenceEnded };
+    const oldPage = c.pages[1]!;
+    const pagesBefore = c.pages.length;
+    releaseReread(twoRuns("CI 2 re-read"));
+    expect(await fenceEnded, "setup: the fence ended").toBe(true);
+    await flush();
+    expect(names(a.last()), "setup: A shows its re-read's reply").toEqual([
+        "CI 1",
+        "CI 2 re-read",
+    ]);
+    return { a, oldPage, newPages: () => c.pages.slice(pagesBefore) };
 }
 
 describe("#473 item 2: the two copies of one scan page sent to a view that holds both hooks", () => {
-    beforeEach(() => setE2eControlChannelActive(true));
-    afterEach(() => setE2eControlChannelActive(false));
-
     let c: ReturnType<typeof setup>;
     beforeEach(() => {
+        setE2eControlChannelActive(true);
         c = setup();
     });
     afterEach(() => {
         for (const loop of c.loops) loop.dispose();
         c.fences.dispose();
+        setE2eControlChannelActive(false);
     });
 
-    it("#473 item 2: with the plain copy arriving first, A ends on its re-read's reply with run 1's loop running", async () => {
-        const { a, releaseReread, fenceEnded } = await failedRefreshViewHoldingBothHooks(c);
+    it("#473 item 2: at a fence end no copy of the old entry's page reaches A, which ends on its re-read's reply", async () => {
+        const a = await failedRefreshViewWithIdleSibling(c);
+        const releaseReread = c.holdNextDetail();
+        const fenceEnded = c.endFence();
+        await flush();
+        expect(states(a.last()), "setup: the fence end stopped the scans A was shown").toEqual([
+            "stopped",
+            "stopped",
+        ]);
 
-        // Run 2's last page lands. The listed hook's update is sent first but its merge-rule
-        // read is held, so the plain copy reaches A first and the listed copy comes second.
-        c.holdNextReads(1);
+        // The idle sibling's case: run 2's page of the old entry lands while A's re-read loads.
+        const deliveredBefore = c.delivered.length;
+        const pagesBefore = c.pages.length;
         c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(
+            c.delivered.slice(deliveredBefore).map(states),
+            "no copy of the old entry's page reaches A while its re-read loads",
+        ).toEqual([]);
+
+        releaseReread(twoRuns("CI 2 re-read"));
+        expect(await fenceEnded, "setup: the fence ended").toBe(true);
+        await flush();
+        expect(names(a.last()), "A ends on its re-read's reply").toEqual(["CI 1", "CI 2 re-read"]);
+        expect(states(a.last()), "A shows both scans of the re-read running").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(
+            c.pages
+                .slice(pagesBefore)
+                .map((page) => page.runId)
+                .sort(),
+            "a page loop reads each scan A is shown running",
+        ).toEqual(["1", "2"]);
+    });
+
+    it("#473 item 2: after the re-read both copies of a page are equal, so the order they arrive in changes nothing", async () => {
+        const { a, newPages } = await afterFenceEndReread(c);
+        const page = newPages().find((each) => each.runId === "2");
+        expect(page, "setup: run 2 of the re-read waits on a page").toBeDefined();
+
+        // The listed hook's update is sent first; holding its merge-rule read makes the plain
+        // copy arrive first.
+        c.holdNextReads(1);
+        const deliveredBefore = c.delivered.length;
+        page!.land({ failed: [] });
         await flush();
         expect(c.held, "setup: the listed copy's update is held").toHaveLength(1);
-        expect(states(a.last()), "setup: the plain copy reached A first").toEqual([
-            "running",
-            "done",
-        ]);
-        const posts = a.post.mock.calls.length;
+        const shownFirst = states(a.last());
         c.held[0]!();
         await flush();
-        expect(a.post, "setup: A drops the listed copy that came second").toHaveBeenCalledTimes(
-            posts,
+        const copies = c.delivered.slice(deliveredBefore);
+        expect(copies, "setup: both copies of the page reach A").toHaveLength(2);
+        expect(states(copies[1]), "the copy that arrives second shows what the first did").toEqual(
+            states(copies[0]),
         );
-
-        // A's re-read lands.
-        const loopsBefore = c.pages.length;
-        releaseReread(twoRuns("CI 2 re-read"));
-        expect(await fenceEnded, "setup: the fence ended").toBe(true);
-        await flush();
-
-        expect(
-            a.last()?.runs.map((run) => run.name),
-            "A ends on its re-read's reply, whatever order the page's copies came in",
-        ).toEqual(["CI 1", "CI 2 re-read"]);
-        expect(states(a.last())?.[0], "A shows run 1 running").toBe("running");
-        expect(
-            c.pages.slice(loopsBefore).map((page) => page.runId),
-            "a page loop reads run 1 again, so A's running run 1 is backed by a loop",
-        ).toContain("1");
+        expect(states(a.last()), "A keeps the states it was shown first").toEqual(shownFirst);
+        expect(shownFirst, "A shows run 1 running and run 2 done").toEqual(["running", "done"]);
     });
 
-    it("#473 item 2: with the copies arriving in the order they were sent, A ends on the same reply", async () => {
-        const { a, releaseReread, fenceEnded } = await failedRefreshViewHoldingBothHooks(c);
-
-        c.pages[1]!.land({ failed: [] });
+    it("#473 item 2: a held update whose account check fails does not cover the newer detail A already shows", async () => {
+        await c.openReader(() => true);
         await flush();
-        expect(states(a.last()), "setup: the listed copy reached A first").toEqual([
-            "stopped",
-            "done",
-        ]);
+        const a = c.view();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
 
-        const loopsBefore = c.pages.length;
-        releaseReread(twoRuns("CI 2 re-read"));
+        // The fence end tells A its scans stopped; that update's merge-rule read is held. Another
+        // window signs in meanwhile, so A's re-read lands under the new account first.
+        c.holdNextReads(1);
+        c.signInElsewhere("admin");
+        const fenceEnded = c.endFence();
+        await flush();
+        expect(c.held, "setup: the stop update is held").toHaveLength(1);
         expect(await fenceEnded, "setup: the fence ended").toBe(true);
         await flush();
+        expect(a.last()?.error, "setup: A shows the re-read under the new account").toBeUndefined();
+        expect(names(a.last()), "setup: the re-read reached A").toEqual(["CI 1", "CI 2"]);
 
+        // The held update now fails its account check.
+        c.held[0]!();
+        await flush();
         expect(
-            a.last()?.runs.map((run) => run.name),
-            "A ends on its re-read's reply, whatever order the page's copies came in",
-        ).toEqual(["CI 1", "CI 2 re-read"]);
-        expect(states(a.last())?.[0], "A shows run 1 running").toBe("running");
+            c.delivered.map((each) => each.error),
+            "setup: the held update reached A as the account-changed error",
+        ).toContain(ACCOUNT_CHANGED);
         expect(
-            c.pages.slice(loopsBefore).map((page) => page.runId),
-            "a page loop reads run 1 again, so A's running run 1 is backed by a loop",
-        ).toContain("1");
+            a.last()?.error,
+            "A is not left on the account-changed error after it showed the newer detail",
+        ).toBeUndefined();
     });
 });
