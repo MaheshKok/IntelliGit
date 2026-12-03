@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Groundwork for the coming Checks tab: if you sign in with another account in a second VS Code window, CI details that already show the newer result, or that were just loaded again for the new account, are no longer replaced by "The signed-in account changed during the request." Nothing else changes in the extension yet.
+- Groundwork for the coming Checks tab: if you sign in with another account in a second VS Code window while CI details are still loading, a late "The signed-in account changed during the request." message no longer replaces CI details that were loaded more recently, and a CI details view that has closed is no longer sent it. Nothing else changes in the extension yet.
 
 ## [0.43.48] - 2026-12-02
 
