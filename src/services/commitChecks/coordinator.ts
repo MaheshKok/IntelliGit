@@ -33,6 +33,7 @@ import {
     attach,
     CommitCiDetailService,
     inPlaceOf,
+    rankedAsOfNow,
     MAX_DETAIL_ENTRIES,
     type CiFailedScanHooks,
 } from "./detailService";
@@ -629,6 +630,8 @@ export class CommitChecksCoordinator {
         const providerGeneration = this.providerGeneration;
         const live = (): boolean =>
             this.isCurrent(ctx, providerGeneration) && options.isCurrent?.() !== false;
+        // An account error after every try never covers a detail another read served meanwhile.
+        const asOfStart = rankedAsOfNow();
         let match: ProviderMatch | null;
         try {
             match = await this.resolveEnabledMatch();
@@ -749,6 +752,7 @@ export class CommitChecksCoordinator {
                                     if (
                                         !(err instanceof AccountChangedError) ||
                                         stale() ||
+                                        !live() ||
                                         this.readAccounts.get(onScanUpdate) !== account
                                     )
                                         return;
@@ -792,7 +796,7 @@ export class CommitChecksCoordinator {
                 lastServed = { reply: served, stillServable };
                 return served;
             },
-            unavailable,
+            (error) => asOfStart(unavailable(error)),
         ).catch((err: unknown) => {
             if (err instanceof StaleCallerError) return null;
             throw err;
