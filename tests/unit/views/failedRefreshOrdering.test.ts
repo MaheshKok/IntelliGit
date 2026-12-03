@@ -182,6 +182,8 @@ function setup() {
         provider,
         loops,
         failRefresh: (fails: boolean) => (refreshFails = fails),
+        // A provider reset, as a badge request does when it sees the checks cache was cleared.
+        resetProviders: () => coordinator.clearProviderResolution(),
         holdNextReads: (count: number) => (holdReads = count),
         // Another window signs in as `next`; this window's sign-in generation does not move.
         signInElsewhere: (next: string) => (account = next),
@@ -512,5 +514,42 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await flush();
         expect(a.last()?.error, "the re-read served after the error replaces it").toBeUndefined();
         expect(names(a.last()), "A shows the re-read's runs").toEqual(["CI 1", "CI 2 re-read"]);
+    });
+
+    it("#473 item 2: a view whose re-read under the new account brings nothing back is not left on the retired scans", async () => {
+        await c.openReader(() => true);
+        await flush();
+        const a = c.view();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(states(a.last()), "setup: A's failed Refresh shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+
+        // Another window signs in. The fence end stops A's scans (that stop update waits on its
+        // merge-rule read) and A re-reads under the new account (its fetch is held).
+        c.signInElsewhere("admin");
+        c.holdNextReads(1);
+        const releaseReread = c.holdNextDetail();
+        const fenceEnded = c.endFence();
+        await flush();
+        expect(c.held, "setup: the stop update is held").toHaveLength(1);
+
+        // The stop update fails its account check; then a provider reset makes the re-read
+        // return nothing, and A's failed Refresh starts no re-read ladder.
+        c.held[0]!();
+        await flush();
+        c.resetProviders();
+        releaseReread(twoRuns("CI 2 re-read"));
+        expect(await fenceEnded, "setup: the fence ended").toBe(true);
+        await flush();
+        const shown = a.last();
+        expect(
+            names(shown)?.join() === "CI 1,CI 2" && states(shown)?.includes("running"),
+            "A is not left showing the retired entry's scans running",
+        ).toBe(false);
     });
 });
