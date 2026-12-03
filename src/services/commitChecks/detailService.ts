@@ -116,6 +116,21 @@ export function outdatedCheckOf(detail: CommitCiDetail | undefined): (() => bool
     return (detail as { readonly [OUTDATED]?: () => boolean } | undefined)?.[OUTDATED];
 }
 
+/**
+ * `detail` numbered just after the served `update` it stands in for: a view takes it over that
+ * update's copies, which share one number, but never over a detail served later (served numbers
+ * are whole). Unnumbered when `update` is.
+ */
+export function inPlaceOf(update: CommitCiDetail, detail: CommitCiDetail): CommitCiDetail {
+    const snapshot = snapshotOf(update);
+    if (snapshot === undefined) return detail;
+    const next: CommitCiDetail & { [SNAPSHOT]?: number } = {
+        ...detail,
+        [SNAPSHOT]: snapshot + 0.5,
+    };
+    return next;
+}
+
 /** A copy of `detail` without its snapshot number, cache entry and outdated check. */
 export function withoutSnapshot(detail: CommitCiDetail): CommitCiDetail {
     const next: CommitCiDetail & {
