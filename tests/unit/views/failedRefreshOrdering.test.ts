@@ -344,6 +344,27 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         expect(shownFirst, "A shows run 1 running and run 2 done").toEqual(["running", "done"]);
     });
 
+    it("#473 item 2: when one copy of a page arrives and the other then fails its account check, A shows the account-changed error", async () => {
+        const { a, newPages } = await afterFenceEndReread(c);
+        const page = newPages().find((each) => each.runId === "2");
+        expect(page, "setup: run 2 of the re-read waits on a page").toBeDefined();
+
+        // The listed copy waits on its merge-rule read while the plain copy reaches A.
+        c.holdNextReads(1);
+        page!.land({ failed: [] });
+        await flush();
+        expect(c.held, "setup: the listed copy's update is held").toHaveLength(1);
+        expect(states(a.last()), "setup: the plain copy reached A").toEqual(["running", "done"]);
+
+        // Another window signs in before the held copy checks its account.
+        c.signInElsewhere("admin");
+        c.held[0]!();
+        await flush();
+        expect(a.last()?.error, "A hears the account changed after the copy it shows").toBe(
+            ACCOUNT_CHANGED,
+        );
+    });
+
     it("#473 item 2: a held update whose account check fails does not cover the newer detail A already shows", async () => {
         await c.openReader(() => true);
         await flush();
