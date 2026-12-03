@@ -620,14 +620,30 @@ export class CommitChecksCoordinator {
      *   also yields undefined, so the caller publishes nothing.
      * @param onScanUpdate - Receives the detail again after each failed-job overflow scan
      *   page, while this is the newest request for the commit and `ctx` is still current.
-     * @param retried - Internal: this read already ran once and a re-run or cancel outdated it.
      */
     async getDetail(
         hash: string,
         options: LiveFetchOptions,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
-        retried = false,
+    ): Promise<CommitCiDetail | undefined> {
+        return this.readDetail(hash, options, ctx, onScanUpdate, false, { account: undefined });
+    }
+
+    /**
+     * The body of {@link getDetail}.
+     *
+     * @param retried - This read already ran once and a re-run or cancel outdated it.
+     * @param thisRead - This read, as its receiver's newest; a newer read replaces it and drops
+     *   what it holds.
+     */
+    private async readDetail(
+        hash: string,
+        options: LiveFetchOptions,
+        ctx: CiOperationContext,
+        onScanUpdate: ((detail: CommitCiDetail) => void) | undefined,
+        retried: boolean,
+        thisRead: NewestRead,
     ): Promise<CommitCiDetail | undefined> {
         if (!this.enabled) return undefined;
         const seeded = this.fixture?.(hash);
@@ -670,8 +686,6 @@ export class CommitChecksCoordinator {
         let outdated = false;
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
-        // This read, as its receiver's newest; a newer read replaces it and drops what it holds.
-        const thisRead: NewestRead = { account: undefined };
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         let marked = await this.withAccount(
@@ -820,11 +834,15 @@ export class CommitChecksCoordinator {
             throw err;
         });
         ({ marked, outdated } = recheckServed(marked, outdated, retried, lastServed));
-        if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
+        if (outdated && live()) {
+            return this.readDetail(hash, options, ctx, onScanUpdate, true, { account: undefined });
+        }
         // Joined another caller's fetch that stopped: a caller still live starts its own.
         if (marked === null && live()) {
             // Keeps the one re-read budget: a join that stopped is not a new read.
-            return this.getDetail(hash, options, ctx, onScanUpdate, retried);
+            return this.readDetail(hash, options, ctx, onScanUpdate, retried, {
+                account: undefined,
+            });
         }
         if (!live()) {
             this.releaseHeld(onScanUpdate, thisRead);
