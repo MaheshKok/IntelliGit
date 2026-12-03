@@ -264,10 +264,7 @@ async function afterFenceEndReread(c: ReturnType<typeof setup>) {
     releaseReread(twoRuns("CI 2 re-read"));
     expect(await fenceEnded, "setup: the fence ended").toBe(true);
     await flush();
-    expect(names(a.last()), "setup: A shows its re-read's reply").toEqual([
-        "CI 1",
-        "CI 2 re-read",
-    ]);
+    expect(names(a.last()), "setup: A shows its re-read's reply").toEqual(["CI 1", "CI 2 re-read"]);
     return { a, oldPage, newPages: () => c.pages.slice(pagesBefore) };
 }
 
