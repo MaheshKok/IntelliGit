@@ -845,6 +845,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         // reset makes both bring nothing back.
         const newest = c.readFor(receiver, () => true);
         await flush();
+        expect(
+            errorsOf(receiver),
+            "the caller hears nothing while the replacing read is still out",
+        ).not.toContain(ACCOUNT_CHANGED);
         c.resetProviders();
         releaseFetch(twoRuns("CI 2 admin"));
         expect(await newer, "setup: the replaced read brought nothing back").toBeUndefined();
@@ -913,6 +917,115 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             errorsOf(receiver),
             "the caller is not sent an error older than the update it got",
         ).not.toContain(ACCOUNT_CHANGED);
+    });
+
+    /** What a view would show: each numbered update replaces the screen only when it is newer. */
+    const shownBy = (receiver: ReturnType<typeof vi.fn>) => {
+        let newest = -Infinity;
+        let shown: CommitCiDetail | undefined;
+        for (const [detail] of receiver.mock.calls as [CommitCiDetail][]) {
+            const snapshot = snapshotOf(detail);
+            if (snapshot !== undefined && snapshot <= newest) continue;
+            if (snapshot !== undefined) newest = snapshot;
+            shown = detail;
+        }
+        return shown;
+    };
+
+    it("#473 item 2: an account-changed error that comes after the caller's newer read ran out of tries goes out at once", async () => {
+        const receiver = vi.fn();
+        await c.readFor(receiver, () => true);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans of the first read wait on a page",
+        ).toEqual(["1", "2"]);
+
+        // Another window signs in twice while the caller's newer read runs, so it runs out of tries.
+        c.signInElsewhere("admin");
+        const firstTry = c.holdNextDetail();
+        const newer = c.readFor(receiver, () => true);
+        await flush();
+        c.signInElsewhere("third");
+        const secondTry = c.holdNextDetail();
+        firstTry(twoRuns("CI 2 admin"));
+        await flush();
+        c.signInElsewhere("fourth");
+        secondTry(twoRuns("CI 2 third"));
+        expect((await newer)?.error, "setup: the newer read ran out of tries").toBe(
+            ACCOUNT_CHANGED,
+        );
+        await flush();
+
+        // The first read's run-1 page lands only now, and its update fails its account check.
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(c.pages, "setup: the first read's run-1 scan stopped").toHaveLength(2);
+        expect(
+            errorsOf(receiver),
+            "the caller hears the account changed after its newer read ran out of tries",
+        ).toContain(ACCOUNT_CHANGED);
+    });
+
+    it("#473 item 2: an older update's error that fails late does not replace a newer update's waiting error", async () => {
+        const receiver = vi.fn();
+        await c.readFor(receiver, () => true);
+        await flush();
+        // Another window signs in; the caller's next read serves that account's entry.
+        c.signInElsewhere("admin");
+        await c.readFor(receiver, () => true);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: the scans of both reads wait on pages",
+        ).toEqual(["1", "2", "1", "2"]);
+
+        // The first read's run-1 page lands; its update waits on its merge-rule read.
+        c.holdNextReads(1);
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(c.held, "setup: the older update waits on its merge-rule read").toHaveLength(1);
+        // The second read's run-2 page reaches the caller, numbered after that older update.
+        c.pages[3]!.land({ failed: [] });
+        await flush();
+        expect(states(shownBy(receiver)), "setup: the caller shows the run-2 page").toEqual([
+            "running",
+            "done",
+        ]);
+
+        // Another window signs in again; the caller's newest read waits on its fetch.
+        c.signInElsewhere("third");
+        let open = true;
+        const releaseFetch = c.holdNextDetail();
+        const newest = c.readFor(receiver, () => open);
+        await flush();
+        // The second read's run-1 page lands and its update fails its account check, so its error
+        // waits on the newest read; then the older update fails too and waits on it as well.
+        c.pages[2]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-22" },
+        });
+        await flush();
+        c.held[0]!();
+        await flush();
+        expect(errorsOf(receiver), "setup: both errors wait").not.toContain(ACCOUNT_CHANGED);
+
+        // The newest read closes, so it brings nothing back.
+        open = false;
+        releaseFetch(twoRuns("CI 2 third"));
+        expect(await newest, "setup: the newest read brought nothing back").toBeUndefined();
+        await flush();
+        const shown = shownBy(receiver);
+        expect(
+            shown?.error === ACCOUNT_CHANGED || !states(shown)?.includes("running"),
+            "the caller is not left showing a stopped scan running",
+        ).toBe(true);
     });
 
     it("#473 item 2: a re-read that runs out of account tries does not cover a newer detail of the same view", async () => {
