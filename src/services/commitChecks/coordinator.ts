@@ -243,6 +243,11 @@ export class CommitChecksCoordinator {
     private readonly fixture?: CommitChecksCoordinatorOptions["fixture"];
     private readonly requiredChecks: RequiredChecksCache;
     private readonly now: () => number;
+    /** The account each scan-update receiver's newest detail read ran under. */
+    private readonly readAccounts = new WeakMap<
+        (detail: CommitCiDetail) => void,
+        string | undefined
+    >();
     private readonly attemptReads = new Map<
         string,
         {
@@ -664,6 +669,7 @@ export class CommitChecksCoordinator {
             async (account, checkedFetch, confirm, scoped) => {
                 // The account read was awaited: a caller gone stale meanwhile sends nothing.
                 if (!live()) return undefined;
+                if (onScanUpdate) this.readAccounts.set(onScanUpdate, account);
                 // Read beside the detail and applied at serve time, so the detail cache never holds it.
                 const required = this.readRequired(match, account, confirm, live);
                 const markRequired = (
@@ -737,8 +743,15 @@ export class CommitChecksCoordinator {
                                     // it stopped rather than waiting on it (#473). This window's own
                                     // sign-in change fails isCurrent: its invalidation re-reads the view.
                                     // Numbered after the update it replaces, so a view that already
-                                    // shows a newer detail keeps it.
-                                    if (!(err instanceof AccountChangedError) || stale()) return;
+                                    // shows a newer detail keeps it. Another window's sign-in moves
+                                    // neither check in stale(): a receiver whose newest read ran
+                                    // under another account holds newer data than this error.
+                                    if (
+                                        !(err instanceof AccountChangedError) ||
+                                        stale() ||
+                                        this.readAccounts.get(onScanUpdate) !== account
+                                    )
+                                        return;
                                     onScanUpdate(inPlaceOf(update, unavailable(ACCOUNT_CHANGED())));
                                 }
                             })().catch(() => undefined);

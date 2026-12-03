@@ -78,6 +78,8 @@ function deferred<T>() {
 
 function setup() {
     let account = "reader";
+    // The next account read waits on this, when set.
+    let accountWait: Promise<void> | undefined;
     let refreshFails = false;
     let nextDetail: Promise<CommitCiDetailData> | undefined;
     // Merge-rule reads to hold, counted from the next one; each held read waits for the test.
@@ -98,7 +100,12 @@ function setup() {
         }),
         match: () => ref,
         keyFor: () => "github:github.com:octo/app",
-        accountKey: async () => `account-${account}`,
+        accountKey: async () => {
+            const wait = accountWait;
+            accountWait = undefined;
+            await wait;
+            return `account-${account}`;
+        },
         getChecks: vi.fn(),
         getDetail: vi.fn(async () => {
             if (refreshFails) throw new Error("forge unreachable");
@@ -133,12 +140,23 @@ function setup() {
     );
     // Every update the coordinator hands a view, before the view's own drop rule.
     const delivered: CommitCiDetail[] = [];
-    const deliver =
-        (update?: (detail: CommitCiDetail) => void) =>
-        (detail: CommitCiDetail): void => {
-            delivered.push(detail);
-            update?.(detail);
-        };
+    // One counting wrapper per receiver, so each read of a request hands the coordinator the same
+    // function, as the request handler does.
+    const wrappers = new WeakMap<
+        (detail: CommitCiDetail) => void,
+        (detail: CommitCiDetail) => void
+    >();
+    const deliver = (update: (detail: CommitCiDetail) => void) => {
+        let wrapper = wrappers.get(update);
+        if (!wrapper) {
+            wrapper = (detail: CommitCiDetail): void => {
+                delivered.push(detail);
+                update(detail);
+            };
+            wrappers.set(update, wrapper);
+        }
+        return wrapper;
+    };
     const source = {
         generations,
         repoKey: () => "/repo",
@@ -167,6 +185,12 @@ function setup() {
         holdNextReads: (count: number) => (holdReads = count),
         // Another window signs in as `next`; this window's sign-in generation does not move.
         signInElsewhere: (next: string) => (account = next),
+        /** Holds the next account read until the returned function runs. */
+        holdNextAccountRead: () => {
+            const gate = deferred<void>();
+            accountWait = gate.promise;
+            return () => gate.resolve();
+        },
         holdNextDetail: () => {
             const next = deferred<CommitCiDetailData>();
             nextDetail = next.promise;
@@ -364,38 +388,45 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     });
 
     it("#473 item 2: a held update whose account check fails does not cover the newer detail A already shows", async () => {
-        await c.openReader(() => true);
-        await flush();
-        const a = c.view();
-        c.failRefresh(true);
-        await a.ask(true);
-        await flush();
-        c.failRefresh(false);
-        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            // A plain view's first read; run 2's page update to that read's hooks is held.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup: both scans of A's read wait on a page",
+            ).toEqual(["1", "2"]);
+            c.holdNextReads(1);
+            c.pages[1]!.land({ failed: [] });
+            await flush();
+            expect(c.held, "setup: run 2's page update is held").toHaveLength(1);
 
-        // The fence end tells A its scans stopped; that update's merge-rule read is held. Another
-        // window signs in meanwhile, so A's re-read lands under the new account first.
-        c.holdNextReads(1);
-        c.signInElsewhere("admin");
-        const fenceEnded = c.endFence();
-        await flush();
-        expect(c.held, "setup: the stop update is held").toHaveLength(1);
-        expect(await fenceEnded, "setup: the fence ended").toBe(true);
-        await flush();
-        expect(a.last()?.error, "setup: A shows the re-read under the new account").toBeUndefined();
-        expect(names(a.last()), "setup: the re-read reached A").toEqual(["CI 1", "CI 2"]);
+            // A's ladder re-reads under the same account and shows a detail served after it.
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(a.last()?.error, "setup: A shows the re-read").toBeUndefined();
+            expect(states(a.last()), "setup: the re-read holds run 2's page").toEqual([
+                "running",
+                "done",
+            ]);
 
-        // The held update now fails its account check.
-        c.held[0]!();
-        await flush();
-        expect(
-            c.delivered.map((each) => each.error),
-            "setup: the held update reached A as the account-changed error",
-        ).toContain(ACCOUNT_CHANGED);
-        expect(
-            a.last()?.error,
-            "A is not left on the account-changed error after it showed the newer detail",
-        ).toBeUndefined();
+            // Another window signs in, so the held update now fails its account check.
+            c.signInElsewhere("admin");
+            c.held[0]!();
+            await flush();
+            expect(
+                c.delivered.map((each) => each.error),
+                "setup: the held update reached A as the account-changed error",
+            ).toContain(ACCOUNT_CHANGED);
+            expect(
+                a.last()?.error,
+                "A is not left on the account-changed error after it showed the newer detail",
+            ).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("#473 item 2: a plain view whose ladder re-read showed the new account's detail keeps it when the old account's scan stops", async () => {
@@ -456,21 +487,26 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c.failRefresh(false);
         expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
 
-        // The fence end tells A its scans stopped (one snapshot number) and A re-reads; the
-        // stop update's merge-rule read and the re-read's fetch are both held.
+        // A scan page takes two snapshot numbers (its failed-Refresh copy and its plain copy), so
+        // only a one-number update such as this stop can be followed by the very next number.
+        // The fence end tells A its scans stopped and A re-reads; the stop update's merge-rule
+        // read and the re-read's account read are both held.
         c.holdNextReads(1);
+        const releaseAccount = c.holdNextAccountRead();
         const releaseReread = c.holdNextDetail();
-        c.signInElsewhere("admin");
         const fenceEnded = c.endFence();
         await flush();
         expect(c.held, "setup: the stop update is held").toHaveLength(1);
 
-        // Another window signed in, so the stop update fails its account check first.
+        // Another window signs in, so the stop update fails its account check while A's newest
+        // read has not learnt its account yet.
+        c.signInElsewhere("admin");
         c.held[0]!();
         await flush();
         expect(a.last()?.error, "setup: A shows the account-changed error").toBe(ACCOUNT_CHANGED);
 
         // Then the re-read lands: the next detail served after the stop update.
+        releaseAccount();
         releaseReread(twoRuns("CI 2 re-read"));
         expect(await fenceEnded, "setup: the fence ended").toBe(true);
         await flush();
