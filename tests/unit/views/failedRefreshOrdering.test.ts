@@ -552,4 +552,54 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             "A is not left showing the retired entry's scans running",
         ).toBe(false);
     });
+
+    it("#473 item 2: a re-read that runs out of account tries does not cover a newer detail of the same view", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            // A plain view shows its first read; its ladder waits on a timer.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(states(a.last()), "setup: A shows both scans running").toEqual([
+                "running",
+                "running",
+            ]);
+
+            // A fence end re-reads A. Another window signs in during its first try's fetch, and its
+            // second try's fetch under that account is held.
+            const firstTry = c.holdNextDetail();
+            const fenceEnded = c.endFence();
+            await flush();
+            c.signInElsewhere("admin");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns("CI 2 old"));
+            await flush();
+
+            // The other window signs back in, and A's ladder re-read shows a fresh detail.
+            c.signInElsewhere("reader");
+            c.holdNextDetail()(twoRuns("CI 2 fresh"));
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(names(a.last()), "setup: A shows the ladder's fresh detail").toEqual([
+                "CI 1",
+                "CI 2 fresh",
+            ]);
+
+            // The second try's fetch lands; its account check fails and the tries run out.
+            secondTry(twoRuns("CI 2 admin"));
+            await fenceEnded;
+            await flush();
+            expect(
+                c.provider.getDetail,
+                "setup: the re-read's two tries and the ladder each fetched",
+            ).toHaveBeenCalledTimes(4);
+            expect(
+                a.last()?.error,
+                "A is not left on the out-of-tries error after its fresh detail",
+            ).toBeUndefined();
+            expect(names(a.last()), "A keeps the fresh detail").toEqual(["CI 1", "CI 2 fresh"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
