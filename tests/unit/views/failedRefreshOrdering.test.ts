@@ -201,6 +201,14 @@ function setup() {
             nextDetail = next.promise;
             return next.resolve;
         },
+        /** A read for `receiver`, outside any view, current while `isOpen` says so. */
+        readFor: (receiver: (detail: CommitCiDetail) => void, isOpen: () => boolean) =>
+            coordinator.getDetail(
+                HASH,
+                { force: false, isCurrent: isOpen },
+                generations.capture("/repo"),
+                receiver,
+            ),
         /** A reader outside any view, whose requests stop being current when `open` is false. */
         openReader: (isOpen: () => boolean) =>
             coordinator.getDetail(
@@ -571,6 +579,82 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             names(shown)?.join() === "CI 1,CI 2" && states(shown)?.includes("running"),
             "A is not left showing the retired entry's scans running",
         ).toBe(false);
+    });
+
+    it("#473 item 2: a re-read that brings a detail back after an old account's update waited on it keeps that detail", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup: both scans of A's read wait on a page",
+            ).toEqual(["1", "2"]);
+
+            // Another window signs in; A's ladder re-read is served under the new account and
+            // then waits on its merge-rule read.
+            c.signInElsewhere("admin");
+            c.holdNextReads(1);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(c.held, "setup: the re-read waits on its merge-rule read").toHaveLength(1);
+            expect(c.pages, "setup: the re-read's own scans wait on pages").toHaveLength(4);
+
+            // The old account's page lands; its update fails its account check while the re-read
+            // is still out, so the error waits on that re-read.
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+
+            // The re-read brings its detail back.
+            c.held[0]!();
+            await flush();
+            expect(a.last()?.error, "A keeps the re-read's detail over the waiting error").toBe(
+                undefined,
+            );
+            expect(states(a.last()), "A shows the re-read's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("#473 item 2: a waiting account-changed error is not sent to a caller that closed before its read came back empty", async () => {
+        let open = true;
+        const receiver = vi.fn();
+        await c.readFor(receiver, () => open);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans of the first read wait on a page",
+        ).toEqual(["1", "2"]);
+
+        // Another window signs in; the caller's next read runs under that account (its fetch is
+        // held), and the old account's page update fails its account check meanwhile.
+        c.signInElsewhere("admin");
+        const releaseRead = c.holdNextDetail();
+        const read = c.readFor(receiver, () => open);
+        await flush();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+
+        // The caller closes, so its newer read brings nothing back.
+        open = false;
+        releaseRead(twoRuns("CI 2 admin"));
+        expect(await read, "setup: the newer read brought nothing back").toBeUndefined();
+        await flush();
+        expect(
+            receiver.mock.calls.map(([detail]) => (detail as CommitCiDetail).error),
+            "a closed caller is not told the account changed",
+        ).not.toContain(ACCOUNT_CHANGED);
     });
 
     it("#473 item 2: a re-read that runs out of account tries does not cover a newer detail of the same view", async () => {

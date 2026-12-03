@@ -244,10 +244,13 @@ export class CommitChecksCoordinator {
     private readonly fixture?: CommitChecksCoordinatorOptions["fixture"];
     private readonly requiredChecks: RequiredChecksCache;
     private readonly now: () => number;
-    /** The account each scan-update receiver's newest detail read ran under. */
+    /**
+     * Each scan-update receiver's newest detail read: the account it ran under, and the
+     * account-changed post skipped for it, sent if that read brings nothing back.
+     */
     private readonly readAccounts = new WeakMap<
         (detail: CommitCiDetail) => void,
-        string | undefined
+        { account: string | undefined; held?: () => void }
     >();
     private readonly attemptReads = new Map<
         string,
@@ -664,6 +667,10 @@ export class CommitChecksCoordinator {
         let outdated = false;
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
+        // This read, as its receiver's newest; a newer read replaces it and drops what it holds.
+        const thisRead: { account: string | undefined; held?: () => void } = {
+            account: undefined,
+        };
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         let marked = await this.withAccount(
@@ -672,7 +679,8 @@ export class CommitChecksCoordinator {
             async (account, checkedFetch, confirm, scoped) => {
                 // The account read was awaited: a caller gone stale meanwhile sends nothing.
                 if (!live()) return undefined;
-                if (onScanUpdate) this.readAccounts.set(onScanUpdate, account);
+                thisRead.account = account;
+                if (onScanUpdate) this.readAccounts.set(onScanUpdate, thisRead);
                 // Read beside the detail and applied at serve time, so the detail cache never holds it.
                 const required = this.readRequired(match, account, confirm, live);
                 const markRequired = (
@@ -748,15 +756,29 @@ export class CommitChecksCoordinator {
                                     // Numbered after the update it replaces, so a view that already
                                     // shows a newer detail keeps it. Another window's sign-in moves
                                     // neither check in stale(): a receiver whose newest read ran
-                                    // under another account holds newer data than this error.
-                                    if (
-                                        !(err instanceof AccountChangedError) ||
-                                        stale() ||
-                                        !live() ||
-                                        this.readAccounts.get(onScanUpdate) !== account
-                                    )
+                                    // under another account gets newer data from that read, so
+                                    // the error waits on it and goes out only if it brings nothing.
+                                    if (!(err instanceof AccountChangedError) || stale() || !live())
                                         return;
-                                    onScanUpdate(inPlaceOf(update, unavailable(ACCOUNT_CHANGED())));
+                                    const post = (): void =>
+                                        onScanUpdate(
+                                            inPlaceOf(update, unavailable(ACCOUNT_CHANGED())),
+                                        );
+                                    const newest = this.readAccounts.get(onScanUpdate);
+                                    if (newest && newest.account !== account) {
+                                        newest.held = () => {
+                                            // A provider reset fails stale() and live() yet leaves
+                                            // the view current, so the current generation is used.
+                                            if (
+                                                updateNumber === newestUpdate &&
+                                                this.isCurrent(ctx, this.providerGeneration) &&
+                                                options.isCurrent?.() !== false
+                                            )
+                                                post();
+                                        };
+                                        return;
+                                    }
+                                    post();
                                 }
                             })().catch(() => undefined);
                         }),
@@ -808,7 +830,14 @@ export class CommitChecksCoordinator {
             // Keeps the one re-read budget: a join that stopped is not a new read.
             return this.getDetail(hash, options, ctx, onScanUpdate, retried);
         }
-        if (!live()) return this.discard(ctx, hash, provider.id);
+        if (!live()) {
+            // Brings nothing back: an error held for this read, while still the newest, goes out once.
+            const held = onScanUpdate && this.readAccounts.get(onScanUpdate) === thisRead;
+            const release = held ? thisRead.held : undefined;
+            thisRead.held = undefined;
+            release?.();
+            return this.discard(ctx, hash, provider.id);
+        }
         // Only the answer that passed every account check and reaches the caller records its account.
         const servedUnder = marked ? detailAccount(marked)?.account : undefined;
         if (servedUnder !== undefined) {
