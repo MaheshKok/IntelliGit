@@ -259,6 +259,7 @@ function setup() {
 const states = (detail: CommitCiDetail | undefined) =>
     detail?.runs.map((run) => run.failedScan?.state);
 const names = (detail: CommitCiDetail | undefined) => detail?.runs.map((run) => run.name);
+type View = ReturnType<ReturnType<typeof setup>["view"]>;
 
 /**
  * View A's forced Refresh fails while run 1's scan has no page loop (the idle sibling) and run 2's
@@ -408,101 +409,118 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         );
     });
 
+    /** Each #504 scenario runs twice: as a plain test, so a broken setup line turns the suite red,
+     * and as `it.fails` with `bugCheck`, so the expected failure can only come from the bug line. */
+    const heldUpdateAfterNewerDetail = async (bugCheck: (a: View) => void) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            // A plain view's first read; run 2's page update to that read's hooks is held.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup: both scans of A's read wait on a page",
+            ).toEqual(["1", "2"]);
+            c.holdNextReads(1);
+            c.pages[1]!.land({ failed: [] });
+            await flush();
+            expect(c.held, "setup: run 2's page update is held").toHaveLength(1);
+
+            // A's ladder re-reads under the same account and shows a detail served after it.
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(a.last()?.error, "setup: A shows the re-read").toBeUndefined();
+            expect(states(a.last()), "setup: the re-read holds run 2's page").toEqual([
+                "running",
+                "done",
+            ]);
+
+            // Another window signs in, so the held update now fails its account check.
+            c.signInElsewhere("admin");
+            c.held[0]!();
+            await flush();
+            expect(
+                c.delivered.map((each) => each.error),
+                "setup: the held update reached A as the account-changed error",
+            ).toContain(ACCOUNT_CHANGED);
+            bugCheck(a);
+        } finally {
+            vi.useRealTimers();
+        }
+    };
+    it("#504 setup: a held update reaches A as the account-changed error after A showed a newer detail", () =>
+        heldUpdateAfterNewerDetail(() => {}));
     // #504: an older update's late account-changed error replaces the newer CI detail the view already shows.
     it.fails(
         "#473 item 2: a held update whose account check fails does not cover the newer detail A already shows",
-        async () => {
-            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-            try {
-                // A plain view's first read; run 2's page update to that read's hooks is held.
-                const a = c.view();
-                void a.ask(false);
-                await flush();
-                expect(
-                    c.pages.map((page) => page.runId),
-                    "setup: both scans of A's read wait on a page",
-                ).toEqual(["1", "2"]);
-                c.holdNextReads(1);
-                c.pages[1]!.land({ failed: [] });
-                await flush();
-                expect(c.held, "setup: run 2's page update is held").toHaveLength(1);
-
-                // A's ladder re-reads under the same account and shows a detail served after it.
-                vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
-                await flush();
-                expect(a.last()?.error, "setup: A shows the re-read").toBeUndefined();
-                expect(states(a.last()), "setup: the re-read holds run 2's page").toEqual([
-                    "running",
-                    "done",
-                ]);
-
-                // Another window signs in, so the held update now fails its account check.
-                c.signInElsewhere("admin");
-                c.held[0]!();
-                await flush();
-                expect(
-                    c.delivered.map((each) => each.error),
-                    "setup: the held update reached A as the account-changed error",
-                ).toContain(ACCOUNT_CHANGED);
+        () =>
+            heldUpdateAfterNewerDetail((a) => {
                 expect(
                     a.last()?.error,
                     "A is not left on the account-changed error after it showed the newer detail",
                 ).toBeUndefined();
-            } finally {
-                vi.useRealTimers();
-            }
-        },
+            }),
     );
 
+    const oldScanStopsAfterLadderReread = async (bugCheck: (a: View) => void) => {
+        // Only the ladder's wait is faked; flush() still runs on real setImmediate.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            // 1. A plain view shows the old account's detail; both of its scans wait on a page.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup: both scans of A's read wait on a page",
+            ).toEqual(["1", "2"]);
+            expect(states(a.last()), "setup: A shows the old account's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            expect(vi.getTimerCount(), "setup: only A's ladder waits on a timer").toBe(1);
+
+            // 2. Another window signs in; 3. A's ladder re-read lands under the new account.
+            c.signInElsewhere("admin");
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup: the re-read's own scans wait on pages",
+            ).toEqual(["1", "2", "1", "2"]);
+            expect(
+                a.last()?.error,
+                "setup: A shows the re-read under the new account",
+            ).toBeUndefined();
+            expect(states(a.last()), "setup: A shows the re-read's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+
+            // 4. The old account's page returns with more to read; 5. its account check stops the
+            // scan, which publishes; 6. the wrapper fails its account check too.
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            expect(
+                c.pages,
+                "setup: the old account's scan stopped at its account check, asking no next page",
+            ).toHaveLength(4);
+            bugCheck(a);
+        } finally {
+            vi.useRealTimers();
+        }
+    };
+    it("#504 setup: the old account's scan stops after a plain view's ladder re-read showed the new account", () =>
+        oldScanStopsAfterLadderReread(() => {}));
     // #504: when the old account's scan stops, its account-changed error replaces the new account's detail the view shows.
     it.fails(
         "#473 item 2: a plain view whose ladder re-read showed the new account's detail keeps it when the old account's scan stops",
-        async () => {
-            // Only the ladder's wait is faked; flush() still runs on real setImmediate.
-            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-            try {
-                // 1. A plain view shows the old account's detail; both of its scans wait on a page.
-                const a = c.view();
-                void a.ask(false);
-                await flush();
-                expect(
-                    c.pages.map((page) => page.runId),
-                    "setup: both scans of A's read wait on a page",
-                ).toEqual(["1", "2"]);
-                expect(states(a.last()), "setup: A shows the old account's scans running").toEqual([
-                    "running",
-                    "running",
-                ]);
-                expect(vi.getTimerCount(), "setup: only A's ladder waits on a timer").toBe(1);
-
-                // 2. Another window signs in; 3. A's ladder re-read lands under the new account.
-                c.signInElsewhere("admin");
-                vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
-                await flush();
-                expect(
-                    c.pages.map((page) => page.runId),
-                    "setup: the re-read's own scans wait on pages",
-                ).toEqual(["1", "2", "1", "2"]);
-                expect(
-                    a.last()?.error,
-                    "setup: A shows the re-read under the new account",
-                ).toBeUndefined();
-                expect(states(a.last()), "setup: A shows the re-read's scans running").toEqual([
-                    "running",
-                    "running",
-                ]);
-
-                // 4. The old account's page returns with more to read; 5. its account check stops the
-                // scan, which publishes; 6. the wrapper fails its account check too.
-                c.pages[0]!.land({
-                    failed: [],
-                    next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
-                });
-                await flush();
-                expect(
-                    c.pages,
-                    "setup: the old account's scan stopped at its account check, asking no next page",
-                ).toHaveLength(4);
+        () =>
+            oldScanStopsAfterLadderReread((a) => {
                 expect(
                     a.last()?.error,
                     "A keeps the re-read detail after the old account's scan stops",
@@ -511,10 +529,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                     "running",
                     "running",
                 ]);
-            } finally {
-                vi.useRealTimers();
-            }
-        },
+            }),
     );
 
     it("#473 item 2: the re-read served right after a stop update's account-changed error replaces it", async () => {
@@ -635,41 +650,49 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
+    const callerClosesBeforeReadReturns = async (
+        bugCheck: (receiver: ReturnType<typeof vi.fn>) => void,
+    ) => {
+        let open = true;
+        const receiver = vi.fn();
+        await c.readFor(receiver, () => open);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans of the first read wait on a page",
+        ).toEqual(["1", "2"]);
+
+        // Another window signs in; the caller's next read runs under that account (its fetch is
+        // held), and the old account's page update fails its account check meanwhile.
+        c.signInElsewhere("admin");
+        const releaseRead = c.holdNextDetail();
+        const read = c.readFor(receiver, () => open);
+        await flush();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+
+        // The caller closes, so its newer read brings nothing back.
+        open = false;
+        releaseRead(twoRuns("CI 2 admin"));
+        expect(await read, "setup: the newer read brought nothing back").toBeUndefined();
+        await flush();
+        bugCheck(receiver);
+    };
+    it("#504 setup: a caller closes before its newer read brings nothing back", () =>
+        callerClosesBeforeReadReturns(() => {}));
     // #504: a caller that has closed is still sent the account-changed message.
     it.fails(
         "#473 item 2: a waiting account-changed error is not sent to a caller that closed before its read came back empty",
-        async () => {
-            let open = true;
-            const receiver = vi.fn();
-            await c.readFor(receiver, () => open);
-            await flush();
-            expect(
-                c.pages.map((page) => page.runId),
-                "setup: both scans of the first read wait on a page",
-            ).toEqual(["1", "2"]);
-
-            // Another window signs in; the caller's next read runs under that account (its fetch is
-            // held), and the old account's page update fails its account check meanwhile.
-            c.signInElsewhere("admin");
-            const releaseRead = c.holdNextDetail();
-            const read = c.readFor(receiver, () => open);
-            await flush();
-            c.pages[0]!.land({
-                failed: [],
-                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
-            });
-            await flush();
-
-            // The caller closes, so its newer read brings nothing back.
-            open = false;
-            releaseRead(twoRuns("CI 2 admin"));
-            expect(await read, "setup: the newer read brought nothing back").toBeUndefined();
-            await flush();
-            expect(
-                receiver.mock.calls.map(([detail]) => (detail as CommitCiDetail).error),
-                "a closed caller is not told the account changed",
-            ).not.toContain(ACCOUNT_CHANGED);
-        },
+        () =>
+            callerClosesBeforeReadReturns((receiver) => {
+                expect(
+                    receiver.mock.calls.map(([detail]) => (detail as CommitCiDetail).error),
+                    "a closed caller is not told the account changed",
+                ).not.toContain(ACCOUNT_CHANGED);
+            }),
     );
 
     it("#473 item 2: a view is not left showing a stopped scan running after its fence re-read runs out of tries", async () => {
@@ -933,58 +956,64 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         ).toBe(ACCOUNT_CHANGED);
     });
 
+    const rereadRunsOutAfterFreshDetail = async (bugCheck: (a: View) => void) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            // A plain view shows its first read; its ladder waits on a timer.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(states(a.last()), "setup: A shows both scans running").toEqual([
+                "running",
+                "running",
+            ]);
+
+            // A fence end re-reads A. Another window signs in during its first try's fetch, and its
+            // second try's fetch under that account is held.
+            const firstTry = c.holdNextDetail();
+            const fenceEnded = c.endFence();
+            await flush();
+            c.signInElsewhere("admin");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns("CI 2 old"));
+            await flush();
+
+            // The other window signs back in, and A's ladder re-read shows a fresh detail.
+            c.signInElsewhere("reader");
+            c.holdNextDetail()(twoRuns("CI 2 fresh"));
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(names(a.last()), "setup: A shows the ladder's fresh detail").toEqual([
+                "CI 1",
+                "CI 2 fresh",
+            ]);
+
+            // The second try's fetch lands; its account check fails and the tries run out.
+            secondTry(twoRuns("CI 2 admin"));
+            await fenceEnded;
+            await flush();
+            expect(
+                c.provider.getDetail,
+                "setup: the re-read's two tries and the ladder each fetched",
+            ).toHaveBeenCalledTimes(4);
+            bugCheck(a);
+        } finally {
+            vi.useRealTimers();
+        }
+    };
+    it("#504 setup: a re-read runs out of account tries after the view showed a fresh detail", () =>
+        rereadRunsOutAfterFreshDetail(() => {}));
     // #504: a re-read that runs out of account tries puts the account-changed error over a newer detail the view already shows.
     it.fails(
         "#473 item 2: a re-read that runs out of account tries does not cover a newer detail of the same view",
-        async () => {
-            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-            try {
-                // A plain view shows its first read; its ladder waits on a timer.
-                const a = c.view();
-                void a.ask(false);
-                await flush();
-                expect(states(a.last()), "setup: A shows both scans running").toEqual([
-                    "running",
-                    "running",
-                ]);
-
-                // A fence end re-reads A. Another window signs in during its first try's fetch, and its
-                // second try's fetch under that account is held.
-                const firstTry = c.holdNextDetail();
-                const fenceEnded = c.endFence();
-                await flush();
-                c.signInElsewhere("admin");
-                const secondTry = c.holdNextDetail();
-                firstTry(twoRuns("CI 2 old"));
-                await flush();
-
-                // The other window signs back in, and A's ladder re-read shows a fresh detail.
-                c.signInElsewhere("reader");
-                c.holdNextDetail()(twoRuns("CI 2 fresh"));
-                vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
-                await flush();
-                expect(names(a.last()), "setup: A shows the ladder's fresh detail").toEqual([
-                    "CI 1",
-                    "CI 2 fresh",
-                ]);
-
-                // The second try's fetch lands; its account check fails and the tries run out.
-                secondTry(twoRuns("CI 2 admin"));
-                await fenceEnded;
-                await flush();
-                expect(
-                    c.provider.getDetail,
-                    "setup: the re-read's two tries and the ladder each fetched",
-                ).toHaveBeenCalledTimes(4);
+        () =>
+            rereadRunsOutAfterFreshDetail((a) => {
                 expect(
                     a.last()?.error,
                     "A is not left on the out-of-tries error after its fresh detail",
                 ).toBeUndefined();
                 expect(names(a.last()), "A keeps the fresh detail").toEqual(["CI 1", "CI 2 fresh"]);
-            } finally {
-                vi.useRealTimers();
-            }
-        },
+            }),
     );
 
     it("#473 item 2: a re-read that runs out of account tries tells a view that holds only older data", async () => {
