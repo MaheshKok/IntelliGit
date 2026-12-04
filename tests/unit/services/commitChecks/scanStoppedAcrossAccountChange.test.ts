@@ -209,35 +209,38 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
     });
 
     // #504: a view that closed while an update was reading the merge rule is still sent the account-changed message.
-    it.fails("#473 item 1: a view that closes while an update reads the merge rule gets no account-changed post", async () => {
-        let viewOpen = true;
-        let closeOnBranchRead = false;
-        const c = setup({
-            onBranchRead: () => {
-                if (!closeOnBranchRead) return;
-                viewOpen = false;
-                // Another window signs in too, so the update's account check then fails.
-                c.signInBeforeRead(1, "admin");
-            },
-        });
-        const shown: CommitCiDetail[] = [];
-        await c.detail(
-            false,
-            (update) => shown.push(update),
-            () => viewOpen,
-        );
-        await vi.waitFor(() => expect(c.continueFailedScan).toHaveBeenCalledTimes(1));
+    it.fails(
+        "#473 item 1: a view that closes while an update reads the merge rule gets no account-changed post",
+        async () => {
+            let viewOpen = true;
+            let closeOnBranchRead = false;
+            const c = setup({
+                onBranchRead: () => {
+                    if (!closeOnBranchRead) return;
+                    viewOpen = false;
+                    // Another window signs in too, so the update's account check then fails.
+                    c.signInBeforeRead(1, "admin");
+                },
+            });
+            const shown: CommitCiDetail[] = [];
+            await c.detail(
+                false,
+                (update) => shown.push(update),
+                () => viewOpen,
+            );
+            await vi.waitFor(() => expect(c.continueFailedScan).toHaveBeenCalledTimes(1));
 
-        // The scan's last page lands; the view closes while its update reads the merge rule, and
-        // another window signs in at the same time.
-        closeOnBranchRead = true;
-        c.landPage();
-        await flush();
+            // The scan's last page lands; the view closes while its update reads the merge rule, and
+            // another window signs in at the same time.
+            closeOnBranchRead = true;
+            c.landPage();
+            await flush();
 
-        expect(viewOpen, "control: the view closed during the update's rule read").toBe(false);
-        expect(
-            shown.map((each) => each.error),
-            "a closed view is not told the account changed",
-        ).not.toContain("The signed-in account changed during the request.");
-    });
+            expect(viewOpen, "control: the view closed during the update's rule read").toBe(false);
+            expect(
+                shown.map((each) => each.error),
+                "a closed view is not told the account changed",
+            ).not.toContain("The signed-in account changed during the request.");
+        },
+    );
 });
