@@ -32,7 +32,6 @@ import type { CiTrace } from "./ciTrace";
 import {
     attach,
     CommitCiDetailService,
-    inPlaceOf,
     MAX_DETAIL_ENTRIES,
     type CiFailedScanHooks,
 } from "./detailService";
@@ -736,10 +735,8 @@ export class CommitChecksCoordinator {
                                     // Another window's sign-in stopped this scan, so the view hears
                                     // it stopped rather than waiting on it (#473). This window's own
                                     // sign-in change fails isCurrent: its invalidation re-reads the view.
-                                    // Numbered after the update it replaces, so a view that already
-                                    // shows a newer detail keeps it.
                                     if (!(err instanceof AccountChangedError) || stale()) return;
-                                    onScanUpdate(inPlaceOf(update, unavailable(ACCOUNT_CHANGED())));
+                                    onScanUpdate(unavailable(ACCOUNT_CHANGED()));
                                 }
                             })().catch(() => undefined);
                         }),
