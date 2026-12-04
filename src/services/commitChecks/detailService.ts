@@ -131,21 +131,6 @@ export function inPlaceOf(update: CommitCiDetail, detail: CommitCiDetail): Commi
     return next;
 }
 
-/**
- * Numbers a detail just after every detail served before this call, so a view takes it over
- * those but never over a detail served after the call.
- */
-export function rankedAsOfNow(): (detail: CommitCiDetail) => CommitCiDetail {
-    const mark = snapshots;
-    return (detail) => {
-        const next: CommitCiDetail & { [SNAPSHOT]?: number } = {
-            ...detail,
-            [SNAPSHOT]: mark + 0.5,
-        };
-        return next;
-    };
-}
-
 /** A copy of `detail` without its snapshot number, cache entry and outdated check. */
 export function withoutSnapshot(detail: CommitCiDetail): CommitCiDetail {
     const next: CommitCiDetail & {

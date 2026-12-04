@@ -33,7 +33,6 @@ import {
     attach,
     CommitCiDetailService,
     inPlaceOf,
-    rankedAsOfNow,
     MAX_DETAIL_ENTRIES,
     type CiFailedScanHooks,
 } from "./detailService";
@@ -103,17 +102,6 @@ const detailAccounts = new WeakMap<object, DetailAccount>();
  */
 export function detailAccount(detail: object): DetailAccount | undefined {
     return detailAccounts.get(detail);
-}
-
-/**
- * One detail read as its receiver's newest: the account it ran under, the account-changed posts
- * held for it, sent if that read brings nothing back, and whether it ended and served a detail.
- */
-interface NewestRead {
-    account: string | undefined;
-    held: (() => void)[];
-    served?: boolean;
-    ended?: boolean;
 }
 
 /** A reply `getDetail` built, and the check of the detail it was built from. */
@@ -255,8 +243,6 @@ export class CommitChecksCoordinator {
     private readonly fixture?: CommitChecksCoordinatorOptions["fixture"];
     private readonly requiredChecks: RequiredChecksCache;
     private readonly now: () => number;
-    /** Each scan-update receiver's newest detail read. */
-    private readonly readAccounts = new WeakMap<(detail: CommitCiDetail) => void, NewestRead>();
     private readonly attemptReads = new Map<
         string,
         {
@@ -622,40 +608,14 @@ export class CommitChecksCoordinator {
      *   also yields undefined, so the caller publishes nothing.
      * @param onScanUpdate - Receives the detail again after each failed-job overflow scan
      *   page, while this is the newest request for the commit and `ctx` is still current.
+     * @param retried - Internal: this read already ran once and a re-run or cancel outdated it.
      */
     async getDetail(
         hash: string,
         options: LiveFetchOptions,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
-    ): Promise<CommitCiDetail | undefined> {
-        const read: NewestRead = { account: undefined, held: [] };
-        // Every way the read ends passes here, so what it holds is never lost.
-        try {
-            return await this.readDetail(hash, options, ctx, onScanUpdate, false, read);
-        } finally {
-            this.endRead(onScanUpdate, read);
-        }
-    }
-
-    /**
-     * The body of {@link getDetail}.
-     *
-     * @param hash - As in {@link getDetail}.
-     * @param options - As in {@link getDetail}.
-     * @param ctx - As in {@link getDetail}.
-     * @param onScanUpdate - As in {@link getDetail}.
-     * @param retried - This read already ran once and a re-run or cancel outdated it.
-     * @param thisRead - This read, as its receiver's newest; a retry is the same read, and a
-     *   newer read replaces it and takes what it holds.
-     */
-    private async readDetail(
-        hash: string,
-        options: LiveFetchOptions,
-        ctx: CiOperationContext,
-        onScanUpdate: ((detail: CommitCiDetail) => void) | undefined,
-        retried: boolean,
-        thisRead: NewestRead,
+        retried = false,
     ): Promise<CommitCiDetail | undefined> {
         if (!this.enabled) return undefined;
         const seeded = this.fixture?.(hash);
@@ -664,8 +624,6 @@ export class CommitChecksCoordinator {
         const providerGeneration = this.providerGeneration;
         const live = (): boolean =>
             this.isCurrent(ctx, providerGeneration) && options.isCurrent?.() !== false;
-        // An account error after every try never covers a detail another read served meanwhile.
-        const asOfStart = rankedAsOfNow();
         let match: ProviderMatch | null;
         try {
             match = await this.resolveEnabledMatch();
@@ -698,8 +656,6 @@ export class CommitChecksCoordinator {
         let outdated = false;
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
-        // Set when every account try failed, so the reply is the out-of-tries error.
-        let outOfTries = false;
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         let marked = await this.withAccount(
@@ -708,17 +664,6 @@ export class CommitChecksCoordinator {
             async (account, checkedFetch, confirm, scoped) => {
                 // The account read was awaited: a caller gone stale meanwhile sends nothing.
                 if (!live()) return undefined;
-                thisRead.account = account;
-                if (onScanUpdate) {
-                    const replaced = this.readAccounts.get(onScanUpdate);
-                    // Safe even if the replaced read serves later: a held error is numbered K+0.5
-                    // for a page minted before the hold, and a detail served after it is minted
-                    // later with a whole number above it, so the view's drop rule keeps that detail.
-                    if (replaced && replaced !== thisRead) {
-                        thisRead.held.push(...replaced.held.splice(0));
-                    }
-                    this.readAccounts.set(onScanUpdate, thisRead);
-                }
                 // Read beside the detail and applied at serve time, so the detail cache never holds it.
                 const required = this.readRequired(match, account, confirm, live);
                 const markRequired = (
@@ -792,26 +737,9 @@ export class CommitChecksCoordinator {
                                     // it stopped rather than waiting on it (#473). This window's own
                                     // sign-in change fails isCurrent: its invalidation re-reads the view.
                                     // Numbered after the update it replaces, so a view that already
-                                    // shows a newer detail keeps it. Another window's sign-in moves
-                                    // neither check in stale(): a receiver whose newest read ran
-                                    // under another account gets newer data from that read, so
-                                    // the error waits on it and goes out only if it brings nothing.
-                                    if (!(err instanceof AccountChangedError) || stale() || !live())
-                                        return;
-                                    this.postOrHold(
-                                        onScanUpdate,
-                                        account,
-                                        () =>
-                                            onScanUpdate(
-                                                inPlaceOf(update, unavailable(ACCOUNT_CHANGED())),
-                                            ),
-                                        // A provider reset fails stale() and live() yet leaves
-                                        // the view current, so the current generation is used.
-                                        () =>
-                                            updateNumber === newestUpdate &&
-                                            this.isCurrent(ctx, this.providerGeneration) &&
-                                            options.isCurrent?.() !== false,
-                                    );
+                                    // shows a newer detail keeps it.
+                                    if (!(err instanceof AccountChangedError) || stale()) return;
+                                    onScanUpdate(inPlaceOf(update, unavailable(ACCOUNT_CHANGED())));
                                 }
                             })().catch(() => undefined);
                         }),
@@ -851,22 +779,17 @@ export class CommitChecksCoordinator {
                 lastServed = { reply: served, stillServable };
                 return served;
             },
-            (error) => {
-                outOfTries = true;
-                return asOfStart(unavailable(error));
-            },
+            unavailable,
         ).catch((err: unknown) => {
             if (err instanceof StaleCallerError) return null;
             throw err;
         });
         ({ marked, outdated } = recheckServed(marked, outdated, retried, lastServed));
-        if (outdated && live()) {
-            return this.readDetail(hash, options, ctx, onScanUpdate, true, thisRead);
-        }
+        if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
         // Joined another caller's fetch that stopped: a caller still live starts its own.
         if (marked === null && live()) {
             // Keeps the one re-read budget: a join that stopped is not a new read.
-            return this.readDetail(hash, options, ctx, onScanUpdate, retried, thisRead);
+            return this.getDetail(hash, options, ctx, onScanUpdate, retried);
         }
         if (!live()) return this.discard(ctx, hash, provider.id);
         // Only the answer that passed every account check and reaches the caller records its account.
@@ -874,8 +797,6 @@ export class CommitChecksCoordinator {
         if (servedUnder !== undefined) {
             this.recordServedAccount(servedKey(match, hash), servedUnder);
         }
-        // The out-of-tries error is ranked as of the read's start, so it may never be shown.
-        thisRead.served = !!marked && !outOfTries;
         return marked ?? undefined;
     }
 
@@ -1066,45 +987,6 @@ export class CommitChecksCoordinator {
             providerGeneration === this.providerGeneration &&
             (this.generations?.isCurrent(ctx, currentRepoKey()) ??
                 ctx.repoKey === currentRepoKey());
-    }
-
-    /**
-     * Sends `post` now, or holds it on the receiver's newest read when that read ran under
-     * another account: that read brings newer data, so `post` goes out only if it brings nothing.
-     */
-    private postOrHold(
-        receiver: (detail: CommitCiDetail) => void,
-        account: string | undefined,
-        post: () => void,
-        stillWanted: () => boolean,
-    ): void {
-        const newest = this.readAccounts.get(receiver);
-        if (newest && newest.account !== account) {
-            // A read that already ended brings nothing more: send now, unless it served a detail.
-            if (newest.ended) {
-                if (!newest.served) post();
-                return;
-            }
-            // Every held post goes out: the view's drop rule keeps the newest of them.
-            newest.held.push(() => {
-                if (stillWanted()) post();
-            });
-            return;
-        }
-        post();
-    }
-
-    /** Ends a read: what it holds goes out, once, unless it served a detail to the receiver. */
-    private endRead(
-        receiver: ((detail: CommitCiDetail) => void) | undefined,
-        read: NewestRead,
-    ): void {
-        // A read without a receiver is never any receiver's newest, so it holds nothing.
-        if (!receiver) return;
-        read.ended = true;
-        const held = read.held.splice(0);
-        if (read.served) return;
-        for (const post of held) post();
     }
 
     private discard(ctx: CiOperationContext, hash: string, provider?: ProviderId): undefined {
