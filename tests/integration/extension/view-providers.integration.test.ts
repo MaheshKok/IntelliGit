@@ -2754,7 +2754,7 @@ describe("view providers integration", () => {
         lines[10] = "Test Files  1 failed (1)";
         lines[100] = "ERROR: Job failed: exit code 1";
         // GitLab: this file replaces the GitHub provider class with a stub.
-        const globalState = createMemento({
+        const workspaceState = createMemento({
             [E2E_CI_FIXTURE_KEY]: {
                 detail: {
                     provider: "gitlab",
@@ -2793,8 +2793,8 @@ describe("view providers integration", () => {
                 {
                     extensionUri: vscodeMock.Uri.file("/ext"),
                     subscriptions: [],
-                    workspaceState: createMemento(),
-                    globalState,
+                    workspaceState,
+                    globalState: createMemento(),
                     secrets: {},
                 } as never,
                 [{ root: "/workspace", label: "workspace" }],
@@ -2846,7 +2846,7 @@ describe("view providers integration", () => {
         lines[3] = "Error: fetch timed out, retrying";
         lines[60] = "##[group]Run npm test";
         lines[70] = "Assertion failed: expected 3 to be 4";
-        const globalState = createMemento({
+        const workspaceState = createMemento({
             [E2E_CI_FIXTURE_KEY]: {
                 detail: {
                     provider: "github",
@@ -2892,8 +2892,8 @@ describe("view providers integration", () => {
                 {
                     extensionUri: vscodeMock.Uri.file("/ext"),
                     subscriptions: [],
-                    workspaceState: createMemento(),
-                    globalState,
+                    workspaceState,
+                    globalState: createMemento(),
                     secrets: {},
                 } as never,
                 [{ root: "/workspace", label: "workspace" }],

@@ -111,7 +111,7 @@ async function withHost(
             seed: async (fixture) => {
                 const seeded = await channel.request({
                     store: "memento",
-                    scope: "global",
+                    scope: "workspace",
                     key: "intelligit.e2e.ciFixture",
                     operation: "seed",
                     value: fixture,

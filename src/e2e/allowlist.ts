@@ -38,13 +38,14 @@ export const MEMENTO_ALLOWLIST: Readonly<Record<MementoScope, readonly Allowlist
     workspace: [
         exact("intelligit.selectedRepositoryRoot"),
         exact("intelligit.undockedSelectedRepositoryRoot"),
+        // E2E-only CI detail fixture (src/e2e/ciFixture.ts); no production code writes it.
+        // Workspace scope: VS Code can write an older globalState copy back over a fresh seed (#163).
+        exact("intelligit.e2e.ciFixture"),
     ],
     global: [
         exact("intelligit.reviewPrompt.status"),
         exact("intelligit.reviewPrompt.installedAt"),
         exact("intelligit.commitChecks.cache.v1"),
-        // E2E-only CI detail fixture (src/e2e/ciFixture.ts); no production code writes it.
-        exact("intelligit.e2e.ciFixture"),
     ],
 };
 

@@ -328,7 +328,7 @@ export async function activateRepositoryMode(
         commitChecksProviders.find((provider) => provider.id === source.provider);
     const ciLogStore = new CiLogMemoryStore({
         download: (source, signal) => {
-            const seeded = readE2eCiFixtureLog(context.globalState, source.jobId);
+            const seeded = readE2eCiFixtureLog(context.workspaceState, source.jobId);
             if (seeded !== undefined) return Promise.resolve({ text: seeded, truncated: false });
             const provider = providerOf(source);
             if (!provider?.getJobLog || !source.ref) {
@@ -407,7 +407,7 @@ export async function activateRepositoryMode(
           }
         | undefined;
 
-    const ciFixture = (hash: string) => readE2eCiFixture(context.globalState, hash);
+    const ciFixture = (hash: string) => readE2eCiFixture(context.workspaceState, hash);
     // Reads through the Git Log graph's coordinator, which exists by the time HEAD settles.
     const ciDiagnostics = createCiDiagnostics({
         context,
