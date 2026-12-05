@@ -1755,3 +1755,139 @@ describe("issue #499 item 1: the commit's lock around a stamp update", () => {
         ).not.toBe(aView);
     });
 });
+
+describe("issue #502 item 1: stamp cleanup and a stamp another window renews", () => {
+    const FOLDER = join(tmpdir(), "stamps");
+    const STAMP = join(FOLDER, `${HASH}.json`);
+    const LOCK = join(FOLDER, `${HASH}.lock`);
+    const OTHER = join(FOLDER, "def5678.json");
+    const KEEP_MS = 1_000;
+    const tokenOn = (disk: ReturnType<typeof memoryDisk>) =>
+        (JSON.parse(disk.files.get(STAMP)?.text ?? "{}") as { token?: string }).token;
+    // Two stamps past the keep age, so with a limit of one cleanup deletes old stamps.
+    const oldStamps = () => {
+        const disk = memoryDisk();
+        disk.files.set(STAMP, { text: JSON.stringify({ token: "old", at: 0 }), at: 0 });
+        disk.files.set(OTHER, { text: JSON.stringify({ token: "other", at: 0 }), at: 0 });
+        disk.advance(KEEP_MS + 1);
+        return disk;
+    };
+    const deferred = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => (resolve = done));
+        return { promise, resolve };
+    };
+    // Window B re-runs the commit: its update renews the stamp.
+    const renew = (disk: ReturnType<typeof memoryDisk>, sleep = disk.sleep) =>
+        new CommitStampFiles(FOLDER, { ...disk, sleep }).update(HASH, () => ({
+            token: "renewed",
+            at: disk.now(),
+        }));
+
+    it("keeps a stamp another window renewed after cleanup read it", async () => {
+        const disk = oldStamps();
+        const paused = deferred();
+        const resumes = deferred();
+        let readStamp = false;
+        // Cleanup's next step on this commit after it read the stamp waits for the renewal.
+        const gate = async (path: string) => {
+            if (!readStamp || !basename(path).startsWith(HASH)) return;
+            readStamp = false;
+            paused.resolve();
+            await resumes.promise;
+        };
+        let gated = false;
+        const cleaner = new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                readText: (path) => {
+                    const text = disk.fileSystem.readText(path);
+                    if (path === STAMP && !gated) readStamp = gated = true;
+                    return text;
+                },
+                create: async (path, text) => {
+                    await gate(path);
+                    await disk.fileSystem.create(path, text);
+                },
+                rename: async (from, to) => {
+                    await gate(from);
+                    await disk.fileSystem.rename(from, to);
+                },
+                remove: async (path) => {
+                    await gate(path);
+                    await disk.fileSystem.remove(path);
+                },
+            },
+        });
+        const cleanup = cleaner.cleanup(KEEP_MS, 1);
+        await paused.promise;
+        await renew(disk);
+        resumes.resolve();
+        await cleanup;
+        expect(disk.files.has(OTHER), "cleanup still deletes an old stamp nobody renewed").toBe(
+            false,
+        );
+        expect(
+            tokenOn(disk),
+            "a stamp another window renewed after cleanup read it must not be deleted",
+        ).toBe("renewed");
+        expect(disk.files.has(LOCK), "cleanup leaves no lock behind").toBe(false);
+    });
+
+    it("keeps a stamp another window renews while cleanup is deleting it", async () => {
+        const disk = oldStamps();
+        const paused = deferred();
+        const resumes = deferred();
+        const cleaned = deferred();
+        const bWaits = deferred();
+        const cleaner = new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                // Cleanup is about to delete the stamp and waits there.
+                remove: async (path) => {
+                    if (path === STAMP) {
+                        paused.resolve();
+                        await resumes.promise;
+                    }
+                    await disk.fileSystem.remove(path);
+                },
+            },
+        });
+        const cleanup = cleaner.cleanup(KEEP_MS, 1);
+        await paused.promise;
+        // A lock B finds held is waited on until cleanup has ended.
+        const renewal = renew(disk, async (ms) => {
+            disk.advance(ms);
+            bWaits.resolve();
+            await cleaned.promise;
+        });
+        await Promise.race([renewal, bWaits.promise]);
+        resumes.resolve();
+        await cleanup;
+        cleaned.resolve();
+        await renewal;
+        expect(disk.files.has(OTHER), "cleanup still deletes an old stamp nobody renewed").toBe(
+            false,
+        );
+        expect(
+            tokenOn(disk),
+            "a stamp another window renews while cleanup deletes it must survive",
+        ).toBe("renewed");
+    });
+
+    it("leaves an old stamp alone while another window holds its lock", async () => {
+        const disk = oldStamps();
+        disk.files.set(LOCK, { text: "window-b", at: disk.now() });
+        await new CommitStampFiles(FOLDER, disk).cleanup(KEEP_MS, 1);
+        expect(disk.files.has(OTHER), "cleanup still deletes an old stamp nobody renewed").toBe(
+            false,
+        );
+        expect(
+            tokenOn(disk),
+            "a stamp whose lock another window holds may be mid-renewal and must be kept",
+        ).toBe("old");
+        expect(disk.files.get(LOCK)?.text, "the other window's live lock is left").toBe("window-b");
+    });
+});
