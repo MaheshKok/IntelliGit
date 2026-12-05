@@ -332,12 +332,16 @@ export class CommitStampFiles {
                     return now - at > STAMP_TEMP_STALE_MS ? [path] : [];
                 }),
         );
+        // A lock judged stale here may have been taken over meanwhile, and moving it aside to
+        // judge it leaves the path empty for a moment: its commit's stamp waits for a later cleanup.
+        const swept = new Set<string>();
         await Promise.all(
             names
                 .filter((name) => name.endsWith(".lock"))
                 .map(async (name) => {
                     const lock = join(this.folder, name);
                     if (!(await this.isStaleLock(lock))) return;
+                    swept.add(`${name.slice(0, -".lock".length)}.json`);
                     await this.removeLockIf(lock, (_held, at) => this.isStaleAt(at)).catch(
                         () => undefined,
                     );
@@ -347,7 +351,7 @@ export class CommitStampFiles {
         const expired =
             stamps.length <= limit
                 ? []
-                : stamps.filter((name) => this.isExpired(name, now, keepMs));
+                : stamps.filter((name) => !swept.has(name) && this.isExpired(name, now, keepMs));
         await Promise.all([
             ...temps.flat().map((path) => this.fileSystem.remove(path).catch(() => undefined)),
             ...expired.map((name) =>
