@@ -465,6 +465,232 @@ describe("registerHeadChecks commands", () => {
         });
     });
 
+    describe("the re-run fence and the HEAD notification (#485)", () => {
+        const CAPS = { ...NO_CI_CAPABILITIES, runs: true, jobs: true, rerunFailed: true };
+
+        function deferred<T = void>() {
+            let resolve!: (value: T) => void;
+            const promise = new Promise<T>((done) => {
+                resolve = done;
+            });
+            return { promise, resolve };
+        }
+
+        async function pump(): Promise<void> {
+            for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+        }
+
+        function fenceStore(): CiActionFenceStore {
+            const values = new Map<string, unknown>();
+            return new CiActionFenceStore({
+                get: <T>(key: string) => values.get(key) as T | undefined,
+                keys: () => [...values.keys()],
+                update: async (key, value) => {
+                    values.set(key, value);
+                },
+            });
+        }
+
+        /** A re-run of run-1 (attempt 1, failed) in `repoKey`. */
+        function rerun(repoKey: string) {
+            return {
+                repoKey,
+                hash: HASH,
+                provider: "github" as const,
+                action: "rerunFailed" as const,
+                targetId: "run-1",
+                runId: "run-1",
+                before: { attempt: 1, state: "failure" as const },
+                evidence: "runAttempt" as const,
+            };
+        }
+
+        /** HEAD's detail: run-1 failed on attempt 1, or queued again on attempt 2. */
+        function detailOf(attempt: 1 | 2): CommitCiDetail {
+            return {
+                hash: HASH,
+                provider: "github",
+                complete: attempt === 1,
+                outcome: attempt === 1 ? "failure" : "pending",
+                runs: [
+                    {
+                        id: "run-1",
+                        name: "CI",
+                        state: attempt === 1 ? "failure" : "queued",
+                        attempt,
+                        jobs: [
+                            {
+                                id: `job-${attempt}`,
+                                logicalId: "ci/build",
+                                name: "build",
+                                checkName: "build",
+                                state: attempt === 1 ? "failure" : "queued",
+                                steps: [],
+                            },
+                        ],
+                        jobsCoverage: "full",
+                    },
+                ],
+                runsCoverage: "full",
+                otherChecks: [],
+                otherChecksCoverage: "full",
+                capabilities: CAPS,
+                repoKey: "/repo",
+            } as CommitCiDetail;
+        }
+
+        /**
+         * `/repo` settles HEAD as failed after it was seen running. The first update of the
+         * seen-running record (its removal before the notification) waits for `removal`.
+         */
+        async function failedHead(
+            fences: CiActionFenceStore,
+            removal?: { reached: () => void; gate: Promise<void> },
+            executor?: unknown,
+        ) {
+            const storage = await mkdtemp(path.join(os.tmpdir(), "intelligit-head-fence-"));
+            const values = new Map<string, unknown>([
+                [PENDING_OBSERVED_KEY, [{ repoKey: "/repo", hash: HASH, observedAt: Date.now() }]],
+            ]);
+            let held = removal;
+            const workspaceState = {
+                get: (key: string) => values.get(key),
+                update: async (key: string, value: unknown) => {
+                    const wait = key === PENDING_OBSERVED_KEY ? held : undefined;
+                    held = undefined;
+                    if (wait) {
+                        wait.reached();
+                        await wait.gate;
+                    }
+                    values.set(key, value);
+                },
+            };
+            vscodeMock.showInformationMessage.mockClear();
+            const registered = register(fences, {
+                storage,
+                workspaceState,
+                ...(executor !== undefined && { executor }),
+            });
+            registered.checks.capabilities.mockResolvedValue(CAPS);
+            registered.checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "failure",
+                summary: "",
+                items: [{ name: "build", description: "", state: "failure", source: "check-run" }],
+            });
+            registered.checks.getDetail.mockResolvedValue(detailOf(1));
+            registered.checks.invalidateDetail.mockResolvedValue(undefined);
+            return { ...registered, storage };
+        }
+
+        it("item 1: a re-run that begins and is confirmed while the notification is claimed holds the pre-re-run notification", async () => {
+            const fences = fenceStore();
+            const removalReached = deferred();
+            const removalGate = deferred();
+            // The first HEAD read answers at once; the restart's read waits, as a slow `git rev-parse` does.
+            const lookupGate = deferred();
+            let lookups = 0;
+            const executor = {
+                run: vi.fn(async () => {
+                    lookups += 1;
+                    if (lookups > 1) await lookupGate.promise;
+                    return `${HASH}\n`;
+                }),
+            };
+            const { monitor, storage } = await failedHead(
+                fences,
+                { reached: removalReached.resolve, gate: removalGate.promise },
+                executor,
+            );
+            try {
+                void monitor?.onRepositoryChanged();
+                await removalReached.promise;
+                // Re-run failed from the Checks tab: its fence begins (waking the monitor, whose
+                // HEAD read now waits), and the Checks tab's next detail shows attempt 2 queued.
+                await fences.begin(rerun("/repo"));
+                expect(lookups, "setup: the fence's begin restarted the monitor").toBe(2);
+                await fences.resolve("/repo", HASH, detailOf(2));
+                expect(
+                    fences.isFenced(HASH),
+                    "setup: the re-run's own evidence ended the fence",
+                ).toBe(false);
+                removalGate.resolve();
+                await pump();
+                expect(
+                    vscodeMock.showInformationMessage,
+                    "a re-run fence begun after the poll started must hold that poll's pre-re-run notification",
+                ).not.toHaveBeenCalled();
+            } finally {
+                removalGate.resolve();
+                lookupGate.resolve();
+                await pump();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1 control: with no re-run, the claimed notification is shown", async () => {
+            const fences = fenceStore();
+            const removalReached = deferred();
+            const removalGate = deferred();
+            const { monitor, storage } = await failedHead(fences, {
+                reached: removalReached.resolve,
+                gate: removalGate.promise,
+            });
+            try {
+                void monitor?.onRepositoryChanged();
+                await removalReached.promise;
+                removalGate.resolve();
+                await pump();
+                expect(
+                    vscodeMock.showInformationMessage,
+                    "a claimed notification with no re-run must be shown",
+                ).toHaveBeenCalledTimes(1);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 2: another repository's re-run fence on the same commit does not hold this repository", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            const { monitor, storage } = await failedHead(fences);
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must neither hold /repo's notification nor keep /repo polling",
+                ).toEqual([1, false]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 2 control: this repository's own re-run fence still holds it", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo"));
+            const { monitor, storage } = await failedHead(fences);
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "/repo's own fence must hold its notification and keep it polling",
+                ).toEqual([0, true]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+    });
+
     describe("forge text in error notifications", () => {
         // VS Code turns "[label](command:...)" in a notification into a link that runs the command.
         const LINK = "[Open Checks](command:workbench.action.terminal.new)";
