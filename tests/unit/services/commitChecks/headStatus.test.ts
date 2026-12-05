@@ -236,6 +236,7 @@ function makeHarness(
         invalidateDetail,
         cooldownUntil: () => cooldown,
         isFenced: options.isFenced ?? (() => false),
+        fenceVersion: () => 0,
         generations,
         workspaceState: memento,
         claimDir: options.claimDir ?? path.join(os.tmpdir(), "unused-claims"),

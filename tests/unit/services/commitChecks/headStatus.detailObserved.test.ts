@@ -118,6 +118,7 @@ function monitor(state: ReturnType<typeof memento>["state"], detail: () => Commi
         invalidateDetail: async () => undefined,
         cooldownUntil: () => 0,
         isFenced: () => false,
+        fenceVersion: () => 0,
         generations: new CiGenerations(),
         workspaceState: state,
         claimDir: path.join(tempDir, "ci-toast-claims"),

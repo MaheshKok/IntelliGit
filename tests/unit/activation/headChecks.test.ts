@@ -6,6 +6,7 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const vscodeMock = vi.hoisted(() => ({
     commands: new Map<string, (...args: unknown[]) => unknown>(),
+    windowState: { focused: true },
     executeCommand: vi.fn(async (..._args: unknown[]) => undefined),
     showInformationMessage: vi.fn(
         async (..._args: unknown[]): Promise<string | undefined> => undefined,
@@ -18,7 +19,7 @@ const vscodeMock = vi.hoisted(() => ({
 
 vi.mock("vscode", () => ({
     window: {
-        state: { focused: true },
+        state: vscodeMock.windowState,
         createStatusBarItem: () => ({
             show: () => undefined,
             hide: () => undefined,
@@ -82,6 +83,10 @@ import {
 } from "../../../src/services/commitChecks/headStatus";
 import { CommitChecksRequestGateRegistry } from "../../../src/services/commitChecks/requestGate";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
+import {
+    HEAD_NONE_CHECK_RETRY_DELAYS_MS,
+    headMonitorDelayMs,
+} from "../../../src/shared/ci/pollSchedule";
 import type { CommitCiDetail } from "../../../src/types";
 
 const HASH = "a".repeat(40);
@@ -259,6 +264,8 @@ describe("registerHeadChecks commands", () => {
         const disposeListener = vi.fn();
         const { checks, monitor } = register({
             isFenced: () => false,
+            fenceFor: () => undefined,
+            fenceVersion: () => 0,
             onDidBegin: (listener: typeof onFence) => {
                 onFence = listener;
                 return { dispose: disposeListener };
@@ -462,6 +469,412 @@ describe("registerHeadChecks commands", () => {
                 "a HEAD hash read in /repo-a must not open the Checks tab of /repo-b",
             ).not.toHaveBeenCalled();
             monitor?.dispose();
+        });
+    });
+
+    describe("the re-run fence and the HEAD notification (#485)", () => {
+        const CAPS = { ...NO_CI_CAPABILITIES, runs: true, jobs: true, rerunFailed: true };
+
+        function deferred<T = void>() {
+            let resolve!: (value: T) => void;
+            const promise = new Promise<T>((done) => {
+                resolve = done;
+            });
+            return { promise, resolve };
+        }
+
+        async function pump(): Promise<void> {
+            for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+        }
+
+        /** Turns the event loop until `done` (the claim's folder writes are real disk I/O), at most 1000 turns. */
+        async function until(done: () => boolean): Promise<void> {
+            for (let i = 0; i < 1000 && !done(); i += 1) {
+                await new Promise((r) => setImmediate(r));
+            }
+        }
+
+        /** Until the poll ended: it showed the notification or scheduled the next poll. */
+        function pollEnded(monitor: { isPolling(): boolean } | undefined): Promise<void> {
+            return until(
+                () =>
+                    vscodeMock.showInformationMessage.mock.calls.length > 0 ||
+                    monitor?.isPolling() === true,
+            );
+        }
+
+        /** A fence store over memory; its writes fail while `writes.fail` is set. */
+        function fenceStore(writes = { fail: false }): CiActionFenceStore {
+            const values = new Map<string, unknown>();
+            return new CiActionFenceStore({
+                get: <T>(key: string) => values.get(key) as T | undefined,
+                keys: () => [...values.keys()],
+                update: async (key, value) => {
+                    if (writes.fail) throw new Error("disk full");
+                    values.set(key, value);
+                },
+            });
+        }
+
+        /** A re-run of run-1 (attempt 1, failed) in `repoKey`. */
+        function rerun(repoKey: string) {
+            return {
+                repoKey,
+                hash: HASH,
+                provider: "github" as const,
+                action: "rerunFailed" as const,
+                targetId: "run-1",
+                runId: "run-1",
+                before: { attempt: 1, state: "failure" as const },
+                evidence: "runAttempt" as const,
+            };
+        }
+
+        /** HEAD's detail: run-1 failed on attempt 1; attempt 2 queued, or passed when `finished`. */
+        function detailOf(attempt: 1 | 2, finished = attempt === 1): CommitCiDetail {
+            const state = !finished ? "queued" : attempt === 1 ? "failure" : "success";
+            return {
+                hash: HASH,
+                provider: "github",
+                complete: finished,
+                outcome: finished ? state : "pending",
+                runs: [
+                    {
+                        id: "run-1",
+                        name: "CI",
+                        state,
+                        attempt,
+                        jobs: [
+                            {
+                                id: `job-${attempt}`,
+                                logicalId: "ci/build",
+                                name: "build",
+                                checkName: "build",
+                                state,
+                                steps: [],
+                            },
+                        ],
+                        jobsCoverage: "full",
+                    },
+                ],
+                runsCoverage: "full",
+                otherChecks: [],
+                otherChecksCoverage: "full",
+                capabilities: CAPS,
+                repoKey: "/repo",
+            } as CommitCiDetail;
+        }
+
+        /**
+         * `/repo` settles HEAD as failed after it was seen running. The first update of the
+         * seen-running record (its removal before the notification) waits for `removal`.
+         */
+        async function failedHead(
+            fences: CiActionFenceStore,
+            removal?: { reached: () => void; gate: Promise<void> },
+            executor?: unknown,
+        ) {
+            const storage = await mkdtemp(path.join(os.tmpdir(), "intelligit-head-fence-"));
+            const values = new Map<string, unknown>([
+                [PENDING_OBSERVED_KEY, [{ repoKey: "/repo", hash: HASH, observedAt: Date.now() }]],
+            ]);
+            let held = removal;
+            const workspaceState = {
+                get: (key: string) => values.get(key),
+                update: async (key: string, value: unknown) => {
+                    const wait = key === PENDING_OBSERVED_KEY ? held : undefined;
+                    held = undefined;
+                    if (wait) {
+                        wait.reached();
+                        await wait.gate;
+                    }
+                    values.set(key, value);
+                },
+            };
+            vscodeMock.showInformationMessage.mockClear();
+            const registered = register(fences, {
+                storage,
+                workspaceState,
+                ...(executor !== undefined && { executor }),
+            });
+            registered.checks.capabilities.mockResolvedValue(CAPS);
+            registered.checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "failure",
+                summary: "",
+                items: [{ name: "build", description: "", state: "failure", source: "check-run" }],
+            });
+            registered.checks.getDetail.mockResolvedValue(detailOf(1));
+            registered.checks.invalidateDetail.mockResolvedValue(undefined);
+            return { ...registered, storage };
+        }
+
+        it("item 1: a re-run that begins and is confirmed while the notification is claimed holds the pre-re-run notification", async () => {
+            const fences = fenceStore();
+            const removalReached = deferred();
+            const removalGate = deferred();
+            // The first HEAD read answers at once; the restart's read waits, as a slow `git rev-parse` does.
+            const lookupGate = deferred();
+            let lookups = 0;
+            const executor = {
+                run: vi.fn(async () => {
+                    lookups += 1;
+                    if (lookups > 1) await lookupGate.promise;
+                    return `${HASH}\n`;
+                }),
+            };
+            const { monitor, storage } = await failedHead(
+                fences,
+                { reached: removalReached.resolve, gate: removalGate.promise },
+                executor,
+            );
+            try {
+                void monitor?.onRepositoryChanged();
+                await removalReached.promise;
+                // Re-run failed from the Checks tab: its fence begins (waking the monitor, whose
+                // HEAD read now waits), and the Checks tab's next detail shows attempt 2 queued.
+                await fences.begin(rerun("/repo"));
+                expect(lookups, "setup: the fence's begin restarted the monitor").toBe(2);
+                await fences.resolve("/repo", HASH, detailOf(2));
+                expect(
+                    fences.isFenced(HASH),
+                    "setup: the re-run's own evidence ended the fence",
+                ).toBe(false);
+                removalGate.resolve();
+                await pump();
+                expect(
+                    vscodeMock.showInformationMessage,
+                    "a re-run fence begun after the poll started must hold that poll's pre-re-run notification",
+                ).not.toHaveBeenCalled();
+            } finally {
+                removalGate.resolve();
+                lookupGate.resolve();
+                await pump();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1 control: with no re-run, the claimed notification is shown", async () => {
+            const fences = fenceStore();
+            const removalReached = deferred();
+            const removalGate = deferred();
+            const { monitor, storage } = await failedHead(fences, {
+                reached: removalReached.resolve,
+                gate: removalGate.promise,
+            });
+            try {
+                void monitor?.onRepositoryChanged();
+                await removalReached.promise;
+                removalGate.resolve();
+                await pump();
+                expect(
+                    vscodeMock.showInformationMessage,
+                    "a claimed notification with no re-run must be shown",
+                ).toHaveBeenCalledTimes(1);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1, fence held at the start: a fence that ends while the poll's detail read is out holds that read's pre-re-run notification", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo"));
+            const { checks, monitor, storage } = await failedHead(fences);
+            const readStarted = deferred();
+            const readGate = deferred();
+            // The poll's own read lags: it answers with attempt 1 after the Checks tab saw attempt 2.
+            checks.getDetail.mockImplementationOnce(async () => {
+                readStarted.resolve();
+                await readGate.promise;
+                return detailOf(1);
+            });
+            try {
+                void monitor?.onRepositoryChanged();
+                await readStarted.promise;
+                await fences.resolve("/repo", HASH, detailOf(2));
+                expect(fences.isFenced(HASH), "setup: the Checks tab's read ended the fence").toBe(
+                    false,
+                );
+                readGate.resolve();
+                await pollEnded(monitor);
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "a fence that ended while the poll's detail read was out must hold that read's pre-re-run notification and keep the ladder polling",
+                ).toEqual([0, true]);
+            } finally {
+                readGate.resolve();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1 control: a fence ended by the poll's own detail read is announced by the next ladder poll", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo"));
+            const { checks, monitor, storage } = await failedHead(fences);
+            checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "success",
+                summary: "",
+                items: [{ name: "build", description: "", state: "success", source: "check-run" }],
+            });
+            // The detail service ends the fence with the read it serves: attempt 2 already passed.
+            checks.getDetail.mockImplementation(async () => {
+                await fences.resolve("/repo", HASH, detailOf(2, true));
+                return detailOf(2, true);
+            });
+            try {
+                await monitor?.onRepositoryChanged();
+                await pollEnded(monitor);
+                await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
+                await until(() => vscodeMock.showInformationMessage.mock.calls.length > 0);
+                await pump();
+                expect(
+                    [
+                        vscodeMock.showInformationMessage.mock.calls.map((call) => call[0]),
+                        monitor?.isPolling(),
+                    ],
+                    "the re-run's own result must be announced once, and then the monitor stops",
+                ).toEqual([["CI passed on {0}"], false]);
+            } finally {
+                vi.useRealTimers();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1, held for focus: a re-run whose start failed while the notification waited for focus does not lose it", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const writes = { fail: false };
+            const fences = fenceStore(writes);
+            const { monitor, storage } = await failedHead(fences);
+            vscodeMock.windowState.focused = false;
+            try {
+                await monitor?.onRepositoryChanged();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "setup: the settled notification waits for focus with no poll scheduled",
+                ).toEqual([0, false]);
+                // The re-run's fence cannot be stored: begin adds it and takes it back, and no re-run is sent.
+                writes.fail = true;
+                await expect(fences.begin(rerun("/repo"))).rejects.toThrow("disk full");
+                writes.fail = false;
+                expect(fences.isFenced(HASH), "setup: the failed begin left no fence").toBe(false);
+                vscodeMock.windowState.focused = true;
+                await monitor?.onWindowFocused();
+                await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
+                await until(() => vscodeMock.showInformationMessage.mock.calls.length > 0);
+                await pump();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "a notification held for focus while a re-run's start failed must be decided again and shown",
+                ).toEqual([1, false]);
+            } finally {
+                vscodeMock.windowState.focused = true;
+                vi.useRealTimers();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 2: another repository's re-run fence on the same commit does not hold this repository", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            const { monitor, storage } = await failedHead(fences);
+            try {
+                await monitor?.onRepositoryChanged();
+                await pollEnded(monitor);
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must neither hold /repo's notification nor keep /repo polling",
+                ).toEqual([1, false]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 2: another repository's re-run fence does not make this settled HEAD fetch its detail", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            // Never seen running here: a passed HEAD needs no detail unless its own fence holds.
+            const { checks, monitor } = register(fences);
+            checks.capabilities.mockResolvedValue(CAPS);
+            checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "success",
+                summary: "",
+                items: [{ name: "build", description: "", state: "success", source: "check-run" }],
+            });
+            checks.getDetail.mockResolvedValue(detailOf(2, true));
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                expect(
+                    [checks.getDetail.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must not make /repo fetch its detail or keep polling",
+                ).toEqual([0, false]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+            }
+        });
+
+        it("item 2: another repository's re-run fence does not keep a HEAD with no checks polling past its retries", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            const { checks, monitor } = register(fences);
+            checks.capabilities.mockResolvedValue(CAPS);
+            checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "none",
+                summary: "",
+                items: [],
+            });
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                for (const delay of HEAD_NONE_CHECK_RETRY_DELAYS_MS) {
+                    await vi.advanceTimersByTimeAsync(delay);
+                    await pump();
+                }
+                expect(
+                    [checks.getChecks.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must not keep /repo's no-checks HEAD polling",
+                ).toEqual([HEAD_NONE_CHECK_RETRY_DELAYS_MS.length + 1, false]);
+            } finally {
+                vi.useRealTimers();
+                monitor?.dispose();
+                fences.dispose();
+            }
+        });
+
+        it("item 2 control: this repository's own re-run fence still holds it", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo"));
+            const { monitor, storage } = await failedHead(fences);
+            try {
+                await monitor?.onRepositoryChanged();
+                await pollEnded(monitor);
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "/repo's own fence must hold its notification and keep it polling",
+                ).toEqual([0, true]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
         });
     });
 

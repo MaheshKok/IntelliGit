@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.50] - 2026-12-05
+
+### Fixed
+
+- Groundwork for the coming Checks tab: after you re-run CI for the commit you are on, IntelliGit no longer pops up the old "CI finished" result from before the re-run, even when the re-run starts and finishes being set up while that notice is on its way. A re-run in one worktree or clone no longer holds back or delays the CI notice of another worktree or clone on the same commit. Nothing else changes in the extension yet.
+
 ## [0.43.49] - 2026-12-03
 
 ### Changed

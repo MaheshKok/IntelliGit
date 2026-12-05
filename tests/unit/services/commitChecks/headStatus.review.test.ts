@@ -154,6 +154,7 @@ function setup(options: {
         invalidateDetail: async () => undefined,
         cooldownUntil: () => cooldown,
         isFenced: () => false,
+        fenceVersion: () => 0,
         generations,
         workspaceState: pendingMemento(),
         claimDir: options.claimDir ?? path.join(os.tmpdir(), "unused-claims"),

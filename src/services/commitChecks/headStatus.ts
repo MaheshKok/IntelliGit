@@ -375,6 +375,12 @@ export interface HeadSettledEvent {
     detail?: CommitCiDetail;
 }
 
+/**
+ * The monitor's own record of an offered event: its poll's run, and whether a fence came or
+ * went since that poll began.
+ */
+type OfferedEvent = HeadSettledEvent & { run: number; fenceMoved(): boolean };
+
 /** Notification dependencies. */
 export interface HeadSettleToastDeps {
     switchOn(): boolean;
@@ -657,6 +663,8 @@ interface PollContext {
     options: HeadFetchOptions;
     ctx: CiOperationContext;
     current: () => boolean;
+    /** True while no fence of HEAD in its repository began or ended since the poll started. */
+    fenceSteady: () => boolean;
     capabilities: ProviderCiCapabilities;
 }
 
@@ -679,7 +687,10 @@ export interface HeadCiStatusDeps extends HeadSettleToastDeps, HeadStatusBarDeps
     invalidateDetail(hash: string): Promise<void>;
     /** End of the request cooldown of the provider serving `hash`, in epoch ms; 0 or past when none. */
     cooldownUntil(hash: string): number | Promise<number>;
-    isFenced(hash: string): boolean;
+    /** True while a re-run's fence holds the commit in this repository. */
+    isFenced(hash: string, repoKey: string): boolean;
+    /** Moves each time a fence of the commit in this repository begins or ends. */
+    fenceVersion(hash: string, repoKey: string): number;
     generations: CiGenerations;
     /** HEAD's CI annotations in the Problems panel; absent = none. */
     diagnostics?: {
@@ -708,8 +719,8 @@ export class HeadCiStatus {
     private detailSequence = 0;
     // A settlement detail came back `unknown`: every later complete poll fetches it again.
     private lastUnknown = false;
-    private awaitingFocus?: HeadSettledEvent;
-    private latestOffer?: HeadSettledEvent;
+    private awaitingFocus?: OfferedEvent;
+    private latestOffer?: OfferedEvent;
     private disposed = false;
 
     /**
@@ -756,7 +767,16 @@ export class HeadCiStatus {
     async onWindowFocused(): Promise<void> {
         if (!this.deps.switchOn() || this.disposed) return;
         const event = this.awaitingFocus;
-        if (!event || !event.isCurrent()) return;
+        if (!event) return;
+        if (!event.isCurrent()) {
+            // A fence came and went while it was held (a re-run whose start failed): the next
+            // poll decides the notification again.
+            if (event.fenceMoved()) {
+                this.awaitingFocus = undefined;
+                this.schedule(event.run, headMonitorDelayMs(this.attempt++));
+            }
+            return;
+        }
         this.awaitingFocus = undefined;
         await this.offerToast(event);
     }
@@ -862,6 +882,9 @@ export class HeadCiStatus {
         if (!this.deps.switchOn() || !this.active()) return this.bar.hide();
         const sequence = ++this.pollSequence;
         const ctx = this.deps.generations.capture(repoKey);
+        // A fence that begins or ends during the poll may leave its reads from before the re-run.
+        const fenceVersion = this.deps.fenceVersion(hash, repoKey);
+        const fenceSteady = () => this.deps.fenceVersion(hash, repoKey) === fenceVersion;
         const current = () =>
             sequence === this.pollSequence &&
             this.deps.switchOn() &&
@@ -887,8 +910,17 @@ export class HeadCiStatus {
             this.deps.trace?.({ kind: "monitor", outcome: "discarded-generation", repoKey, hash });
             return;
         }
-        if (snapshot.state === "none") return this.onNone(run, hash, snapshot, current);
-        const poll: PollContext = { run, hash, repoKey, options, ctx, current, capabilities };
+        if (snapshot.state === "none") return this.onNone(run, hash, repoKey, snapshot, current);
+        const poll: PollContext = {
+            run,
+            hash,
+            repoKey,
+            options,
+            ctx,
+            current,
+            fenceSteady,
+            capabilities,
+        };
         if (snapshot.state === "unavailable") {
             return this.onUnavailable(poll, snapshot.error ?? snapshot.summary);
         }
@@ -933,7 +965,7 @@ export class HeadCiStatus {
     }
 
     private async onComplete(poll: PollContext, snapshot: CommitChecksSnapshot): Promise<void> {
-        const { run, hash, repoKey, ctx, current, capabilities, options } = poll;
+        const { run, hash, repoKey, ctx, current, fenceSteady, capabilities, options } = poll;
         this.bar.render(snapshotView(snapshot)());
         const settlement = await this.settlementDetail(
             hash,
@@ -967,9 +999,11 @@ export class HeadCiStatus {
                 repoKey,
                 hash,
                 ctx,
-                // A fence still held after the detail read, or begun while the claim runs, means
-                // a re-run's result is not in yet: no notification.
-                isCurrent: () => current() && !this.deps.isFenced(hash),
+                // A fence still held after the detail read, or one that began or ended since the
+                // poll started, means this poll's reads may predate a re-run: no notification.
+                isCurrent: () => current() && fenceSteady() && !this.deps.isFenced(hash, repoKey),
+                run,
+                fenceMoved: () => current() && !fenceSteady(),
                 capabilities,
                 snapshot,
                 ...(settlement.detail && { detail: settlement.detail }),
@@ -983,7 +1017,8 @@ export class HeadCiStatus {
             await this.observeRunning(repoKey, hash);
         }
         if (!current()) return;
-        if (settlement.state !== "settled" || this.deps.isFenced(hash)) {
+        // A fence that came or went during the poll: the next poll reads after it and announces.
+        if (settlement.state !== "settled" || this.deps.isFenced(hash, repoKey) || !fenceSteady()) {
             this.schedule(run, headMonitorDelayMs(this.attempt++));
         }
     }
@@ -1008,7 +1043,7 @@ export class HeadCiStatus {
         if (!capabilities.runs) return { state: snapshot.partial ? "unknown" : "settled" };
         const transition = this.lastUnknown || this.toast.has(repoKey, hash);
         // A fenced HEAD's detail is the evidence that clears the fence, whatever the outcome.
-        if (!transition && snapshot.state !== "failure" && !this.deps.isFenced(hash)) {
+        if (!transition && snapshot.state !== "failure" && !this.deps.isFenced(hash, repoKey)) {
             return { state: "settled" };
         }
         this.detailSequence += 1;
@@ -1081,6 +1116,7 @@ export class HeadCiStatus {
     private async onNone(
         run: number,
         hash: string,
+        repoKey: string,
         snapshot: CommitChecksSnapshot,
         current: () => boolean,
     ): Promise<void> {
@@ -1095,7 +1131,7 @@ export class HeadCiStatus {
         });
         // A fenced HEAD, or a cut-short empty list, is polled on the pending ladder (K26) until
         // the fence clears or the list is read in full.
-        if (this.deps.isFenced(hash) || snapshot.partial) {
+        if (this.deps.isFenced(hash, repoKey) || snapshot.partial) {
             return this.schedule(run, headMonitorDelayMs(this.attempt++));
         }
         // A pushed HEAD whose checks are not registered yet: the short ladder, then stop.
@@ -1103,7 +1139,7 @@ export class HeadCiStatus {
         if (delay !== undefined) this.schedule(run, delay);
     }
 
-    private async offerToast(event: HeadSettledEvent): Promise<void> {
+    private async offerToast(event: OfferedEvent): Promise<void> {
         this.latestOffer = event;
         const outcome = await this.toast.settled(event);
         // A newer poll's event may have been queued behind this claim: hold that one.
