@@ -819,6 +819,7 @@ describe("commit stamps across windows: writes landing in either order", () => {
             await second.release();
             await Promise.all([firstBegun, secondBegun]);
             await stampsSettled();
+            expect(existsSync(stampFile()), "B's new stamp is still on disk").toBe(true);
 
             for (const [name, window] of [
                 ["A", a],

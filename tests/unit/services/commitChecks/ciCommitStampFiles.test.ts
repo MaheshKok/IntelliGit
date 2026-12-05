@@ -1934,4 +1934,80 @@ describe("issue #502 item 1: stamp cleanup and a stamp another window renews", (
         expect(disk.files.has(OTHER), "the other old stamp is still deleted").toBe(false);
         expect(disk.files.has(LOCK), "the lock is released after the failed delete").toBe(false);
     });
+
+    // Codex review of #508: cleanup's stale-lock sweep moves B's fresh replacement lock aside to
+    // judge it, Windows refuses both ways of putting it back, and cleanup then takes the empty
+    // lock path itself while B is still writing.
+    it("keeps a stamp renewed by a window whose lock cleanup moved aside and could not put back", async () => {
+        const disk = oldStamps();
+        disk.files.set(LOCK, { text: "abandoned", at: disk.now() - STAMP_LOCK_STALE_MS - 1 });
+        const sweepReached = deferred();
+        const sweepMoves = deferred();
+        const renewalReached = deferred();
+        const renewalLands = deferred();
+        const deleteReached = deferred();
+        const deleteLands = deferred();
+        let aside: string | undefined;
+        let refusedCreate = false;
+        const a = new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                // A has judged the abandoned lock stale and waits before moving it aside.
+                rename: async (from, to) => {
+                    if (from === LOCK && aside === undefined) {
+                        aside = to;
+                        sweepReached.resolve();
+                        await sweepMoves.promise;
+                    }
+                    if (from === aside && to === LOCK) throw failure("EPERM");
+                    await disk.fileSystem.rename(from, to);
+                },
+                create: async (path, text) => {
+                    if (path === LOCK && aside && disk.files.has(aside) && !refusedCreate) {
+                        refusedCreate = true;
+                        throw failure("EBUSY");
+                    }
+                    await disk.fileSystem.create(path, text);
+                },
+                remove: async (path) => {
+                    if (path === STAMP) {
+                        deleteReached.resolve();
+                        await deleteLands.promise;
+                    }
+                    await disk.fileSystem.remove(path);
+                },
+            },
+        });
+        const b = new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                rename: async (from, to) => {
+                    if (to === STAMP) {
+                        renewalReached.resolve();
+                        await renewalLands.promise;
+                    }
+                    await disk.fileSystem.rename(from, to);
+                },
+            },
+        });
+        const cleanup = a.cleanup(KEEP_MS, 1);
+        await sweepReached.promise;
+        // B takes the abandoned lock over and is writing its re-run's stamp.
+        const renewal = b.update(HASH, () => ({ token: "renewed", at: disk.now() }));
+        await renewalReached.promise;
+        sweepMoves.resolve();
+        // Either cleanup's delete is waiting, or cleanup ended without one.
+        await Promise.race([deleteReached.promise, cleanup]);
+        renewalLands.resolve();
+        await renewal;
+        deleteLands.resolve();
+        await cleanup;
+        expect(aside, "cleanup moved B's lock aside").toBeDefined();
+        expect(
+            tokenOn(disk),
+            "a stamp renewed under a lock cleanup moved aside must not be deleted",
+        ).toBe("renewed");
+    });
 });
