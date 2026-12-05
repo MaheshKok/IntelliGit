@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.49] - 2026-12-03
+
+### Changed
+
+- Groundwork for the coming Checks tab: added checks for how CI details behave when you switch accounts in another VS Code window. Nothing changes in the extension yet.
+
 ## [0.43.48] - 2026-12-02
 
 ### Fixed
