@@ -166,7 +166,7 @@ export class CommitStampFiles {
         const name = fileName(hash);
         if (name === undefined) throw new Error("A commit stamp needs a commit hash.");
         const deadline = this.now() + STAMP_WRITE_DEADLINE_MS;
-        const lock = join(this.folder, `${name.slice(0, -".json".length)}.lock`);
+        const lock = this.lockOf(name);
         const owner = randomUUID();
         await this.fileSystem.mkdir(this.folder);
         await this.retry(deadline, () => this.takeLock(lock, owner), isLockBusy);
@@ -188,6 +188,11 @@ export class CommitStampFiles {
         } finally {
             await this.releaseLock(lock, owner);
         }
+    }
+
+    // The commit's lock file: update and cleanup must name the same one.
+    private lockOf(name: string): string {
+        return join(this.folder, `${name.slice(0, -".json".length)}.lock`);
     }
 
     // A temp file renamed into place, never after the deadline: by then a waiting window may
@@ -327,12 +332,16 @@ export class CommitStampFiles {
                     return now - at > STAMP_TEMP_STALE_MS ? [path] : [];
                 }),
         );
+        // A lock judged stale here may have been taken over meanwhile, and moving it aside to
+        // judge it leaves the path empty for a moment: its commit's stamp waits for a later cleanup.
+        const swept = new Set<string>();
         await Promise.all(
             names
                 .filter((name) => name.endsWith(".lock"))
                 .map(async (name) => {
                     const lock = join(this.folder, name);
                     if (!(await this.isStaleLock(lock))) return;
+                    swept.add(`${name.slice(0, -".lock".length)}.json`);
                     await this.removeLockIf(lock, (_held, at) => this.isStaleAt(at)).catch(
                         () => undefined,
                     );
@@ -342,22 +351,36 @@ export class CommitStampFiles {
         const expired =
             stamps.length <= limit
                 ? []
-                : stamps.flatMap((name) => {
-                      const read = this.read(name.slice(0, -".json".length));
-                      if (read.kind !== "record") return [];
-                      const last = Math.max(
-                          read.record.at,
-                          ...Object.values(read.record.holds ?? {}),
-                      );
-                      return now - last > keepMs ? [join(this.folder, name)] : [];
-                  });
-        // A stamp another window renews between this read and the delete is lost: rare enough
-        // (more than `limit` stamps and a re-run of a commit untouched for `keepMs`) to leave.
-        await Promise.all(
-            [...temps.flat(), ...expired].map((path) =>
-                this.fileSystem.remove(path).catch(() => undefined),
+                : stamps.filter((name) => !swept.has(name) && this.isExpired(name, now, keepMs));
+        await Promise.all([
+            ...temps.flat().map((path) => this.fileSystem.remove(path).catch(() => undefined)),
+            ...expired.map((name) =>
+                this.removeIfExpired(name, now, keepMs).catch(() => undefined),
             ),
-        );
+        ]);
+    }
+
+    private isExpired(name: string, now: number, keepMs: number): boolean {
+        const read = this.read(name.slice(0, -".json".length));
+        if (read.kind !== "record") return false;
+        const last = Math.max(read.record.at, ...Object.values(read.record.holds ?? {}));
+        return now - last > keepMs;
+    }
+
+    // Judged again under the commit's lock, which an update holds from its read to its write,
+    // so a stamp another window renewed since the first look is kept. A lock already held is
+    // an update under way: the create fails and the stamp is left for a later cleanup. A window
+    // of an older version cleans up without the lock and can still delete a renewed stamp.
+    private async removeIfExpired(name: string, now: number, keepMs: number): Promise<void> {
+        const lock = this.lockOf(name);
+        const owner = randomUUID();
+        await this.takeLock(lock, owner);
+        try {
+            if (this.isExpired(name, now, keepMs))
+                await this.fileSystem.remove(join(this.folder, name));
+        } finally {
+            await this.releaseLock(lock, owner);
+        }
     }
 
     private async retry(

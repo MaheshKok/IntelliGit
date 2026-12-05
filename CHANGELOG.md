@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.51] - 2026-12-05
+
+### Fixed
+
+- Groundwork for the coming Checks tab: when IntelliGit tidies up its saved CI records while another VS Code window is re-running CI for an old commit, it no longer throws away that window's fresh record, so the old CI result is not shown as current while the re-run is starting. Windows still on 0.43.50 or older do not take part in this, so update every open window. Nothing else changes in the extension yet.
+
 ## [0.43.50] - 2026-12-05
 
 ### Fixed

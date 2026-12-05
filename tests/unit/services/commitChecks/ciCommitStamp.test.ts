@@ -680,12 +680,28 @@ describe("commit stamp cleanup and size limit", () => {
     });
 });
 
+// A window on 0.43.50 or older cleans up without the commit's lock: to it the lock file is
+// always free (a create succeeds without writing; the release finds it already gone).
+function withoutCommitLock(fileSystem: CommitStampFileSystem): CommitStampFileSystem {
+    const isLock = (path: string) => basename(path) === `${HASH}.lock`;
+    return {
+        ...fileSystem,
+        create: async (path, text) => {
+            if (!isLock(path)) await fileSystem.create(path, text);
+        },
+        rename: async (from, to) => {
+            if (isLock(from)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+            await fileSystem.rename(from, to);
+        },
+    };
+}
+
 describe("commit stamps across windows: writes landing in either order", () => {
     it.each([
         ["the cleanup's delete lands first", true],
         ["the new token lands first", false],
     ])(
-        "A's cleanup deletes the old stamp while B stamps the commit again (%s): no window serves the old copy",
+        "an older window A's cleanup deletes the old stamp while B stamps the commit again (%s): no window serves the old copy",
         async (_label, deleteFirst) => {
             let now = 0;
             const global = memento();
@@ -695,7 +711,7 @@ describe("commit stamps across windows: writes landing in either order", () => {
                 openWindow(global, memento(), {
                     now: () => now,
                     stampLimit: 1,
-                    fileSystem: diskA.fileSystem,
+                    fileSystem: withoutCommitLock(diskA.fileSystem),
                 }),
             );
             const b = track(
@@ -727,6 +743,83 @@ describe("commit stamps across windows: writes landing in either order", () => {
             await second.release();
             await begun;
             await stampsSettled();
+
+            for (const [name, window] of [
+                ["A", a],
+                ["C", c],
+            ] as const) {
+                const shown = await window.snapshots.getOrFetch(
+                    SNAPSHOT_KEY,
+                    async () => newSnapshot(),
+                    { hash: HASH },
+                );
+                expect(
+                    shown.state,
+                    `window ${name} must not serve the copy read before B's action`,
+                ).toBe("success");
+            }
+            const restarted = track(openWindow(global));
+            expect(
+                (await restarted.snapshots.getCached(SNAPSHOT_KEY))?.state,
+                "after a restart the copy read before B's action is not read back",
+            ).not.toBe("failure");
+        },
+    );
+
+    it.each([
+        ["the cleanup's delete lands first", true],
+        ["the new token lands first", false],
+    ])(
+        "A's cleanup and B's new stamp both take the commit's lock (%s): no window serves the old copy",
+        async (_label, deleteFirst) => {
+            let now = 0;
+            const global = memento();
+            const diskA = holdNextStampWrite();
+            const diskB = holdNextStampWrite();
+            const a = track(
+                openWindow(global, memento(), {
+                    now: () => now,
+                    stampLimit: 1,
+                    fileSystem: diskA.fileSystem,
+                }),
+            );
+            const b = track(
+                openWindow(global, memento(), { now: () => now, fileSystem: diskB.fileSystem }),
+            );
+            const c = track(openWindow(global, memento(), { now: () => now }));
+            await rerunInWindow(a);
+            await stampsSettled();
+            // C reads the commit under the old stamp shortly before the stamp passes the cleanup age.
+            now = 2 * PERSISTED_MAX_AGE_MS - HOUR_MS;
+            await c.snapshots.getOrFetch(SNAPSHOT_KEY, async () => oldSnapshot(), { hash: HASH });
+
+            now = 2 * PERSISTED_MAX_AGE_MS + HOUR_MS;
+            diskA.arm();
+            diskB.arm();
+            const cleanup = () => a.fences.begin({ ...start(), hash: OTHER_HASH });
+            const stamp = () => b.fences.begin({ ...start(), ...OTHER_TARGET });
+            // Both hold the commit's lock (#502), so the second waits on the first's lock:
+            // A's cleanup at the delete, B's stamp at the rename onto the stamp file.
+            const [first, firstWork, second, secondWork] = deleteFirst
+                ? ([diskA, cleanup, diskB, stamp] as const)
+                : ([diskB, stamp, diskA, cleanup] as const);
+            const firstBegun = firstWork();
+            await vi.waitFor(() =>
+                expect(first.holding(), "the first write is in flight").toBe(true),
+            );
+            const secondBegun = secondWork();
+            await vi.waitFor(() =>
+                expect(second.lockRefused(), "the second finds the commit's lock taken").toBe(true),
+            );
+            await first.release();
+            if (deleteFirst)
+                await vi.waitFor(() =>
+                    expect(diskB.holding(), "B's new token follows the delete").toBe(true),
+                );
+            await second.release();
+            await Promise.all([firstBegun, secondBegun]);
+            await stampsSettled();
+            expect(existsSync(stampFile()), "B's new stamp is still on disk").toBe(true);
 
             for (const [name, window] of [
                 ["A", a],
