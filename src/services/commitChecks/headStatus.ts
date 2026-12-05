@@ -375,6 +375,12 @@ export interface HeadSettledEvent {
     detail?: CommitCiDetail;
 }
 
+/**
+ * The monitor's own record of an offered event: its poll's run, and whether a fence came or
+ * went since that poll began.
+ */
+type OfferedEvent = HeadSettledEvent & { run: number; fenceMoved(): boolean };
+
 /** Notification dependencies. */
 export interface HeadSettleToastDeps {
     switchOn(): boolean;
@@ -713,8 +719,8 @@ export class HeadCiStatus {
     private detailSequence = 0;
     // A settlement detail came back `unknown`: every later complete poll fetches it again.
     private lastUnknown = false;
-    private awaitingFocus?: HeadSettledEvent;
-    private latestOffer?: HeadSettledEvent;
+    private awaitingFocus?: OfferedEvent;
+    private latestOffer?: OfferedEvent;
     private disposed = false;
 
     /**
@@ -761,7 +767,16 @@ export class HeadCiStatus {
     async onWindowFocused(): Promise<void> {
         if (!this.deps.switchOn() || this.disposed) return;
         const event = this.awaitingFocus;
-        if (!event || !event.isCurrent()) return;
+        if (!event) return;
+        if (!event.isCurrent()) {
+            // A fence came and went while it was held (a re-run whose start failed): the next
+            // poll decides the notification again.
+            if (event.fenceMoved()) {
+                this.awaitingFocus = undefined;
+                this.schedule(event.run, headMonitorDelayMs(this.attempt++));
+            }
+            return;
+        }
         this.awaitingFocus = undefined;
         await this.offerToast(event);
     }
@@ -987,6 +1002,8 @@ export class HeadCiStatus {
                 // A fence still held after the detail read, or one that began or ended since the
                 // poll started, means this poll's reads may predate a re-run: no notification.
                 isCurrent: () => current() && fenceSteady() && !this.deps.isFenced(hash, repoKey),
+                run,
+                fenceMoved: () => current() && !fenceSteady(),
                 capabilities,
                 snapshot,
                 ...(settlement.detail && { detail: settlement.detail }),
@@ -1122,7 +1139,7 @@ export class HeadCiStatus {
         if (delay !== undefined) this.schedule(run, delay);
     }
 
-    private async offerToast(event: HeadSettledEvent): Promise<void> {
+    private async offerToast(event: OfferedEvent): Promise<void> {
         this.latestOffer = event;
         const outcome = await this.toast.settled(event);
         // A newer poll's event may have been queued behind this claim: hold that one.
