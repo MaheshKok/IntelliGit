@@ -6,6 +6,7 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const vscodeMock = vi.hoisted(() => ({
     commands: new Map<string, (...args: unknown[]) => unknown>(),
+    windowState: { focused: true },
     executeCommand: vi.fn(async (..._args: unknown[]) => undefined),
     showInformationMessage: vi.fn(
         async (..._args: unknown[]): Promise<string | undefined> => undefined,
@@ -18,7 +19,7 @@ const vscodeMock = vi.hoisted(() => ({
 
 vi.mock("vscode", () => ({
     window: {
-        state: { focused: true },
+        state: vscodeMock.windowState,
         createStatusBarItem: () => ({
             show: () => undefined,
             hide: () => undefined,
@@ -502,12 +503,14 @@ describe("registerHeadChecks commands", () => {
             );
         }
 
-        function fenceStore(): CiActionFenceStore {
+        /** A fence store over memory; its writes fail while `writes.fail` is set. */
+        function fenceStore(writes = { fail: false }): CiActionFenceStore {
             const values = new Map<string, unknown>();
             return new CiActionFenceStore({
                 get: <T>(key: string) => values.get(key) as T | undefined,
                 keys: () => [...values.keys()],
                 update: async (key, value) => {
+                    if (writes.fail) throw new Error("disk full");
                     values.set(key, value);
                 },
             });
@@ -740,6 +743,41 @@ describe("registerHeadChecks commands", () => {
                     "the re-run's own result must be announced once, and then the monitor stops",
                 ).toEqual([["CI passed on {0}"], false]);
             } finally {
+                vi.useRealTimers();
+                monitor?.dispose();
+                fences.dispose();
+                await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 1, held for focus: a re-run whose start failed while the notification waited for focus does not lose it", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const writes = { fail: false };
+            const fences = fenceStore(writes);
+            const { monitor, storage } = await failedHead(fences);
+            vscodeMock.windowState.focused = false;
+            try {
+                await monitor?.onRepositoryChanged();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "setup: the settled notification waits for focus with no poll scheduled",
+                ).toEqual([0, false]);
+                // The re-run's fence cannot be stored: begin adds it and takes it back, and no re-run is sent.
+                writes.fail = true;
+                await expect(fences.begin(rerun("/repo"))).rejects.toThrow("disk full");
+                writes.fail = false;
+                expect(fences.isFenced(HASH), "setup: the failed begin left no fence").toBe(false);
+                vscodeMock.windowState.focused = true;
+                await monitor?.onWindowFocused();
+                await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
+                await until(() => vscodeMock.showInformationMessage.mock.calls.length > 0);
+                await pump();
+                expect(
+                    [vscodeMock.showInformationMessage.mock.calls.length, monitor?.isPolling()],
+                    "a notification held for focus while a re-run's start failed must be decided again and shown",
+                ).toEqual([1, false]);
+            } finally {
+                vscodeMock.windowState.focused = true;
                 vi.useRealTimers();
                 monitor?.dispose();
                 fences.dispose();
