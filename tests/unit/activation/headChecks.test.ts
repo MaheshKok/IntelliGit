@@ -263,6 +263,8 @@ describe("registerHeadChecks commands", () => {
         const disposeListener = vi.fn();
         const { checks, monitor } = register({
             isFenced: () => false,
+            fenceFor: () => undefined,
+            fenceVersion: () => 0,
             onDidBegin: (listener: typeof onFence) => {
                 onFence = listener;
                 return { dispose: disposeListener };
