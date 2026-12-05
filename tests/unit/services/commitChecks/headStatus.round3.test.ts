@@ -24,6 +24,7 @@ vi.mock("vscode", () => ({
 }));
 
 import { CiGenerations } from "../../../../src/services/commitChecks/ciGenerations";
+import { headMonitorDelayMs } from "../../../../src/shared/ci/pollSchedule";
 import { CommitChecksCoordinator } from "../../../../src/services/commitChecks/coordinator";
 import type { CommitChecksProvider } from "../../../../src/services/commitChecks/types";
 import {
@@ -191,6 +192,20 @@ function track(status: HeadCiStatus): HeadCiStatus {
 
 async function settle(): Promise<void> {
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** A fence the test switches; its version moves on every switch, as the fence store's does. */
+function fenceSwitch(held: boolean) {
+    let version = 0;
+    return {
+        isFenced: () => held,
+        fenceVersion: () => version,
+        set(next: boolean): void {
+            if (next === held) return;
+            held = next;
+            version += 1;
+        },
+    };
 }
 
 beforeEach(async () => {
@@ -636,17 +651,19 @@ describe("round 3 builder additions", () => {
 
 describe("round 4 fix round 1", () => {
     it("a fenced HEAD with a settled cancelled snapshot fetches the detail that clears the fence", async () => {
-        let fenced = true;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const fence = fenceSwitch(true);
         const s = setup({
             snapshot: "cancelled",
             detail: async () => {
-                fenced = false;
+                fence.set(false);
                 return detailOf("success", "cancelled");
             },
             claimDir,
         });
         s.deps.workspaceState = { get: () => undefined, update: async () => undefined };
-        s.deps.isFenced = () => fenced;
+        s.deps.isFenced = fence.isFenced;
+        s.deps.fenceVersion = fence.fenceVersion;
         const status = track(new HeadCiStatus(s.deps));
         await status.onRepositoryChanged();
         await settle();
@@ -654,7 +671,15 @@ describe("round 4 fix round 1", () => {
             s.detail,
             "a cancelled HEAD under a fence must fetch the detail that clears it",
         ).toHaveBeenCalledTimes(1);
-        expect(status.isPolling(), "the cleared fence stops the polling").toBe(false);
+        expect(
+            status.isPolling(),
+            "a fence that ended during the poll leaves one more ladder poll",
+        ).toBe(true);
+        await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
+        await settle();
+        expect(status.isPolling(), "the next poll reads after the cleared fence and stops").toBe(
+            false,
+        );
     });
 
     it("a required-check lookup is not sent for a caller that went stale during the default branch read", async () => {

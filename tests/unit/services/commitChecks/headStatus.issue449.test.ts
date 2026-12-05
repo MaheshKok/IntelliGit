@@ -229,6 +229,20 @@ async function settle(): Promise<void> {
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
+/** A fence the test switches; its version moves on every switch, as the fence store's does. */
+function fenceSwitch(held: boolean) {
+    let version = 0;
+    return {
+        isFenced: () => held,
+        fenceVersion: () => version,
+        set(next: boolean): void {
+            if (next === held) return;
+            held = next;
+            version += 1;
+        },
+    };
+}
+
 beforeEach(async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), "intelligit-head-status-449-"));
     claimDir = path.join(tempDir, "ci-toast-claims");
@@ -727,12 +741,13 @@ describe("issue #449 item 9: no notification while a re-run's fence holds", () =
     });
 
     it("a fence that starts while the claim is made holds the notification", async () => {
-        let fenced = false;
+        const fence = fenceSwitch(false);
         const s = setup({
-            isFenced: () => fenced,
+            isFenced: fence.isFenced,
+            fenceVersion: fence.fenceVersion,
             mkdir: async (target, options) => {
                 const made = await mkdir(target, options);
-                if (!options?.recursive) fenced = true;
+                if (!options?.recursive) fence.set(true);
                 return made;
             },
         });
@@ -744,21 +759,32 @@ describe("issue #449 item 9: no notification while a re-run's fence holds", () =
         expect(status.isPolling()).toBe(true);
     });
 
-    it("control: a detail read that clears the fence notifies in the same poll", async () => {
-        let fenced = true;
+    it("control: a detail read that clears the fence notifies on the next ladder poll", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const fence = fenceSwitch(true);
         const s = setup({
-            isFenced: () => fenced,
+            isFenced: fence.isFenced,
+            fenceVersion: fence.fenceVersion,
             detail: vi.fn(async () => {
-                fenced = false;
+                fence.set(false);
                 return passed();
             }),
         });
         const status = track(new HeadCiStatus(s.deps));
         await status.onRepositoryChanged();
         await settle();
+        expect(
+            [s.show.mock.calls.length, status.isPolling()],
+            "the poll whose detail read cleared the fence may hold reads from before the re-run: no notification, one more poll",
+        ).toEqual([0, true]);
 
-        expect(s.show).toHaveBeenCalledTimes(1);
-        expect(status.isPolling()).toBe(false);
+        await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
+        // The claim's folder writes are real disk I/O: turn the loop until the notification, at most 200 rounds.
+        for (let i = 0; i < 200 && s.show.mock.calls.length === 0; i += 1) await settle();
+        expect(
+            [s.show.mock.calls.length, status.isPolling()],
+            "the next ladder poll reads after the cleared fence and notifies once",
+        ).toEqual([1, false]);
     });
 });
 
