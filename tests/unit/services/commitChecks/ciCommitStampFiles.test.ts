@@ -1890,4 +1890,48 @@ describe("issue #502 item 1: stamp cleanup and a stamp another window renews", (
         ).toBe("old");
         expect(disk.files.get(LOCK)?.text, "the other window's live lock is left").toBe("window-b");
     });
+
+    it("removes a lock cleanup left behind once it is stale, with no later update of that commit", async () => {
+        const disk = oldStamps();
+        // The release can never move the lock, as when a window stops before releasing it.
+        await new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                rename: async (from, to) => {
+                    if (from === LOCK) throw failure("EBUSY");
+                    await disk.fileSystem.rename(from, to);
+                },
+            },
+        }).cleanup(KEEP_MS, 1);
+        expect(disk.files.has(LOCK), "the first cleanup left its lock behind").toBe(true);
+        disk.advance(STAMP_LOCK_STALE_MS + 1);
+        await new CommitStampFiles(FOLDER, disk).cleanup(KEEP_MS, 1_000);
+        expect(disk.files.has(LOCK), "a later cleanup removes cleanup's own stale lock").toBe(
+            false,
+        );
+    });
+
+    it("releases the lock and goes on when the delete under it fails", async () => {
+        const disk = oldStamps();
+        const result = await new CommitStampFiles(FOLDER, {
+            ...disk,
+            fileSystem: {
+                ...disk.fileSystem,
+                remove: async (path) => {
+                    if (path === STAMP) throw failure("EBUSY");
+                    await disk.fileSystem.remove(path);
+                },
+            },
+        })
+            .cleanup(KEEP_MS, 1)
+            .then(
+                () => "done",
+                (error: unknown) => String(error),
+            );
+        expect(result, "a failed delete does not fail the cleanup").toBe("done");
+        expect(tokenOn(disk), "the stamp whose delete failed is still there").toBe("old");
+        expect(disk.files.has(OTHER), "the other old stamp is still deleted").toBe(false);
+        expect(disk.files.has(LOCK), "the lock is released after the failed delete").toBe(false);
+    });
 });
