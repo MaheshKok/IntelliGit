@@ -82,7 +82,10 @@ import {
 } from "../../../src/services/commitChecks/headStatus";
 import { CommitChecksRequestGateRegistry } from "../../../src/services/commitChecks/requestGate";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
-import { headMonitorDelayMs } from "../../../src/shared/ci/pollSchedule";
+import {
+    HEAD_NONE_CHECK_RETRY_DELAYS_MS,
+    headMonitorDelayMs,
+} from "../../../src/shared/ci/pollSchedule";
 import type { CommitCiDetail } from "../../../src/types";
 
 const HASH = "a".repeat(40);
@@ -757,6 +760,62 @@ describe("registerHeadChecks commands", () => {
                 monitor?.dispose();
                 fences.dispose();
                 await removeScratchDirectories(storage);
+            }
+        });
+
+        it("item 2: another repository's re-run fence does not make this settled HEAD fetch its detail", async () => {
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            // Never seen running here: a passed HEAD needs no detail unless its own fence holds.
+            const { checks, monitor } = register(fences);
+            checks.capabilities.mockResolvedValue(CAPS);
+            checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "success",
+                summary: "",
+                items: [{ name: "build", description: "", state: "success", source: "check-run" }],
+            });
+            checks.getDetail.mockResolvedValue(detailOf(2, true));
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                expect(
+                    [checks.getDetail.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must not make /repo fetch its detail or keep polling",
+                ).toEqual([0, false]);
+            } finally {
+                monitor?.dispose();
+                fences.dispose();
+            }
+        });
+
+        it("item 2: another repository's re-run fence does not keep a HEAD with no checks polling past its retries", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const fences = fenceStore();
+            await fences.begin(rerun("/repo-a"));
+            const { checks, monitor } = register(fences);
+            checks.capabilities.mockResolvedValue(CAPS);
+            checks.getChecks.mockResolvedValue({
+                hash: HASH,
+                state: "none",
+                summary: "",
+                items: [],
+            });
+            try {
+                await monitor?.onRepositoryChanged();
+                await pump();
+                for (const delay of HEAD_NONE_CHECK_RETRY_DELAYS_MS) {
+                    await vi.advanceTimersByTimeAsync(delay);
+                    await pump();
+                }
+                expect(
+                    [checks.getChecks.mock.calls.length, monitor?.isPolling()],
+                    "/repo-a's fence on the same commit must not keep /repo's no-checks HEAD polling",
+                ).toEqual([HEAD_NONE_CHECK_RETRY_DELAYS_MS.length + 1, false]);
+            } finally {
+                vi.useRealTimers();
+                monitor?.dispose();
+                fences.dispose();
             }
         });
 
