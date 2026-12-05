@@ -194,6 +194,7 @@ function setup(overrides: Partial<HeadCiStatusDeps> = {}): Setup {
         invalidateDetail: invalidate,
         cooldownUntil: () => 0,
         isFenced: () => false,
+        fenceVersion: () => 0,
         generations: new CiGenerations(),
         workspaceState: memento(),
         claimDir,

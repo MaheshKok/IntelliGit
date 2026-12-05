@@ -162,7 +162,10 @@ export function registerHeadChecks(options: HeadChecksOptions): HeadCiStatus | u
                   invalidateDetail: (hash) => checks.invalidateDetail(hash),
                   // Only the cooldown of HEAD's own provider and API origin pauses the monitor.
                   cooldownUntil: (hash) => headCooldownEnd(checks, options.requestGates, hash),
-                  isFenced: (hash) => options.fences?.isFenced(hash) ?? false,
+                  // Scoped to the repository: another worktree's re-run on the same commit is not ours.
+                  isFenced: (hash, repoKey) =>
+                      options.fences?.fenceFor(repoKey, hash) !== undefined,
+                  fenceVersion: (hash, repoKey) => options.fences?.fenceVersion(repoKey, hash) ?? 0,
                   generations: options.generations,
                   workspaceState: context.workspaceState,
                   claimDir: path.join(storage, TOAST_CLAIMS_FOLDER),

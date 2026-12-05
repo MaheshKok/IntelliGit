@@ -251,6 +251,9 @@ export class CiActionFenceStore implements CiActionFenceView {
     // began before anything this window fetches.
     private readonly begunAt = new WeakMap<CiActionFenceRecord, number>();
     private begun = 0;
+    // Per repository and commit, how often a fence was added or removed in this window; kept
+    // after the fences end. One entry per commit a CI action ran on.
+    private readonly versions = new Map<string, number>();
     private writes: Promise<void> = Promise.resolve();
     private readonly now: () => number;
     private readonly trace?: CiTrace;
@@ -321,7 +324,7 @@ export class CiActionFenceStore implements CiActionFenceView {
         if (this.fences.some((fence) => fenceId(fence) === id)) {
             throw new Error("An earlier action on this target is still waiting.");
         }
-        this.fences = [...this.fences, record];
+        this.replaceFences([...this.fences, record]);
         this.unsettled.add(record);
         this.arm(record);
         try {
@@ -332,7 +335,7 @@ export class CiActionFenceStore implements CiActionFenceView {
         } catch (error) {
             if (this.fences.includes(record)) {
                 this.disarm(record);
-                this.fences = this.fences.filter((fence) => fence !== record);
+                this.replaceFences(this.fences.filter((fence) => fence !== record));
                 // The stamp write may have landed while the fence write failed: drop this
                 // begin's hold, or other windows stay held for an action never sent.
                 this.renewStamp(record.hash, [record]).catch(() =>
@@ -388,7 +391,7 @@ export class CiActionFenceStore implements CiActionFenceView {
             for (const fence of failed) this.removing.delete(fence);
         }
         for (const fence of failed) this.disarm(fence);
-        this.fences = this.fences.filter((fence) => !failed.includes(fence));
+        this.replaceFences(this.fences.filter((fence) => !failed.includes(fence)));
         this.renewStamp(hash, failed).catch(() => this.traceFence("failed", failed[0]));
     }
 
@@ -454,6 +457,18 @@ export class CiActionFenceStore implements CiActionFenceView {
      */
     isFenced(hash: string): boolean {
         return this.fences.some((fence) => fence.hash === hash);
+    }
+
+    /**
+     * Moves each time a fence of the commit in the repository begins or ends in this window,
+     * from the moment it is added (before its write settles) or removed; 0 when none did. Two
+     * equal reads mean no fence of that commit began or ended in between.
+     *
+     * @param repoKey - Repository the action ran in.
+     * @param hash - Commit hash.
+     */
+    fenceVersion(repoKey: string, hash: string): number {
+        return this.versions.get(`${repoKey}\0${hash}`) ?? 0;
     }
 
     /**
@@ -560,6 +575,18 @@ export class CiActionFenceStore implements CiActionFenceView {
         this.endListeners.clear();
     }
 
+    // Every add and removal after loading goes through here, so `fenceVersion` sees each one.
+    private replaceFences(next: readonly CiActionFenceRecord[]): void {
+        const changed = [
+            ...next.filter((fence) => !this.fences.includes(fence)),
+            ...this.fences.filter((fence) => !next.includes(fence)),
+        ];
+        this.fences = next;
+        for (const key of new Set(changed.map((fence) => `${fence.repoKey}\0${fence.hash}`))) {
+            this.versions.set(key, (this.versions.get(key) ?? 0) + 1);
+        }
+    }
+
     private notSeen(fence: CiActionFenceRecord): boolean {
         return this.notSeenFired.has(fence) || this.now() - fence.at >= ACTION_FENCE_NOT_SEEN_MS;
     }
@@ -567,7 +594,7 @@ export class CiActionFenceStore implements CiActionFenceView {
     private async end(ended: readonly CiActionFenceRecord[]): Promise<void> {
         if (ended.length === 0) return;
         for (const fence of ended) this.disarm(fence);
-        this.fences = this.fences.filter((fence) => !ended.includes(fence));
+        this.replaceFences(this.fences.filter((fence) => !ended.includes(fence)));
         for (const fence of ended) this.retained.add(fence);
         // Before the end listeners run: what any window fetched while the fence stood may be
         // the pre-action answer. A failed write leaves other windows on the begin's stamp.

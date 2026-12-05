@@ -1076,6 +1076,7 @@ function monitorDeps(h: Harness, head: () => string): HeadCiStatusDeps {
         invalidateDetail: async () => undefined,
         cooldownUntil: () => 0,
         isFenced: () => false,
+        fenceVersion: () => 0,
         generations: h.generations,
         workspaceState: { get: () => undefined, update: async () => undefined },
         claimDir: path.join(root, "claims"),
