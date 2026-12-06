@@ -110,6 +110,32 @@ describe("queueGlobalStateWrites", () => {
         expect(settled, "deactivate never stopped waiting after the last write settled").toBe(true);
     });
 
+    it("keeps reading a key's newest queued write while an older write of it reaches VS Code", async () => {
+        const { memento, pending } = fakeGlobalState();
+        const { wrapped } = wrap(memento);
+        void wrapped.globalState.update("w", "old");
+        void wrapped.globalState.update("w", "new");
+        void wrapped.globalState.update("d", "kept");
+        void wrapped.globalState.update("d", undefined);
+        await flush();
+        expect(
+            wrapped.globalState.get("w"),
+            "an older write's handoff hid a newer queued overwrite",
+        ).toBe("new");
+        pending[0]!.resolve();
+        await flush();
+        pending[1]!.resolve();
+        await flush();
+        expect(
+            wrapped.globalState.get("d"),
+            "an older write's handoff hid a newer queued delete",
+        ).toBeUndefined();
+        expect(
+            wrapped.globalState.keys(),
+            "keys listed a key whose newest queued write deletes it",
+        ).not.toContain("d");
+    });
+
     it("lists queued adds and hides queued deletes in keys", () => {
         const { memento, values } = fakeGlobalState();
         values.set("kept", 1);
