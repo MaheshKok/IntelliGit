@@ -136,6 +136,32 @@ describe("queueGlobalStateWrites", () => {
         ).not.toContain("d");
     });
 
+    it("reads VS Code's copy once a write was handed over, so a later change to that copy shows", async () => {
+        const { memento, values, pending } = fakeGlobalState();
+        const { wrapped } = wrap(memento);
+        const write = wrapped.globalState.update("k", "mine");
+        await flush();
+        pending[0]!.resolve();
+        await write;
+        // Another window's write, or an echo, replaces this window's copy after the handoff.
+        values.set("k", "theirs");
+        expect(
+            wrapped.globalState.get("k"),
+            "a handed-over write was still served from the queue over VS Code's copy",
+        ).toBe("theirs");
+    });
+
+    it("reads a queued null back as null, not as the default, as VS Code does", () => {
+        const { memento } = fakeGlobalState();
+        const { wrapped } = wrap(memento);
+        void wrapped.globalState.update("block", 0);
+        void wrapped.globalState.update("n", null);
+        expect(
+            wrapped.globalState.get("n", "fallback"),
+            "a queued null was read as the default",
+        ).toBeNull();
+    });
+
     it("lists queued adds and hides queued deletes in keys", () => {
         const { memento, values } = fakeGlobalState();
         values.set("kept", 1);
