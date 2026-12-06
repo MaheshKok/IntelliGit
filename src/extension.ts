@@ -16,6 +16,7 @@ import { setDiffViewerExtensionUri } from "./diff/diffViewerOpener";
 import { registerDiffViewSwitch } from "./diff/diffViewSwitch";
 import { registerEditableDiffEditorProvider } from "./views/EditableDiffEditorProvider";
 import { assertWorkspaceExtensionHost } from "./activation/workspaceHost";
+import { queueGlobalStateWrites } from "./activation/globalStateQueue";
 import {
     HAS_MERGE_CONFLICTS_CONTEXT,
     registerStaleUndockedPanelSerializer,
@@ -31,7 +32,9 @@ import {
  * repository mode based on workspace folders and repository discovery. Disposables
  * created here or by delegated modes are owned by `context.subscriptions`.
  */
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export async function activate(vscodeContext: vscode.ExtensionContext): Promise<void> {
+    // First, so no code ever holds the unqueued globalState.
+    const context = queueGlobalStateWrites(vscodeContext);
     if (!assertWorkspaceExtensionHost(context)) return;
     setDiffViewerExtensionUri(context.extensionUri);
     const e2eControlChannel = activateE2eControlChannel(context);
