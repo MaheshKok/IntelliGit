@@ -46,6 +46,8 @@ export const MEMENTO_ALLOWLIST: Readonly<Record<MementoScope, readonly Allowlist
         exact("intelligit.reviewPrompt.status"),
         exact("intelligit.reviewPrompt.installedAt"),
         exact("intelligit.commitChecks.cache.v1"),
+        // E2E-only trigger of the globalState echo trials (src/e2e/globalStateEcho.ts).
+        exact("intelligit.e2e.globalStateEcho"),
     ],
 };
 

@@ -5,6 +5,7 @@
 import type * as vscode from "vscode";
 
 import { isAllowedMementoKey } from "../allowlist";
+import { GLOBAL_STATE_ECHO_TRIGGER_KEY, runGlobalStateEchoTrials } from "../globalStateEcho";
 import type { E2eMementoRequest, E2eResponse } from "../protocol";
 import { errorResponse, okAckResponse, okValueResponse } from "../protocol";
 
@@ -33,6 +34,13 @@ export async function handleMementoRequest(
     }
 
     const memento = mementoFor(context, request.scope);
+
+    if (request.key === GLOBAL_STATE_ECHO_TRIGGER_KEY && request.operation === "seed") {
+        return okValueResponse(
+            request.nonce,
+            await runGlobalStateEchoTrials(context, request.value),
+        );
+    }
 
     if (request.operation === "snapshot") {
         return okValueResponse(request.nonce, memento.get(request.key) ?? null);
