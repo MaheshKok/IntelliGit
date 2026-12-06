@@ -16,7 +16,10 @@ import { setDiffViewerExtensionUri } from "./diff/diffViewerOpener";
 import { registerDiffViewSwitch } from "./diff/diffViewSwitch";
 import { registerEditableDiffEditorProvider } from "./views/EditableDiffEditorProvider";
 import { assertWorkspaceExtensionHost } from "./activation/workspaceHost";
-import { queueGlobalStateWrites } from "./activation/globalStateQueue";
+import {
+    queueGlobalStateWrites,
+    whenGlobalStateWritesSettled,
+} from "./activation/globalStateQueue";
 import {
     HAS_MERGE_CONFLICTS_CONTEXT,
     registerStaleUndockedPanelSerializer,
@@ -69,7 +72,9 @@ export async function activate(vscodeContext: vscode.ExtensionContext): Promise<
 /**
  * Provides VS Code's extension shutdown hook.
  *
- * IntelliGit relies on disposables registered in `context.subscriptions`, so no
- * explicit teardown is required here.
+ * Disposables registered in `context.subscriptions` do the teardown; the returned promise keeps
+ * VS Code waiting until globalState writes still in the write queue have reached it.
  */
-export function deactivate(): void {}
+export function deactivate(): Promise<void> {
+    return whenGlobalStateWritesSettled();
+}

@@ -3486,7 +3486,7 @@ describe("extension integration", () => {
 
             expect(latestCommitPanelProvider!.refreshSilent).toHaveBeenCalled();
             expect(latestCommitGraphProvider!.refresh).toHaveBeenCalled();
-            deactivate();
+            void deactivate();
         } finally {
             vi.useRealTimers();
         }
@@ -4950,7 +4950,7 @@ describe("extension integration", () => {
         } as unknown as MockExtensionContext;
         try {
             await activate(context);
-            deactivate();
+            void deactivate();
             expect(watchMock).toHaveBeenCalled();
         } finally {
             for (const subscription of context.subscriptions) subscription.dispose();

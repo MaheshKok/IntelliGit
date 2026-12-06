@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionContext } from "vscode";
-import { queueGlobalStateWrites } from "../../../src/activation/globalStateQueue";
+import {
+    queueGlobalStateWrites,
+    whenGlobalStateWritesSettled,
+} from "../../../src/activation/globalStateQueue";
 
 /** A globalState like VS Code's: values change at once, each write settles when told to. */
 function fakeGlobalState() {
@@ -69,8 +72,8 @@ describe("queueGlobalStateWrites", () => {
         expect(wrapped.globalState.get("unset", 7), "an unwritten key ignores the default").toBe(7);
     });
 
-    it("keeps a copy, as VS Code does, so a later change to the caller's object is not read", () => {
-        const { memento } = fakeGlobalState();
+    it("keeps a copy, as VS Code does, so a later change to the caller's object is neither read nor saved", async () => {
+        const { memento, pending } = fakeGlobalState();
         const { wrapped } = wrap(memento);
         const value = { n: 1 };
         void wrapped.globalState.update("block", 0);
@@ -82,6 +85,29 @@ describe("queueGlobalStateWrites", () => {
         ).toEqual({
             n: 1,
         });
+        await flush();
+        pending[0]!.resolve();
+        await flush();
+        expect(
+            memento.update.mock.calls[1],
+            "VS Code was handed the caller's changed object, not what readers saw",
+        ).toEqual(["count", { n: 1 }]);
+    });
+
+    it("lets deactivate wait until every queued write reached VS Code", async () => {
+        const { memento, pending } = fakeGlobalState();
+        const { wrapped } = wrap(memento);
+        void wrapped.globalState.update("a", 1);
+        void wrapped.globalState.update("b", 2);
+        let settled = false;
+        void whenGlobalStateWritesSettled().then(() => (settled = true));
+        await flush();
+        pending[0]!.resolve();
+        await flush();
+        expect(settled, "deactivate stopped waiting while a write was still queued").toBe(false);
+        pending[1]!.reject(new Error("storage refused"));
+        await flush();
+        expect(settled, "deactivate never stopped waiting after the last write settled").toBe(true);
     });
 
     it("lists queued adds and hides queued deletes in keys", () => {

@@ -2,6 +2,17 @@ import type * as vscode from "vscode";
 
 type GlobalState = vscode.ExtensionContext["globalState"];
 
+/** Settles once every globalState write queued so far has settled. */
+let lastQueuedWrite: Promise<unknown> = Promise.resolve();
+
+/**
+ * Resolves when every globalState write queued so far has reached VS Code and settled, failed
+ * ones included, so `deactivate` can keep a closing window from dropping queued writes.
+ */
+export async function whenGlobalStateWritesSettled(): Promise<void> {
+    await lastQueuedWrite;
+}
+
 /**
  * Returns a context whose `globalState` starts each write only after the previous one settled.
  *
@@ -15,6 +26,8 @@ type GlobalState = vscode.ExtensionContext["globalState"];
  *
  * VS Code settles a write when the main thread replies to its storage call; if that reply never
  * came, later globalState writes would wait behind it and stay unsaved, while reads still see them.
+ * The queue orders this window's writes only: another window's write can still replace this
+ * window's copy between a write and VS Code's flush of it.
  *
  * @param context - The context VS Code passed to `activate`; it may be frozen.
  */
@@ -50,9 +63,10 @@ export function queueGlobalStateWrites(context: vscode.ExtensionContext): vscode
             const run = tail.then(() => {
                 // VS Code holds the value from this call on; a later queued write keeps its entry.
                 if (queued.get(key)?.order === mine) queued.delete(key);
-                return real.update(key, value);
+                return real.update(key, stored);
             });
             tail = run.catch(() => undefined);
+            lastQueuedWrite = tail;
             return run;
         },
         setKeysForSync: (keys: readonly string[]) => real.setKeysForSync(keys),
