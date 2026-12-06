@@ -141,6 +141,12 @@ describe("queueGlobalStateWrites", () => {
         const { wrapped } = wrap(memento);
         const write = wrapped.globalState.update("k", "mine");
         await flush();
+        // VS Code holds the write now but has not replied; an echo can still replace its copy.
+        values.set("k", "echoed");
+        expect(
+            wrapped.globalState.get("k"),
+            "a handed-over write was served from the queue before VS Code replied",
+        ).toBe("echoed");
         pending[0]!.resolve();
         await write;
         // Another window's write, or an echo, replaces this window's copy after the handoff.
