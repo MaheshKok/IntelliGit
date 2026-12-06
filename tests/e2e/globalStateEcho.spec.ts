@@ -15,6 +15,8 @@ import type { GlobalStateEchoSummary } from "../../src/e2e/globalStateEcho";
 const REPO_ROOT = path.resolve(__dirname, "../..");
 /** Gaps between writes, in ms: 0 lands writes inside one echo, 25 lands them across several. */
 const DELAYS = [0, 1, 2, 5, 10, 25];
+/** Leaves a minute of the 300 s test budget for launching and closing VS Code. */
+const TRIALS_TIMEOUT_MS = 240_000;
 
 test.describe("globalState echo", () => {
     test.use({ scenario: "clean" });
@@ -34,16 +36,17 @@ test.describe("globalState echo", () => {
             const page = await app.firstWindow();
             await dismissFirstRunDialogs(page);
             await waitForE2eChannelReady(fixtureWorkspace.channelDir);
-            const response = await new E2eControlChannelClient(fixtureWorkspace.channelDir).request(
-                {
-                    store: "memento",
-                    scope: "global",
-                    operation: "seed",
-                    // An unlisted or misspelt key fails the request: the allowlist checks it.
-                    key: "intelligit.e2e.globalStateEcho",
-                    value: { run: `r${testInfo.repeatEachIndex}`, delays: DELAYS, perDelay: 4 },
-                },
-            );
+            // The trials can outlast the client's default 30 s response wait on a busy runner.
+            const response = await new E2eControlChannelClient(fixtureWorkspace.channelDir, {
+                responseTimeoutMs: TRIALS_TIMEOUT_MS,
+            }).request({
+                store: "memento",
+                scope: "global",
+                operation: "seed",
+                // An unlisted or misspelt key fails the request: the allowlist checks it.
+                key: "intelligit.e2e.globalStateEcho",
+                value: { run: `r${testInfo.repeatEachIndex}`, delays: DELAYS, perDelay: 4 },
+            });
             expect(response.ok, JSON.stringify(response)).toBe(true);
             const summary = (response as { result: { value: GlobalStateEchoSummary } }).result
                 .value;
