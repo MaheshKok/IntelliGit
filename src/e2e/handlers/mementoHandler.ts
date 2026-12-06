@@ -4,8 +4,8 @@
 
 import type * as vscode from "vscode";
 
-import { isAllowedMementoKey } from "../allowlist";
-import { GLOBAL_STATE_ECHO_TRIGGER_KEY, runGlobalStateEchoTrials } from "../globalStateEcho";
+import { GLOBAL_STATE_ECHO_TRIGGER_KEY, isAllowedMementoKey } from "../allowlist";
+import { runGlobalStateEchoTrials } from "../globalStateEcho";
 import type { E2eMementoRequest, E2eResponse } from "../protocol";
 import { errorResponse, okAckResponse, okValueResponse } from "../protocol";
 

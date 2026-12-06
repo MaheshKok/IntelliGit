@@ -6,7 +6,10 @@
 // asserting on internals.
 
 import type * as vscode from "vscode";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The handler loads the echo trials module, which uses `vscode` only when a spec runs it.
+vi.mock("vscode", () => ({}));
 import { handleMementoRequest } from "../../../../src/e2e/handlers/mementoHandler";
 import type { E2eMementoRequest } from "../../../../src/e2e/protocol";
 

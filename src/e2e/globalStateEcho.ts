@@ -5,18 +5,16 @@
 // never runs it. It writes only its own keys, never a production one.
 
 import * as vscode from "vscode";
+import { GLOBAL_STATE_ECHO_TRIGGER_KEY } from "./allowlist";
 
-/** The global key a spec seeds with `{ run, delays, perDelay }` to run the trials. */
-export const GLOBAL_STATE_ECHO_TRIGGER_KEY = "intelligit.e2e.globalStateEcho";
-
-const KEY_PREFIX = "intelligit.e2e.globalStateEcho.";
+const KEY_PREFIX = `${GLOBAL_STATE_ECHO_TRIGGER_KEY}.`;
 const THREE_KEYS = ["first", "second", "third"].map((name) => KEY_PREFIX + name);
 const REFRESH_RACE_KEY = KEY_PREFIX + "refreshRace";
 /** Long enough for every echo of a trial to reach the extension host before it is checked. */
 const SETTLE_MS = 300;
 
 /** One key whose value after a trial is not the value the trial wrote last. */
-export interface EchoRevert {
+interface EchoRevert {
     trial: string;
     key: string;
     expected: unknown;
