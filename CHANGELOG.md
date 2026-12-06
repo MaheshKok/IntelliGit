@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.52] - 2026-12-05
+
+### Changed
+
+- Groundwork for the coming Checks tab: the automated tests for the CI status notice and the other CI views no longer lose their test CI results partway through a run, so they stop failing at random and a real problem in the CI notice is easier to spot. Nothing changes in the extension yet.
+
 ## [0.43.51] - 2026-12-05
 
 ### Fixed

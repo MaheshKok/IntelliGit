@@ -112,7 +112,7 @@ async function withGitLog(
         await waitForE2eChannelReady(fixtureWorkspace.channelDir);
         const seeded = await new E2eControlChannelClient(fixtureWorkspace.channelDir).request({
             store: "memento",
-            scope: "global",
+            scope: "workspace",
             key: "intelligit.e2e.ciFixture",
             operation: "seed",
             value: CI_FIXTURE,

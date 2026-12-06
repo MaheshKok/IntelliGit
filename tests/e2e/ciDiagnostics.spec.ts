@@ -99,7 +99,7 @@ async function withHost(
         const channel = new E2eControlChannelClient(fixtureWorkspace.channelDir);
         const seeded = await channel.request({
             store: "memento",
-            scope: "global",
+            scope: "workspace",
             key: "intelligit.e2e.ciFixture",
             operation: "seed",
             value: FIXTURE,

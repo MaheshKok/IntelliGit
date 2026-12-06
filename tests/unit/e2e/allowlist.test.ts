@@ -40,6 +40,13 @@ describe("Memento allowlist", () => {
         expect(isAllowedMementoKey("workspace", "intelligit.reviewPrompt.status")).toBe(false);
     });
 
+    it("allows the E2E CI fixture key in workspace scope only", () => {
+        // The extension reads the fixture from workspaceState: VS Code can write an older copy of
+        // globalState back over a fresh seed while the test runs (#163), workspaceState is not.
+        expect(isAllowedMementoKey("workspace", "intelligit.e2e.ciFixture")).toBe(true);
+        expect(isAllowedMementoKey("global", "intelligit.e2e.ciFixture")).toBe(false);
+    });
+
     it("rejects the empty string", () => {
         expect(isAllowedMementoKey("workspace", "")).toBe(false);
         expect(isAllowedMementoKey("global", "")).toBe(false);

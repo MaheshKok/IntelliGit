@@ -1,4 +1,4 @@
-// E2E-only CI fixture. A spec seeds one CI detail into a globalState key the control channel
+// E2E-only CI fixture. A spec seeds one CI detail into a workspaceState key the control channel
 // allowlists, and every commit then reports it (or its own, under `details`), so the Checks
 // tab renders without a CI provider or network. Read only while the E2E control channel is active (its three-gate
 // check), so a shipped install never serves it.
@@ -10,7 +10,7 @@ import { isCommitCiDetailData } from "../shared/ci/persistedShape";
 import type { CommitCiDetailData } from "../types";
 import { isE2eControlChannelActive } from "./activationState";
 
-/** The globalState key a spec seeds with `{ detail, capabilities }`. */
+/** The workspaceState key a spec seeds with `{ detail, capabilities }`. */
 export const E2E_CI_FIXTURE_KEY = "intelligit.e2e.ciFixture";
 
 /** A seeded CI detail, stamped with the commit it is served for. */
@@ -24,7 +24,7 @@ export interface E2eCiFixture {
 /**
  * The seeded CI detail for a commit, or undefined outside an E2E run or when nothing is seeded.
  *
- * @param memento - The extension's globalState.
+ * @param memento - The extension's workspaceState.
  * @param hash - The commit the caller asks about; the fixture is served for every commit.
  * @throws When a spec seeded something that is not a CI detail, or left out a capability flag,
  *   so the spec fails loudly.
@@ -88,7 +88,7 @@ export function readE2eCiFixture(
  * The seeded log text of a job (`logs`, job id to text, beside the detail), or undefined
  * outside an E2E run or when that job has no seeded log.
  *
- * @param memento - The extension's globalState.
+ * @param memento - The extension's workspaceState.
  * @param jobId - The job whose log is asked for.
  * @throws When the seeded logs are not job ids mapped to text.
  */
