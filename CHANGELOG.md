@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.54] - 2026-12-06
+
+### Changed
+
+- More automated checks for the fix that keeps IntelliGit's saved state from being rolled back, so a later change cannot quietly undo it. Nothing changes in the extension.
+
 ## [0.43.53] - 2026-12-06
 
 ### Fixed
