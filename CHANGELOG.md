@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.53] - 2026-12-06
+
+### Fixed
+
+- IntelliGit no longer loses things it saves for itself when it saves several of them close together, such as after you refresh the CI badges or sign out of a CI account. Before, VS Code could put an older copy back over the newer one, so stale CI badges could return after a refresh, saved CI results could be dropped, and the "rate IntelliGit" reminder could lose count.
+
 ## [0.43.52] - 2026-12-05
 
 ### Changed

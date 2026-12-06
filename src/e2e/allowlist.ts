@@ -24,6 +24,9 @@ function pattern(regex: RegExp): AllowlistEntry {
     return { match: (candidate) => regex.test(candidate) };
 }
 
+/** The global key a spec seeds with `{ run, delays, perDelay }` to run the echo trials (src/e2e/globalStateEcho.ts). */
+export const GLOBAL_STATE_ECHO_TRIGGER_KEY = "intelligit.e2e.globalStateEcho";
+
 /**
  * Memento keys the E2E control channel may read, seed, or reset, grouped by scope.
  *
@@ -46,6 +49,8 @@ export const MEMENTO_ALLOWLIST: Readonly<Record<MementoScope, readonly Allowlist
         exact("intelligit.reviewPrompt.status"),
         exact("intelligit.reviewPrompt.installedAt"),
         exact("intelligit.commitChecks.cache.v1"),
+        // E2E-only trigger of the echo trials (src/e2e/globalStateEcho.ts); no production code writes it.
+        exact(GLOBAL_STATE_ECHO_TRIGGER_KEY),
     ],
 };
 
