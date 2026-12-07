@@ -15,8 +15,11 @@ import type { GlobalStateEchoSummary } from "../../src/e2e/globalStateEcho";
 const REPO_ROOT = path.resolve(__dirname, "../..");
 /** Gaps between writes, in ms: 0 lands writes inside one echo, 25 lands them across several. */
 const DELAYS = [0, 1, 2, 5, 10, 25];
-/** Leaves a minute of the 300 s test budget for launching and closing VS Code. */
-const TRIALS_TIMEOUT_MS = 240_000;
+/**
+ * 75 s above the old 240 s for the 73.2 s of echo quiet time the trials now wait; leaves a minute
+ * of the 375 s test budget for launching and closing VS Code.
+ */
+const TRIALS_TIMEOUT_MS = 315_000;
 
 test.describe("globalState echo", () => {
     test.use({ scenario: "clean" });
@@ -24,7 +27,7 @@ test.describe("globalState echo", () => {
     test("a newer globalState write is never rolled back by an older echo", async ({
         fixtureWorkspace,
     }, testInfo) => {
-        test.setTimeout(300_000);
+        test.setTimeout(375_000);
         const app = await launchFixtureWorkspace({
             executablePath: await resolveVSCodeExecutable(REPO_ROOT),
             repoRoot: REPO_ROOT,
