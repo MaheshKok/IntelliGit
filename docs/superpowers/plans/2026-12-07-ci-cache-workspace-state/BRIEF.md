@@ -120,7 +120,7 @@ A promise the plan narrows or defers is PENDING-OWNER, never a default.
   - A global seed of the echo key runs `runGlobalStateEchoTrials` (:34-39).
   - It receives the queue-wrapped context (`src/extension.ts:40-43` → `src/e2e/controlChannel.ts:208`).
 - `tests/e2e/globalStateEcho.spec.ts` covers delays `[0,1,2,5,10,25]` only, so it guards the queue (the fast echo), not the slow echo.
-- G9's uncommitted probe is in the locked worktree `.claude/worktrees/ci-lasting-echo`, in `src/e2e/globalStateEcho.ts:163-248` `runLastingEchoTrials` and `tests/e2e/globalStateLastingEcho.spec.ts`. Read it; never edit it.
+- G9's uncommitted probe is preserved as the patch `.git/intelligit-archive/g9-lasting-echo-probe.patch` in the main checkout (base 00e457be; 4 files: `src/e2e/globalStateEcho.ts`, `src/e2e/handlers/mementoHandler.ts`, `tests/e2e/globalStateLastingEcho.spec.ts`, `tests/e2e/globalStateLateEcho.spec.ts`). Its worktree `.claude/worktrees/ci-lasting-echo` was removed on 7 December 2026. Line numbers below are in the patched files: `runLastingEchoTrials` is `src/e2e/globalStateEcho.ts:182-248` (keys and constants :182-184, function :191-248), and the spec is `tests/e2e/globalStateLastingEcho.spec.ts:1-58`. To read it, apply the patch to a scratch copy of the base files; never apply it to a working tree, and never edit the archive.
   - Per trial: write a baseline to k1-k3, settle 1500 ms, write A to k1, sleep D, write B to k2, sleep 40 ms, write C to k3, settle 1500 ms, then check k2 and k3.
   - D is 100, 150 or 200 ms, 6 trials per delay. Each trial takes about 3.1 s plus D (estimate).
   - The control arm skips C.
