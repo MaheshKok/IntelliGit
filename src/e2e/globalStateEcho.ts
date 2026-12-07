@@ -12,6 +12,11 @@ const THREE_KEYS = ["first", "second", "third"].map((name) => KEY_PREFIX + name)
 const REFRESH_RACE_KEY = KEY_PREFIX + "refreshRace";
 /** Long enough for every echo of a trial to reach the extension host before it is checked. */
 const SETTLE_MS = 300;
+/**
+ * Quiet time before each globalState trial, so a slow echo of an earlier write (VS Code's two
+ * 100 ms debounces, plus slack for slow CI machines) lands before the trial writes, not during it.
+ */
+const ECHO_QUIET_MS = 1500;
 
 /** One key whose value after a trial is not the value the trial wrote last. */
 interface EchoRevert {
@@ -119,12 +124,13 @@ export async function runGlobalStateEchoTrials(
         [...THREE_KEYS, REFRESH_RACE_KEY].map((key) => global.write(key, `${run}:baseline`)),
     );
     await Promise.all(THREE_KEYS.map((key) => workspace.write(key, `${run}:baseline`)));
-    await sleep(SETTLE_MS);
+    await sleep(ECHO_QUIET_MS);
 
     for (const delay of delays) {
         for (let i = 0; i < perDelay; i++) {
             const tag = `${run}:d${delay}:${i}`;
             await threeWrites(global, `${tag}:global`, delay);
+            await sleep(ECHO_QUIET_MS);
             // The real refresh command fires its un-awaited cache clears while a write lands.
             const expected = `${tag}:refresh`;
             const refresh = vscode.commands
@@ -140,6 +146,7 @@ export async function runGlobalStateEchoTrials(
             await sleep(SETTLE_MS);
             global.check(`${tag}:refresh`, REFRESH_RACE_KEY, expected);
             await threeWrites(workspace, `${tag}:workspace`, delay);
+            await sleep(ECHO_QUIET_MS);
             trials += 3;
         }
     }
