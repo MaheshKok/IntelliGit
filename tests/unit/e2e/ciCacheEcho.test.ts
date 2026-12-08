@@ -8,16 +8,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The probe shares helpers with the globalState echo probe, which uses `vscode` only in a spec.
 vi.mock("vscode", () => ({}));
-// Lets one test hand the real detail store a fixture it refuses (E9).
-const fixtureOverride = vi.hoisted(() => ({ incompleteDetail: false }));
+// Lets one test hand the real detail store a fixture it refuses (E9): the detail written under
+// the named probe step ("base", "A", "B") is made incomplete.
+const fixtureOverride = vi.hoisted(() => ({ incompleteDetail: undefined as string | undefined }));
 vi.mock("../../../src/e2e/ciCacheEchoFixtures", async (importOriginal) => {
     const real = await importOriginal<typeof import("../../../src/e2e/ciCacheEchoFixtures")>();
     return {
         ...real,
         completeDetail: (tag: string, name: string) => ({
             ...real.completeDetail(tag, name),
-            ...(fixtureOverride.incompleteDetail && { complete: false }),
+            ...(fixtureOverride.incompleteDetail === name && { complete: false }),
         }),
+    };
+});
+
+// The snapshot store's `clear()` writes `randomUUID()` as its new generation; a test can replace it.
+// One entry per clear, in order; once it runs out, a clear writes no generation at all.
+const generationOverride = vi.hoisted(() => ({
+    sequence: undefined as (string | undefined)[] | undefined,
+}));
+vi.mock("node:crypto", async (importOriginal) => {
+    const real = await importOriginal<typeof import("node:crypto")>();
+    return {
+        ...real,
+        randomUUID: () =>
+            generationOverride.sequence ? generationOverride.sequence.shift() : real.randomUUID(),
     };
 });
 
@@ -77,10 +92,12 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
 
 beforeEach(() => {
     vi.useFakeTimers();
-    fixtureOverride.incompleteDetail = false;
+    fixtureOverride.incompleteDetail = undefined;
+    generationOverride.sequence = undefined;
 });
 
 afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
 });
 
@@ -160,13 +177,113 @@ describe("runCiCacheEchoTrials", () => {
     });
 
     it("throws when a store refuses the fixture", async () => {
-        fixtureOverride.incompleteDetail = true;
+        fixtureOverride.incompleteDetail = "base";
         const memento = fakeMemento();
 
         await expect(settle(runCiCacheEchoTrials(contextOver(memento), CONFIG))).rejects.toThrow(
             `CI cache echo probe: details.set did not take effect on ${DETAIL_CACHE_KEY}; ` +
                 "the probe's fixture is not persistable",
         );
+    });
+
+    it.each([
+        ["the base clear leaves no generation behind", []],
+        ["step C's clear leaves no generation behind", ["first"]],
+        ["step C's clear leaves the generation unchanged", ["same", "same"]],
+    ])("throws when %s", async (_name, sequence) => {
+        generationOverride.sequence = sequence;
+
+        // One trial only: a second trial's base clear would throw whatever C's clear did.
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(
+            `CI cache echo probe: snapshots.clear did not take effect on ${GENERATION_KEY}; ` +
+                "the probe's fixture is not persistable",
+        );
+    });
+
+    it("attempts detail cleanup when snapshot cleanup itself fails after B throws", async () => {
+        fixtureOverride.incompleteDetail = "B";
+        let generationWrites = 0;
+        const memento = fakeMemento({}, (key, value) => {
+            // The first generation write is the trial's own clear; the next is the cleanup's.
+            if (key === GENERATION_KEY && ++generationWrites > 1) throw new Error("clear failed");
+            return value;
+        });
+
+        // The trial's own error is the one reported, not the cleanup's.
+        await expect(settle(runCiCacheEchoTrials(contextOver(memento), CONFIG))).rejects.toThrow(
+            `CI cache echo probe: details.set did not take effect on ${DETAIL_CACHE_KEY}`,
+        );
+        expect(memento.get(DETAIL_CACHE_KEY)).toBeUndefined();
+    });
+
+    it("reports a cleanup failure when the trials themselves succeeded", async () => {
+        let generationWrites = 0;
+        const memento = fakeMemento({}, (key, value) => {
+            // Writes: the trial's base clear, its C clear, then the cleanup's.
+            if (key === GENERATION_KEY && ++generationWrites > 2) throw new Error("clear failed");
+            return value;
+        });
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow("clear failed");
+        expect(memento.get(DETAIL_CACHE_KEY)).toBeUndefined();
+    });
+
+    it("keeps faithful storage loss-free with two overlapping seed requests", async () => {
+        const memento = fakeMemento();
+        const context = contextOver(memento);
+
+        const [first, second] = await settle(
+            Promise.all([
+                runCiCacheEchoTrials(context, { ...CONFIG, run: "p", perDelay: 1 }),
+                runCiCacheEchoTrials(context, { ...CONFIG, run: "q", perDelay: 1 }),
+            ]),
+        );
+
+        expect(first.losses).toEqual([]);
+        expect(second.losses).toEqual([]);
+        expect(first.trials + second.trials).toBe(2);
+    });
+
+    it("waits out each settle before the next write and the final read", async () => {
+        const base = fakeMemento();
+        const names: Record<string, string> = {
+            [SNAPSHOT_CACHE_KEY]: "snapshot",
+            [DETAIL_CACHE_KEY]: "detail",
+            [GENERATION_KEY]: "generation",
+        };
+        const writes: string[] = [];
+        const reads: string[] = [];
+        const memento = {
+            ...base,
+            get: vi.fn((key: string) => {
+                reads.push(`${names[key]}@${Date.now()}`);
+                return base.get(key);
+            }),
+            update: vi.fn((key: string, value: unknown) => {
+                writes.push(`${names[key]}@${Date.now()}`);
+                return base.update(key, value);
+            }),
+        };
+        const start = Date.now();
+
+        await settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 }));
+
+        const at = (log: string[], name: string) =>
+            log
+                .filter((line) => line.startsWith(`${name}@`))
+                .map((line) => +line.split("@")[1] - start);
+        // Baseline at 0; A after the 1500 ms settle; B `delay` later; C 40 ms after B.
+        expect(at(writes, "detail").slice(0, 2)).toEqual([0, 1700]);
+        expect(at(writes, "snapshot")).toContain(1500);
+        expect(at(writes, "generation").slice(0, 2)).toEqual([0, 1740]);
+        // The stale check reads at C's start; the loss check reads 1500 ms after C.
+        expect(at(reads, "detail")).toEqual(expect.arrayContaining([1740, 3240]));
+        expect(at(reads, "generation")).toContain(3240);
+        expect(at(reads, "snapshot")).toContain(3240);
     });
 
     it("refuses a non-empty CI store", async () => {

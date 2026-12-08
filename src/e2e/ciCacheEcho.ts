@@ -180,6 +180,22 @@ async function runTrial(probe: Probe, tag: string, delay: number) {
     return { staleAtC, losses };
 }
 
+/** Runs on the same memento wait for each other: interleaved runs would read each other's writes as losses. */
+const runQueues = new WeakMap<object, Promise<unknown>>();
+
+/** Clears both CI stores, each one even when the other fails; returns every error. */
+async function cleanUp(probe: Probe): Promise<unknown[]> {
+    const errors: unknown[] = [];
+    for (const clear of [() => probe.snapshots.clear(), () => probe.details.clear()]) {
+        try {
+            await clear();
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+    return errors;
+}
+
 /**
  * Runs the slow-echo trials through real CI stores over the memento production picks and
  * reports every key that did not keep the value its trial gave it last.
@@ -193,8 +209,23 @@ export async function runCiCacheEchoTrials(
     context: Pick<vscode.ExtensionContext, "globalState" | "workspaceState">,
     value: unknown,
 ): Promise<CiCacheEchoSummary> {
-    const { run, delays, perDelay } = readConfig(value, CI_CACHE_ECHO_TRIGGER_KEY);
+    const config = readConfig(value, CI_CACHE_ECHO_TRIGGER_KEY);
     const memento = ciCacheState(context);
+    // The emptiness check runs inside the turn, after any earlier run has cleaned up.
+    const turn = (runQueues.get(memento) ?? Promise.resolve()).then(() =>
+        runExclusive(memento, config),
+    );
+    runQueues.set(
+        memento,
+        turn.catch(() => undefined),
+    );
+    return turn;
+}
+
+async function runExclusive(
+    memento: vscode.Memento,
+    { run, delays, perDelay }: ReturnType<typeof readConfig>,
+): Promise<CiCacheEchoSummary> {
     // The E2E gate does not prove a throwaway profile, so never clear a CI cache with data in it.
     if (
         memento.get(SNAPSHOT_CACHE_KEY) !== undefined ||
@@ -211,6 +242,7 @@ export async function runCiCacheEchoTrials(
         details: new CiDetailPersistentCache(recorder),
     };
     const summary: CiCacheEchoSummary = { trials: 0, delayMs: delays, staleAtC: 0, losses: [] };
+    let trialError: { error: unknown } | undefined;
     try {
         for (const delay of delays) {
             for (let i = 0; i < perDelay; i++) {
@@ -220,9 +252,12 @@ export async function runCiCacheEchoTrials(
                 summary.losses.push(...trial.losses);
             }
         }
-    } finally {
-        await probe.snapshots.clear();
-        await probe.details.clear();
+    } catch (error) {
+        trialError = { error };
     }
+    const cleanupErrors = await cleanUp(probe);
+    // A cleanup failure never displaces the trial's own error.
+    if (trialError) throw trialError.error;
+    if (cleanupErrors.length > 0) throw cleanupErrors[0];
     return summary;
 }
