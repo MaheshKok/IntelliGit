@@ -17,7 +17,8 @@ export interface UsualDuration {
 
 /** K23: a baseline is complete and immutable, so it is kept a day, in memory and on disk. */
 const USUAL_TTL_MS = 24 * 60 * 60 * 1000;
-const STORE_KEY = "intelligit.commitChecks.usualDurations";
+/** Memento key of the saved usual-duration baselines. */
+export const STORE_KEY = "intelligit.commitChecks.usualDurations";
 /**
  * A clear writes its token here and under the entries key; readers take the newer of the two
  * (see {@link newerEpoch}). One window cannot undo its own clear: VS Code applies each update to
@@ -25,7 +26,7 @@ const STORE_KEY = "intelligit.commitChecks.usualDurations";
  * either key; late writes to both keys can still revert a clear, which is the cross-window
  * ordering PLAN.md puts out of scope (handoff, Open risks).
  */
-const EPOCH_KEY = "intelligit.commitChecks.usualDurationsEpoch";
+export const EPOCH_KEY = "intelligit.commitChecks.usualDurationsEpoch";
 /** Saved baselines kept at most; the oldest are dropped first. */
 const MAX_SAVED = 200;
 

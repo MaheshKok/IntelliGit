@@ -18,7 +18,8 @@ import {
     type UnconfirmedWrites,
 } from "./persistentCache";
 
-const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.detailCache.v1";
+/** Memento key of the detail cache payload. */
+export const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.detailCache.v1";
 const DEFAULT_MAX_ENTRIES = 200;
 
 /** Persistent detail cache tuning. */

@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+    CI_CACHE_ECHO_TRIGGER_KEY,
     isAllowedMementoKey,
     isAllowedSecretKey,
     isAllowedWebviewStateKey,
@@ -45,6 +46,11 @@ describe("Memento allowlist", () => {
         // globalState back over a fresh seed while the test runs (#163), workspaceState is not.
         expect(isAllowedMementoKey("workspace", "intelligit.e2e.ciFixture")).toBe(true);
         expect(isAllowedMementoKey("global", "intelligit.e2e.ciFixture")).toBe(false);
+    });
+
+    it("allows the CI cache echo trigger in workspace scope only", () => {
+        expect(isAllowedMementoKey("workspace", CI_CACHE_ECHO_TRIGGER_KEY)).toBe(true);
+        expect(isAllowedMementoKey("global", CI_CACHE_ECHO_TRIGGER_KEY)).toBe(false);
     });
 
     it("rejects the empty string", () => {

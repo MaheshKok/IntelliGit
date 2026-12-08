@@ -4,7 +4,12 @@
 
 import type * as vscode from "vscode";
 
-import { GLOBAL_STATE_ECHO_TRIGGER_KEY, isAllowedMementoKey } from "../allowlist";
+import {
+    CI_CACHE_ECHO_TRIGGER_KEY,
+    GLOBAL_STATE_ECHO_TRIGGER_KEY,
+    isAllowedMementoKey,
+} from "../allowlist";
+import { runCiCacheEchoTrials } from "../ciCacheEcho";
 import { runGlobalStateEchoTrials } from "../globalStateEcho";
 import type { E2eMementoRequest, E2eResponse } from "../protocol";
 import { errorResponse, okAckResponse, okValueResponse } from "../protocol";
@@ -40,6 +45,17 @@ export async function handleMementoRequest(
             request.nonce,
             await runGlobalStateEchoTrials(context, request.value),
         );
+    }
+
+    // Routing only: the trigger is never read or written, so only a seed (run the trials) is valid.
+    if (request.key === CI_CACHE_ECHO_TRIGGER_KEY) {
+        if (request.operation !== "seed") {
+            return errorResponse(
+                request.nonce,
+                `Memento key "${CI_CACHE_ECHO_TRIGGER_KEY}" only runs the CI cache echo trials (seed)`,
+            );
+        }
+        return okValueResponse(request.nonce, await runCiCacheEchoTrials(context, request.value));
     }
 
     if (request.operation === "snapshot") {

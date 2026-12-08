@@ -9,7 +9,8 @@ import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceView } from "./ciA
 
 // 2: snapshots carry `partial`; a version 1 snapshot may be a cut list that looks whole.
 const SCHEMA_VERSION = 2;
-const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.cache.v1";
+/** Memento key of the snapshot cache payload. */
+export const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.cache.v1";
 const DEFAULT_MAX_ENTRIES = 2_000;
 const DEFAULT_NONE_MAX_AGE_MS = 60 * 60 * 1000;
 

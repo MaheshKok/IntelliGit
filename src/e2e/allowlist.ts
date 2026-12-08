@@ -27,6 +27,9 @@ function pattern(regex: RegExp): AllowlistEntry {
 /** The global key a spec seeds with `{ run, delays, perDelay }` to run the echo trials (src/e2e/globalStateEcho.ts). */
 export const GLOBAL_STATE_ECHO_TRIGGER_KEY = "intelligit.e2e.globalStateEcho";
 
+/** The workspace key a spec seeds with `{ run, delays, perDelay }` to run the CI cache slow-echo trials (src/e2e/ciCacheEcho.ts). */
+export const CI_CACHE_ECHO_TRIGGER_KEY = "intelligit.e2e.ciCacheEcho";
+
 /**
  * Memento keys the E2E control channel may read, seed, or reset, grouped by scope.
  *
@@ -44,6 +47,9 @@ export const MEMENTO_ALLOWLIST: Readonly<Record<MementoScope, readonly Allowlist
         // E2E-only CI detail fixture (src/e2e/ciFixture.ts); no production code writes it.
         // Workspace scope: VS Code can write an older globalState copy back over a fresh seed (#163).
         exact("intelligit.e2e.ciFixture"),
+        // E2E-only trigger of the CI cache slow-echo trials (src/e2e/ciCacheEcho.ts); routing only,
+        // never written; the probe picks its memento through ciCacheState.
+        exact(CI_CACHE_ECHO_TRIGGER_KEY),
     ],
     global: [
         exact("intelligit.reviewPrompt.status"),
