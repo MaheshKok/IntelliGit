@@ -152,11 +152,14 @@ async function setDetail(probe: Probe, tag: string, name: string): Promise<unkno
 /** Clears the snapshot store and returns the new generation it wrote. */
 async function clearSnapshots(probe: Probe, label: string): Promise<unknown> {
     const before = probe.recorder.intendedValue(GENERATION_KEY);
+    // At baseline the recorded payload is already undefined, so only a fresh delete proves it.
+    const payloadUpdates = probe.recorder.updateCount(SNAPSHOT_CACHE_KEY);
     await probe.snapshots.clear();
     const generation = probe.recorder.intendedValue(GENERATION_KEY);
     if (
         generation === undefined ||
         same(generation, before) ||
+        probe.recorder.updateCount(SNAPSHOT_CACHE_KEY) === payloadUpdates ||
         probe.recorder.intendedValue(SNAPSHOT_CACHE_KEY) !== undefined
     ) {
         throw notPersistable("snapshots.clear", GENERATION_KEY);

@@ -54,6 +54,7 @@ vi.mock("node:crypto", async (importOriginal) => {
 import { runCiCacheEchoTrials } from "../../../src/e2e/ciCacheEcho";
 import { ciCacheState } from "../../../src/services/commitChecks/ciCacheState";
 import {
+    CommitChecksPersistentCache,
     DEFAULT_STORAGE_KEY as SNAPSHOT_CACHE_KEY,
     clearGenerationKey,
 } from "../../../src/services/commitChecks/persistentCache";
@@ -242,6 +243,26 @@ describe("runCiCacheEchoTrials", () => {
         );
     });
 
+    it("throws when the base clear writes a generation but never deletes the snapshot payload", async () => {
+        // At baseline the recorded payload is already undefined, so only a fresh delete proves it.
+        const realClear = CommitChecksPersistentCache.prototype.clear;
+        let clears = 0;
+        vi.spyOn(CommitChecksPersistentCache.prototype, "clear").mockImplementation(async function (
+            this: CommitChecksPersistentCache,
+        ) {
+            if (++clears > 1) return realClear.call(this);
+            const state = (this as unknown as { state: vscode.Memento }).state;
+            await state.update(GENERATION_KEY, "generation-only");
+        });
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(
+            `CI cache echo probe: snapshots.clear did not take effect on ${GENERATION_KEY}; ` +
+                "the probe's fixture is not persistable",
+        );
+    });
+
     it("attempts detail cleanup when snapshot cleanup itself fails after B throws", async () => {
         fixtureOverride.incompleteDetail = "B";
         let generationWrites = 0;
@@ -326,14 +347,17 @@ describe("runCiCacheEchoTrials", () => {
         expect(at(reads, "snapshot")).toContain(3240);
     });
 
-    it("refuses a non-empty CI store", async () => {
+    it.each([
+        ["snapshot", SNAPSHOT_CACHE_KEY],
+        ["detail", DETAIL_CACHE_KEY],
+    ])("refuses a CI store that holds only a %s payload", async (_name, key) => {
         const saved = { schemaVersion: 2, entries: [], unconfirmed: {}, generation: undefined };
-        const memento = fakeMemento({ [SNAPSHOT_CACHE_KEY]: saved });
+        const memento = fakeMemento({ [key]: saved });
 
         await expect(settle(runCiCacheEchoTrials(contextOver(memento), CONFIG))).rejects.toThrow(
             "CI cache echo probe: the CI cache already holds data; run it only on a fresh E2E workspace",
         );
         expect(memento.update).not.toHaveBeenCalled();
-        expect(memento.get(SNAPSHOT_CACHE_KEY)).toBe(saved);
+        expect(memento.get(key)).toBe(saved);
     });
 });
