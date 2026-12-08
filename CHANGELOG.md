@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.55] - 2026-12-07
+
+### Changed
+
+- The automated check that guards IntelliGit's saved state against being rolled back no longer fails now and then on slow test machines. It still catches the problem it was written for. Nothing changes in the extension.
+
 ## [0.43.54] - 2026-12-06
 
 ### Changed
