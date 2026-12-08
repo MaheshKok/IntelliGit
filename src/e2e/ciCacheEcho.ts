@@ -63,6 +63,7 @@ export interface CiCacheEchoSummary {
 class RecordingMemento {
     private readonly intended = new Map<string, unknown>();
     private readonly labelled = new Map<string, { label: string; value: unknown }[]>();
+    private readonly updates = new Map<string, number>();
 
     constructor(private readonly memento: vscode.Memento) {}
 
@@ -72,11 +73,17 @@ class RecordingMemento {
 
     update(key: string, value: unknown): Thenable<void> {
         this.intended.set(key, structuredClone(value));
+        this.updates.set(key, this.updateCount(key) + 1);
         return this.memento.update(key, value);
     }
 
     intendedValue(key: string): unknown {
         return this.intended.get(key);
+    }
+
+    /** How many values a store has handed over for `key`; an entry key alone can survive from an earlier trial. */
+    updateCount(key: string): number {
+        return this.updates.get(key) ?? 0;
     }
 
     /** Names the value last handed over for `key`, so a later mismatch can say which write it is. */
@@ -117,8 +124,12 @@ function notPersistable(operation: string, key: string): Error {
 /** Saves one no-check snapshot and returns the payload value it was saved as. */
 async function setSnapshot(probe: Probe, tag: string, name: string): Promise<unknown> {
     const key = `${tag}:${name}`;
+    const before = probe.recorder.updateCount(SNAPSHOT_CACHE_KEY);
     await probe.snapshots.set(key, noneSnapshot(tag, name));
-    if (!entryKeys(probe.recorder.intendedValue(SNAPSHOT_CACHE_KEY)).includes(key)) {
+    if (
+        probe.recorder.updateCount(SNAPSHOT_CACHE_KEY) === before ||
+        !entryKeys(probe.recorder.intendedValue(SNAPSHOT_CACHE_KEY)).includes(key)
+    ) {
         throw notPersistable("snapshots.set", SNAPSHOT_CACHE_KEY);
     }
     return probe.recorder.label(SNAPSHOT_CACHE_KEY, key);
@@ -127,8 +138,12 @@ async function setSnapshot(probe: Probe, tag: string, name: string): Promise<unk
 /** Saves one complete detail and returns the payload value it was saved as. */
 async function setDetail(probe: Probe, tag: string, name: string): Promise<unknown> {
     const key = `${tag}:${name}#detail`;
+    const before = probe.recorder.updateCount(DETAIL_CACHE_KEY);
     await probe.details.set(key, completeDetail(tag, name));
-    if (!entryKeys(probe.recorder.intendedValue(DETAIL_CACHE_KEY)).includes(key)) {
+    if (
+        probe.recorder.updateCount(DETAIL_CACHE_KEY) === before ||
+        !entryKeys(probe.recorder.intendedValue(DETAIL_CACHE_KEY)).includes(key)
+    ) {
         throw notPersistable("details.set", DETAIL_CACHE_KEY);
     }
     return probe.recorder.label(DETAIL_CACHE_KEY, `${tag}:${name}`);

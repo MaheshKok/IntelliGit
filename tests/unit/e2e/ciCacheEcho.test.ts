@@ -10,15 +10,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("vscode", () => ({}));
 // Lets one test hand the real detail store a fixture it refuses (E9): the detail written under
 // the named probe step ("base", "A", "B") is made incomplete.
-const fixtureOverride = vi.hoisted(() => ({ incompleteDetail: undefined as string | undefined }));
+// `fromCall` limits that to the named step's calls from the nth on (1-based; default: every call).
+// `silent` makes the store refuse it without any memento update (an "unavailable" answer), instead
+// of removing the entry the key already holds.
+const fixtureOverride = vi.hoisted(() => ({
+    incompleteDetail: undefined as string | undefined,
+    fromCall: 1,
+    silent: false,
+    calls: {} as Record<string, number>,
+}));
 vi.mock("../../../src/e2e/ciCacheEchoFixtures", async (importOriginal) => {
     const real = await importOriginal<typeof import("../../../src/e2e/ciCacheEchoFixtures")>();
     return {
         ...real,
-        completeDetail: (tag: string, name: string) => ({
-            ...real.completeDetail(tag, name),
-            ...(fixtureOverride.incompleteDetail === name && { complete: false }),
-        }),
+        completeDetail: (tag: string, name: string) => {
+            const call = (fixtureOverride.calls[name] = (fixtureOverride.calls[name] ?? 0) + 1);
+            return {
+                ...real.completeDetail(tag, name),
+                ...(fixtureOverride.incompleteDetail === name &&
+                    call >= fixtureOverride.fromCall && {
+                        complete: false,
+                        ...(fixtureOverride.silent && { outcome: "unavailable" as const }),
+                    }),
+            };
+        },
     };
 });
 
@@ -93,6 +108,9 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
 beforeEach(() => {
     vi.useFakeTimers();
     fixtureOverride.incompleteDetail = undefined;
+    fixtureOverride.fromCall = 1;
+    fixtureOverride.silent = false;
+    fixtureOverride.calls = {};
     generationOverride.sequence = undefined;
 });
 
@@ -181,6 +199,28 @@ describe("runCiCacheEchoTrials", () => {
         const memento = fakeMemento();
 
         await expect(settle(runCiCacheEchoTrials(contextOver(memento), CONFIG))).rejects.toThrow(
+            `CI cache echo probe: details.set did not take effect on ${DETAIL_CACHE_KEY}; ` +
+                "the probe's fixture is not persistable",
+        );
+    });
+
+    it("rejects an unpersistable B fixture when a repeated delay reuses the entry key", async () => {
+        // Two trials share the tag `u:d200:0`, so the second B's entry key is already in the payload
+        // from the first; only a fresh update proves the second write took effect.
+        fixtureOverride.incompleteDetail = "B";
+        fixtureOverride.fromCall = 2;
+        fixtureOverride.silent = true;
+        const memento = fakeMemento();
+
+        await expect(
+            settle(
+                runCiCacheEchoTrials(contextOver(memento), {
+                    ...CONFIG,
+                    delays: [200, 200],
+                    perDelay: 1,
+                }),
+            ),
+        ).rejects.toThrow(
             `CI cache echo probe: details.set did not take effect on ${DETAIL_CACHE_KEY}; ` +
                 "the probe's fixture is not persistable",
         );
