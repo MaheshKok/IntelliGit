@@ -13,16 +13,23 @@ vi.mock("vscode", () => ({}));
 // `fromCall` limits that to the named step's calls from the nth on (1-based; default: every call).
 // `silent` makes the store refuse it without any memento update (an "unavailable" answer), instead
 // of removing the entry the key already holds.
+// `unavailableSnapshot` makes the snapshot written under the named step one the real snapshot
+// store refuses without any memento update.
 const fixtureOverride = vi.hoisted(() => ({
     incompleteDetail: undefined as string | undefined,
     fromCall: 1,
     silent: false,
     calls: {} as Record<string, number>,
+    unavailableSnapshot: undefined as string | undefined,
 }));
 vi.mock("../../../src/e2e/ciCacheEchoFixtures", async (importOriginal) => {
     const real = await importOriginal<typeof import("../../../src/e2e/ciCacheEchoFixtures")>();
     return {
         ...real,
+        noneSnapshot: (tag: string, name: string) => ({
+            ...real.noneSnapshot(tag, name),
+            ...(fixtureOverride.unavailableSnapshot === name && { state: "unavailable" as const }),
+        }),
         completeDetail: (tag: string, name: string) => {
             const call = (fixtureOverride.calls[name] = (fixtureOverride.calls[name] ?? 0) + 1);
             return {
@@ -58,9 +65,19 @@ import {
     DEFAULT_STORAGE_KEY as SNAPSHOT_CACHE_KEY,
     clearGenerationKey,
 } from "../../../src/services/commitChecks/persistentCache";
-import { DEFAULT_STORAGE_KEY as DETAIL_CACHE_KEY } from "../../../src/services/commitChecks/detailPersistentCache";
+import {
+    CiDetailPersistentCache,
+    DEFAULT_STORAGE_KEY as DETAIL_CACHE_KEY,
+} from "../../../src/services/commitChecks/detailPersistentCache";
 
 const GENERATION_KEY = clearGenerationKey(SNAPSHOT_CACHE_KEY);
+const DETAIL_GENERATION_KEY = clearGenerationKey(DETAIL_CACHE_KEY);
+const SNAPSHOT_SET_REFUSED =
+    `CI cache echo probe: snapshots.set did not take effect on ${SNAPSHOT_CACHE_KEY}; ` +
+    "the probe's fixture is not persistable";
+const SNAPSHOT_CLEAR_REFUSED =
+    `CI cache echo probe: snapshots.clear did not take effect on ${GENERATION_KEY}; ` +
+    "the probe's fixture is not persistable";
 const CONFIG = { run: "u", delays: [200], perDelay: 2 };
 
 type Transform = (key: string, value: unknown, values: Map<string, unknown>) => unknown;
@@ -112,6 +129,7 @@ beforeEach(() => {
     fixtureOverride.fromCall = 1;
     fixtureOverride.silent = false;
     fixtureOverride.calls = {};
+    fixtureOverride.unavailableSnapshot = undefined;
     generationOverride.sequence = undefined;
 });
 
@@ -227,12 +245,13 @@ describe("runCiCacheEchoTrials", () => {
         );
     });
 
-    it.each([
-        ["the base clear leaves no generation behind", []],
-        ["step C's clear leaves no generation behind", ["first"]],
+    it.each<[string, (string | undefined)[]]>([
+        ["the base clear leaves no generation behind", [undefined]],
+        ["step C's clear leaves no generation behind", ["first", undefined]],
         ["step C's clear leaves the generation unchanged", ["same", "same"]],
     ])("throws when %s", async (_name, sequence) => {
-        generationOverride.sequence = sequence;
+        // The cleanup's two clears get valid generations, so only the trial's clear can refuse.
+        generationOverride.sequence = [...sequence, "cleanup-snapshot", "cleanup-detail"];
 
         // One trial only: a second trial's base clear would throw whatever C's clear did.
         await expect(
@@ -345,6 +364,145 @@ describe("runCiCacheEchoTrials", () => {
         expect(at(reads, "detail")).toEqual(expect.arrayContaining([1740, 3240]));
         expect(at(reads, "generation")).toContain(3240);
         expect(at(reads, "snapshot")).toContain(3240);
+    });
+
+    it("throws when the snapshot store refuses the fixture", async () => {
+        fixtureOverride.unavailableSnapshot = "A";
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), CONFIG)),
+        ).rejects.toThrow(SNAPSHOT_SET_REFUSED);
+    });
+
+    type SnapshotSet = CommitChecksPersistentCache["set"];
+
+    /** Replaces the snapshot store's `set` for step A's key; every other key is the real set. */
+    function overrideSnapshotSetA(
+        override: (realSet: SnapshotSet, ...args: Parameters<SnapshotSet>) => Promise<void>,
+        alsoAfterBase?: true,
+    ) {
+        const realSet = CommitChecksPersistentCache.prototype.set;
+        vi.spyOn(CommitChecksPersistentCache.prototype, "set").mockImplementation(async function (
+            this: CommitChecksPersistentCache,
+            key,
+            ...rest
+        ) {
+            const real: SnapshotSet = (...args) => realSet.apply(this, args);
+            if (key.endsWith(":A")) return override(real, key, ...rest);
+            await real(key, ...rest);
+            if (alsoAfterBase && key.endsWith(":base"))
+                await real(key.replace(/:base$/, ":A"), ...rest);
+        });
+    }
+
+    it("throws when a snapshot set issues no update although the payload already names its key", async () => {
+        // A store that skips a write it thinks it already made: the base write saved A's entry too.
+        overrideSnapshotSetA(async () => undefined, true);
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(SNAPSHOT_SET_REFUSED);
+    });
+
+    it("throws when a snapshot set updates the payload without its key", async () => {
+        overrideSnapshotSetA((real, key, ...rest) => real(`${key}:elsewhere`, ...rest));
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(SNAPSHOT_SET_REFUSED);
+    });
+
+    it("rejects a B detail the store removes instead of saving when a repeated delay reuses the entry key", async () => {
+        // The second B's entry key is already saved, so the store's refusal is a fresh update that
+        // removes it: only the entry-present check sees it.
+        fixtureOverride.incompleteDetail = "B";
+        fixtureOverride.fromCall = 2;
+        const memento = fakeMemento();
+
+        await expect(
+            settle(
+                runCiCacheEchoTrials(contextOver(memento), {
+                    ...CONFIG,
+                    delays: [200, 200],
+                    perDelay: 1,
+                }),
+            ),
+        ).rejects.toThrow(
+            `CI cache echo probe: details.set did not take effect on ${DETAIL_CACHE_KEY}; ` +
+                "the probe's fixture is not persistable",
+        );
+    });
+
+    it("throws when the base clear writes an empty snapshot payload instead of deleting it", async () => {
+        const realClear = CommitChecksPersistentCache.prototype.clear;
+        let clears = 0;
+        vi.spyOn(CommitChecksPersistentCache.prototype, "clear").mockImplementation(async function (
+            this: CommitChecksPersistentCache,
+        ) {
+            if (++clears > 1) return realClear.call(this);
+            const state = (this as unknown as { state: vscode.Memento }).state;
+            await state.update(GENERATION_KEY, "fresh-generation");
+            await state.update(SNAPSHOT_CACHE_KEY, { entries: [] });
+        });
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(fakeMemento()), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(SNAPSHOT_CLEAR_REFUSED);
+    });
+
+    it("reports a rolled-back generation write as a loss with no entry keys", async () => {
+        // The trial's second generation write is C's; the memento keeps the base clear's value.
+        let generationWrites = 0;
+        const memento = fakeMemento({}, (key, value, values) =>
+            key === GENERATION_KEY && ++generationWrites === 2 ? values.get(GENERATION_KEY) : value,
+        );
+
+        const summary = await settle(
+            runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 }),
+        );
+
+        expect(summary.losses).toEqual([
+            {
+                trial: "u:d200:0",
+                delay: 200,
+                key: "generation",
+                expected: "u:d200:0:C",
+                equals: "u:d200:0:base",
+                gotEntryKeys: [],
+            },
+        ]);
+    });
+
+    it("throws when the detail cleanup leaves the detail payload behind", async () => {
+        // A clear that resolves without deleting anything would make the next seed refuse the cache.
+        vi.spyOn(CiDetailPersistentCache.prototype, "clear").mockResolvedValue(undefined);
+        const memento = fakeMemento();
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(
+            `CI cache echo probe: details.clear did not take effect on ${DETAIL_GENERATION_KEY}; ` +
+                "the probe's fixture is not persistable",
+        );
+        expect(memento.get(DETAIL_CACHE_KEY)).toBeDefined();
+    });
+
+    it("throws when the snapshot cleanup issues no delete, and still clears the details", async () => {
+        // Writes: the trial's base clear and its C clear are real; the cleanup's does nothing.
+        const realClear = CommitChecksPersistentCache.prototype.clear;
+        let clears = 0;
+        vi.spyOn(CommitChecksPersistentCache.prototype, "clear").mockImplementation(async function (
+            this: CommitChecksPersistentCache,
+        ) {
+            if (++clears <= 2) return realClear.call(this);
+        });
+        const memento = fakeMemento();
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(SNAPSHOT_CLEAR_REFUSED);
+        expect(clears).toBe(3);
+        expect(memento.get(DETAIL_CACHE_KEY)).toBeUndefined();
     });
 
     it.each([

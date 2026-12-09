@@ -149,21 +149,32 @@ async function setDetail(probe: Probe, tag: string, name: string): Promise<unkno
     return probe.recorder.label(DETAIL_CACHE_KEY, `${tag}:${name}`);
 }
 
-/** Clears the snapshot store and returns the new generation it wrote. */
-async function clearSnapshots(probe: Probe, label: string): Promise<unknown> {
-    const before = probe.recorder.intendedValue(GENERATION_KEY);
+/** Clears one store and checks it wrote a new generation and a fresh delete of its payload. */
+async function clearStore(
+    probe: Probe,
+    store: { clear(): Promise<void> },
+    payloadKey: string,
+    operation: string,
+): Promise<void> {
+    const generationKey = clearGenerationKey(payloadKey);
+    const before = probe.recorder.intendedValue(generationKey);
     // At baseline the recorded payload is already undefined, so only a fresh delete proves it.
-    const payloadUpdates = probe.recorder.updateCount(SNAPSHOT_CACHE_KEY);
-    await probe.snapshots.clear();
-    const generation = probe.recorder.intendedValue(GENERATION_KEY);
+    const payloadUpdates = probe.recorder.updateCount(payloadKey);
+    await store.clear();
+    const generation = probe.recorder.intendedValue(generationKey);
     if (
         generation === undefined ||
         same(generation, before) ||
-        probe.recorder.updateCount(SNAPSHOT_CACHE_KEY) === payloadUpdates ||
-        probe.recorder.intendedValue(SNAPSHOT_CACHE_KEY) !== undefined
+        probe.recorder.updateCount(payloadKey) === payloadUpdates ||
+        probe.recorder.intendedValue(payloadKey) !== undefined
     ) {
-        throw notPersistable("snapshots.clear", GENERATION_KEY);
+        throw notPersistable(operation, generationKey);
     }
+}
+
+/** Clears the snapshot store and returns the new generation it wrote. */
+async function clearSnapshots(probe: Probe, label: string): Promise<unknown> {
+    await clearStore(probe, probe.snapshots, SNAPSHOT_CACHE_KEY, "snapshots.clear");
     probe.recorder.label(SNAPSHOT_CACHE_KEY, label);
     return probe.recorder.label(GENERATION_KEY, label);
 }
@@ -204,7 +215,10 @@ const runQueues = new WeakMap<object, Promise<unknown>>();
 /** Clears both CI stores, each one even when the other fails; returns every error. */
 async function cleanUp(probe: Probe): Promise<unknown[]> {
     const errors: unknown[] = [];
-    for (const clear of [() => probe.snapshots.clear(), () => probe.details.clear()]) {
+    for (const clear of [
+        () => clearStore(probe, probe.snapshots, SNAPSHOT_CACHE_KEY, "snapshots.clear"),
+        () => clearStore(probe, probe.details, DETAIL_CACHE_KEY, "details.clear"),
+    ]) {
         try {
             await clear();
         } catch (error) {
