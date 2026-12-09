@@ -1094,6 +1094,7 @@ describe("GitOps", () => {
             await expect(ops.getFileContentAtRef("--weird.txt", "HEAD")).resolves.toBe("content");
             expect((executor.run as ReturnType<typeof vi.fn>).mock.calls).toContainEqual([
                 ["show", "HEAD:--weird.txt"],
+                { env: { LC_ALL: "C" } },
             ]);
         });
 

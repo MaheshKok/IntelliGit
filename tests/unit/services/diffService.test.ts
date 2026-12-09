@@ -326,7 +326,7 @@ describe("diffService", () => {
         // attempted the load, and that it carried the correct parent ref as its left SideSpec.
         expect(mocks.runBinary).toHaveBeenCalledWith(
             ["cat-file", "-s", `${EMPTY_TREE_HASH}:src/a.ts`],
-            { maxOutputBytes: 64 },
+            { maxOutputBytes: 64, env: { LC_ALL: "C" } },
         );
         // The forced over-budget size still lands on the same vscode.diff fallback the
         // "opens a root-commit file diff" test above already verifies in full.
@@ -523,6 +523,55 @@ describe("diffService", () => {
             }),
             expect.any(Function),
             expect.any(Function),
+        );
+    });
+
+    it("shows a revision that lacks the file as an empty side instead of failing", async () => {
+        const context = { subscriptions: [] as Array<{ dispose(): void }> };
+        registerReadonlyDiffContentProvider(context as never);
+        const provider = mocks.registerTextDocumentContentProvider.mock.calls[0][1] as {
+            provideTextDocumentContent: (uri: { toString(): string }) => string;
+        };
+        const gitOps = makeGitOps();
+        (gitOps.getFileContentAtRef as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            new Error(
+                "git show abcdef1234567890:src/a.ts exited with 128: fatal: path 'src/a.ts' exists on disk, but not in 'abcdef1234567890'",
+            ),
+        );
+
+        await compareCommitInfoFileWithLocal(
+            { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+            "/repo",
+            gitOps,
+        );
+
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "src/a.ts (revision: abcdef1234567890) <-> Working Tree",
+        );
+        const leftUri = mocks.executeCommand.mock.calls[0][1] as { query: string };
+        expect(JSON.parse(leftUri.query).ref).toBe("abcdef1234567890");
+        expect(provider.provideTextDocumentContent(leftUri)).toBe("");
+    });
+
+    it("still reports a revision it cannot read", async () => {
+        const gitOps = makeGitOps();
+        (gitOps.getFileContentAtRef as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            new Error("git show nope:src/a.ts exited with 128: fatal: invalid object name 'nope'."),
+        );
+        mocks.showQuickPick.mockImplementationOnce(
+            async (items: Array<{ refName: string }>) => items[items.length - 1],
+        );
+        mocks.showInputBox.mockResolvedValueOnce("nope");
+
+        await compareEditorFileWithRevision(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
+
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Compare with revision failed: git show nope:src/a.ts exited with 128: fatal: invalid object name 'nope'.",
         );
     });
 

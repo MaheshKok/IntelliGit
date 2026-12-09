@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { TextDecoder } from "node:util";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
-import { isMissingGitPathError } from "../git/operations";
+import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
@@ -143,6 +143,7 @@ async function loadRef(
     try {
         const result = await executor.runBinary(["cat-file", "-s", objectPath], {
             maxOutputBytes: 64,
+            env: UNTRANSLATED_GIT_ENV,
         });
         size = parseSize(result.stdout);
     } catch (error) {
