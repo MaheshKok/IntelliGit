@@ -6,7 +6,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { logGitOpsWarning } from "../git/operationSupport";
-import { GitOps, isMissingGitPathError } from "../git/operations";
+import { GitOps, isPathMissingAtRefError } from "../git/operations";
 import { applyPatchTextToRepo } from "../git/patchApplication";
 import { getErrorMessage } from "../utils/errors";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
@@ -820,7 +820,7 @@ async function readFileAtRefOrEmpty(
     try {
         return await gitOps.getFileContentAtRef(filePath, ref);
     } catch (error) {
-        if (isMissingGitPathError(getErrorMessage(error).toLowerCase())) return "";
+        if (isPathMissingAtRefError(getErrorMessage(error), filePath, ref)) return "";
         throw error;
     }
 }

@@ -1,9 +1,13 @@
 /**
- * A file that an older revision lacks, read through a Git that translates its messages. Under a
- * Chinese locale Git reports that missing side in Chinese, which `isMissingGitPathError` cannot
- * read, so comparing an added file against that revision failed instead of showing it empty.
- * Whether this machine's Git translates depends on its build and installed catalogs, so the case
- * asks Git first and skips where it would prove nothing.
+ * Reading a path that a revision lacks, through real Git. A comparison shows that side empty only
+ * when the read is recognised as missing, so two things must hold on every platform:
+ *
+ * - A Git that translates its messages is still recognised. Under a Chinese locale Git reported
+ *   the missing side in Chinese, which the matchers cannot read, so comparing an added file against
+ *   that revision failed. Whether this machine's Git translates depends on its build and installed
+ *   catalogs, so that case asks Git first and skips where it would prove nothing.
+ * - Only Git's own diagnostic counts. The rejection also quotes the command, so a file named after
+ *   Git's wording must not turn an unknown revision into a missing file.
  */
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
@@ -16,7 +20,11 @@ vi.mock("vscode", () => ({}));
 
 import { loadDiffSide } from "../../../src/diff/sideLoader";
 import { GitExecutor } from "../../../src/git/executor";
-import { GitOps, isMissingGitPathError } from "../../../src/git/operations";
+import {
+    GitOps,
+    isMissingGitPathError,
+    isPathMissingAtRefError,
+} from "../../../src/git/operations";
 import { getErrorMessage } from "../../../src/utils/errors";
 
 // `LANGUAGE` picks the translation and gettext honours it under any locale except C;
@@ -35,7 +43,7 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
     try {
         await promise;
     } catch (error) {
-        return getErrorMessage(error).toLowerCase();
+        return getErrorMessage(error);
     }
     throw new Error("Expected Git to reject the read.");
 }
@@ -61,20 +69,21 @@ afterEach(async () => {
 });
 
 describe("a file an older revision lacks, read through a translating Git", () => {
-    it("is still recognised as missing on both read paths", async (context) => {
+    it("is still recognised as missing on every read path", async (context) => {
         const executor = new GitExecutor(root, undefined, CHINESE_GIT_ENV);
         const asConfigured = await rejectionMessage(
             executor.run(["show", `${beforeAdd}:${ADDED}`]),
         );
         context.skip(
-            isMissingGitPathError(asConfigured),
+            isMissingGitPathError(asConfigured.toLowerCase()),
             "This Git does not translate its messages.",
         );
 
         const viaShow = await rejectionMessage(
             new GitOps(executor).getFileContentAtRef(ADDED, beforeAdd),
         );
-        expect(isMissingGitPathError(viaShow)).toBe(true);
+        expect(isMissingGitPathError(viaShow.toLowerCase())).toBe(true);
+        expect(isPathMissingAtRefError(viaShow, ADDED, beforeAdd)).toBe(true);
         await expect(
             loadDiffSide({
                 repoRoot: root,
@@ -83,5 +92,32 @@ describe("a file an older revision lacks, read through a translating Git", () =>
                 executor,
             }),
         ).resolves.toEqual({ status: "missing" });
+    });
+});
+
+describe("Git's missing-path diagnostic for a revision", () => {
+    it("is recognised whether or not the file is on disk", async () => {
+        const ops = new GitOps(new GitExecutor(root));
+        const onDisk = await rejectionMessage(ops.getFileContentAtRef(ADDED, beforeAdd));
+        const nowhere = await rejectionMessage(ops.getFileContentAtRef("src/never.txt", beforeAdd));
+
+        expect(onDisk).toContain("exists on disk, but not in");
+        expect(isPathMissingAtRefError(onDisk, ADDED, beforeAdd)).toBe(true);
+        expect(nowhere).toContain("does not exist in");
+        expect(isPathMissingAtRefError(nowhere, "src/never.txt", beforeAdd)).toBe(true);
+    });
+
+    it("is not faked by a file named after its wording", async () => {
+        const name = "does not exist in.txt";
+        await writeFile(path.join(root, name), "named like the diagnostic\n");
+        git("add", "-A");
+        git("commit", "-q", "-m", "add a file named like the diagnostic");
+
+        const message = await rejectionMessage(
+            new GitOps(new GitExecutor(root)).getFileContentAtRef(name, "nope"),
+        );
+
+        expect(message).toContain(name);
+        expect(isPathMissingAtRefError(message, name, "nope")).toBe(false);
     });
 });

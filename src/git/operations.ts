@@ -2302,6 +2302,21 @@ export function isMissingGitPathError(message: string): boolean {
     );
 }
 
+/**
+ * Returns whether `getFileContentAtRef` was rejected only because `ref` lacks `filePath`, given
+ * the path and ref as Git received them.
+ *
+ * The rejection quotes the command, file name included, before Git's own message, so searching it
+ * for Git's wording would let a file named `does not exist in.txt` turn an unknown ref into a
+ * missing file. Only Git's whole diagnostic for this path and ref, at the end, counts.
+ */
+export function isPathMissingAtRefError(message: string, filePath: string, ref: string): boolean {
+    return [
+        `fatal: path '${filePath}' does not exist in '${ref}'`,
+        `fatal: path '${filePath}' exists on disk, but not in '${ref}'`,
+    ].some((diagnostic) => message.endsWith(diagnostic));
+}
+
 /** Returns whether an untracked-file fallback found no third parent on an otherwise valid stash. */
 function isMissingStashUntrackedParentError(message: string): boolean {
     return message.includes("invalid object name") || message.includes("bad revision");
