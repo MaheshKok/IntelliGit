@@ -818,7 +818,9 @@ async function readFileAtRefOrEmpty(
     ref: string,
 ): Promise<string> {
     try {
-        return await gitOps.getFileContentAtRef(filePath, ref);
+        // The exact name, as the viewer reads it. A trimmed one can be another file, and Git
+        // would then report a name the check below never matches.
+        return await gitOps.getFileContentAtRef(filePath, ref, { listedName: true });
     } catch (error) {
         if (isPathMissingAtRefError(getErrorMessage(error), filePath, ref)) return "";
         throw error;
