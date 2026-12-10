@@ -29,6 +29,7 @@ import { ShelfStore } from "../shelf/store";
 import { resolveShelfPaths } from "../shelf/paths";
 import { readShelfSettings } from "./shelfSettings";
 import { reconcileRebaseSessionsOnActivation } from "./rebaseReconciliation";
+import { setShutdownDrain } from "./shutdownDrain";
 import {
     discoverGitRepositories,
     type DiscoveredRepository,
@@ -310,6 +311,8 @@ export async function activateRepositoryMode(
     const commitCiDetailStore = new CiDetailPersistentCache(ciCacheState(context), {
         fence: ciActionFences,
     });
+    const usualDurations = new UsualDurationCache({ store: ciCacheState(context) });
+    void deleteGlobalCiCaches(context.globalState);
     const commitChecksService = new CommitChecksService({
         ...commitChecksCacheTtls,
         persistentCache: commitChecksStore,
@@ -321,9 +324,15 @@ export async function activateRepositoryMode(
         persistentCache: commitCiDetailStore,
         trace: ciTrace,
         fences: ciActionFences,
-        usualDurations: new UsualDurationCache({ store: ciCacheState(context) }),
+        usualDurations,
     });
-    void deleteGlobalCiCaches(context.globalState);
+    // A clear still writing when the window closes must reach VS Code first (see `deactivate`).
+    setShutdownDrain(() =>
+        Promise.all([
+            commitChecksService.whenClearSettled(),
+            commitCiDetailService.whenClearSettled(),
+        ]),
+    );
     // CI logs live in this window's memory only (owner path C). An E2E run serves the logs it
     // seeded; otherwise the job's provider downloads it through its request gate.
     const providerOf = (source: CiLogSource) =>

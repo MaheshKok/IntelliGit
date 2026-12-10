@@ -16,6 +16,7 @@ import { setDiffViewerExtensionUri } from "./diff/diffViewerOpener";
 import { registerDiffViewSwitch } from "./diff/diffViewSwitch";
 import { registerEditableDiffEditorProvider } from "./views/EditableDiffEditorProvider";
 import { assertWorkspaceExtensionHost } from "./activation/workspaceHost";
+import { whenShutdownDrained } from "./activation/shutdownDrain";
 import {
     queueGlobalStateWrites,
     whenGlobalStateWritesSettled,
@@ -73,8 +74,10 @@ export async function activate(vscodeContext: vscode.ExtensionContext): Promise<
  * Provides VS Code's extension shutdown hook.
  *
  * Disposables registered in `context.subscriptions` do the teardown; the returned promise keeps
- * VS Code waiting until globalState writes still in the write queue have reached it.
+ * VS Code waiting until CI cache clears still writing, and globalState writes still in the write
+ * queue, have reached it.
  */
-export function deactivate(): Promise<void> {
-    return whenGlobalStateWritesSettled();
+export async function deactivate(): Promise<void> {
+    await whenShutdownDrained();
+    await whenGlobalStateWritesSettled();
 }
