@@ -31,9 +31,6 @@ import { getErrorMessage } from "../../../src/utils/errors";
 // en_US.UTF-8 is the non-C locale most machines have installed.
 const CHINESE_GIT_ENV = { LANGUAGE: "zh_CN", LC_ALL: "en_US.UTF-8" };
 const ADDED = "src/added.txt";
-// Like the range-diff reader's cases, a name with edge spaces stays on POSIX: Windows drops
-// trailing ones.
-const itPosix = process.platform === "win32" ? it.skip : it;
 
 let root: string;
 let beforeAdd: string;
@@ -124,7 +121,7 @@ describe("Git's missing-path diagnostic for a revision", () => {
         expect(isPathMissingAtRefError(message, name, "nope")).toBe(false);
     });
 
-    itPosix("is matched for the exact name the read used, edge space included", async () => {
+    it("is matched for the exact name the read used, leading space included", async () => {
         const name = " lead.txt";
         await writeFile(path.join(root, name), "a name with a leading space\n");
 
