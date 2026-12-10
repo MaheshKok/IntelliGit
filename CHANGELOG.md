@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.56] - 2026-12-10
+
+### Fixed
+
+- CI results IntelliGit has loaded are now saved per workspace, so VS Code can no longer replace them with an older copy. After updating, each workspace loads its CI results fresh once.
+
 ## [0.43.55] - 2026-12-07
 
 ### Changed

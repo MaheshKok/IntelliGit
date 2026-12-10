@@ -21,10 +21,10 @@ const USUAL_TTL_MS = 24 * 60 * 60 * 1000;
 export const STORE_KEY = "intelligit.commitChecks.usualDurations";
 /**
  * A clear writes its token here and under the entries key; readers take the newer of the two
- * (see {@link newerEpoch}). One window cannot undo its own clear: VS Code applies each update to
- * memory at once, in call order. Across windows this covers one late write of an older token to
- * either key; late writes to both keys can still revert a clear, which is the cross-window
- * ordering PLAN.md puts out of scope (handoff, Open risks).
+ * (see {@link newerEpoch}). The store is per workspace, so only this window writes it, and one
+ * window cannot undo its own clear: VS Code applies each update to memory at once, in call order.
+ * Two caches over one store (as in tests) are covered for one late write of an older token to
+ * either key.
  */
 export const EPOCH_KEY = "intelligit.commitChecks.usualDurationsEpoch";
 /** Saved baselines kept at most; the oldest are dropped first. */
@@ -32,7 +32,7 @@ const MAX_SAVED = 200;
 
 /** Options of {@link UsualDurationCache}. */
 interface UsualDurationCacheOptions {
-    /** Keeps baselines across windows and restarts (the extension's global state). */
+    /** Keeps baselines across restarts (the workspace's state, in production). */
     readonly store?: Pick<vscode.Memento, "get" | "update">;
     /** Injectable clock for tests. */
     readonly now?: () => number;
@@ -131,7 +131,7 @@ export class UsualDurationCache {
     /**
      * Creates an empty cache.
      *
-     * @param options - Where baselines are kept across windows, and the clock.
+     * @param options - Where baselines are kept across restarts, and the clock.
      */
     constructor(options: UsualDurationCacheOptions = {}) {
         this.store = options.store;
@@ -144,7 +144,7 @@ export class UsualDurationCache {
         const stored = this.readStored();
         const epoch = this.epochOf(stored);
         const hit = this.entries.get(key);
-        // A clear in any window changes the epoch, so a baseline from before it is never reused.
+        // A clear of this store changes the epoch, so a baseline from before it is never reused.
         if (hit && hit.epoch === epoch && now - hit.at < USUAL_TTL_MS) return hit.value;
         const saved = stored.entries[key];
         if (saved && now - saved.at < USUAL_TTL_MS) {
@@ -170,9 +170,9 @@ export class UsualDurationCache {
     }
 
     /**
-     * Drops every baseline, saved ones too, in every window; a fetch already under way, here or
-     * in another window, is not kept. The new epoch is written at once, not queued behind saves,
-     * and ranks above every epoch this window has seen, so no older write can revert it.
+     * Drops every baseline, saved ones too, in this cache's store; a fetch already under way is
+     * not kept. The new epoch is written at once, not queued behind saves, and ranks above every
+     * epoch this window has seen, so no older write can revert it.
      */
     clear(): void {
         this.generation += 1;
@@ -199,7 +199,7 @@ export class UsualDurationCache {
         }
     }
 
-    /** Saves `saved` unless a clear (here or in another window) happened since `epoch`. */
+    /** Saves `saved` unless a clear of this store happened since `epoch`. */
     private save(key: string, saved: Saved, epoch: string): void {
         const store = this.store;
         if (!store) return;

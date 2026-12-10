@@ -2695,6 +2695,74 @@ describe("view providers integration", () => {
         }
     });
 
+    it("keeps the CI caches in workspaceState and deletes the old global payloads at activation", async () => {
+        const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY, clearGenerationKey } =
+            await import("../../../src/services/commitChecks/persistentCache");
+        const { DEFAULT_STORAGE_KEY: DETAIL_CACHE_KEY } =
+            await import("../../../src/services/commitChecks/detailPersistentCache");
+        const { STORE_KEY: USUAL_DURATIONS_KEY, EPOCH_KEY: USUAL_DURATIONS_EPOCH_KEY } =
+            await import("../../../src/services/commitChecks/ciTiming");
+        const { activateRepositoryMode } = await import("../../../src/activation/repositoryMode");
+        const payloadKeys = [SNAPSHOT_CACHE_KEY, DETAIL_CACHE_KEY, USUAL_DURATIONS_KEY];
+        const markerKeys = [
+            clearGenerationKey(SNAPSHOT_CACHE_KEY),
+            clearGenerationKey(DETAIL_CACHE_KEY),
+            USUAL_DURATIONS_EPOCH_KEY,
+        ];
+        const ciKeys = [...payloadKeys, ...markerKeys];
+        const workspace = createMemento();
+        const global = createMemento(Object.fromEntries(ciKeys.map((key) => [key, "old"])));
+
+        await activateRepositoryMode(
+            {
+                extensionUri: vscodeMock.Uri.file("/ext"),
+                subscriptions: [],
+                workspaceState: workspace,
+                globalState: global,
+                secrets: {},
+            } as never,
+            [{ root: "/workspace", label: "workspace" }],
+        );
+        // The cleanup deletes the three old payloads and leaves the three markers.
+        await vi.waitFor(() => expect(global.get(USUAL_DURATIONS_KEY)).toBeUndefined());
+        expect(global.get(SNAPSHOT_CACHE_KEY)).toBeUndefined();
+        expect(global.get(DETAIL_CACHE_KEY)).toBeUndefined();
+        for (const marker of markerKeys) expect(global.get(marker)).toBe("old");
+        global.update.mockClear();
+
+        const configListeners = (
+            vscodeMock.workspace.onDidChangeConfiguration.mock.calls as unknown as [
+                (event: { affectsConfiguration(section: string): boolean }) => void,
+            ][]
+        ).map(([listener]) => listener);
+        for (const listener of configListeners) {
+            listener({ affectsConfiguration: (section) => section === "intelligit.commitChecks" });
+        }
+
+        // Each store's clear writes its own marker in the workspace's store, one per assertion.
+        await vi.waitFor(() =>
+            expect(workspace.update).toHaveBeenCalledWith(
+                clearGenerationKey(DETAIL_CACHE_KEY),
+                expect.any(String),
+            ),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            clearGenerationKey(SNAPSHOT_CACHE_KEY),
+            expect.any(String),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            clearGenerationKey(DETAIL_CACHE_KEY),
+            expect.any(String),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            USUAL_DURATIONS_EPOCH_KEY,
+            expect.any(String),
+        );
+        expect(
+            global.update.mock.calls.filter(([key]) => ciKeys.includes(key)).map(([key]) => key),
+        ).toEqual([]);
+    });
+
     it("registers the CI log document and clears the log store with the CI caches", async () => {
         const { CiLogMemoryStore } =
             await import("../../../src/services/commitChecks/ciLogMemoryStore");

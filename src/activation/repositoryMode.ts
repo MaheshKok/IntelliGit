@@ -46,7 +46,7 @@ import { CommitChecksPersistentCache } from "../services/commitChecks/persistent
 import { CommitCiDetailService } from "../services/commitChecks/detailService";
 import { CiDetailPersistentCache } from "../services/commitChecks/detailPersistentCache";
 import { UsualDurationCache } from "../services/commitChecks/ciTiming";
-import { ciCacheState } from "../services/commitChecks/ciCacheState";
+import { ciCacheState, deleteGlobalCiCaches } from "../services/commitChecks/ciCacheState";
 import { CiGenerations } from "../services/commitChecks/ciGenerations";
 import { CiActionFenceStore, stampKeepAge } from "../services/commitChecks/ciActionFence";
 import { CommitStampFiles } from "../services/commitChecks/commitStampFiles";
@@ -323,6 +323,7 @@ export async function activateRepositoryMode(
         fences: ciActionFences,
         usualDurations: new UsualDurationCache({ store: ciCacheState(context) }),
     });
+    void deleteGlobalCiCaches(context.globalState);
     // CI logs live in this window's memory only (owner path C). An E2E run serves the logs it
     // seeded; otherwise the job's provider downloads it through its request gate.
     const providerOf = (source: CiLogSource) =>

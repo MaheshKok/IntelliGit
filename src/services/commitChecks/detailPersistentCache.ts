@@ -59,7 +59,7 @@ interface PersistedDetailPayload {
     generation: string | undefined;
 }
 
-/** VS Code globalState-backed cache for complete, fully covered CI details. */
+/** Per-workspace VS Code Memento cache for complete, fully covered CI details. */
 export class CiDetailPersistentCache {
     private readonly storageKey: string;
     private readonly maxEntries: number;
@@ -71,7 +71,7 @@ export class CiDetailPersistentCache {
     /**
      * Creates a bounded persistent detail cache.
      *
-     * @param state - VS Code globalState-compatible storage.
+     * @param state - VS Code Memento-compatible storage (the workspace's, in production).
      * @param options - Storage key, age, capacity, and clock overrides.
      */
     constructor(
@@ -141,9 +141,9 @@ export class CiDetailPersistentCache {
         await this.enqueue(async () => {
             const payload = this.read();
             const stamp = this.fence?.stampOf(detail.hash);
-            // Nothing fetched while a re-run or cancel is held reaches disk. A clear, or a
-            // re-run or cancel, in any window since the fetch started outdates the detail,
-            // so it neither saves nor removes the entry a newer fetch may have saved.
+            // Nothing fetched while a re-run or cancel is held reaches disk. A clear of this
+            // store, or a re-run or cancel in any window, since the fetch started outdates the
+            // detail, so it neither saves nor removes the entry a newer fetch may have saved.
             if (isHeldStamp(stamp)) return;
             if (write && (write.generation !== payload.generation || write.stamp !== stamp)) return;
             if (!persistable) {
@@ -195,8 +195,8 @@ export class CiDetailPersistentCache {
      * @param key - Detail cache key.
      * @param writeId - When given, removes the entry only while it is that unconfirmed
      *   write, so a newer entry under the key stays.
-     * @param write - A fetch's start generation and stamp: a clear, or a re-run or cancel in
-     *   any window, since then keeps the entry, as {@link set} does.
+     * @param write - A fetch's start generation and stamp: a clear of this store, or a re-run
+     *   or cancel in any window, since then keeps the entry, as {@link set} does.
      */
     async delete(key: string, writeId?: string, write?: PersistentWrite): Promise<void> {
         await this.enqueue(async () => {
@@ -224,7 +224,7 @@ export class CiDetailPersistentCache {
 
     /**
      * Removes every persisted detail of one commit, under any key, in order with every
-     * queued read and write; another window may have saved it.
+     * queued read and write; a fetch that started earlier may have saved it.
      *
      * @param hash - Commit hash.
      */
@@ -243,8 +243,8 @@ export class CiDetailPersistentCache {
 
     /**
      * Clears every persisted detail, in order with every queued read and write; a new
-     * clear generation makes a write another window started before it unreadable when
-     * it lands later. When removing the key fails, an empty payload is written over it
+     * clear generation makes a write from a fetch started before it unreadable when it
+     * lands later. When removing the key fails, an empty payload is written over it
      * so a restart cannot read the old entries; the clear still rejects so the caller
      * fails closed.
      */
@@ -267,7 +267,7 @@ export class CiDetailPersistentCache {
 
     /**
      * Reads the generation before the payload and carries it into the write, so a clear
-     * from another window landing after this read leaves the write stamped stale (a miss).
+     * of this store landing after this read leaves the write stamped stale (a miss).
      */
     private read(): PersistedDetailPayload {
         const current = this.generation();

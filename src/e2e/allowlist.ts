@@ -34,9 +34,9 @@ export const CI_CACHE_ECHO_TRIGGER_KEY = "intelligit.e2e.ciCacheEcho";
  * Memento keys the E2E control channel may read, seed, or reset, grouped by scope.
  *
  * Sourced from real production call sites: workspace-scoped repository selection
- * (`src/activation/common.ts`, `src/activation/repositoryMode.ts`) and global-scoped
- * review-prompt/commit-checks caches (`src/services/reviewPrompt.ts`,
- * `src/services/commitChecks/persistentCache.ts`). Extend this list when a new durable
+ * (`src/activation/common.ts`, `src/activation/repositoryMode.ts`) and commit-checks cache
+ * (`src/services/commitChecks/persistentCache.ts`, through `ciCacheState`), and global-scoped
+ * review-prompt keys (`src/services/reviewPrompt.ts`). Extend this list when a new durable
  * Memento key needs E2E coverage -- never widen a match to a pattern for Memento keys,
  * since they are few and fixed.
  */
@@ -50,11 +50,12 @@ export const MEMENTO_ALLOWLIST: Readonly<Record<MementoScope, readonly Allowlist
         // E2E-only trigger of the CI cache slow-echo trials (src/e2e/ciCacheEcho.ts); routing only,
         // never written; the probe picks its memento through ciCacheState.
         exact(CI_CACHE_ECHO_TRIGGER_KEY),
+        // A literal: persistentCache.ts imports node:crypto, which this module must not.
+        exact("intelligit.commitChecks.cache.v1"),
     ],
     global: [
         exact("intelligit.reviewPrompt.status"),
         exact("intelligit.reviewPrompt.installedAt"),
-        exact("intelligit.commitChecks.cache.v1"),
         // E2E-only trigger of the echo trials (src/e2e/globalStateEcho.ts); no production code writes it.
         exact(GLOBAL_STATE_ECHO_TRIGGER_KEY),
     ],

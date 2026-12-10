@@ -14,6 +14,7 @@ import {
     SECRET_ALLOWLIST,
     WEBVIEW_STATE_ALLOWLIST,
 } from "../../../src/e2e/allowlist";
+import { DEFAULT_STORAGE_KEY as SNAPSHOT_CACHE_KEY } from "../../../src/services/commitChecks/persistentCache";
 
 describe("Memento allowlist", () => {
     it("allows every real workspace-scoped key", () => {
@@ -26,7 +27,12 @@ describe("Memento allowlist", () => {
     it("allows every real global-scoped key", () => {
         expect(isAllowedMementoKey("global", "intelligit.reviewPrompt.status")).toBe(true);
         expect(isAllowedMementoKey("global", "intelligit.reviewPrompt.installedAt")).toBe(true);
-        expect(isAllowedMementoKey("global", "intelligit.commitChecks.cache.v1")).toBe(true);
+    });
+
+    it("allows the commit-checks cache in workspace scope only, where the store keeps it", () => {
+        // The store's own constant, so the allowlist literal cannot drift from the real key.
+        expect(isAllowedMementoKey("workspace", SNAPSHOT_CACHE_KEY)).toBe(true);
+        expect(isAllowedMementoKey("global", SNAPSHOT_CACHE_KEY)).toBe(false);
     });
 
     it("rejects an unlisted key even when it looks plausible", () => {
