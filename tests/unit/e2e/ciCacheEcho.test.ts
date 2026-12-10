@@ -362,6 +362,32 @@ describe("runCiCacheEchoTrials", () => {
         );
     });
 
+    /** After cleanup deletes the snapshot payload, an echo 20 ms later brings the last fixture back. */
+    function restoreSnapshotAfterCleanup(): Transform {
+        let deletes = 0;
+        let fixture: unknown;
+        return (key, value, values) => {
+            if (key !== SNAPSHOT_CACHE_KEY) return value;
+            // Step C's clear already deleted the payload, so the echo brings back the last one saved.
+            if (value !== undefined) fixture = value;
+            // With one trial the snapshot payload is deleted by the base clear, step C's clear,
+            // then cleanup, so the third delete is cleanup's.
+            else if (++deletes === 3) setTimeout(() => values.set(SNAPSHOT_CACHE_KEY, fixture), 20);
+            return value;
+        };
+    }
+
+    it("reports a cleanup failure when an echo brings only the snapshot fixture back after cleanup", async () => {
+        const memento = fakeMemento({}, restoreSnapshotAfterCleanup());
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(
+            `CI cache echo probe: cleanup did not last; a probe payload came back on ${SNAPSHOT_CACHE_KEY}`,
+        );
+        expect(memento.get(DETAIL_CACHE_KEY)).toBeUndefined();
+    });
+
     it("still reports the losses when an echo also brings a fixture back after cleanup", async () => {
         // The losses are what the run shows, so the cleanup failure comes with them, not instead.
         let rollback: { previous: unknown } | undefined;
