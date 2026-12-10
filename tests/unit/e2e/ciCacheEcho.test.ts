@@ -213,6 +213,33 @@ describe("runCiCacheEchoTrials", () => {
         ]);
     });
 
+    it("keeps B as the intended value when the memento changes B's write argument in place", async () => {
+        // The memento keeps the very object it was handed and then drops B's entry from it, so
+        // only the recorder's own copy still says what B wrote.
+        const memento = fakeMemento({}, (key, value) => {
+            const payload = value as { entries?: { key: string }[] } | undefined;
+            if (key === DETAIL_CACHE_KEY && payload?.entries) {
+                payload.entries = payload.entries.filter(
+                    (entry) => !entry.key.endsWith(":B#detail"),
+                );
+            }
+            return value;
+        });
+
+        const summary = await settle(
+            runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 }),
+        );
+
+        expect(summary.losses).toEqual([
+            expect.objectContaining({
+                trial: "u:d200:0",
+                key: "detail",
+                expected: "u:d200:0:B",
+                gotEntryKeys: ["u:d200:0:base#detail"],
+            }),
+        ]);
+    });
+
     it("throws when a store refuses the fixture", async () => {
         fixtureOverride.incompleteDetail = "base";
         const memento = fakeMemento();
@@ -310,6 +337,57 @@ describe("runCiCacheEchoTrials", () => {
             settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
         ).rejects.toThrow("clear failed");
         expect(memento.get(DETAIL_CACHE_KEY)).toBeUndefined();
+    });
+
+    /** After cleanup deletes the detail payload, an echo 20 ms later brings the fixture back. */
+    function restoreDetailAfterCleanup(transform?: Transform): Transform {
+        return (key, value, values) => {
+            const stored = transform ? transform(key, value, values) : value;
+            // Only cleanup clears the detail store, so this delete is cleanup's.
+            if (key === DETAIL_CACHE_KEY && value === undefined) {
+                const fixture = values.get(DETAIL_CACHE_KEY);
+                setTimeout(() => values.set(DETAIL_CACHE_KEY, fixture), 20);
+            }
+            return stored;
+        };
+    }
+
+    it("reports a cleanup failure when an echo brings a fixture back after cleanup", async () => {
+        const memento = fakeMemento({}, restoreDetailAfterCleanup());
+
+        await expect(
+            settle(runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 })),
+        ).rejects.toThrow(
+            `CI cache echo probe: cleanup did not last; a probe payload came back on ${DETAIL_CACHE_KEY}`,
+        );
+    });
+
+    it("still reports the losses when an echo also brings a fixture back after cleanup", async () => {
+        // The losses are what the run shows, so the cleanup failure comes with them, not instead.
+        let rollback: { previous: unknown } | undefined;
+        const memento = fakeMemento(
+            {},
+            restoreDetailAfterCleanup((key, value, values) => {
+                if (key === DETAIL_CACHE_KEY && value !== undefined)
+                    rollback = { previous: values.get(DETAIL_CACHE_KEY) };
+                if (key === GENERATION_KEY && rollback) {
+                    values.set(DETAIL_CACHE_KEY, rollback.previous);
+                    rollback = undefined;
+                }
+                return value;
+            }),
+        );
+
+        const summary = await settle(
+            runCiCacheEchoTrials(contextOver(memento), { ...CONFIG, perDelay: 1 }),
+        );
+
+        expect(summary.losses).toEqual([
+            expect.objectContaining({ key: "detail", expected: "u:d200:0:B" }),
+        ]);
+        expect(summary.cleanupFailure).toBe(
+            `CI cache echo probe: cleanup did not last; a probe payload came back on ${DETAIL_CACHE_KEY}`,
+        );
     });
 
     it("keeps faithful storage loss-free with two overlapping seed requests", async () => {

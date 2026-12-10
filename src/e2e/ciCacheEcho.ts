@@ -35,7 +35,7 @@ const MEMENTO_KEYS: Readonly<Record<ProbeKey, string>> = {
 };
 
 /** One key whose value after a trial's settle is not the value the trial gave it last. */
-export interface CiCacheEchoLoss {
+interface CiCacheEchoLoss {
     trial: string;
     delay: number;
     key: ProbeKey;
@@ -54,6 +54,8 @@ export interface CiCacheEchoSummary {
     /** Trials whose detail write had already lost its value when C started. */
     staleAtC: number;
     losses: CiCacheEchoLoss[];
+    /** Set when a probe payload came back after cleanup in a run that also lost values; with no losses that failure is thrown instead. */
+    cleanupFailure?: string;
 }
 
 /**
@@ -235,7 +237,8 @@ async function cleanUp(probe: Probe): Promise<unknown[]> {
  * @param context - The context the extension's own code uses, so the trials see its wrapping.
  * @param value - The seeded `{ run, delays, perDelay }`.
  * @throws When the seeded value has another shape, when the CI cache already holds data (the
- *   probe's clears would wipe it), or when a store refuses a probe write.
+ *   probe's clears would wipe it), when a store refuses a probe write, or when a probe payload
+ *   comes back after cleanup in a run with no losses.
  */
 export async function runCiCacheEchoTrials(
     context: Pick<vscode.ExtensionContext, "globalState" | "workspaceState">,
@@ -291,5 +294,14 @@ async function runExclusive(
     // A cleanup failure never displaces the trial's own error.
     if (trialError) throw trialError.error;
     if (cleanupErrors.length > 0) throw cleanupErrors[0];
-    return summary;
+    // An echo can still bring a fixture back after cleanup; a later write would then save it.
+    await sleep(SETTLE_MS);
+    const restored = [SNAPSHOT_CACHE_KEY, DETAIL_CACHE_KEY].filter(
+        (key) => memento.get(key) !== undefined,
+    );
+    if (restored.length === 0) return summary;
+    const cleanupFailure = `CI cache echo probe: cleanup did not last; a probe payload came back on ${restored.join(", ")}`;
+    // The losses are what the run shows, so the cleanup failure comes with them, never instead.
+    if (summary.losses.length > 0) return { ...summary, cleanupFailure };
+    throw new Error(cleanupFailure);
 }
