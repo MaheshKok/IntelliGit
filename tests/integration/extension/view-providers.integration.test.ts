@@ -2861,6 +2861,86 @@ describe("view providers integration", () => {
         },
     );
 
+    it.each([["snapshot"], ["detail"]] as const)(
+        "stops waiting for a %s cache clear that never settles and still drains the global queue",
+        async (store) => {
+            const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY, clearGenerationKey } =
+                await import("../../../src/services/commitChecks/persistentCache");
+            const { DEFAULT_STORAGE_KEY: DETAIL_CACHE_KEY } =
+                await import("../../../src/services/commitChecks/detailPersistentCache");
+            const { activateRepositoryMode } =
+                await import("../../../src/activation/repositoryMode");
+            const { queueGlobalStateWrites } =
+                await import("../../../src/activation/globalStateQueue");
+            const { deactivate } = await import("../../../src/extension");
+            const held = clearGenerationKey(
+                store === "snapshot" ? SNAPSHOT_CACHE_KEY : DETAIL_CACHE_KEY,
+            );
+            const workspace = createMemento();
+            const unheldUpdate = workspace.update.getMockImplementation()!;
+            // The clear's first write never settles.
+            workspace.update.mockImplementation((key, value) =>
+                key === held ? new Promise<void>(() => undefined) : unheldUpdate(key, value),
+            );
+            // A global write that is still queued when deactivate runs.
+            const realGlobal = createMemento();
+            const unheldGlobalUpdate = realGlobal.update.getMockImplementation()!;
+            let releaseGlobal!: () => void;
+            const globalGate = new Promise<void>((resolve) => (releaseGlobal = resolve));
+            realGlobal.update.mockImplementation(async (key, value) => {
+                await globalGate;
+                return unheldGlobalUpdate(key, value);
+            });
+            const { globalState } = queueGlobalStateWrites({ globalState: realGlobal } as never);
+            void globalState.update("some.key", 1);
+
+            await activateRepositoryMode(
+                {
+                    extensionUri: vscodeMock.Uri.file("/ext"),
+                    subscriptions: [],
+                    workspaceState: workspace,
+                    globalState: createMemento(),
+                    secrets: {},
+                } as never,
+                [{ root: "/workspace", label: "workspace" }],
+            );
+            const configListeners = (
+                vscodeMock.workspace.onDidChangeConfiguration.mock.calls as unknown as [
+                    (event: { affectsConfiguration(section: string): boolean }) => void,
+                ][]
+            ).map(([listener]) => listener);
+            for (const listener of configListeners) {
+                listener({
+                    affectsConfiguration: (section) => section === "intelligit.commitChecks",
+                });
+            }
+            await vi.waitFor(() =>
+                expect(workspace.update).toHaveBeenCalledWith(held, expect.any(String)),
+            );
+
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                let settled = false;
+                void deactivate().then(() => (settled = true));
+                // VS Code gives deactivate 5 s, so the CI wait must give up before that.
+                await vi.advanceTimersByTimeAsync(4_999);
+                expect(
+                    settled,
+                    "deactivate stopped waiting for the global queue after the CI wait ended",
+                ).toBe(false);
+                releaseGlobal();
+                await vi.advanceTimersByTimeAsync(0);
+                expect(
+                    settled,
+                    `deactivate still waited for the ${store} clear that never settles`,
+                ).toBe(true);
+            } finally {
+                vi.useRealTimers();
+                releaseGlobal();
+            }
+        },
+    );
+
     it("registers the CI log document and clears the log store with the CI caches", async () => {
         const { CiLogMemoryStore } =
             await import("../../../src/services/commitChecks/ciLogMemoryStore");

@@ -74,8 +74,10 @@ export async function activate(vscodeContext: vscode.ExtensionContext): Promise<
  * Provides VS Code's extension shutdown hook.
  *
  * Disposables registered in `context.subscriptions` do the teardown; the returned promise keeps
- * VS Code waiting until CI cache clears still writing, and globalState writes still in the write
- * queue, have reached it.
+ * VS Code waiting until CI cache clears still writing (for a bounded time) and globalState writes
+ * still in the write queue have settled. It only waits for those promises: VS Code 1.144.0 shuts
+ * the extension host's RPC down before it calls `deactivate`, so a write issued after that point
+ * may never be delivered.
  */
 export async function deactivate(): Promise<void> {
     await whenShutdownDrained();
