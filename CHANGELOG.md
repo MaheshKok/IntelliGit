@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Comparing a file with a revision that does not have it, such as a file added after that revision, no longer fails with `git show … exited with 128`. That side now opens empty. It failed when Git shows its messages in another language, such as Chinese, and whenever the comparison opened in VS Code's own diff editor. With Git in another language, the diff of an untracked file saved in a stash failed the same way and now opens too.
+
 ## [0.43.55] - 2026-12-07
 
 ### Changed

@@ -6,7 +6,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { logGitOpsWarning } from "../git/operationSupport";
-import { GitOps } from "../git/operations";
+import { GitOps, isPathMissingAtRefError } from "../git/operations";
 import { applyPatchTextToRepo } from "../git/patchApplication";
 import { getErrorMessage } from "../utils/errors";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
@@ -761,8 +761,9 @@ function getCommitInfoFileContext(value: unknown): CommitInfoFileContext | null 
  *
  * `repoRelativeFilePath` must already be validated and slash-separated. Routes through the unified
  * diff viewer, falling back to the exact prior direct-read-then-`vscode.diff` behavior for content the
- * viewer must refuse. Git read failures inside the native fallback still propagate to the caller so UI
- * command handlers can display the workflow-specific error message.
+ * viewer must refuse. A ref without the file opens as an empty side in either editor, so a file added
+ * since that ref still compares. Other Git read failures inside the native fallback still propagate to
+ * the caller so UI command handlers can display the workflow-specific error message.
  */
 async function openDiffAgainstGitRef(
     fileUri: vscode.Uri,
@@ -798,13 +799,32 @@ async function openDiffAgainstGitRef(
             // this read. Moving the await under it would leave the one window it covers
             // uncovered and still open the editor on a cancelled request.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const refContent = await gitOps.getFileContentAtRef(repoRelativeFilePath, trimmedRef);
+            const refContent = await readFileAtRefOrEmpty(gitOps, repoRelativeFilePath, trimmedRef);
             if (cancellationToken.isCancellationRequested) return;
             const leftUri = createReadonlyDiffUri(repoRelativeFilePath, refContent, trimmedRef);
             await vscode.commands.executeCommand("vscode.diff", leftUri, fileUri, title);
         },
         beginEditableDiffSession,
     );
+}
+
+/**
+ * Reads one ref side for the native diff, giving a ref that lacks the file empty content -- the
+ * same thing the viewer shows for it. Any other failure still rejects.
+ */
+async function readFileAtRefOrEmpty(
+    gitOps: Pick<GitOps, "getFileContentAtRef">,
+    filePath: string,
+    ref: string,
+): Promise<string> {
+    try {
+        // The exact name, as the viewer reads it. A trimmed one can be another file, and Git
+        // would then report a name the check below never matches.
+        return await gitOps.getFileContentAtRef(filePath, ref, { listedName: true });
+    } catch (error) {
+        if (isPathMissingAtRefError(getErrorMessage(error), filePath, ref)) return "";
+        throw error;
+    }
 }
 
 /**

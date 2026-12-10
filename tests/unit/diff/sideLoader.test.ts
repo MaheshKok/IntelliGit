@@ -129,6 +129,21 @@ describe("loadDiffSide", () => {
         });
     });
 
+    it("maps a missing ref to an empty side when the user's Git speaks another language", async () => {
+        // A Chinese-locale Git: it reports in English only when run in the C locale.
+        const runBinary = vi.fn(async (_args: string[], run?: { env?: Record<string, string> }) => {
+            throw new Error(
+                run?.env?.LC_ALL === "C"
+                    ? "fatal: path 'file.txt' exists on disk, but not in 'HEAD'"
+                    : "致命错误：路径 'file.txt' 在磁盘上，但是不在 'HEAD' 中",
+            );
+        });
+
+        await expect(loadDiffSide(options(refSide(), { runBinary }))).resolves.toEqual({
+            status: "missing",
+        });
+    });
+
     it("loads an untracked worktree file from raw bytes", async () => {
         mocks.stat.mockResolvedValue({ type: 1, size: 5 });
         mocks.readFile.mockResolvedValue(Buffer.from("new\n"));

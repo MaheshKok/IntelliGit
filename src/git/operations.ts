@@ -1934,6 +1934,8 @@ export class GitOps {
      * control-character content are rejected before constructing the `git show` argument.
      * `listedName` is for a name Git itself listed: it keeps the name byte for byte (line breaks,
      * edge whitespace, backslashes) and only refuses NUL, absolute and escaping paths.
+     * Git runs with `UNTRANSLATED_GIT_ENV`, so callers can pass a rejection to
+     * `isMissingGitPathError` whatever language the user's Git speaks.
      */
     async getFileContentAtRef(
         filePath: string,
@@ -1951,7 +1953,9 @@ export class GitOps {
         if (/[\0\r\n]/.test(trimmedRef)) {
             throw new Error("Git ref contains invalid control characters.");
         }
-        return this.executor.run(["show", `${trimmedRef}:${safeFilePath}`]);
+        return this.executor.run(["show", `${trimmedRef}:${safeFilePath}`], {
+            env: UNTRANSLATED_GIT_ENV,
+        });
     }
     /** Lists unresolved conflict paths from Git diff's NUL-delimited unmerged output. */
     async getConflictedFiles(): Promise<string[]> {
@@ -2273,13 +2277,44 @@ async function pathExists(filePath: string): Promise<boolean> {
     }
 }
 
-/** Returns whether Git reported a path absent from an otherwise valid treeish. */
+/**
+ * Environment for a Git read whose rejection is passed to `isMissingGitPathError`.
+ *
+ * Git translates its diagnostics and the matcher knows only the English text. Under a Chinese
+ * locale, the side of an added file that a revision lacks therefore arrived as a Chinese message,
+ * went unrecognised, and failed the comparison instead of showing as empty. `C` switches
+ * translation off even when `LANGUAGE` is set, which `en_US.UTF-8` does not.
+ */
+export const UNTRANSLATED_GIT_ENV: Readonly<Record<string, string>> = Object.freeze({
+    LC_ALL: "C",
+});
+
+/**
+ * Returns whether Git reported a path absent from an otherwise valid treeish.
+ *
+ * Only untranslated messages match; run the Git command with `UNTRANSLATED_GIT_ENV`.
+ */
 export function isMissingGitPathError(message: string): boolean {
     return (
         message.includes("does not exist in") ||
         message.includes("exists on disk, but not in") ||
         (message.includes("pathspec") && message.includes("did not match"))
     );
+}
+
+/**
+ * Returns whether `getFileContentAtRef` was rejected only because `ref` lacks `filePath`, given
+ * the path and ref as Git received them.
+ *
+ * The rejection quotes the command, file name included, before Git's own message, so searching it
+ * for Git's wording would let a file named `does not exist in.txt` turn an unknown ref into a
+ * missing file. Only Git's whole diagnostic for this path and ref, at the end, counts.
+ */
+export function isPathMissingAtRefError(message: string, filePath: string, ref: string): boolean {
+    return [
+        `fatal: path '${filePath}' does not exist in '${ref}'`,
+        `fatal: path '${filePath}' exists on disk, but not in '${ref}'`,
+    ].some((diagnostic) => message.endsWith(diagnostic));
 }
 
 /** Returns whether an untracked-file fallback found no third parent on an otherwise valid stash. */

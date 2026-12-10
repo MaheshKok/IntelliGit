@@ -326,7 +326,7 @@ describe("diffService", () => {
         // attempted the load, and that it carried the correct parent ref as its left SideSpec.
         expect(mocks.runBinary).toHaveBeenCalledWith(
             ["cat-file", "-s", `${EMPTY_TREE_HASH}:src/a.ts`],
-            { maxOutputBytes: 64 },
+            { maxOutputBytes: 64, env: { LC_ALL: "C" } },
         );
         // The forced over-budget size still lands on the same vscode.diff fallback the
         // "opens a root-commit file diff" test above already verifies in full.
@@ -347,7 +347,9 @@ describe("diffService", () => {
         await compareEditorFileWithBranch(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
 
         expect(gitOps.getBranches).toHaveBeenCalled();
-        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "refs/heads/feature");
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "refs/heads/feature", {
+            listedName: true,
+        });
         expect(mocks.executeCommand).toHaveBeenCalledWith(
             "vscode.diff",
             expect.any(mocks.FakeUri),
@@ -380,7 +382,9 @@ describe("diffService", () => {
 
         await compareEditorFileWithBranch(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
 
-        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "refs/tags/feature");
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "refs/tags/feature", {
+            listedName: true,
+        });
         expect(mocks.executeCommand).toHaveBeenCalledWith(
             "vscode.diff",
             expect.any(mocks.FakeUri),
@@ -418,7 +422,9 @@ describe("diffService", () => {
         await compareEditorFileWithRevision(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
 
         expect(gitOps.getFileHistoryEntries).toHaveBeenCalledWith("src/a.ts", 20);
-        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "HEAD~1");
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "HEAD~1", {
+            listedName: true,
+        });
         expect(mocks.executeCommand).toHaveBeenCalledWith(
             "vscode.diff",
             expect.any(mocks.FakeUri),
@@ -497,7 +503,9 @@ describe("diffService", () => {
             gitOps,
         );
 
-        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "abcdef1234567890");
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "abcdef1234567890", {
+            listedName: true,
+        });
         expect(mocks.executeCommand).toHaveBeenCalledWith(
             "vscode.diff",
             expect.any(mocks.FakeUri),
@@ -523,6 +531,97 @@ describe("diffService", () => {
             }),
             expect.any(Function),
             expect.any(Function),
+        );
+    });
+
+    it.each([
+        ["still on disk", "exists on disk, but not in"],
+        ["deleted from disk too", "does not exist in"],
+    ])(
+        "shows a revision that lacks a file %s as an empty side instead of failing",
+        async (_where, wording) => {
+            const context = { subscriptions: [] as Array<{ dispose(): void }> };
+            registerReadonlyDiffContentProvider(context as never);
+            const provider = mocks.registerTextDocumentContentProvider.mock.calls[0][1] as {
+                provideTextDocumentContent: (uri: { toString(): string }) => string;
+            };
+            const gitOps = makeGitOps();
+            (gitOps.getFileContentAtRef as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+                new Error(
+                    `git show abcdef1234567890:src/a.ts exited with 128: fatal: path 'src/a.ts' ${wording} 'abcdef1234567890'`,
+                ),
+            );
+
+            await compareCommitInfoFileWithLocal(
+                { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+                "/repo",
+                gitOps,
+            );
+
+            expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+            expect(mocks.executeCommand).toHaveBeenCalledWith(
+                "vscode.diff",
+                expect.any(mocks.FakeUri),
+                expect.any(mocks.FakeUri),
+                "src/a.ts (revision: abcdef1234567890) <-> Working Tree",
+            );
+            const leftUri = mocks.executeCommand.mock.calls[0][1] as { query: string };
+            expect(JSON.parse(leftUri.query).ref).toBe("abcdef1234567890");
+            expect(provider.provideTextDocumentContent(leftUri)).toBe("");
+        },
+    );
+
+    it("reads a new file's exact name, edge space included, and shows HEAD's side empty", async () => {
+        const context = { subscriptions: [] as Array<{ dispose(): void }> };
+        registerReadonlyDiffContentProvider(context as never);
+        const provider = mocks.registerTextDocumentContentProvider.mock.calls[0][1] as {
+            provideTextDocumentContent: (uri: { toString(): string }) => string;
+        };
+        const gitOps = makeGitOps();
+        (gitOps.getFileContentAtRef as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            new Error(
+                "git show HEAD: added.txt exited with 128: fatal: path ' added.txt' exists on disk, but not in 'HEAD'",
+            ),
+        );
+
+        await showEditorFileDiff(mocks.FakeUri.file("/repo/ added.txt"), "/repo", gitOps);
+
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith(" added.txt", "HEAD", {
+            listedName: true,
+        });
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+        const leftUri = mocks.executeCommand.mock.calls[0][1] as { query: string };
+        expect(JSON.parse(leftUri.query).ref).toBe("HEAD");
+        expect(provider.provideTextDocumentContent(leftUri)).toBe("");
+    });
+
+    it.each([
+        ["an ordinary file", "src/a.ts"],
+        // The rejection quotes the command, so this name carries Git's missing-path wording.
+        ["a file named like Git's missing-path message", "does not exist in.txt"],
+    ])("still reports a revision it cannot read for %s", async (_what, filePath) => {
+        const gitOps = makeGitOps();
+        const message = `git show nope:${filePath} exited with 128: fatal: invalid object name 'nope'.`;
+        (gitOps.getFileContentAtRef as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            new Error(message),
+        );
+        mocks.showQuickPick.mockImplementationOnce(
+            async (items: Array<{ refName: string }>) => items[items.length - 1],
+        );
+        mocks.showInputBox.mockResolvedValueOnce("nope");
+
+        await compareEditorFileWithRevision(
+            mocks.FakeUri.file(`/repo/${filePath}`),
+            "/repo",
+            gitOps,
+        );
+
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith(filePath, "nope", {
+            listedName: true,
+        });
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            `Compare with revision failed: ${message}`,
         );
     });
 
@@ -721,7 +820,9 @@ describe("diffService", () => {
             async (items: Array<{ refName: string }>) => items[0],
         );
         await compareEditorFileWithRevision(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
-        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "abcdef1234567890");
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/a.ts", "abcdef1234567890", {
+            listedName: true,
+        });
 
         mocks.showQuickPick.mockImplementationOnce(
             async (items: Array<{ refName: string }>) => items[items.length - 1],
