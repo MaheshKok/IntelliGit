@@ -117,7 +117,8 @@ describe("resolveVSCodeExecutable", () => {
     // The downloader picks its cached build by folder name alone. A macOS `.app` can update
     // itself in place, and the local cache `vscode-darwin-arm64-1.144.0` was found holding a
     // 1.150.0 app, so every "pinned 1.144.0" E2E run there silently ran 1.150.0.
-    it("rejects a cached macOS build whose manifest version differs from the requested one", async () => {
+    /** Lays out a cached macOS 1.144.0 build whose manifest claims `manifestVersion`. */
+    async function cachedMacBuild(manifestVersion: string): Promise<string> {
         vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
         const scratchRoot = await mkdtemp(path.join(os.tmpdir(), "intelligit-mislabelled-"));
         scratchRoots.push(scratchRoot);
@@ -132,13 +133,26 @@ describe("resolveVSCodeExecutable", () => {
         await mkdir(path.join(contents, "Resources", "app"), { recursive: true });
         await writeFile(
             path.join(contents, "Resources", "app", "package.json"),
-            JSON.stringify({ version: "1.150.0" }),
+            JSON.stringify({ version: manifestVersion }),
         );
         download.executablePath = path.join(contents, "MacOS", "Code");
+        return scratchRoot;
+    }
+
+    it("rejects a cached macOS build whose manifest version differs from the requested one", async () => {
+        const scratchRoot = await cachedMacBuild("1.150.0");
 
         await expect(
             resolveVSCodeExecutable(path.join(scratchRoot, "repo"), "1.144.0"),
         ).rejects.toThrow("expected 1.144.0, got 1.150.0");
+    });
+
+    it("returns a cached macOS build whose manifest version matches the requested one", async () => {
+        const scratchRoot = await cachedMacBuild("1.144.0");
+
+        expect(await resolveVSCodeExecutable(path.join(scratchRoot, "repo"), "1.144.0")).toBe(
+            download.executablePath,
+        );
     });
 
     it("uses an installed executable outside the repository without downloading", async () => {
