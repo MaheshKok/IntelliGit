@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { FrameLocator, Page } from "@playwright/test";
 import { waitForE2eChannelReady } from "./controlChannelClient";
@@ -47,7 +48,8 @@ for (const surface of ["docked", "undocked"] as const) {
         test.setTimeout(120_000);
         const root = fixtureWorkspace.workspace.root;
         const gitEnv = fixtureWorkspace.workspace.env;
-        const linked = `${root}-linked-${surface}`;
+        // Git reports realpaths (macOS: /var is /private/var), and the row and the cleanup check use Git's.
+        const linked = `${realpathSync(root)}-linked-${surface}`;
         runGit(root, gitEnv, ["worktree", "add", "-b", `linked-${surface}`, linked]);
         // The row's data-worktree-path is Git's spelling, so the locator must use the same one.
         expect(
