@@ -3,7 +3,7 @@
  * globalState queue still needs its turn after this one, so a write that never settles must not
  * use it up.
  */
-export const SHUTDOWN_DRAIN_TIMEOUT_MS = 2_000;
+const SHUTDOWN_DRAIN_TIMEOUT_MS = 2_000;
 
 /** What `deactivate` still waits for; the latest repository-mode activation replaces it. */
 let drain: () => Promise<unknown> = () => Promise.resolve();

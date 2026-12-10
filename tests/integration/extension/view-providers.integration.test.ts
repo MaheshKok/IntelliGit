@@ -2922,8 +2922,13 @@ describe("view providers integration", () => {
             try {
                 let settled = false;
                 void deactivate().then(() => (settled = true));
-                // VS Code gives deactivate 5 s, so the CI wait must give up before that.
-                await vi.advanceTimersByTimeAsync(4_999);
+                // VS Code gives deactivate 5 s, so the CI wait gives up at 2 s and leaves the
+                // global queue the rest. A literal, not the source constant, so the value itself
+                // is pinned. The bound's timer is the only fake timer pending.
+                await vi.advanceTimersByTimeAsync(1_999);
+                expect(vi.getTimerCount(), "the CI wait ended before 2 s").toBe(1);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(vi.getTimerCount(), "the CI wait did not end at 2 s").toBe(0);
                 expect(
                     settled,
                     "deactivate stopped waiting for the global queue after the CI wait ended",
