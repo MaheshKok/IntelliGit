@@ -49,6 +49,11 @@ for (const surface of ["docked", "undocked"] as const) {
         const gitEnv = fixtureWorkspace.workspace.env;
         const linked = `${root}-linked-${surface}`;
         runGit(root, gitEnv, ["worktree", "add", "-b", `linked-${surface}`, linked]);
+        // The row's data-worktree-path is Git's spelling, so the locator must use the same one.
+        expect(
+            runGit(root, gitEnv, ["worktree", "list", "--porcelain"]),
+            "Git lists the linked worktree under the path the row locator uses",
+        ).toContain(`worktree ${linked}\n`);
         const app = await launchFixtureWorkspace({
             executablePath: await resolveVSCodeExecutable(REPO_ROOT),
             repoRoot: REPO_ROOT,
