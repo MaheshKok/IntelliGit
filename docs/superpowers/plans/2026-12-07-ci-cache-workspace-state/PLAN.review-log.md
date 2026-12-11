@@ -343,3 +343,75 @@ Evidence: owner's option A (Root's own checks above): M4 red at ciCacheEcho.test
 - PRE-EXISTING: the same three spec files on a build of BASE_HEAD ac9b16e1 (an archive copy of that commit, `bun run build`, load 3.54 -> 9.83): the same 4 tests fail with the same messages, 7 passed. Not caused by this phase; `bun run test:e2e` is red on this machine at the base and at this commit for those 4 tests only.
 - GitNexus `detect-changes --scope all` (working tree, before commit): 13 files, 34 symbols, 9 affected processes, risk high (the store classes' comment lines and activateRepositoryMode).
 Phase 2: built, review pending
+WORKTREE 0 2: /private/var/folders/_k/7dgz_h9s6j35knpn0rnkk1ym0000gn/T/phase-run/PLAN/repro-PLAN-7 repro/PLAN-7
+
+## Phase 2: fix round 1 (commit 3c2dc513)
+
+Findings: (1) deactivate did not await the services' clears (spec step 2a); (2) the global cleanup started after the services were built (spec Activation order).
+Red before the fix (view-providers.integration.test.ts, 3 new tests):
+- `AssertionError: the services were built before the old payload cleanup started: expected [ 'service built', 'service built' ] to deeply equal [ 'cleanup started', 'service built' ]`
+- `AssertionError: deactivate stopped waiting while the snapshot clear was still writing: expected true to be false` (same line for the detail clear).
+Fix: src/activation/shutdownDrain.ts (single slot), `whenClearSettled()` on both services, repositoryMode registers the drain and starts the cleanup before building the services, `deactivate` awaits the drain then the globalState queue.
+Mutations on a copy (mut-2-fix-1), each red, naming its assertion: m1 remove the await in deactivate -> both "deactivate stopped waiting" tests; m2 never register the drain -> same two; m3 drain the snapshot service only -> the detail test only; m4 cleanup after the services -> "the services were built before the old payload cleanup started".
+Gates: typecheck, lint, lint:strict, lint:complexity, format:check, test, architecture:check, deps:check, verify:manifest, build, l10n:validate, l10n:audit all exit 0. test:e2e: 104 passed, 4 failed (changelistLifecycle:251, gitLogPersistence:16, worktreeDeleteRefresh:44 docked and undocked), the same 4 as at BASE_HEAD; 1-minute load was 23 at start.
+Note: the drain may not save a write issued after VS Code 1.144.0 disposes the RPC (extHostExtensionService.ts:265, :267); built anyway because step 2a has no exception. Owner may still approve one.
+WORKTREE 0 2: /private/var/folders/_k/7dgz_h9s6j35knpn0rnkk1ym0000gn/T/phase-run/PLAN/repro-PLAN-8 repro/PLAN-8
+
+## Phase 2: fix round 2 (builder)
+
+Findings: (1) the deactivate drain had no time bound; (2) the extension.ts comment promised delivery VS Code 1.144.0 does not give; (3) Root-owned manual host checks and Fable R1 still open (not a code defect, left to Root).
+- Finding 1: `whenShutdownDrained()` now races the CI drain against `SHUTDOWN_DRAIN_TIMEOUT_MS` (2 s, under VS Code's ~5 s; the global queue waits after it). New tests "stops waiting for a %s cache clear that never settles and still drains the global queue" (snapshot, detail) in view-providers.integration.test.ts. Red before: "deactivate still waited for the detail clear that never settles: expected false to be true".
+- Finding 2: comment on `deactivate` reworded: it waits for promises to settle only, and the host may have disposed the RPC.
+- Mutations on a copy: drop the race -> same red line; deactivate skips the global queue -> "deactivate stopped waiting for the global queue after the CI wait ended: expected true to be false".
+- Gates: typecheck, lint, lint:strict, lint:complexity, format:check, test, architecture:check, deps:check, verify:manifest, build, l10n:validate, l10n:audit exit 0. test:e2e: 105 passed, 3 failed (gitLogPersistence:16, worktreeDeleteRefresh:44 docked and undocked), all in the BASE_HEAD failure set.
+
+## Phase 2: takeover (Opus, after 2 fix rounds)
+
+- Commit `e4c2fce1` "test: pin the deactivate CI drain bound at 2 s and keep its constant private".
+- Finding 1 (knip strict, unused export): `SHUTDOWN_DRAIN_TIMEOUT_MS` is now module-private. Red before, on a copy with the committed test: `bun run deps:check:strict` exit 1, "Unused exports (1) SHUTDOWN_DRAIN_TIMEOUT_MS src/activation/shutdownDrain.ts:6:14". After: exit 0.
+- Finding 2 (bound value not pinned): the two "never settles" tests now advance 1_999 ms and assert the drain timer is still pending ("the CI wait ended before 2 s"), then 1 ms more and assert it is gone ("the CI wait did not end at 2 s"); the global-queue wait and the final settle checks are unchanged. The test uses a literal 2_000: importing the constant was tried first and a 4_999 mutant stayed green (177 passed), because the test followed the mutation.
+- Evidence, all on copies: committed test vs 4_999 mutant: 2 passed (the hole). New test vs 4_999: red, "AssertionError: the CI wait did not end at 2 s: expected 1 to be +0". New test vs 1_000: red, "AssertionError: the CI wait ended before 2 s: expected +0 to be 1". Unmutated file: 177 passed.
+- Gates (NODE_OPTIONS=--no-experimental-webstorage): typecheck, lint, lint:strict, lint:complexity, format:check, test, architecture:check, deps:check, deps:check:strict, verify:manifest, build, l10n:validate, l10n:audit all exit 0. test:e2e: 104 passed, 4 failed (changelistLifecycle:251, gitLogPersistence:16, worktreeDeleteRefresh:44 docked and undocked), the BASE_HEAD set recorded above; exit 1 on e2e only.
+- Still Root-owned: manual host checks and Fable R1 (handoff, Open risks).
+PHASE 2: HALT review still failing after takeover
+
+### Phase 2: Root reading of the halt (goldfish G12, 10 December 2026), HEAD `e4c2fce1`
+
+- The one remaining Codex REQUIRED finding (src/extension.ts:83: a settings clear still queued inside a store's enqueue chain at shutdown is not delivered; VS Code 1.144.0 disposes the RPC context at extHostExtensionService.ts:265 before `_deactivateAll()` at :267) is the case the plan names as R14 (PLAN.md R14; phase slice PLAN.phase-2.md:496, "lost on quit (unchanged from today)"; Build step 2a, :430, "Clears still queued inside a store stay unprotected at quit, as today (R14)"). Decision sent to the owner via elephant E8 (STOP G12).
+- Phase 2 E2E: slow-echo spec green in a counted re-run (load 3.96 -> 3.13): `CI-CACHE-ECHO run=0 trials=16 staleAtC=0 losses=0`. Full `bun run test:e2e` not green: 4 failures (gitLogPersistence:16, worktreeDeleteRefresh:44 docked and undocked, changelistLifecycle:251) that also fail on an archive build of ac9b16e1 (PRE-EXISTING, log above).
+- The workflow's repro step found the cached `~/.cache/intelligit-vscode-test/vscode-darwin-arm64-1.144.0` app reports version 1.150.0 (in-place self-update; manifest modified 9 December 2026), so local E2E runs since then likely ran VS Code 1.150.0, not 1.144.0. Fixes for that and the /var vs /private/var path sit on local branches repro/PLAN-7 and repro/PLAN-8 (not part of this PR).
+- Fable: none spent (the run halted before R1).
+
+### Phase 2: R14 disposition (owner decision, 11 December 2026)
+
+- Finding (Codex REQUIRED, last review round): a settings or sign-out clear still queued inside a store's `enqueue` chain at shutdown never reaches VS Code, so the pre-clear snapshot is readable after restart; VS Code 1.144.0 disposes the extension host's RPC context (extHostExtensionService.ts:265) before `_deactivateAll()` (:267).
+- Disposition: the owner accepted this as R14 (PLAN.md:476 and :542, "A clear still queued inside a store is lost on quit (unchanged from today)"), relayed by elephant E8 on 11 December 2026. No code change for it in this PR.
+- The deactivate drain (3c2dc513, 33db13c4, e4c2fce1) stays. Note: once VS Code has disposed the RPC context, the drain may deliver nothing; it only waits, capped at 2 s, for updates already issued.
+
+### Phase 2: Fable R1 (fable-consult, TRIGGER: R1, 11 December 2026), on `e4c2fce1`
+
+- Question: find the counterexample (stale, rolled-back or cleared CI result shown, fresh one lost, activation or deactivation hang or throw) and the surviving mutation. Diff: ac9b16e1..e4c2fce1, docs excluded.
+- Traced clean by Fable: write queued behind a clear; clear marker landed but payload delete did not; first start after upgrade with old global keys; sign-out then restart; activation hang or throw. A clear still queued in `enqueue` at quit is R14 (accepted).
+- Fable's one lead (unconfirmed by Fable): a rejected clear could make `whenShutdownDrained` reject and skip `whenGlobalStateWritesSettled`. Root checked and rejects it: `whenClearSettled` awaits `persistentReadable`, which maps a failed clear to `false` and never rejects (service.ts:309-312, detailService.ts:573-576; the same mapping is at ac9b16e1, so it predates this phase).
+- Fable's minor notes: deleting `clearTimeout(timer)` (shutdownDrain.ts:29) survives and is harmless; the usual-duration clear is not in the drain, which the plan allows because its updates are issued synchronously (PLAN.phase-2.md:429); a second repository-mode activation replaces the drain by design (shutdownDrain.ts:8).
+- Outcome: R1 raises nothing new. Fable calls used in this task: 1 of 3.
+
+### Phase 2: E2E on a fresh VS Code 1.144.0 (goldfish G12, 11 December 2026)
+
+- Cache folder deleted with the owner's approval; `resolveVSCodeExecutable` downloaded 1.144.0 again (commit 286f582d, package.json version 1.144.0).
+- Red on an archive build of ac9b16e1: VERSION-BEFORE 1.144.0, VERSION-AFTER 1.144.0, load 5.24 -> 3.65, max during 6.26 over 7 samples: `CI-CACHE-ECHO run=0 trials=16 staleAtC=8 losses=8`; 1 failed (ciCacheSlowEcho.spec.ts:29 at the losses check), 2 passed. Counts.
+- Green on HEAD e4c2fce1: VERSION-BEFORE 1.144.0, load 3.65 -> 3.22, max during 5.10: `CI-CACHE-ECHO run=0 trials=16 staleAtC=0 losses=0`; 3 passed. But VERSION-AFTER 1.150.0: the cached app updated itself again during or right after this run, so the run stopped there; the four other specs did not run. Reported to elephant E8 (STOP G12).
+
+### Phase 2: E2E on a second fresh VS Code 1.144.0, folder locked (goldfish G12, 11 December 2026)
+
+- `pgrep -fl intelligit-vscode-test` listed nothing; folder deleted and 1.144.0 downloaded again (owner's second approved download); `chmod a-w` on vscode-darwin-arm64-1.144.0, `os.access(W_OK)` False before the first run.
+- Green on HEAD e4c2fce1: VERSION-BEFORE 1.144.0, VERSION-AFTER 1.144.0, load 4.06 -> 7.02, max during 7.46 over 7 samples: `CI-CACHE-ECHO run=0 trials=16 staleAtC=0 losses=0`; 3 passed. Counts. With the red run on ac9b16e1 above (losses=8 on 1.144.0), the slow-echo red/green pair is now on 1.144.0 throughout.
+- The next run found the cached app at 1.150.0 (VERSION-BEFORE), so it stopped; the four pre-existing specs did not run. The folder lock did not stop the self-update, so the updater changes files inside the .app rather than replacing the bundle in the locked folder. Write permission restored by the script's exit trap: `os.access(W_OK)` True at 21:05:44. No lock-caused error in the green run's log. Reported to elephant E8 (STOP G12).
+
+### Phase 2: Root acceptance (goldfish G12, 11 December 2026), on `e4c2fce1`
+
+- Owner's choice B (11 December 2026): stop chasing the four pre-existing specs on 1.144.0; the PR lists them as failed on both trees on the self-updated 1.150.0 app and not re-run on 1.144.0, with CI's E2E run as their check.
+- Evidence: slow-echo red on ac9b16e1 on 1.144.0 (`losses=8`, max load 6.26) and green on e4c2fce1 on 1.144.0 (`trials=16 staleAtC=0 losses=0`, max load 7.46), version checked before and after each; R14 accepted by the owner; Fable R1 nothing new; takeover gates exit 0 including deps:check:strict (line 374 of this log).
+
+PHASE 2: ACCEPTED e4c2fce1
+Evidence: slow-echo red ac9b16e1 losses=8 and green e4c2fce1 losses=0 trials=16, both on VS Code 1.144.0 before and after; R14 accepted by the owner; Fable R1 nothing new; four E2E specs pre-existing on both trees (1.150.0), owner choice B.
