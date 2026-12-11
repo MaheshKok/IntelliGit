@@ -21,7 +21,7 @@ Next phase: none (the plan has two phases); next is the PR.
 
 ## Open risks
 
-- R14: a clear issued after the RPC is disposed can still be lost under 1.144.0.
+- R14: a clear queued inside a CI store before shutdown can still be lost when VS Code 1.144.0 disposes the RPC before `deactivate`.
 - This machine (Node v26): unit tests need `NODE_OPTIONS=--no-experimental-webstorage`.
 - E2E is load-sensitive here; failures match the BASE_HEAD set.
 - Fable R1 ran on ac9b16e1..e4c2fce1 and raised nothing new (PLAN.review-log.md, "Phase 2: Fable R1").
