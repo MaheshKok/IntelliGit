@@ -1,6 +1,7 @@
 # #504 design: let the CI details view decide when a late account-changed error is stale
 
-Status: design step for the owner's re-read rule ("doorbell"), 12 Dec; no src change until GO.
+Status: the owner's re-read rule ("doorbell") is built (GO 12 Dec, commits 3df62e91 and
+650dcb4a); "Build results" below records what the build changed from the design.
 The `servedAfter` rule built at 115eb0ba/af52badc (sections 6 and 7) is superseded: Codex's review
 found a regression against main there (F1). Base: `origin/main` 3483464d (0.43.57).
 
@@ -202,6 +203,27 @@ planned witness (`.git/intelligit-archive/g14-doorbell-d2-witness.snippet.ts`).
 | D5 | an empty re-read does not show the error | killed | "the caller ends on the account-changed error, not a stopped scan shown running" |
 | D6 | no kick at all (risk (e)) | killed, 6 tests | "A is not left showing the retired entry's scans running"; Codex F2 "A does not show a scan running that the cache has stopped"; falsifying test; Codex F3 setup 3 |
 | D7 | kick not bound to the request's own context | killed, 4 tests | falsifying test setup 5; Codex F3 setup 3 |
+
+## Build results (12 Dec, after GO)
+
+- **Where it lives.** `ciDetailHandler.ts` only: `onScan`, `rereadAfterError` (bound with
+  `AsyncResource.bind`), `rang`, `rereading`/`rereadAgain`. `admits` keeps only the out-of-tries
+  mark. `standingInFor`, the entry `born` count and `servedAfter` are gone; the coordinator posts
+  the scan's error unmarked.
+- **N1 and F2 settle either way the old account's pages end.** Each now has a test where those
+  pages land and one where they fail as a timed-out request does (`settlePages`). In F2 a failed
+  page of a replaced requester is asked again under the newer one (`detailService.ts:905`), so the
+  settle runs until no page is left open; it ends on admin's stopped scan with nothing in flight.
+- **The fence out-of-tries tests** end on the shown scans equal to the signed-in (third) account's
+  cache once admin's pages time out: `[stopped, stopped]`, not the third account's fresh entry this
+  note predicted.
+- **F1, F3** are now plain tests; F1 checks A against the signed-in account's cache, since that
+  cache has no stopped scan. F4 and F5 stay `it.fails`, out of scope.
+- **Risk (a)** is a plain test: the retire shows the ended run 1 running only until the save
+  confirmation passes; its fan-out ends the window.
+- **Mutations**, both #504 files, 40 tests: D1 1, D2 1, D3 16, D4 1, D5 1, D6 13, D7 17 killed; no
+  survivor. D5 needed its own witness (a re-read that comes back empty after a provider reset): the
+  `shownBy` replay hands its read the scan error as the reply, so it could not see D5.
 
 ## 6. Files and symbols, with impact (the superseded `servedAfter` build)
 
