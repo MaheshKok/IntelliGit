@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.57] - 2026-12-12
+
+### Changed
+
+- IntelliGit's automated end-to-end tests no longer let their test copy of VS Code update itself, so they keep testing the version they are set to use. On macOS, if a downloaded test copy has already changed version, the tests now stop with a clear message instead of quietly testing a different version. Nothing changes in the extension.
+
 ## [0.43.56] - 2026-12-10
 
 ### Fixed

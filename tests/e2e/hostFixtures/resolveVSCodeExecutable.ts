@@ -37,7 +37,7 @@
 
 import path from "node:path";
 import os from "node:os";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { downloadAndUnzipVSCode } from "@vscode/test-electron";
 import { VSCODE_VERSION } from "./vscodeVersion";
 
@@ -144,5 +144,21 @@ export async function resolveVSCodeExecutable(
         cachePath,
     });
     assertExecutableIsOutsideRepo(executablePath, repoRoot);
+    await assertCachedVersionMatches(executablePath, version);
     return executablePath;
+}
+
+// The downloader trusts a cache folder's name, and a macOS `.app` can update itself in place
+// (`vscode-darwin-arm64-1.144.0` was found holding 1.150.0). macOS only, where that was seen.
+async function assertCachedVersionMatches(executablePath: string, version: string): Promise<void> {
+    if (process.platform !== "darwin" || !/^\d+\.\d+\.\d+$/.test(version)) return;
+    const manifest = path.resolve(executablePath, "../../Resources/app/package.json");
+    const actual = String(JSON.parse(await readFile(manifest, "utf8")).version);
+    if (actual !== version) {
+        throw new Error(
+            `Cached VS Code ${executablePath}: expected ${version}, got ${actual}. Delete ` +
+                `${path.resolve(executablePath, "../../../..")} so it downloads again, or point ` +
+                "INTELLIGIT_VSCODE_CACHE at an empty folder outside the repository.",
+        );
+    }
 }
