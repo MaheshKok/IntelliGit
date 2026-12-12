@@ -650,6 +650,79 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
+    // The case that sank the view-side rule in PR #503: a newer entry's scan error reaches the view
+    // before that entry's own reply, while the view still shows the older entry's scans running.
+    const newerEntryErrorBeforeItsReply = async (bugCheck: (a: View) => void) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            // 1. A plain view shows the old account's detail; both of its scans wait on a page.
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(states(a.last()), "setup 1: A shows the old account's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+
+            // 2. Another window signs in as admin. A's ladder re-read builds admin's entry, whose
+            // scans start, and then waits on its merge-rule read.
+            c.signInElsewhere("admin");
+            c.holdNextReads(1);
+            const readsBefore = reads.mock.calls.length;
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(c.held, "setup 2: the re-read waits on its merge-rule read").toHaveLength(1);
+            expect(c.pages, "setup 2: admin's entry's scans wait on pages").toHaveLength(4);
+
+            // 3. The other window signs in as a third account. Admin's run-1 page lands with more
+            // to read, so its account check stops that scan, and the update's account check fails.
+            c.signInElsewhere("third");
+            c.pages[2]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-22" },
+            });
+            await flush();
+            expect(
+                c.pages,
+                "setup 3: admin's run-1 scan stopped, asking no next page",
+            ).toHaveLength(4);
+            expect(
+                c.delivered.map((each) => each.error),
+                "setup 3: admin's stopped scan reached A as the account-changed error",
+            ).toContain(ACCOUNT_CHANGED);
+
+            // 4. The other window signs back in as admin and the re-read's reply comes back. It was
+            // built before the stop, so it still shows admin's run 1 running.
+            c.signInElsewhere("admin");
+            c.held[0]!();
+            await flush();
+            const reply = (await reads.mock.results[readsBefore]!.value) as
+                CommitCiDetail | undefined;
+            expect(states(reply), "setup 4: the re-read's reply shows run 1 running").toEqual([
+                "running",
+                "running",
+            ]);
+            bugCheck(a);
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
+        }
+    };
+    it("#504 setup: a newer entry's scan error reaches A before that entry's reply", () =>
+        newerEntryErrorBeforeItsReply(() => {}));
+    // #504: the newer entry's reply, built before its scan stopped, covers that scan's error and shows the stopped scan running.
+    it.fails(
+        "#504: a newer entry's reply that lands after its own scan's account-changed error does not show the stopped scan running",
+        () =>
+            newerEntryErrorBeforeItsReply((a) => {
+                expect(
+                    states(a.last())?.[0],
+                    "A does not show admin's stopped run 1 as running",
+                ).not.toBe("running");
+            }),
+    );
+
     const callerClosesBeforeReadReturns = async (
         bugCheck: (receiver: ReturnType<typeof vi.fn>) => void,
     ) => {
