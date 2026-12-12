@@ -9,7 +9,8 @@ import { PERSISTED_MAX_AGE_MS, isHeldStamp, type CiActionFenceView } from "./ciA
 
 // 2: snapshots carry `partial`; a version 1 snapshot may be a cut list that looks whole.
 const SCHEMA_VERSION = 2;
-const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.cache.v1";
+/** Memento key of the snapshot cache payload. */
+export const DEFAULT_STORAGE_KEY = "intelligit.commitChecks.cache.v1";
 const DEFAULT_MAX_ENTRIES = 2_000;
 const DEFAULT_NONE_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -76,15 +77,15 @@ export interface PersistentWrite {
 }
 
 /**
- * Memento key of a store's clear generation. Every window shares globalState, but each
- * orders only its own writes, so a write another window started before a clear can land
- * after it. `clear()` stores a new generation and a payload stamped with any other is a miss.
+ * Memento key of a store's clear generation. The store is per workspace, and a fetch that
+ * started in this window before a clear can finish after it. `clear()` stores a new
+ * generation and a payload stamped with any other is a miss.
  */
 export function clearGenerationKey(storageKey: string): string {
     return `${storageKey}.generation`;
 }
 
-/** VS Code globalState-backed cache for terminal and no-check commit-check snapshots. */
+/** Per-workspace VS Code Memento cache for terminal and no-check commit-check snapshots. */
 export class CommitChecksPersistentCache {
     private readonly storageKey: string;
     private readonly maxEntries: number;
@@ -97,7 +98,7 @@ export class CommitChecksPersistentCache {
     /**
      * Creates a bounded persistent cache.
      *
-     * @param state - VS Code globalState-compatible storage.
+     * @param state - VS Code Memento-compatible storage (the workspace's, in production).
      * @param options - Storage key, age, capacity, and clock overrides.
      */
     constructor(
@@ -173,9 +174,9 @@ export class CommitChecksPersistentCache {
         await this.enqueue(async () => {
             const payload = this.read();
             const stamp = this.fence?.stampOf(snapshot.hash);
-            // Nothing fetched while a re-run or cancel is held reaches disk. A clear, or a
-            // re-run or cancel, in any window since the fetch started outdates the answer,
-            // so it neither saves nor removes the entry a newer fetch may have saved.
+            // Nothing fetched while a re-run or cancel is held reaches disk. A clear of this
+            // store, or a re-run or cancel in any window, since the fetch started outdates the
+            // answer, so it neither saves nor removes the entry a newer fetch may have saved.
             if (isHeldStamp(stamp)) return;
             if (write && (write.generation !== payload.generation || write.stamp !== stamp)) return;
             if (!persistable) {
@@ -249,7 +250,7 @@ export class CommitChecksPersistentCache {
 
     /**
      * Removes every persisted snapshot of one commit, under any key, in order with every
-     * queued read and write; another window may have saved it.
+     * queued read and write; a fetch that started earlier may have saved it.
      *
      * @param hash - Commit hash.
      */
@@ -269,7 +270,7 @@ export class CommitChecksPersistentCache {
     /**
      * Clears all persisted commit-check snapshots. Runs in the queue so a write queued
      * before it lands first and is wiped, never after; a new clear generation makes a
-     * write another window started before it unreadable when it lands later. When
+     * write from a fetch started before it unreadable when it lands later. When
      * removing the key fails, an empty payload is written over it so a restart cannot
      * read the old entries; the clear still rejects so the caller fails closed for the
      * session.
@@ -298,7 +299,7 @@ export class CommitChecksPersistentCache {
 
     /**
      * Reads the generation before the payload and carries it into the write, so a clear
-     * from another window landing after this read leaves the write stamped stale (a miss).
+     * of this store landing after this read leaves the write stamped stale (a miss).
      */
     private read(): PersistedPayload {
         const generation = this.generation();

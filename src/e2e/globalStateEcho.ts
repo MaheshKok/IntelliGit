@@ -44,10 +44,19 @@ interface Config {
     perDelay: number;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Resolves after `ms` milliseconds. */
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Compares two stored values by their JSON form. */
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function readConfig(value: unknown): Config {
+/**
+ * Reads a seeded `{ run, delays, perDelay }`.
+ *
+ * @param value - The seeded value.
+ * @param triggerKey - The key it was seeded under, named in the error.
+ * @throws When the value has another shape, so the spec fails loudly.
+ */
+export function readConfig(value: unknown, triggerKey = GLOBAL_STATE_ECHO_TRIGGER_KEY): Config {
     const { run, delays, perDelay } = (value ?? {}) as Partial<Config>;
     if (
         typeof run !== "string" ||
@@ -56,9 +65,7 @@ function readConfig(value: unknown): Config {
         !Number.isInteger(perDelay) ||
         (perDelay as number) < 1
     ) {
-        throw new Error(
-            `The seeded ${GLOBAL_STATE_ECHO_TRIGGER_KEY} value is not { run, delays, perDelay }.`,
-        );
+        throw new Error(`The seeded ${triggerKey} value is not { run, delays, perDelay }.`);
     }
     return { run, delays, perDelay: perDelay as number };
 }
