@@ -187,6 +187,8 @@ test("real Remote SSH Git actions preserve repository ownership and push outcome
                 "--disable-workspace-trust",
                 "--skip-welcome",
                 "--skip-release-notes",
+                // The cached test build otherwise updates itself in place (1.144.0 became 1.150.0).
+                "--disable-updates",
                 "--disable-gpu",
                 "--password-store=basic",
                 "--force-disable-user-env",
