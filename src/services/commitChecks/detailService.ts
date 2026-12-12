@@ -26,6 +26,8 @@ interface DetailEntry {
     storeGeneration: string | undefined;
     /** Its cache key and every generation it was read or fetched under; see isStillServable. */
     readUnder: { readonly key: string; readonly generation: Generation };
+    /** The snapshot count when the entry was made: every copy served from it is numbered higher. */
+    readonly born: number;
     /** The commit's stamp when the entry's fetch started. */
     stamp: string | undefined;
     /** Failed-job overflow scans by run id; in memory only, never persisted. */
@@ -116,16 +118,61 @@ export function outdatedCheckOf(detail: CommitCiDetail | undefined): (() => bool
     return (detail as { readonly [OUTDATED]?: () => boolean } | undefined)?.[OUTDATED];
 }
 
-/** A copy of `detail` without its snapshot number, cache entry and outdated check. */
+/**
+ * What an error posted in place of a served copy stood in for: that copy's entry and snapshot
+ * number, or, with no entry, only a number. A view that shows a copy served after `snapshot` of
+ * the same entry, or after `born` of any other, shows newer data than the error. A symbol key,
+ * like SNAPSHOT.
+ */
+const STAND_IN = Symbol("ciDetailStandIn");
+
+/** The mark on an error posted in place of a served copy; see STAND_IN. */
+export interface CiStandIn {
+    readonly entry?: unknown;
+    readonly snapshot: number;
+    /** The entry's birth count; the snapshot number when there is no entry. */
+    readonly born: number;
+}
+
+/** The snapshot count so far: every copy served from now on is numbered higher. */
+export function snapshotsSoFar(): number {
+    return snapshots;
+}
+
+/** `error` marked as standing in for `replaced`; unmarked when `replaced` was not served here. */
+export function standingInFor(error: CommitCiDetail, replaced: CommitCiDetail): CommitCiDetail {
+    const snapshot = snapshotOf(replaced);
+    if (snapshot === undefined) return error;
+    const entry = (replaced as ServedDetailData)[ENTRY];
+    const standIn: CiStandIn = entry
+        ? { entry, snapshot, born: entry.born }
+        : { snapshot, born: snapshot };
+    return { ...error, [STAND_IN]: standIn } as CommitCiDetail;
+}
+
+/** `error` marked as standing in for whatever was served up to `asOf` (snapshotsSoFar). */
+export function standingInAsOf(error: CommitCiDetail, asOf: number): CommitCiDetail {
+    const standIn: CiStandIn = { snapshot: asOf, born: asOf };
+    return { ...error, [STAND_IN]: standIn } as CommitCiDetail;
+}
+
+/** What a posted error stands in for; undefined when it is not such an error. */
+export function standInOf(detail: CommitCiDetail): CiStandIn | undefined {
+    return (detail as { readonly [STAND_IN]?: CiStandIn })[STAND_IN];
+}
+
+/** A copy of `detail` without its snapshot number, cache entry, outdated check and stand-in mark. */
 export function withoutSnapshot(detail: CommitCiDetail): CommitCiDetail {
     const next: CommitCiDetail & {
         [SNAPSHOT]?: number;
         [ENTRY]?: unknown;
         [OUTDATED]?: unknown;
+        [STAND_IN]?: unknown;
     } = { ...detail };
     delete next[SNAPSHOT];
     delete next[ENTRY];
     delete next[OUTDATED];
+    delete next[STAND_IN];
     return next;
 }
 
@@ -370,6 +417,7 @@ export class CommitCiDetailService {
                         fetchedAt: this.now(),
                         storeGeneration: readGeneration[2],
                         readUnder: { key, generation: readGeneration },
+                        born: snapshots,
                         stamp: stored.stamp,
                     };
                     this.keepStoredRead(key, entry);
@@ -429,6 +477,7 @@ export class CommitCiDetailService {
                         fetchedAt: this.now(),
                         storeGeneration: generation[2],
                         readUnder: { key, generation },
+                        born: snapshots,
                         stamp,
                         scans: carryScans(data, scanCursors, previous, stamp),
                         ...(confirm && { confirming: true as const }),

@@ -17,7 +17,9 @@ import {
     entryOf,
     outdatedCheckOf,
     snapshotOf,
+    standInOf,
     withoutSnapshot,
+    type CiStandIn,
 } from "../services/commitChecks/detailService";
 import type { CommitChecksFetchOptions } from "../services/commitChecks/service";
 import type { CiActionRequest, CiLogJob } from "../services/commitChecks/types";
@@ -194,10 +196,34 @@ export async function answerCommitCiDetailRequest(
     // every later update of the same cache entry and goes with the first one of a newer entry.
     // A reply or page carries the fence of the moment it was built, so every post takes the
     // store's live fence instead, with no await.
+    // An account-changed error says which served copy it stands in for (#504). It is dropped when
+    // the view shows a copy served after it, and while it is shown, only a copy served after it
+    // replaces it, so a reply built before a scan stopped cannot show that scan running again.
     const fences = source.actions?.fences;
     let detail: CommitCiDetail | undefined;
     let newest = -1;
     let shownEntry: unknown;
+    let shownStandIn: CiStandIn | undefined;
+    // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
+    // account-changed error older than the shown data, and for data newer by number that is still
+    // older than the shown error; tracks which error is shown.
+    const admits = (
+        update: CommitCiDetail | undefined,
+        snapshot: number | undefined,
+        entry: unknown,
+        outcome: ReturnType<typeof requestOutcome>,
+    ): boolean => {
+        if (outcome) refreshFailed = true;
+        const standIn = update && standInOf(update);
+        if (standIn) {
+            if (servedAfter(standIn, shownEntry, newest)) return false;
+            shownStandIn = standIn;
+        } else if (shownStandIn && snapshot !== undefined && snapshot > newest) {
+            if (!servedAfter(shownStandIn, entry, snapshot)) return false;
+            shownStandIn = undefined;
+        }
+        return true;
+    };
     // The shown detail's outdated check, kept here because the shown copy drops it.
     let shownCheck: (() => boolean) | undefined;
     let held: ReturnType<typeof requestOutcome>;
@@ -208,7 +234,7 @@ export async function answerCommitCiDetailRequest(
         const snapshot = update && snapshotOf(update);
         const entry = update && entryOf(update);
         const outcome = update && requestOutcome(update);
-        if (outcome) refreshFailed = true;
+        if (!admits(update, snapshot, entry, outcome)) return;
         let next = update;
         if (snapshot !== undefined && snapshot <= newest) {
             // The same served copy can reach this request twice (a re-read and a listed Refresh's hooks).
@@ -398,6 +424,17 @@ function requestOutcome(
         refreshError: update.refreshError,
         ...(update.signInHost !== undefined && { signInHost: update.signInHost }),
     };
+}
+
+/**
+ * Whether a copy served as `snapshot` of `entry` came after what `standIn` replaced: a later copy
+ * of the same entry, or any copy served after the replaced copy's entry was made. A copy that
+ * passed its account check after another entry was made is the current account's data.
+ */
+function servedAfter(standIn: CiStandIn, entry: unknown, snapshot: number): boolean {
+    return entry !== undefined && entry === standIn.entry
+        ? snapshot > standIn.snapshot
+        : snapshot > standIn.born;
 }
 
 /** Whether a run is still looking for failed jobs past its page bound. */
