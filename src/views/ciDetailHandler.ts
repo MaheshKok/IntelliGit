@@ -2,6 +2,7 @@
 // details pane. A reply is posted only while the world the request started in still
 // exists: same repository on screen, same sign-in, same CI settings.
 
+import { AsyncResource } from "node:async_hooks";
 import * as vscode from "vscode";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
@@ -17,9 +18,9 @@ import {
     entryOf,
     outdatedCheckOf,
     snapshotOf,
+    snapshotsSoFar,
     standInOf,
     withoutSnapshot,
-    type CiStandIn,
 } from "../services/commitChecks/detailService";
 import type { CommitChecksFetchOptions } from "../services/commitChecks/service";
 import type { CiActionRequest, CiLogJob } from "../services/commitChecks/types";
@@ -196,31 +197,23 @@ export async function answerCommitCiDetailRequest(
     // every later update of the same cache entry and goes with the first one of a newer entry.
     // A reply or page carries the fence of the moment it was built, so every post takes the
     // store's live fence instead, with no await.
-    // An account-changed error says which served copy it stands in for (#504). It is dropped when
-    // the view shows a copy served after it, and while it is shown, only a copy served after it
-    // replaces it, so a reply built before a scan stopped cannot show that scan running again.
+    // A read that ran out of account tries says how many copies had been served when it began
+    // (#504): it is shown unless the view already shows a copy served since.
     const fences = source.actions?.fences;
     let detail: CommitCiDetail | undefined;
     let newest = -1;
     let shownEntry: unknown;
-    let shownStandIn: CiStandIn | undefined;
     // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
-    // account-changed error older than the shown data, and for data newer by number that is still
-    // older than the shown error; tracks which error is shown.
+    // out-of-tries error older than the shown data.
     const admits = (
         update: CommitCiDetail | undefined,
-        snapshot: number | undefined,
-        entry: unknown,
         outcome: ReturnType<typeof requestOutcome>,
     ): boolean => {
         if (outcome) refreshFailed = true;
         const standIn = update && standInOf(update);
         if (standIn) {
-            if (servedAfter(standIn, shownEntry, newest)) return false;
-            shownStandIn = standIn;
-        } else if (shownStandIn && snapshot !== undefined && snapshot > newest) {
-            if (!servedAfter(shownStandIn, entry, snapshot)) return false;
-            shownStandIn = undefined;
+            if (newest > standIn.snapshot) return false;
+            newest = standIn.snapshot;
         }
         return true;
     };
@@ -234,7 +227,7 @@ export async function answerCommitCiDetailRequest(
         const snapshot = update && snapshotOf(update);
         const entry = update && entryOf(update);
         const outcome = update && requestOutcome(update);
-        if (!admits(update, snapshot, entry, outcome)) return;
+        if (!admits(update, outcome)) return;
         let next = update;
         if (snapshot !== undefined && snapshot <= newest) {
             // The same served copy can reach this request twice (a re-read and a listed Refresh's hooks).
@@ -258,13 +251,55 @@ export async function answerCommitCiDetailRequest(
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
     };
+    // A scan update's account-changed error (#504) is never shown: a reply built before the scan
+    // stopped may still be on its way, and only a read begun after the stop can say what the
+    // signed-in account sees. So it refuses every copy served so far and makes sure one re-read
+    // starts now; one already out gets one more queued behind it. Only that re-read's own failure
+    // is shown: its out-of-tries error, or the error itself when it comes back empty.
+    let rang: CommitCiDetail | undefined;
+    let rereading = false;
+    let rereadAgain = false;
+    // Bound to this request's own async context: a scan update arrives inside the scan's account
+    // scope, and a read started there is refused once that account has changed.
+    const rereadAfterError = AsyncResource.bind((): void => {
+        if (rereading) {
+            rereadAgain = true;
+            return;
+        }
+        rereading = true;
+        void (async () => {
+            try {
+                do {
+                    rereadAgain = false;
+                    const reply = await source.getDetail(hash, { force: false }, ctx, onScan);
+                    if (!isCurrent()) return;
+                    show(reply ?? rang);
+                } while (rereadAgain);
+            } catch {
+                if (isCurrent()) show(rang);
+            } finally {
+                rereading = false;
+            }
+        })();
+    });
+    // The only error a scan update carries is the account-changed one.
+    const onScan = (update: CommitCiDetail): void => {
+        if (update.error === undefined) {
+            show(update);
+            return;
+        }
+        if (!isCurrent()) return;
+        rang = withoutSnapshot(update);
+        newest = Math.max(newest, snapshotsSoFar());
+        rereadAfterError();
+    };
     const read = async (
         fetch: (
             onScanUpdate: (update: CommitCiDetail) => void,
         ) => Promise<CommitCiDetail | undefined>,
         postEmpty = true,
     ): Promise<void> => {
-        const reply = await fetch(show);
+        const reply = await fetch(onScan);
         if (reply !== undefined || postEmpty) show(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
@@ -424,16 +459,6 @@ function requestOutcome(
         refreshError: update.refreshError,
         ...(update.signInHost !== undefined && { signInHost: update.signInHost }),
     };
-}
-
-/**
- * Whether a copy served as `snapshot` of `entry` came after what `standIn` replaced: a later copy
- * of the same entry, or any copy served after the replaced copy's entry was made. A copy that
- * passed its account check after another entry was made is the current account's data.
- */
-function servedAfter(standIn: CiStandIn, entry: unknown, snapshot: number): boolean {
-    // With no entry on either side the branches agree: an entry-less mark has born === snapshot.
-    return entry === standIn.entry ? snapshot > standIn.snapshot : snapshot > standIn.born;
 }
 
 /** Whether a run is still looking for failed jobs past its page bound. */

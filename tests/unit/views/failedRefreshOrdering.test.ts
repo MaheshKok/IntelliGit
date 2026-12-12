@@ -88,10 +88,14 @@ function setup() {
     // Merge-rule reads to hold, counted from the next one; each held read waits for the test.
     let holdReads = 0;
     const held: (() => void)[] = [];
-    const pages: { runId: string; land: (page: object) => void }[] = [];
+    // `fail` rejects the page's request, as a request that timed out does.
+    const pages: { runId: string; land: (page: object) => void; fail: (error: Error) => void }[] =
+        [];
     const continueFailedScan = vi.fn(
         (_ref: unknown, cursor: { runId: string }) =>
-            new Promise<object>((resolve) => pages.push({ runId: cursor.runId, land: resolve })),
+            new Promise<object>((resolve, reject) =>
+                pages.push({ runId: cursor.runId, land: resolve, fail: reject }),
+            ),
     );
     const provider = {
         id: "github",
@@ -212,6 +216,14 @@ function setup() {
                 { force: false, isCurrent: isOpen },
                 generations.capture("/repo"),
                 receiver,
+            ),
+        /** A forced read outside any view, current while `isOpen` says so. */
+        refreshFor: (isOpen: () => boolean) =>
+            coordinator.getDetail(
+                HASH,
+                { force: true, isCurrent: isOpen },
+                generations.capture("/repo"),
+                () => {},
             ),
         /** A reader outside any view, whose requests stop being current when `open` is false. */
         openReader: (isOpen: () => boolean) =>
@@ -406,9 +418,16 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c.signInElsewhere("admin");
         c.held[0]!();
         await flush();
-        expect(a.last()?.error, "A hears the account changed after the copy it shows").toBe(
-            ACCOUNT_CHANGED,
-        );
+        // #504: the end now comes from the re-read the error starts, not from the error itself.
+        expect(
+            c.delivered.map((detail) => detail.error),
+            "setup: the held copy reached A as the account-changed error",
+        ).toContain(ACCOUNT_CHANGED);
+        expect(a.last()?.error, "A re-reads instead of showing the error").toBeUndefined();
+        expect(
+            (await againstCache(a, "admin")).shownRunning,
+            "A shows no scan running that admin's cache has stopped",
+        ).toEqual([]);
     });
 
     /** Each #504 scenario runs its setup lines first; `bugCheck` holds the assertion #504 fixed. */
@@ -547,7 +566,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c.signInElsewhere("admin");
         c.held[0]!();
         await flush();
-        expect(a.last()?.error, "setup: A shows the account-changed error").toBe(ACCOUNT_CHANGED);
+        // #504: the error is not shown; it starts a re-read, and the end comes from a re-read.
+        expect(
+            c.delivered.map((detail) => detail.error),
+            "setup: the account-changed error reached A",
+        ).toContain(ACCOUNT_CHANGED);
 
         // Then the re-read lands: the next detail served after the stop update.
         releaseAccount();
@@ -641,7 +664,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
 
     // The case that sank the view-side rule in PR #503: a newer entry's scan error reaches the view
     // before that entry's own reply, while the view still shows the older entry's scans running.
-    const newerEntryErrorBeforeItsReply = async (bugCheck: (a: View) => void) => {
+    const newerEntryErrorBeforeItsReply = async (
+        settle: "land" | "fail",
+        bugCheck: (a: View) => Promise<void>,
+    ) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         try {
@@ -672,10 +698,12 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-22" },
             });
             await flush();
+            // #504: the error starts a re-read under the third account, whose entry's two scans
+            // ask a page each; admin's run-1 scan asks no next page.
             expect(
-                c.pages,
-                "setup 3: admin's run-1 scan stopped, asking no next page",
-            ).toHaveLength(4);
+                c.pages.map((page) => page.runId),
+                "setup 3: admin's run-1 scan stopped, and the third account's scans wait on pages",
+            ).toEqual(["1", "2", "1", "2", "1", "2"]);
             expect(
                 c.delivered.map((each) => each.error),
                 "setup 3: admin's stopped scan reached A as the account-changed error",
@@ -692,19 +720,27 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "running",
                 "running",
             ]);
-            bugCheck(a);
+            // 5. The third account's two scan pages come back under admin, landing or failing as
+            // a request that timed out does; each fails its account check.
+            await settlePages(4, settle);
+            await bugCheck(a);
         } finally {
             reads.mockRestore();
             vi.useRealTimers();
         }
     };
+    const n1Check = async (a: View) => {
+        expect(
+            await stoppedButShownRunning(a, "admin"),
+            "A does not show a scan running that admin's cache has stopped",
+        ).toEqual([]);
+        expect(states(a.last())?.[0], "A shows admin's run 1 stopped").toBe("stopped");
+    };
+    // #504: the end now comes from the re-read the third account's own scan errors start.
     it("#504: a newer entry's reply that lands after its own scan's account-changed error does not show the stopped scan running", () =>
-        newerEntryErrorBeforeItsReply((a) => {
-            expect(
-                states(a.last())?.[0],
-                "A does not show admin's stopped run 1 as running",
-            ).not.toBe("running");
-        }));
+        newerEntryErrorBeforeItsReply("land", n1Check));
+    it("#504: a newer entry's reply after its scan's account-changed error does not show the stopped scan running when the other account's pages time out", () =>
+        newerEntryErrorBeforeItsReply("fail", n1Check));
 
     // Problem 5 of #504: a read that reads again after an invalidate and then runs out of account
     // tries ranks its error from when the read began, not from when it read again.
@@ -795,7 +831,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-22" },
             });
             await flush();
-            expect(a.last()?.error, "setup 3: A shows admin's scan error").toBe(ACCOUNT_CHANGED);
+            // #504: the error is not shown; it starts a re-read, and the end comes from a re-read.
+            expect(
+                c.delivered.map((each) => each.error),
+                "setup 3: admin's scan error reached A",
+            ).toContain(ACCOUNT_CHANGED);
 
             // 4. A's next ladder re-read serves reader's entry, still cached, under reader.
             vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[1]);
@@ -966,10 +1006,20 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 ACCOUNT_CHANGED,
             );
 
+            // #504: the end now comes from the re-read the error started (admin's entry, pages 5
+            // and 6), and, once admin's pages time out under the third account, from the
+            // re-read their errors start under that account.
+            await settlePages(4, "fail");
+            // Read under the third account, still signed in.
+            const cached = await c.openReader(() => true);
             expect(
-                a.last()?.error === ACCOUNT_CHANGED || !states(a.last())?.includes("running"),
-                "A is not left showing a stopped scan running after its re-read runs out of tries",
-            ).toBe(true);
+                a.last()?.error,
+                "A is not left on an error after its re-read runs out of tries",
+            ).toBeUndefined();
+            expect(
+                states(a.last()),
+                "A is not left showing a stopped scan running: it shows the scans as the signed-in account's cache holds them",
+            ).toEqual(states(cached));
         } finally {
             reads.mockRestore();
             vi.useRealTimers();
@@ -1041,10 +1091,19 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 ACCOUNT_CHANGED,
             );
 
+            // #504: the end now comes from the re-read the error started, then from the one
+            // admin's timed-out pages start under the third account.
+            await settlePages(4, "fail");
+            // Read under the third account, still signed in.
+            const cached = await c.openReader(() => true);
             expect(
-                a.last()?.error === ACCOUNT_CHANGED || !states(a.last())?.includes("running"),
-                "a failed Refresh's view is not left showing a stopped scan running",
-            ).toBe(true);
+                a.last()?.error,
+                "a failed Refresh's view is not left on an error after its re-read runs out of tries",
+            ).toBeUndefined();
+            expect(
+                states(a.last()),
+                "a failed Refresh's view is not left showing a stopped scan running: it shows the scans as the signed-in account's cache holds them",
+            ).toEqual(states(cached));
         } finally {
             reads.mockRestore();
         }
@@ -1055,12 +1114,14 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
 
     /**
      * What a view would show: the receiver's updates, in the order they came, replayed through the
-     * real view handler (the last one as the read's reply), so its drop rules decide.
+     * real view handler (the last one as the read's reply), so its drop rules decide. A re-read
+     * the handler starts after that brings nothing back: the replay has no newer data.
      */
     const shownBy = async (receiver: ReturnType<typeof vi.fn>) => {
         const updates = (receiver.mock.calls as [CommitCiDetail][]).map(([detail]) => detail);
         const post = vi.fn();
         const requests = new CommitCiDetailLoops();
+        let replayed = false;
         const replay = {
             repoKey: () => "/repo",
             getDetail: async (
@@ -1069,6 +1130,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 _ctx: unknown,
                 onScanUpdate?: (detail: CommitCiDetail) => void,
             ) => {
+                if (replayed) return undefined;
+                replayed = true;
                 for (const update of updates.slice(0, -1)) onScanUpdate?.(update);
                 return updates.at(-1);
             },
@@ -1301,8 +1364,86 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         return a;
     };
 
+    // Risk (a) of the #504 design: a scan's last page reaches an entry whose save is still being
+    // confirmed, so it posts nothing, and a retire of another run then numbers a copy built from
+    // what the failed Refresh was last shown, the ended run still running. The confirm's fan-out
+    // carries the entry with that run's end.
+    it("#504 risk (a): a retire during a held save confirmation shows an ended scan running only until the confirm passes", async () => {
+        await c.openReader(() => true);
+        await flush();
+        const a = c.view();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(states(a.last()), "setup 1: A's failed Refresh shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+
+        // 1. Another forced read fetches the next entry, which carries both scans; its save
+        // confirmation waits.
+        let resume: (() => void) | undefined;
+        wrapAccountKey(async (original) => {
+            if (!resume && new Error().stack?.includes("confirmSaved")) {
+                await new Promise<void>((done) => (resume = done));
+            }
+            return original();
+        });
+        let open = true;
+        const other = c.refreshFor(() => open);
+        await flush();
+        expect(resume, "setup 2: the new entry's save confirmation waits").toBeDefined();
+
+        // 2. Run 1's last page lands: its scan ends, and the confirming entry posts nothing.
+        const postsBefore = a.post.mock.calls.length;
+        c.pages[0]!.land({ failed: [] });
+        await flush();
+        expect(a.post.mock.calls.length, "setup 3: nothing is posted while confirming").toBe(
+            postsBefore,
+        );
+
+        // 3. The other read closes, so run 2's page retires run 2 from what A was last shown.
+        open = false;
+        c.pages[1]!.land({
+            failed: [],
+            next: { runId: "2", runAttempt: 1, runName: "CI 2", url: "page-22" },
+        });
+        await flush();
+        expect(
+            states(a.last()),
+            "the window: the retire shows run 1 running after its scan ended",
+        ).toEqual(["running", "stopped"]);
+
+        // 4. The save confirmation passes; its fan-out carries run 1's end.
+        resume!();
+        await other;
+        await flush();
+        expect(states(a.last())?.[0], "the confirm's fan-out ends the window").not.toBe("running");
+    });
+
+    /**
+     * Lands or fails, as a request that timed out does, every scan page from `from` on, and any
+     * page a settled one asks next, until none is left open.
+     */
+    const settlePages = async (from: number, settle: "land" | "fail") => {
+        for (let next = from; next < c.pages.length; next += 1) {
+            if (settle === "land") c.pages[next]!.land({ failed: [] });
+            else c.pages[next]!.fail(new Error("timed out"));
+            await flush();
+            expect(c.pages.length, "a bounded number of pages is asked").toBeLessThan(20);
+        }
+    };
+
     /** The scans A shows running that the cache, read again under `account`, has stopped. */
     const stoppedButShownRunning = async (a: View, account: string) => {
+        const { stopped, shownRunning } = await againstCache(a, account);
+        expect(stopped.size, "setup: the cache has a stopped scan").toBeGreaterThan(0);
+        return shownRunning;
+    };
+
+    /** The cache's stopped scans under `account`, and the ones of them A shows running. */
+    const againstCache = async (a: View, account: string) => {
         c.signInElsewhere(account);
         const cached = await c.openReader(() => true);
         const stopped = new Set(
@@ -1310,13 +1451,12 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 .filter((run) => run.failedScan?.state === "stopped")
                 .map((run) => run.id) ?? [],
         );
-        expect(stopped.size, "setup: the cache has a stopped scan").toBeGreaterThan(0);
-        return (
+        const shownRunning =
             a
                 .last()
                 ?.runs?.filter((run) => run.failedScan?.state === "running" && stopped.has(run.id))
-                .map((run) => run.name) ?? []
-        );
+                .map((run) => run.name) ?? [];
+        return { stopped, shownRunning };
     };
 
     // Codex finding 1 (probe p3c): a second Refresh's entry carries run 1's scan over from the
@@ -1362,28 +1502,36 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await flush();
         c.pages[0]!.land({ failed: [] });
         await flush();
+        // #504: the third account's scan errors start re-reads, whose entry's scans ask pages 4
+        // and 5 (or 2 and 3 of them, by the order the errors come in).
         expect(
             c.pages.map((page) => page.runId),
             "setup 4: run 1's scan asks its page again",
-        ).toEqual(["1", "2", "1"]);
+        ).toEqual(["1", "2", "1", "2", "1"]);
         c.pages[2]!.land({ failed: [] });
         await flush();
-        expect(b.last()?.error, "setup 5: B shows the account-changed error").toBe(ACCOUNT_CHANGED);
+        // #504: the error is not shown; it starts a re-read, and the end comes from a re-read.
+        expect(
+            c.delivered.map((detail) => detail.error),
+            "setup 5: the account-changed error reached B",
+        ).toContain(ACCOUNT_CHANGED);
         await bugCheck(a);
     };
     it("#504 codex F1 setup: a scan carried into a newer entry stops", () =>
         carriedScanStops(async () => {}));
-    // Red on af52badc: Codex found this order in its review of the #504 fix.
-    it.fails(
-        "#504 codex F1: A does not show a carried scan running after the newer entry's account check stopped it",
-        () =>
-            carriedScanStops(async (a) => {
-                expect(
-                    await stoppedButShownRunning(a, "reader"),
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-            }),
-    );
+    // Red on af52badc: Codex found this order in its review of the #504 fix. #504: the end now
+    // comes from the re-read the error starts under the third account, signed in at the end, and
+    // that account's cache has no stopped scan, so A is checked against it as a whole.
+    it("#504 codex F1: A does not show a carried scan running after the newer entry's account check stopped it", () =>
+        carriedScanStops(async (a) => {
+            const shown = states(a.last());
+            c.signInElsewhere("third");
+            const cached = await c.openReader(() => true);
+            expect(a.last()?.error, "A ends on a re-read's detail, not the error").toBeUndefined();
+            expect(shown, "A shows the scans as the signed-in account's cache holds them").toEqual(
+                states(cached),
+            );
+        }));
 
     // Codex finding 2 (probe p1): an older error arrives after a newer one, and the newer entry's
     // held reply then arrives.
@@ -1401,7 +1549,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
         });
         await flush();
-        expect(a.last()?.error, "setup 2: A shows admin's scan error").toBe(ACCOUNT_CHANGED);
+        // #504: the error is not shown; it starts a re-read, and the end comes from a re-read.
+        expect(
+            c.delivered.map((detail) => detail.error),
+            "setup 2: admin's scan error reached A",
+        ).toContain(ACCOUNT_CHANGED);
         // Reader's older stop fails its account check too.
         c.held[0]!();
         await flush();
@@ -1418,17 +1570,25 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#504 codex F2 setup: an older error arrives after a newer one", () =>
         olderErrorAfterNewer(async () => {}));
-    // Red on af52badc: Codex found this order in its review of the #504 fix.
-    it.fails(
-        "#504 codex F2: A does not show admin's stopped scan running after an older error arrived after admin's",
-        () =>
-            olderErrorAfterNewer(async (a) => {
-                expect(
-                    await stoppedButShownRunning(a, "admin"),
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-            }),
-    );
+    // Red on af52badc: Codex found this order in its review of the #504 fix. #504: the end now
+    // comes from re-reads: admin's scan error started one under the third account (pages 4 and
+    // 5), and those pages, back under admin, start one under admin.
+    const f2Settled = (settle: "land" | "fail") =>
+        olderErrorAfterNewer(async (a) => {
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup 5: the third account's scans wait on pages 4 and 5",
+            ).toEqual(["1", "2", "1", "1", "2"]);
+            await settlePages(3, settle);
+            expect(
+                await stoppedButShownRunning(a, "admin"),
+                "A does not show a scan running that the cache has stopped",
+            ).toEqual([]);
+        });
+    it("#504 codex F2: A does not show admin's stopped scan running after an older error arrived after admin's", () =>
+        f2Settled("land"));
+    it("#504 codex F2: A does not show admin's stopped scan running when the other account's pages time out", () =>
+        f2Settled("fail"));
 
     // Codex finding 3 (probe p4): A accepts another entry's data while admin's stale reply is
     // still on its way.
@@ -1465,7 +1625,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c.signInElsewhere("reader");
         c.pages[2]!.land({ failed: [] });
         await flush();
-        expect(a.last()?.error, "setup 2: A shows admin's scan error").toBe(ACCOUNT_CHANGED);
+        // #504: the error is not shown; it starts a re-read, and the end comes from a re-read.
+        expect(
+            c.delivered.map((detail) => detail.error),
+            "setup 2: admin's scan error reached A",
+        ).toContain(ACCOUNT_CHANGED);
         c.held[3]!();
         await flush();
         expect(names(a.last()), "setup 3: A shows the fresh reader data").toEqual([
@@ -1482,16 +1646,13 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     it("#504 codex F3 setup: A accepts other data while a stale reply is on its way", () =>
         unrelatedDataBeforeStaleReply(async () => {}));
     // Red on af52badc: Codex found this order in its review of the #504 fix.
-    it.fails(
-        "#504 codex F3: A does not show admin's stopped scan running after accepting unrelated data",
-        () =>
-            unrelatedDataBeforeStaleReply(async (a) => {
-                expect(
-                    await stoppedButShownRunning(a, "admin"),
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-            }),
-    );
+    it("#504 codex F3: A does not show admin's stopped scan running after accepting unrelated data", () =>
+        unrelatedDataBeforeStaleReply(async (a) => {
+            expect(
+                await stoppedButShownRunning(a, "admin"),
+                "A does not show a scan running that the cache has stopped",
+            ).toEqual([]);
+        }));
 
     // Codex finding 4 (probe p2b): another caller takes over admin's scan updates.
     const otherCallerTakesUpdates = async (bugCheck: (a: View) => Promise<void>) => {
@@ -1660,23 +1821,61 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     it("#504 doorbell setup: a scan's account-changed error arrives while a reply from before the stop is held", () =>
         scanErrorWhileReplyHeld(async () => {}));
     // Red on dc55c0fb: the rule E8's owner decision asks for.
-    it.fails(
-        "#504 doorbell: a scan's account-changed error starts a re-read, and a reply held from before the stop does not show the scan running",
-        () =>
-            scanErrorWhileReplyHeld(async (a, reReadsAtError) => {
-                expect(
-                    await stoppedButShownRunning(a, "reader"),
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-                expect(
-                    reReadsAtError,
-                    "one re-read starts after the scan's account-changed error; the second error queues one",
-                ).toBe(1);
-                // The queued re-read runs after the first one ran out of tries, back under reader.
-                expect(
-                    states(a.last()),
-                    "A ends on reader's cached detail: run 1 stopped, run 2 still on its page",
-                ).toEqual(["stopped", "running"]);
-            }),
-    );
+    it("#504 doorbell: a scan's account-changed error starts a re-read, and a reply held from before the stop does not show the scan running", () =>
+        scanErrorWhileReplyHeld(async (a, reReadsAtError) => {
+            expect(
+                await stoppedButShownRunning(a, "reader"),
+                "A does not show a scan running that the cache has stopped",
+            ).toEqual([]);
+            expect(
+                reReadsAtError,
+                "one re-read starts after the scan's account-changed error; the second error queues one",
+            ).toBe(1);
+            // The queued re-read runs after the first one ran out of tries, back under reader.
+            expect(
+                states(a.last()),
+                "A ends on reader's cached detail: run 1 stopped, run 2 still on its page",
+            ).toEqual(["stopped", "running"]);
+        }));
+
+    // Mutation D2's witness: the error refuses every copy served before it, so a reply built
+    // before the stop cannot show the scan running while the re-read is still out.
+    it("#504 doorbell: no copy from before the stop is shown while the re-read is out", async () => {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            await c.openReader(() => true);
+            await flush();
+            const a = c.view();
+            c.failRefresh(true);
+            await a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            // Every copy of the fence-end re-read waits on its merge-rule read (three reads).
+            c.holdNextReads(3);
+            void c.endFence();
+            await flush();
+            c.signInElsewhere("third");
+            const firstTry = c.holdNextDetail();
+            c.pages[2]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            const postsAtError = a.post.mock.calls.length;
+            c.signInElsewhere("reader");
+            for (const release of [...c.held]) release();
+            await flush();
+            const between = a.post.mock.calls
+                .slice(postsAtError)
+                .map(([m]) => (m.detail?.error ? "ERR" : states(m.detail)));
+            expect(
+                between,
+                "no copy from before the stop is shown while the re-read is out",
+            ).toEqual([]);
+            firstTry(twoRuns());
+            await flush();
+        } finally {
+            reads.mockRestore();
+        }
+    });
 });

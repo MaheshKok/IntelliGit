@@ -35,7 +35,6 @@ import {
     MAX_DETAIL_ENTRIES,
     snapshotsSoFar,
     standingInAsOf,
-    standingInFor,
     type CiFailedScanHooks,
 } from "./detailService";
 import { floorDetail, summaryForState, unavailableSnapshot } from "./normalize";
@@ -754,10 +753,8 @@ export class CommitChecksCoordinator {
                                     // it stopped rather than waiting on it (#473). This window's own
                                     // sign-in change fails isCurrent: its invalidation re-reads the view.
                                     if (!(err instanceof AccountChangedError) || stale()) return;
-                                    // Marked with what it replaces, so the view can tell it is stale.
-                                    onScanUpdate(
-                                        standingInFor(unavailable(ACCOUNT_CHANGED()), update),
-                                    );
+                                    // The view re-reads on it rather than showing it (#504).
+                                    onScanUpdate(unavailable(ACCOUNT_CHANGED()));
                                 }
                             })().catch(() => undefined);
                         }),
