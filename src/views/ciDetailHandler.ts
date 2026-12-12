@@ -432,9 +432,8 @@ function requestOutcome(
  * passed its account check after another entry was made is the current account's data.
  */
 function servedAfter(standIn: CiStandIn, entry: unknown, snapshot: number): boolean {
-    return entry !== undefined && entry === standIn.entry
-        ? snapshot > standIn.snapshot
-        : snapshot > standIn.born;
+    // With no entry on either side the branches agree: an entry-less mark has born === snapshot.
+    return entry === standIn.entry ? snapshot > standIn.snapshot : snapshot > standIn.born;
 }
 
 /** Whether a run is still looking for failed jobs past its page bound. */

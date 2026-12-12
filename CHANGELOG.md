@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.58] - 2026-12-12
+
+### Fixed
+
+- When you sign in to a different account in another VS Code window while a commit's CI details are open, a late "The signed-in account changed" message no longer covers newer CI results that are already showing. A scan that stopped because of the account change also no longer shows as still running. A details view you have already closed is no longer sent that message.
+
 ## [0.43.57] - 2026-12-12
 
 ### Changed
