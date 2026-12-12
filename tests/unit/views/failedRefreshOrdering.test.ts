@@ -1573,4 +1573,110 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 ).toEqual([]);
             }),
     );
+
+    // #504 doorbell rule (owner's decision, 12 Dec): a scan's account-changed error is never shown;
+    // it makes the view re-read, and only that re-read's own failure is shown.
+    const scanErrorWhileReplyHeld = async (
+        bugCheck: (a: View, reReadsAtError: number) => Promise<void>,
+    ) => {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            // 1. A's forced Refresh fails over the cached detail, both scans waiting on a page.
+            await c.openReader(() => true);
+            await flush();
+            const a = c.view();
+            c.failRefresh(true);
+            await a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup 1: A's Refresh failed").toBeDefined();
+            expect(states(a.last()), "setup 1: A shows both scans running").toEqual([
+                "running",
+                "running",
+            ]);
+
+            // 2. A fence end re-reads A (P1). Its fetch makes a new entry whose scans wait on pages
+            // 3 and 4. Both copies of that fetch wait on a merge-rule read: the update to A's
+            // listed hooks first, then P1's reply, each still showing run 1 running.
+            c.holdNextReads(2);
+            const fenceEnded = c.endFence();
+            await flush();
+            expect(c.held, "setup 2: two merge-rule reads wait").toHaveLength(2);
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup 2: P1's fetch made a new entry whose scans wait on pages 3 and 4",
+            ).toEqual(["1", "2", "1", "2"]);
+            const p1 = reads.mock.results.at(-1)!.value as Promise<CommitCiDetail | undefined>;
+            let p1Back = false;
+            void p1.then(() => (p1Back = true));
+            expect(p1Back, "setup 2: P1's reply is still on its way").toBe(false);
+
+            // 3. A third account signs in elsewhere; run 1's page lands and its account check
+            // stops the scan in the cache, then its update's account check fails.
+            c.signInElsewhere("third");
+            const firstTry = c.holdNextDetail();
+            const readsBefore = reads.mock.calls.length;
+            c.pages[2]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            expect(
+                c.delivered.some((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup 3: run 1's account-changed error reached A",
+            ).toBe(true);
+            // Both copies of run 1's update failed their account check; the second came while the
+            // first one's re-read was out.
+            expect(
+                c.delivered.filter((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup 3: both copies of run 1's update reached A as the error",
+            ).toHaveLength(2);
+            const reReadsAtError = reads.mock.calls.length - readsBefore;
+
+            // 4. Any re-read that started runs out of account tries.
+            c.signInElsewhere("fourth");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns());
+            await flush();
+            c.signInElsewhere("reader");
+            secondTry(twoRuns());
+            await flush();
+
+            // 5. Back as reader, both copies from before the stop arrive.
+            c.held[0]!();
+            await flush();
+            c.held[1]!();
+            await fenceEnded;
+            await flush();
+            expect(
+                states((await p1) ?? undefined)?.[0],
+                "setup 5: P1's reply shows run 1 running",
+            ).toBe("running");
+            await bugCheck(a, reReadsAtError);
+        } finally {
+            reads.mockRestore();
+        }
+    };
+    it("#504 doorbell setup: a scan's account-changed error arrives while a reply from before the stop is held", () =>
+        scanErrorWhileReplyHeld(async () => {}));
+    // Red on dc55c0fb: the rule E8's owner decision asks for.
+    it.fails(
+        "#504 doorbell: a scan's account-changed error starts a re-read, and a reply held from before the stop does not show the scan running",
+        () =>
+            scanErrorWhileReplyHeld(async (a, reReadsAtError) => {
+                expect(
+                    await stoppedButShownRunning(a, "reader"),
+                    "A does not show a scan running that the cache has stopped",
+                ).toEqual([]);
+                expect(
+                    reReadsAtError,
+                    "one re-read starts after the scan's account-changed error; the second error queues one",
+                ).toBe(1);
+                // The queued re-read runs after the first one ran out of tries, back under reader.
+                expect(
+                    states(a.last()),
+                    "A ends on reader's cached detail: run 1 stopped, run 2 still on its page",
+                ).toEqual(["stopped", "running"]);
+            }),
+    );
 });

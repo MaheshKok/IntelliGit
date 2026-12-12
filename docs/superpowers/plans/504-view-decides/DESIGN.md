@@ -1,112 +1,100 @@
 # #504 design: let the CI details view decide when a late account-changed error is stale
 
-Status: built (rule `servedAfter`, approved by E8 after the design step). Base: `origin/main`
-3483464d (0.43.57).
+Status: design step for the owner's re-read rule ("doorbell"), 12 Dec; no src change until GO.
+The `servedAfter` rule built at 115eb0ba/af52badc (sections 6 and 7) is superseded: Codex's review
+found a regression against main there (F1). Base: `origin/main` 3483464d (0.43.57).
 
 ## 1. The rule in one paragraph
 
-The coordinator keeps posting the account-changed error at once, as main does, and holds nothing.
-It only marks the error with the served copy it stands in for. The view handler
-(`answerCommitCiDetailRequest` in `src/views/ciDetailHandler.ts`) compares that mark with what it
-shows and drops the error when it shows a copy served after it. While it shows the error, only a
-copy served after the error replaces it, so the reply of the scan that just stopped cannot bring
-"running" back.
+A scan update's account-changed error is a doorbell, not news. The view never shows it and never
+compares it. When one arrives, the view raises its floor, `newest = max(newest, snapshotsSoFar())`,
+and makes sure one re-read starts at or after that moment; if one is already out, one more is
+queued behind it (at most one). Only a re-read's own failure is shown: its out-of-tries error
+(shown when `newest <= asOf`, then `newest = asOf`, the mark the private `readDetail` already
+carries), or, when the re-read comes back empty while the view is still current, the error that
+rang. One monotone number, no entry, scan id or per-error state.
 
-## 2. What "served after" means
+## 2. Why one number is enough, and where it is not
 
-Every served copy already carries a number from one counter (`++snapshots` in
-`src/services/commitChecks/detailService.ts`). Every cache entry now also records `born`, the
-counter's value when the entry was made (`detailService.ts:420` for a stored entry, `:480` for a
-fetched one), so every copy served from it is numbered higher than `born`.
+The stop is written to the cache before its error is posted, in the case that matters: a page's
+own account check fails in `continueScan` (`coordinator.ts:716-720`), `runScan` applies it with
+`applyPage` (`detailService.ts:939`, which sets `stopped` at `:1146-1149`) and publishes with no
+await between (`:941`, numbered by `served()` at `:1242`). So every copy numbered above the count
+at the error's arrival was built after the stop, and a re-read begun after that point replaces
+whatever the floor refused.
 
-Each error post carries a hidden mark, `CiStandIn` (symbol `STAND_IN`, `detailService.ts:127`; it
-is stripped by `withoutSnapshot` and never reaches the webview):
+Two places where the invariant does not hold, and why the rule survives them:
 
-| Error source | Mark `{ entry, snapshot, born }` |
-|---|---|
-| Scan update whose account check failed (`coordinator.ts:758`, `standingInFor`) | the replaced update's entry `E`, its number `s`, and `born(E)` |
-| Same, when the replaced update has a number but no entry (the fence-end stop copy) | no entry, `snapshot = born = s` |
-| Out of account tries (`withAccount`'s callback, `coordinator.ts:800`, `standingInAsOf`) | no entry, `snapshot = born =` the counter when the public `getDetail` call began (`coordinator.ts:622`), passed down both recursions through the private `readDetail` (`:807`, `:812`) |
+- **The update wrapper's own check fails** (`coordinator.ts:747`, error posted at `:758`) while the
+  page's check passed. Nothing is written to the cache (`:752-761`); the scan is still running
+  there, truthfully, and stops at its next page. The rule does not need the stop here: the error
+  only rings, and the re-read reads the current account's entry.
+- **A scan update reaches the view inside the scan's account scope.** The wrapper calls
+  `onScanUpdate` inside `scoped(...)`, so a re-read started from that callback inherits the old
+  account's `withTokenAccount` scope and `withAccount` throws before the provider is asked
+  (`coordinator.ts:1260-1264`). Found by the prototype: its first re-read never reached the
+  provider and its rejection was swallowed. The kick must run in the request's own async context
+  (`AsyncResource.bind` at the handler's start). Mutation D7 pins it.
 
-One comparison decides both directions (`servedAfter`, `ciDetailHandler.ts:434`). A copy numbered
-`n` of entry `D` was served after the mark when:
+What the floor costs: between the error and the re-read's reply the view keeps the copy it showed
+before the error, which may still show the stopped scan running. The re-read ends that state; a
+re-read that never returns does not (risk (b)).
 
-- `D` is the mark's own entry: `n > mark.snapshot` (a later copy of the same entry);
-- otherwise: `n > mark.born` (any copy served after the mark's entry was made).
+## 3. Timelines under the rule (scratch prototype, 12 Dec)
 
-With no entry on either side the two branches agree, because an entry-less mark has
-`born === snapshot`.
+The prototype is the rule in `ciDetailHandler.ts` only (diff:
+`.git/intelligit-archive/g14-doorbell-prototype-handler.diff`), run in a scratch copy of dc55c0fb.
+"Shows" is A's last post. "Settled" means every scan page still out was then landed under the final
+account, as the provider does when its request returns.
 
-The handler keeps what it kept before (`newest`, `shownEntry`) plus `shownStandIn`, the mark of
-the error it shows now, if any (`admits`, `ciDetailHandler.ts:210`):
+**Falsifying test** (`#504 doorbell: a scan's account-changed error starts a re-read, ...`):
 
-- **An error is dropped** when `servedAfter(mark, shownEntry, newest)`. Otherwise it is shown and
-  its mark becomes `shownStandIn`. It never moves `newest` or `shownEntry`. That is the difference
-  from round 1 of #503, which numbered the error and so raised the bar for every entry.
-- **Numbered data newer than `newest`**, while `shownStandIn` is set, is dropped unless
-  `servedAfter(shownStandIn, entry, n)`. Data that passes clears `shownStandIn`.
-- Data at or below `newest` goes through today's rule unchanged. An error with no mark (no
-  provider, a sign-in failure) is posted as it comes, as today.
-
-The coordinator also stops posting the error to a caller that has closed: the update wrapper's
-`stale()` check now uses `live()`, which adds the caller's own `options.isCurrent` to the window's
-generations (`coordinator.ts:738`). This is a check at post time, not a hold.
-
-### Problem 2 for other entries: a copy built before the error but numbered after the error's entry
-
-A copy of another entry `D` can be numbered after `born(E)` yet built before the error was posted.
-The rule shows it anyway. That is right, because the number is not what makes the copy current:
-every numbered copy that reaches the view has passed its own account check at post time, after
-it was built and with no await between that check and the post:
-
-- a scan update: `await confirm()` at `coordinator.ts:747`, then `stale()` and `onScanUpdate` at
-  `:750`-`:751`;
-- a reply: `withAccount` runs `await confirm()` after `run` returns (`coordinator.ts:1287`) and
-  returns the result to the handler with no further account read.
-
-These are the only two ways a numbered copy reaches `show`. The handler reads through
-`source.getDetail` (`ciDetailHandler.ts:272`, `:286`) or `source.actions.refresh`, which is
-`coordinator.getDetail` with `force: true` (`src/services/commitChecks/ciActions.ts:161`). Its other
-two `show` calls re-post the shown `detail`, which `withoutSnapshot` has already stripped of its
-number (`ciDetailHandler.ts:256`, `:279`, `:290`). So a copy of `D` that arrives after the error
-was posted was checked against the signed-in account later than the error's own failed check, and
-it is the newer truth. The floor exists only for copies that cannot make that claim on their own
-behalf: older copies of the error's own entry, whose post-time check may have passed before the
-account changed again.
-
-## 3. The in-flight case (a newer reply still on its way when an error arrives)
-
-This is the case that sank the view-side rule in #503's round-3 design (the newer entry's reply
-is still on its way and that entry's scan error arrives first, so the view was stuck "running").
-Test: `#504: a newer entry's reply that lands after its own scan's account-changed error does not
-show the stopped scan running`.
-
-| Step | Event | View shows | Handler state |
-|---|---|---|---|
-| 1 | View A's first read serves entry E1 (account reader) at s1 | E1, run 1 and run 2 running | newest s1, entry E1 |
-| 2 | Another window signs in as admin. A's ladder re-read builds E2 (born after s1), serves it at s2, and waits on its merge-rule read | unchanged | unchanged |
-| 3 | Another window signs in as a third account. E2's run-1 page lands; the scan's account check stops run 1; that publication (E2, s3) fails its account check, so the error goes out marked (E2, s3) | the account-changed error: `servedAfter((E2, s3), E1, s1)` is false, since s1 < born(E2) | shownStandIn (E2, s3); newest s1, entry E1 kept |
-| 4 | The other window signs back in as admin; the held reply (E2, s2) passes its account check and arrives | still the error: same entry, s2 <= s3. On main it is accepted and shows run 1 running with nothing left to stop it | unchanged |
-| 5 | Any later copy of E2 (run 2's page, a re-read) served after s3 | E2 with run 1 stopped | shownStandIn cleared |
-| 4' | Instead the account stays the third one: the reply fails its check, `withAccount` retries and serves E3 | E3 (born after s3, so served after the mark) | shownStandIn cleared |
-
-The mirror case, an old error arriving while the newer reply is on its way, is the guard `a
-re-read that brings a detail back after an old account's update waited on it keeps that detail`
-(green on main, red on #503 round 1):
-
-| Step | Event | View shows |
+| Step | Event | A shows |
 |---|---|---|
-| 1 | A shows E1 at s1 | E1 running |
-| 2 | Another window signs in; A's re-read builds E2 at s2 and waits on its merge-rule read | E1 |
-| 3 | E1's page lands; its update fails its check: error marked (E1, s3), s3 > s2 | the error (same entry, s1 <= s3) |
-| 4 | The reply (E2, s2) arrives | E2: `s2 > born(E1)`. Round 1 dropped it because the error had raised `newest` to s3 + 0.5 |
+| 1 | A's forced Refresh fails over the cached detail (s3) | run 1, run 2 running, Refresh error |
+| 2 | Fence end: P1 builds a new entry (scans on pages 3, 4); its listed-hook copy and its reply wait on merge-rule reads | unchanged |
+| 3 | Third account signs in; run 1's page fails its account check, the scan stops, both copies of the update fail their check | unchanged (floor 5 → 7); re-read K1 starts; the second error queues K2 |
+| 4 | K1 runs out of tries (fourth, then reader) | the out-of-tries error (mark 7, `7 <= 7`) |
+| 4' | K2, back under reader, hits the cached entry (s9) | run 1 stopped, run 2 running |
+| 5 | P1's held copies (s5) arrive | unchanged (`5 <= 9`) |
 
-Condition 2 of E8's GO (reader, then admin, then the admin entry's error, then back to reader with
-E1 still cached and re-served at s4) is the test `#504: a re-read of a still-cached older entry
-served after the newer entry's scan error replaces it`: E1 at s4 passes because `s4 > born(E2)`.
-A floor by birth order (E8's first one-line suggestion) keeps the error there; see row M18a.
+End: run 1 stopped, run 2 running, which is the cache. Not the error E8 predicted: the queued
+re-read is the rule's own second ring.
+
+**N1** (`#504: a newer entry's reply that lands after its own scan's account-changed error ...`):
+step 3's error rings while the third account is signed in, so K1 reads the third account's new
+entry, whose scans start running (pages 5, 6). Admin signs back in; the held admin reply is
+refused by the floor. Before settling A shows the third account's entry, both scans running, while
+admin is signed in. **Settled**: the third account's pages fail their checks under admin, that
+error rings again, the re-read reads admin's entry: run 1 stopped, run 2 running. Ends right only
+once those pages return (risk (b)); in the test as written (no settle) it ends "running".
+
+**Condition 2** (`#504: a re-read of a still-cached older entry served after the newer entry's
+scan error replaces it`): admin's scan error is not shown; A ends on reader's still-cached entry,
+its scans running in that entry.
+
+**Late-error mirror** (`#504: a newer entry's late scan error does not cover the still-cached older
+entry A shows`): the late error rings, the re-read serves reader's entry again; A ends on it.
+
+**Codex F1** (carried scan): before settling A shows run 1 running from the entry that carried it;
+**settled**, the cache under admin has no stopped scan left (the carried scan resumed under admin),
+so the test's precondition "the cache has a stopped scan" fails, not its check. Ends on truthful
+data.
+
+**Codex F2** (older error after newer): before settling A shows run 1 running; **settled**: run 1
+stopped. Green.
+
+**Codex F3** (unrelated data first): A ends on the fresh reader data, no scan running. Green.
+
+No timeline ends on a stale error. Two end "running" unless the old account's pages come back
+(N1 and F2, unsettled). I report them, I have not patched around them: whether a page's return is
+an acceptable dependency is the owner's call (risk (b)).
 
 ## 4. #504's five problems
+
+Written for the superseded `servedAfter` rule. Under the re-read rule problems 1-4 do not arise
+(the view compares no error with anything), and problem 5's single `asOf` mark is what the
+re-read's own out-of-tries error carries.
 
 | # | Problem | Why it does not apply here |
 |---|---|---|
@@ -118,21 +106,104 @@ A floor by birth order (E8's first one-line suggestion) keeps the error there; s
 
 ## 5. The second failure direction: a dropped error must not leave a scan "running"
 
-An error is dropped only when the view shows a copy served after it:
+The error is never shown, so it is never "dropped" in the old sense: every ring ends in a re-read
+whose reply is shown, or whose own failure is. The gap is the re-read itself:
 
-- **Another entry, served after the error's entry was made**: the scans the view shows running are
-  that entry's own. Their pages and stops reach the view under that entry.
-- **A later copy of the same entry**: it was served after the replaced update, so it already holds
-  that page. A scan it still shows running sends its later page or stop.
-- **A plain view also has its ladder**: it re-reads while any scan shows running.
+- **It reads the account signed in when the bell rang.** If that account changes back before the
+  view hears again, A shows the other account's fresh scans until one of their pages returns and
+  rings again (N1, F2 above).
+- **It never returns.** A keeps the copy from before the error. See risk (b).
+- **A plain view also has its ladder**: the error is never shown, so `scanInProgress` stays true
+  and the ladder re-reads on its own (risk (e)).
 
-Tests that pin this direction: `a view is not left showing a stopped scan running after its fence
-re-read runs out of tries`, its failed-Refresh twin, `a view whose re-read under the new account
-brings nothing back is not left on the retired scans`, `when one copy of a page arrives and the
-other then fails its account check, A shows the account-changed error`, and `a re-read that runs
-out of account tries tells a view that holds only older data`.
+## Open risks (a)-(e)
 
-## 6. Files and symbols, with impact
+(a) **A `failedRefreshShown` copy numbered after a stop that still shows it running.** Yes, one
+path. A page held while its entry is confirming posts nothing (`detailService.ts:994-997`), so
+`failedRefreshShown` keeps the old state. A subset retire of another run (`:898`, `:919`, `:974`)
+then builds from it with `++snapshots` (`:1057`), above the floor, still showing the held run
+running. It ends when the confirm passes: the fetch's fan-out carries the entry with the stop,
+numbered later (`:319`, `:328`). On a rejection `confirmSaved` retires every run (`:848`, no
+`runIds`) and deletes the entry (`:849`). The same window exists on main; the rule does not widen
+it. Planned test: hold the account read inside `confirmSaved` (Codex F3's harness), stop run 1
+with a page error, retire run 2, assert A's end once the confirm passes.
+
+(b) **Do provider requests time out?** Each HTTP request has a 15 s socket idle timeout
+(`http.ts:343-345`), and a timed-out detail read comes back as an unavailable snapshot with no
+scans (`coordinator.ts:656-663`). Not bounded: the silent sign-in read
+(`githubProvider.ts:1075`; "The sign-in can wait without bound", `:1100`) and the gate's queue
+wait (`requestGate.ts:647-653`, bounded in practice by the 15 s requests it waits on). A re-read
+stuck in the sign-in read leaves A on its last copy, which may show the stopped scan running, and
+the queued re-read never runs. Owner's call: accept, or bound the kick with a time limit that
+then shows the error (not designed here). Planned test: hold the account read of the re-read
+forever, assert what A shows (pins today's behaviour).
+
+(c) **Cost.** Measured in the falsifying test (one view, accounts reader → third → fourth →
+reader): two re-reads started (one, plus one queued), two provider detail fetches (K1's two
+tries, both cache misses under new accounts), K2 none (a 30 s L1 hit). Per account switch per
+open view: at most two re-reads. Under a new account each is a cache miss: by the code, about 7
+requests for a 2-run commit at the floor, up to about 25 when both runs page their jobs (estimate
+from `githubProvider.ts:596-746`, not measured), plus 2 or more for the merge rule, which the
+1 h cache answers only for an account it has seen (`requiredChecks.ts:22`, `:48`). The detail
+itself is fresh only 30 s while a scan runs (`DETAIL_PENDING_TTL_MS`, `detailService.ts:187`),
+so the 1 h cache does not answer the detail. A `withAccount` retry doubles it when the account
+moves again mid-read. Views on the same commit and account join one in-flight fetch
+(`detailService.ts:392`).
+
+(d) **Tests whose expected end changes.** See "Tests that change" below.
+
+(e) **Is the kick needed in a plain view?** Not for correctness. Mutation D6 (no kick at all)
+turns 6 tests red, all failed-Refresh views or the `shownBy` caller, none a plain view: the
+plain view's ladder re-reads on its own because the unshown error leaves `scanInProgress` true
+(`ciDetailHandler.ts:309-315`; first rung 3 s, then up to 120 s, `pollSchedule.ts:5-7`). The
+kick stays in every view: one code path, and it cuts the wait from up to 120 s to now.
+
+## Tests that change (risk (d))
+
+Found by running all of `tests/unit` on the prototype (7554 tests, 27 red). Eleven are in
+`failedRefreshOrdering.test.ts` and listed here; `scanStoppedAcrossAccountChange.test.ts` stays
+green. The other 16 (`editorHelper`, `executor`, `operations`, `harnessPage`) need a git checkout
+and a built `dist`, which the scratch copy lacks; not caused by the rule (assumed, not rerun on a
+same-layout copy of dc55c0fb). One reason covers most rows: the scan's error is never shown, so a
+setup line "A shows the error" becomes "the error reached A" (`c.delivered`), and an end of "the
+error" becomes the re-read's reply.
+
+| Test | Old expected | New expected | Why |
+|---|---|---|---|
+| when one copy of a page arrives and the other then fails its account check, A shows the account-changed error | ends on the error | ends on the re-read's reply under the signed-in account | the error only rings |
+| the re-read served right after a stop update's account-changed error replaces it | setup: A shows the error | setup: the error reached A; end unchanged | same |
+| N1 (`a newer entry's reply that lands after its own scan's account-changed error ...`) | setup 3: 4 pages; end: run 1 not running | setup 3: 6 pages (the re-read under the third account builds its entry); end: after the third account's pages return under admin, no scan shown running that admin's cache stopped | the re-read reads the account signed in when the bell rang |
+| condition 2 (`a re-read of a still-cached older entry ...`) | setup 3: A shows admin's error | setup 3: the error reached A; end unchanged | the error only rings |
+| late-error mirror (`a newer entry's late scan error ...`) | setup 3: A shows admin's error | same change; end unchanged | same |
+| a view is not left showing a stopped scan running after its fence re-read runs out of tries | ends on the error or on no scan running | ends on the third account's fresh entry, its scans running in that entry; check: no scan shown running that the signed-in account's cache stopped | the queued re-read serves the signed-in account after the out-of-tries error |
+| its failed-Refresh twin | same | same | same |
+| Codex F1 setup and bug test | setup 4: pages `1,2,1`; setup 5: B shows the error; check needs a stopped scan in the cache | setup 4 gains the re-read's pages; setup 5: the error reached B; check without that precondition | the carried scan resumes under admin, so admin's cache has nothing stopped |
+| Codex F2 setup and bug test | setup 2: A shows admin's error | setup 2: the error reached A; check after the old account's pages return | N1's reason |
+| Codex F3 setup and bug test | setup 2: A shows admin's error | setup 2: the error reached A; end unchanged (green) | the error only rings |
+| the falsifying test | `it.fails` | `it` | the rule makes it green |
+
+Codex F4 and F5 stay red on the prototype and stay out of scope.
+
+## Mutation plan (run on the scratch prototype, 12 Dec)
+
+Each mutation is one edit to the prototype's handler, run against `failedRefreshOrdering.test.ts`
+(the script named the second #504 file under the wrong folder, so it did not run there; that file
+is green under the unmutated prototype in the full-suite run). "Killed" means
+a test green on the prototype goes red, and the line is its assertion message. D1, D2 and D4 were
+first survivors; the falsifying test then gained its coalescing and end-state lines, and D2 a
+planned witness (`.git/intelligit-archive/g14-doorbell-d2-witness.snippet.ts`).
+
+| # | Mutation | Result | Red test and assertion |
+|---|---|---|---|
+| D1 | skip the kick while a re-read is in flight (nothing queued) | killed | falsifying test: "A ends on reader's cached detail: run 1 stopped, run 2 still on its page" |
+| D2 | do not raise `newest` | survives the committed tests; killed by the planned witness | witness: "no copy from before the stop is shown while the re-read is out". Final states agree because the re-read's reply is numbered above every older copy; only the time between the bell and that reply differs |
+| D3 | show the scan error directly (today's shape) | killed, 6 tests | falsifying test (no re-read); "A keeps the re-read detail after the old account's scan stops"; "A keeps the re-read's detail over the waiting error"; "A keeps reader's entry over admin's late scan error"; Codex F3 setup 3 |
+| D4 | no coalescing: every error starts its own re-read | killed | falsifying test: "one re-read starts after the scan's account-changed error; the second error queues one: expected 2 to be 1" |
+| D5 | an empty re-read does not show the error | killed | "the caller ends on the account-changed error, not a stopped scan shown running" |
+| D6 | no kick at all (risk (e)) | killed, 6 tests | "A is not left showing the retired entry's scans running"; Codex F2 "A does not show a scan running that the cache has stopped"; falsifying test; Codex F3 setup 3 |
+| D7 | kick not bound to the request's own context | killed, 4 tests | falsifying test setup 5; Codex F3 setup 3 |
+
+## 6. Files and symbols, with impact (the superseded `servedAfter` build)
 
 | Symbol | Change | GitNexus |
 |---|---|---|
@@ -143,7 +214,7 @@ out of account tries tells a view that holds only older data`.
 
 Index caveat: the GitNexus index was built on `feat/ci-checks-tab` 3d70e16, not on main 3483464d.
 
-## 7. Tests and mutations
+## 7. Tests and mutations (the superseded `servedAfter` build)
 
 The five #504 `it.fails` tests (a)-(e) and the new N1, N3, condition-2 and late-error tests are
 now normal tests; the `#504 setup` twins are gone. Test (c) was split per E8's option A (section 8).
