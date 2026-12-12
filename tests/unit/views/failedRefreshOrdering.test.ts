@@ -1878,4 +1878,50 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             reads.mockRestore();
         }
     });
+
+    // Mutation D5's witness: the rule's second shown failure, a re-read that comes back empty
+    // while the view is still current (here a provider reset during the re-read's fetch).
+    it("#504 doorbell: a re-read that comes back empty while the view is still current shows the scan's account-changed error", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup 1: both scans of A's read wait on a page",
+            ).toEqual(["1", "2"]);
+
+            // 2. Another window signs in; run 1's page fails its account check, and the re-read
+            // its error starts waits on its fetch under admin.
+            c.signInElsewhere("admin");
+            const release = c.holdNextDetail();
+            const readsBefore = reads.mock.calls.length;
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            expect(reads.mock.calls.length, "setup 2: the error started one re-read").toBe(
+                readsBefore + 1,
+            );
+
+            // 3. The providers are reset while the re-read's fetch is out, so it comes back empty.
+            c.resetProviders();
+            release(twoRuns("CI 2 admin"));
+            await flush();
+            expect(
+                await reads.mock.results[readsBefore]!.value,
+                "setup 3: the re-read came back empty",
+            ).toBeUndefined();
+            expect(
+                a.last()?.error,
+                "A shows the account-changed error once its re-read comes back empty",
+            ).toBe(ACCOUNT_CHANGED);
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
+        }
+    });
 });
