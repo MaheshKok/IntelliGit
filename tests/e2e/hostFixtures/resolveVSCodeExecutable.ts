@@ -155,6 +155,10 @@ async function assertCachedVersionMatches(executablePath: string, version: strin
     const manifest = path.resolve(executablePath, "../../Resources/app/package.json");
     const actual = String(JSON.parse(await readFile(manifest, "utf8")).version);
     if (actual !== version) {
-        throw new Error(`Cached VS Code ${executablePath}: expected ${version}, got ${actual}.`);
+        throw new Error(
+            `Cached VS Code ${executablePath}: expected ${version}, got ${actual}. Delete ` +
+                `${path.resolve(executablePath, "../../../..")} so it downloads again, or point ` +
+                "INTELLIGIT_VSCODE_CACHE at an empty folder outside the repository.",
+        );
     }
 }
