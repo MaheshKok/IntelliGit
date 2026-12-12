@@ -5,10 +5,25 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+    buildElectronLaunchArgs,
     seedProfileSettings,
     toElectronLaunchEnv,
 } from "../../e2e/hostFixtures/electronLaunchHelpers";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+describe("buildElectronLaunchArgs", () => {
+    // The cached macOS test build updated itself from the pinned 1.144.0 to 1.150.0 between runs.
+    it("turns off VS Code's self-update so the pinned build stays pinned", () => {
+        const args = buildElectronLaunchArgs({
+            repoRoot: "/tmp/repo",
+            userDataDir: "/tmp/profile",
+            extensionsDir: "/tmp/extensions",
+            workspacePath: "/tmp/workspace",
+        });
+
+        expect(args, "launch args carry --disable-updates").toContain("--disable-updates");
+    });
+});
 
 describe("toElectronLaunchEnv", () => {
     it("drops undefined-valued keys instead of forwarding them to Electron", () => {

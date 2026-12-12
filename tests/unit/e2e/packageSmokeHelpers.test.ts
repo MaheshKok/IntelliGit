@@ -109,6 +109,7 @@ describe("buildInstalledExtensionLaunchArgs", () => {
             expect.arrayContaining([
                 "--disable-workspace-trust",
                 "--skip-release-notes",
+                "--disable-updates",
                 "--skip-welcome",
                 "--disable-gpu",
                 "--password-store=basic",
