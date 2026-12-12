@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 
 // The handler loads the echo trials module, which uses `vscode` only when a spec runs it.
 vi.mock("vscode", () => ({}));
+import { CI_CACHE_ECHO_TRIGGER_KEY } from "../../../../src/e2e/allowlist";
 import { handleMementoRequest } from "../../../../src/e2e/handlers/mementoHandler";
 import type { E2eMementoRequest } from "../../../../src/e2e/protocol";
 
@@ -78,6 +79,63 @@ describe("handleMementoRequest: allowlist rejection", () => {
         });
         expect(response.ok).toBe(false);
     });
+});
+
+describe("handleMementoRequest: CI cache echo trigger", () => {
+    function spiedContext() {
+        const { context } = makeContext();
+        for (const memento of [context.globalState, context.workspaceState]) {
+            vi.spyOn(memento, "get");
+            vi.spyOn(memento, "update");
+        }
+        return context;
+    }
+
+    function expectUntouched(context: ReturnType<typeof spiedContext>): void {
+        for (const memento of [context.globalState, context.workspaceState]) {
+            expect(memento.get).not.toHaveBeenCalled();
+            expect(memento.update).not.toHaveBeenCalled();
+        }
+    }
+
+    it("routes a workspace seed to the probe, which rejects a bad config without writing", async () => {
+        const context = spiedContext();
+
+        await expect(
+            handleMementoRequest(context, {
+                nonce: "n1",
+                store: "memento",
+                operation: "seed",
+                scope: "workspace",
+                key: CI_CACHE_ECHO_TRIGGER_KEY,
+                value: {},
+            }),
+        ).rejects.toThrow(CI_CACHE_ECHO_TRIGGER_KEY);
+        expect(context.workspaceState.update).not.toHaveBeenCalled();
+        expect(context.workspaceState.get(CI_CACHE_ECHO_TRIGGER_KEY)).toBeUndefined();
+    });
+
+    it.each(["snapshot", "reset"] as const)(
+        "answers a %s of the trigger with an error and never reads or writes it",
+        async (operation) => {
+            const context = spiedContext();
+
+            const response = await handleMementoRequest(context, {
+                nonce: "n1",
+                store: "memento",
+                operation,
+                scope: "workspace",
+                key: CI_CACHE_ECHO_TRIGGER_KEY,
+            });
+
+            expect(response).toEqual({
+                nonce: "n1",
+                ok: false,
+                error: expect.stringContaining(CI_CACHE_ECHO_TRIGGER_KEY),
+            });
+            expectUntouched(context);
+        },
+    );
 });
 
 describe("handleMementoRequest: seed -> snapshot -> reset -> snapshot", () => {

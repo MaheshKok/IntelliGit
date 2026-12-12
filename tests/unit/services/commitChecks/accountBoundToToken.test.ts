@@ -793,3 +793,68 @@ describe("a merge-rule read under a newer view's update is bound to that view's 
         ).toEqual(["The signed-in account changed during the request."]);
     });
 });
+
+describe("the saved snapshot key carries the account (PLAN.md E13)", () => {
+    /** A fresh window over a store an earlier session saved into, signed in as `who`. */
+    function coordinatorOver(store: ReturnType<typeof memento>, who: string) {
+        const asked: string[] = [];
+        const provider = {
+            id: "github",
+            capabilities: CAPS,
+            match: () => ({ host: "forge.test" }),
+            keyFor: () => "github:o/r",
+            accountKey: async () => who,
+            getChecks: async (_ref: ProviderRepoRef, hash: string) => {
+                asked.push(who);
+                return { hash, state: "none", summary: `${who} build`, items: [] };
+            },
+        } as unknown as CommitChecksProvider;
+        const coordinator = new CommitChecksCoordinator(
+            {
+                getRemotes: async () => ["origin"],
+                getRemoteUrl: async () => "https://forge.test/o/r.git",
+            } as unknown as GitOps,
+            [provider],
+            {},
+            {
+                generations: new CiGenerations(),
+                service: new CommitChecksService({
+                    persistentCache: new CommitChecksPersistentCache(store),
+                }),
+            },
+        );
+        return { coordinator, asked };
+    }
+
+    it.each(["B", "signed-out"])(
+        "a snapshot saved under A is not served to a fresh window whose account reads %s",
+        async (other) => {
+            const store = memento();
+            const first = coordinatorOver(store, "A");
+            expect(JSON.stringify(await first.coordinator.getChecks(HASH))).toContain("A build");
+            // Saved and confirmed: an unconfirmed write is a miss for every account.
+            await vi.waitFor(() => {
+                expect(store.saved(), "control: A's snapshot is saved").toContain("A build");
+                expect(store.saved(), "control: the write is confirmed").toContain(
+                    '"unconfirmed":{}',
+                );
+            });
+            const sameAccount = coordinatorOver(store, "A");
+            expect(JSON.stringify(await sameAccount.coordinator.getChecks(HASH))).toContain(
+                "A build",
+            );
+            expect(
+                sameAccount.asked,
+                "control: a fresh window under A is served from disk",
+            ).toEqual([]);
+
+            const later = coordinatorOver(store, other);
+            const shown = JSON.stringify(await later.coordinator.getChecks(HASH));
+
+            expect(shown, "the other account is never shown A's saved snapshot").not.toContain(
+                "A build",
+            );
+            expect(later.asked, "the other account's read goes to the forge").toEqual([other]);
+        },
+    );
+});

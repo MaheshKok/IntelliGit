@@ -237,7 +237,9 @@ vi.mock("../../../src/services/commitChecks/service", () => ({
     },
 }));
 
-vi.mock("../../../src/services/commitChecks/persistentCache", () => ({
+// The real key constants stay: activation's cleanup of the old global CI caches reads them.
+vi.mock("../../../src/services/commitChecks/persistentCache", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
     CommitChecksPersistentCache: class {
         constructor(..._args: unknown[]) {}
     },

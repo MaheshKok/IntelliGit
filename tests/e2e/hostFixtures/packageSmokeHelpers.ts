@@ -105,6 +105,8 @@ export function buildInstalledExtensionLaunchArgs(options: {
     return [
         "--disable-workspace-trust",
         "--skip-release-notes",
+        // The cached test build otherwise updates itself in place (1.144.0 became 1.150.0).
+        "--disable-updates",
         "--skip-welcome",
         "--disable-gpu",
         "--password-store=basic",

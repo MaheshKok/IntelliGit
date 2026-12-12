@@ -29,6 +29,7 @@ import { ShelfStore } from "../shelf/store";
 import { resolveShelfPaths } from "../shelf/paths";
 import { readShelfSettings } from "./shelfSettings";
 import { reconcileRebaseSessionsOnActivation } from "./rebaseReconciliation";
+import { setShutdownDrain } from "./shutdownDrain";
 import {
     discoverGitRepositories,
     type DiscoveredRepository,
@@ -46,6 +47,7 @@ import { CommitChecksPersistentCache } from "../services/commitChecks/persistent
 import { CommitCiDetailService } from "../services/commitChecks/detailService";
 import { CiDetailPersistentCache } from "../services/commitChecks/detailPersistentCache";
 import { UsualDurationCache } from "../services/commitChecks/ciTiming";
+import { ciCacheState, deleteGlobalCiCaches } from "../services/commitChecks/ciCacheState";
 import { CiGenerations } from "../services/commitChecks/ciGenerations";
 import { CiActionFenceStore, stampKeepAge } from "../services/commitChecks/ciActionFence";
 import { CommitStampFiles } from "../services/commitChecks/commitStampFiles";
@@ -302,13 +304,15 @@ export async function activateRepositoryMode(
                 legacyState: context.globalState,
             }),
         });
-    const commitChecksStore = new CommitChecksPersistentCache(context.globalState, {
+    const commitChecksStore = new CommitChecksPersistentCache(ciCacheState(context), {
         noneMaxAgeMs: 60 * 60 * 1000,
         fence: ciActionFences,
     });
-    const commitCiDetailStore = new CiDetailPersistentCache(context.globalState, {
+    const commitCiDetailStore = new CiDetailPersistentCache(ciCacheState(context), {
         fence: ciActionFences,
     });
+    const usualDurations = new UsualDurationCache({ store: ciCacheState(context) });
+    void deleteGlobalCiCaches(context.globalState);
     const commitChecksService = new CommitChecksService({
         ...commitChecksCacheTtls,
         persistentCache: commitChecksStore,
@@ -320,8 +324,15 @@ export async function activateRepositoryMode(
         persistentCache: commitCiDetailStore,
         trace: ciTrace,
         fences: ciActionFences,
-        usualDurations: new UsualDurationCache({ store: context.globalState }),
+        usualDurations,
     });
+    // A clear still writing when the window closes must reach VS Code first (see `deactivate`).
+    setShutdownDrain(() =>
+        Promise.all([
+            commitChecksService.whenClearSettled(),
+            commitCiDetailService.whenClearSettled(),
+        ]),
+    );
     // CI logs live in this window's memory only (owner path C). An E2E run serves the logs it
     // seeded; otherwise the job's provider downloads it through its request gate.
     const providerOf = (source: CiLogSource) =>

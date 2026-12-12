@@ -2695,6 +2695,257 @@ describe("view providers integration", () => {
         }
     });
 
+    it("keeps the CI caches in workspaceState and deletes the old global payloads at activation", async () => {
+        const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY, clearGenerationKey } =
+            await import("../../../src/services/commitChecks/persistentCache");
+        const { DEFAULT_STORAGE_KEY: DETAIL_CACHE_KEY } =
+            await import("../../../src/services/commitChecks/detailPersistentCache");
+        const { STORE_KEY: USUAL_DURATIONS_KEY, EPOCH_KEY: USUAL_DURATIONS_EPOCH_KEY } =
+            await import("../../../src/services/commitChecks/ciTiming");
+        const { activateRepositoryMode } = await import("../../../src/activation/repositoryMode");
+        const payloadKeys = [SNAPSHOT_CACHE_KEY, DETAIL_CACHE_KEY, USUAL_DURATIONS_KEY];
+        const markerKeys = [
+            clearGenerationKey(SNAPSHOT_CACHE_KEY),
+            clearGenerationKey(DETAIL_CACHE_KEY),
+            USUAL_DURATIONS_EPOCH_KEY,
+        ];
+        const ciKeys = [...payloadKeys, ...markerKeys];
+        const workspace = createMemento();
+        const global = createMemento(Object.fromEntries(ciKeys.map((key) => [key, "old"])));
+
+        await activateRepositoryMode(
+            {
+                extensionUri: vscodeMock.Uri.file("/ext"),
+                subscriptions: [],
+                workspaceState: workspace,
+                globalState: global,
+                secrets: {},
+            } as never,
+            [{ root: "/workspace", label: "workspace" }],
+        );
+        // The cleanup deletes the three old payloads and leaves the three markers.
+        await vi.waitFor(() => expect(global.get(USUAL_DURATIONS_KEY)).toBeUndefined());
+        expect(global.get(SNAPSHOT_CACHE_KEY)).toBeUndefined();
+        expect(global.get(DETAIL_CACHE_KEY)).toBeUndefined();
+        for (const marker of markerKeys) expect(global.get(marker)).toBe("old");
+        global.update.mockClear();
+
+        const configListeners = (
+            vscodeMock.workspace.onDidChangeConfiguration.mock.calls as unknown as [
+                (event: { affectsConfiguration(section: string): boolean }) => void,
+            ][]
+        ).map(([listener]) => listener);
+        for (const listener of configListeners) {
+            listener({ affectsConfiguration: (section) => section === "intelligit.commitChecks" });
+        }
+
+        // Each store's clear writes its own marker in the workspace's store, one per assertion.
+        await vi.waitFor(() =>
+            expect(workspace.update).toHaveBeenCalledWith(
+                clearGenerationKey(DETAIL_CACHE_KEY),
+                expect.any(String),
+            ),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            clearGenerationKey(SNAPSHOT_CACHE_KEY),
+            expect.any(String),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            clearGenerationKey(DETAIL_CACHE_KEY),
+            expect.any(String),
+        );
+        expect(workspace.update).toHaveBeenCalledWith(
+            USUAL_DURATIONS_EPOCH_KEY,
+            expect.any(String),
+        );
+        expect(
+            global.update.mock.calls.filter(([key]) => ciKeys.includes(key)).map(([key]) => key),
+        ).toEqual([]);
+    });
+
+    it("starts the old global payload cleanup before it builds the CI services", async () => {
+        const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY } =
+            await import("../../../src/services/commitChecks/persistentCache");
+        const { CiActionFenceStore } =
+            await import("../../../src/services/commitChecks/ciActionFence");
+        const { activateRepositoryMode } = await import("../../../src/activation/repositoryMode");
+        const events: string[] = [];
+        // The service constructors are the first callers of the fence store's onDidEnd.
+        const serviceBuilt = vi
+            .spyOn(CiActionFenceStore.prototype, "onDidEnd")
+            .mockImplementation(() => {
+                events.push("service built");
+                return { dispose: () => undefined };
+            });
+        const global = createMemento({ [SNAPSHOT_CACHE_KEY]: "old" });
+        global.get.mockImplementation((key: string) => {
+            if (key === SNAPSHOT_CACHE_KEY) events.push("cleanup started");
+            return key === SNAPSHOT_CACHE_KEY ? "old" : undefined;
+        });
+        try {
+            await activateRepositoryMode(
+                {
+                    extensionUri: vscodeMock.Uri.file("/ext"),
+                    subscriptions: [],
+                    workspaceState: createMemento(),
+                    globalState: global,
+                    secrets: {},
+                } as never,
+                [{ root: "/workspace", label: "workspace" }],
+            );
+            expect(
+                events.slice(0, 2),
+                "the services were built before the old payload cleanup started",
+            ).toEqual(["cleanup started", "service built"]);
+        } finally {
+            serviceBuilt.mockRestore();
+        }
+    });
+
+    it.each([["snapshot"], ["detail"]] as const)(
+        "keeps deactivate waiting for the %s cache clear a settings change started",
+        async (store) => {
+            const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY, clearGenerationKey } =
+                await import("../../../src/services/commitChecks/persistentCache");
+            const { DEFAULT_STORAGE_KEY: DETAIL_CACHE_KEY } =
+                await import("../../../src/services/commitChecks/detailPersistentCache");
+            const { activateRepositoryMode } =
+                await import("../../../src/activation/repositoryMode");
+            const { deactivate } = await import("../../../src/extension");
+            // The clear's first write is its generation marker; hold it back.
+            const held = clearGenerationKey(
+                store === "snapshot" ? SNAPSHOT_CACHE_KEY : DETAIL_CACHE_KEY,
+            );
+            const workspace = createMemento();
+            const unheldUpdate = workspace.update.getMockImplementation()!;
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => (release = resolve));
+            workspace.update.mockImplementation(async (key, value) => {
+                if (key === held) await gate;
+                return unheldUpdate(key, value);
+            });
+
+            await activateRepositoryMode(
+                {
+                    extensionUri: vscodeMock.Uri.file("/ext"),
+                    subscriptions: [],
+                    workspaceState: workspace,
+                    globalState: createMemento(),
+                    secrets: {},
+                } as never,
+                [{ root: "/workspace", label: "workspace" }],
+            );
+            const configListeners = (
+                vscodeMock.workspace.onDidChangeConfiguration.mock.calls as unknown as [
+                    (event: { affectsConfiguration(section: string): boolean }) => void,
+                ][]
+            ).map(([listener]) => listener);
+            for (const listener of configListeners) {
+                listener({
+                    affectsConfiguration: (section) => section === "intelligit.commitChecks",
+                });
+            }
+            await vi.waitFor(() =>
+                expect(workspace.update).toHaveBeenCalledWith(held, expect.any(String)),
+            );
+
+            let settled = false;
+            void deactivate().then(() => (settled = true));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(
+                settled,
+                `deactivate stopped waiting while the ${store} clear was still writing`,
+            ).toBe(false);
+            release();
+            await vi.waitFor(() => expect(settled, "deactivate never finished").toBe(true));
+        },
+    );
+
+    it.each([["snapshot"], ["detail"]] as const)(
+        "stops waiting for a %s cache clear that never settles and still drains the global queue",
+        async (store) => {
+            const { DEFAULT_STORAGE_KEY: SNAPSHOT_CACHE_KEY, clearGenerationKey } =
+                await import("../../../src/services/commitChecks/persistentCache");
+            const { DEFAULT_STORAGE_KEY: DETAIL_CACHE_KEY } =
+                await import("../../../src/services/commitChecks/detailPersistentCache");
+            const { activateRepositoryMode } =
+                await import("../../../src/activation/repositoryMode");
+            const { queueGlobalStateWrites } =
+                await import("../../../src/activation/globalStateQueue");
+            const { deactivate } = await import("../../../src/extension");
+            const held = clearGenerationKey(
+                store === "snapshot" ? SNAPSHOT_CACHE_KEY : DETAIL_CACHE_KEY,
+            );
+            const workspace = createMemento();
+            const unheldUpdate = workspace.update.getMockImplementation()!;
+            // The clear's first write never settles.
+            workspace.update.mockImplementation((key, value) =>
+                key === held ? new Promise<void>(() => undefined) : unheldUpdate(key, value),
+            );
+            // A global write that is still queued when deactivate runs.
+            const realGlobal = createMemento();
+            const unheldGlobalUpdate = realGlobal.update.getMockImplementation()!;
+            let releaseGlobal!: () => void;
+            const globalGate = new Promise<void>((resolve) => (releaseGlobal = resolve));
+            realGlobal.update.mockImplementation(async (key, value) => {
+                await globalGate;
+                return unheldGlobalUpdate(key, value);
+            });
+            const { globalState } = queueGlobalStateWrites({ globalState: realGlobal } as never);
+            void globalState.update("some.key", 1);
+
+            await activateRepositoryMode(
+                {
+                    extensionUri: vscodeMock.Uri.file("/ext"),
+                    subscriptions: [],
+                    workspaceState: workspace,
+                    globalState: createMemento(),
+                    secrets: {},
+                } as never,
+                [{ root: "/workspace", label: "workspace" }],
+            );
+            const configListeners = (
+                vscodeMock.workspace.onDidChangeConfiguration.mock.calls as unknown as [
+                    (event: { affectsConfiguration(section: string): boolean }) => void,
+                ][]
+            ).map(([listener]) => listener);
+            for (const listener of configListeners) {
+                listener({
+                    affectsConfiguration: (section) => section === "intelligit.commitChecks",
+                });
+            }
+            await vi.waitFor(() =>
+                expect(workspace.update).toHaveBeenCalledWith(held, expect.any(String)),
+            );
+
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                let settled = false;
+                void deactivate().then(() => (settled = true));
+                // VS Code gives deactivate 5 s, so the CI wait gives up at 2 s and leaves the
+                // global queue the rest. A literal, not the source constant, so the value itself
+                // is pinned. The bound's timer is the only fake timer pending.
+                await vi.advanceTimersByTimeAsync(1_999);
+                expect(vi.getTimerCount(), "the CI wait ended before 2 s").toBe(1);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(vi.getTimerCount(), "the CI wait did not end at 2 s").toBe(0);
+                expect(
+                    settled,
+                    "deactivate stopped waiting for the global queue after the CI wait ended",
+                ).toBe(false);
+                releaseGlobal();
+                await vi.advanceTimersByTimeAsync(0);
+                expect(
+                    settled,
+                    `deactivate still waited for the ${store} clear that never settles`,
+                ).toBe(true);
+            } finally {
+                vi.useRealTimers();
+                releaseGlobal();
+            }
+        },
+    );
+
     it("registers the CI log document and clears the log store with the CI caches", async () => {
         const { CiLogMemoryStore } =
             await import("../../../src/services/commitChecks/ciLogMemoryStore");

@@ -266,6 +266,8 @@ test.describe("Phase 0 spike: _electron reaches the IntelliGit webview", () => {
                 `--extensionDevelopmentPath=${REPO_ROOT}`,
                 "--disable-workspace-trust",
                 "--skip-release-notes",
+                // The cached test build otherwise updates itself in place (1.144.0 became 1.150.0).
+                "--disable-updates",
                 // Suppresses the first-run onboarding walkthrough ("Make It
                 // Yours", the theme picker). Without it a fresh profile shows a
                 // modal overlay that blocks every route to the IntelliGit view.

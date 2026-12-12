@@ -577,6 +577,11 @@ export class CommitCiDetailService {
         }
     }
 
+    /** Settles once the stored copy's latest `clear()` has finished writing, failed or not. */
+    async whenClearSettled(): Promise<void> {
+        await this.persistentReadable;
+    }
+
     /**
      * A commit's fence ended: what was fetched or saved while it was fenced may be the
      * pre-action answer (also one another window saved), so it is dropped and fetched again.
