@@ -812,6 +812,76 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             ]);
         }));
 
+    // Fable R1 F-b of #504: a failed-Refresh view the doorbell moved onto admin's entry is listed
+    // only on reader's, so an invalidate of admin's entry tells it nothing. A rerun or cancel
+    // invalidates inside its fence, and the fence's end re-reads the view, so it heals there. The
+    // HEAD monitor's invalidate has no fence: a known limit, tracked in #519.
+    it("#504 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running once a fence that invalidated that entry ends", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            await c.openReader(() => true);
+            await flush();
+            c.failRefresh(true);
+            await a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup 1: A's Refresh failed").toBeDefined();
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({
+                ...twoRuns("admin"),
+                scanCursors: [
+                    { runId: "1", runAttempt: 1, runName: "CI 1", url: "admin-11" },
+                    { runId: "2", runAttempt: 1, runName: "admin", url: "admin-21" },
+                ],
+            } as unknown as CommitCiDetailData);
+            const landed = new Set<number>();
+            const landReader = async () => {
+                const k = c.pages.findIndex(
+                    (p, i) => !landed.has(i) && !p.url.startsWith("admin-"),
+                );
+                if (k < 0) return false;
+                landed.add(k);
+                c.pages[k]!.land({ failed: [] });
+                await flush();
+                return true;
+            };
+            for (let step = 0; step < 12 && names(a.last())?.[1] !== "admin"; step += 1) {
+                if (!(await landReader())) break;
+            }
+            expect(names(a.last()), "setup 2: A's doorbell re-read shows admin's entry").toEqual([
+                "CI 1",
+                "admin",
+            ]);
+            for (let step = 0; step < 20 && (await landReader()); step += 1);
+            expect(states(a.last()), "setup 3: A shows admin's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            await c.invalidate();
+            await c.endFence();
+            await flush();
+            for (let round = 0; round < 10; round += 1) {
+                for (const [index, page] of c.pages.entries()) {
+                    if (!landed.has(index)) {
+                        landed.add(index);
+                        page.land({ failed: [] });
+                    }
+                }
+                await flush();
+            }
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) {
+                vi.advanceTimersByTime(delay);
+                await flush();
+            }
+            expect(states(a.last()), "A is not left showing a scan running").not.toContain(
+                "running",
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
     // back empty, so the view shows the error once. The rang copy carries no stand-in mark, so
     // showing it does not ring again.
