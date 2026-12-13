@@ -593,7 +593,8 @@ describe("answerCommitCiDetailRequest", () => {
         );
         expect(getDetail).toHaveBeenCalledWith(
             HASH,
-            { force: true },
+            // #504: every read passes the view's isCurrent, so a closed view's scan stops.
+            { force: true, isCurrent: expect.any(Function) },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
         );
@@ -667,9 +668,9 @@ describe("answerCommitCiDetailRequest", () => {
             ]);
             // Re-reads join the scan's cached progress; they never force a new fetch.
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
-                { force: false },
-                { force: false },
-                { force: false },
+                { force: false, isCurrent: expect.any(Function) },
+                { force: false, isCurrent: expect.any(Function) },
+                { force: false, isCurrent: expect.any(Function) },
             ]);
         } finally {
             vi.useRealTimers();

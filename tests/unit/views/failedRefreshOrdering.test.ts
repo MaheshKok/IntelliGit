@@ -2379,6 +2379,38 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
+    // The first read passes the view's isCurrent too, so a view closed before its ladder ticks
+    // stops its scan (mutation G3's witness: the ladder tick above takes the hooks over).
+    it("#504 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(a.post, "setup: A was posted its first read").toHaveBeenCalled();
+            c.loops[0]!.dispose();
+            await flush();
+            const before = c.pages.length;
+            for (const page of c.pages.slice(0, 2)) {
+                page.land({
+                    failed: [],
+                    next: {
+                        runId: page.runId,
+                        runAttempt: 1,
+                        runName: `CI ${page.runId}`,
+                        url: `page-${page.runId}9`,
+                    },
+                });
+            }
+            await flush();
+            expect(c.pages.length, "a closed view's first read asks no more scan pages").toBe(
+                before,
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("#504 E8 C4: a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends", async () => {
         const a = c.view();
         await c.openReader(() => true);
