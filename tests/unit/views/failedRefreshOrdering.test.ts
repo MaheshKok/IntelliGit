@@ -2282,9 +2282,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
-    // Codex review of the doorbell build, P8: a shown out-of-tries error raises the floor to its
-    // own mark, so a fence reply built before it cannot replace it.
-    it("#504: a fence reply built before a shown out-of-tries error does not replace it", async () => {
+    // Codex review of the doorbell build, P8, reversed by #504 F-a: a fence reply built before a
+    // shown out-of-tries error passes its account check when it ends, so its data replaces the
+    // error, as on main.
+    it("#504 F-a: a fence reply built before a shown out-of-tries error replaces it once it ends", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
             const a = c.view();
@@ -2317,8 +2318,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             await flush();
             expect(
                 a.last()?.error,
-                "the fence reply built before the error does not replace it",
-            ).toBe(ACCOUNT_CHANGED);
+                "the fence reply built before the error replaces it once it ends",
+            ).toBeUndefined();
         } finally {
             vi.useRealTimers();
         }

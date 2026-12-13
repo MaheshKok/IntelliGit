@@ -227,18 +227,25 @@ export async function answerCommitCiDetailRequest(
     let held: ReturnType<typeof requestOutcome>;
     // Set when any update carries a failed Refresh's outcome, even one dropped below for newer data.
     let refreshFailed = false;
-    const show = (update: CommitCiDetail | undefined): void => {
+    const show = (update: CommitCiDetail | undefined, fromRead = false): void => {
         if (!isCurrent()) return;
         const snapshot = update && snapshotOf(update);
         const entry = update && entryOf(update);
         const outcome = update && requestOutcome(update);
         if (!admits(update, outcome)) return;
+        // A read's reply passed its account check when it ended, so its data replaces a shown
+        // error even when a doorbell ring refused its copy (#504 F-a).
+        const replacesError =
+            fromRead &&
+            update !== undefined &&
+            update.error === undefined &&
+            detail?.error !== undefined;
         let next = update;
-        if (snapshot !== undefined && snapshot <= newest) {
+        if (snapshot !== undefined && snapshot <= newest && !replacesError) {
             // The same served copy can reach this request twice (a re-read and a listed Refresh's hooks).
             if (snapshot === newest || !outcome || !detail || entry !== shownEntry) return;
             next = { ...detail, ...outcome };
-        } else if (snapshot !== undefined) {
+        } else if (snapshot !== undefined && snapshot > newest) {
             newest = snapshot;
         }
         // A re-post of the shown copy, or a dropped page's outcome on it, keeps the shown check.
@@ -310,7 +317,7 @@ export async function answerCommitCiDetailRequest(
         postEmpty = true,
     ): Promise<void> => {
         const reply = await fetch(onScan);
-        if (reply !== undefined || postEmpty) show(reply);
+        if (reply !== undefined || postEmpty) show(reply, true);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
