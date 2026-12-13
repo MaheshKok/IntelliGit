@@ -2252,6 +2252,55 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
+    // Codex review of F-a, finding 2: the doorbell's own re-read waits on its merge-rule read
+    // while the ladder runs out of account tries and shows its error with the same mark. The
+    // doorbell's reply passes admin's account check when it ends, so it replaces that error too.
+    it("#504 F-a: a doorbell re-read's reply that returns after the ladder's out-of-tries error replaces it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            const one = twoRuns("reader");
+            c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
+            const request = a.ask(false);
+            await flush();
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            c.holdNextReads(2);
+            c.pages[0]!.land({ failed: [] });
+            await flush();
+            c.held[0]!();
+            await flush();
+            c.signInElsewhere("third");
+            const third = c.holdNextDetail();
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            c.signInElsewhere("fourth");
+            const fourth = c.holdNextDetail();
+            third(twoRuns());
+            await flush();
+            c.signInElsewhere("admin");
+            fourth(twoRuns());
+            await flush();
+            expect(a.last()?.error, "setup 1: A shows the ladder's out-of-tries error").toBe(
+                ACCOUNT_CHANGED,
+            );
+            expect(
+                c.held,
+                "setup 2: the doorbell's reply waits on its merge-rule read",
+            ).toHaveLength(2);
+            c.held[1]!();
+            await flush();
+            await request;
+            expect(
+                a.last()?.error,
+                "A ends on the doorbell's reply, not the account-changed error",
+            ).toBeUndefined();
+            expect(names(a.last()), "A shows admin's detail").toEqual(["CI 1", "admin"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     // Codex review of the doorbell build, P2: a view closed while its re-read's fetch is out
     // starts no more scan pages from that re-read.
     const closedDuringReread = async (pagesCheck?: () => void) => {
