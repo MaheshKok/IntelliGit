@@ -816,7 +816,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // only on reader's, so an invalidate of admin's entry tells it nothing. A rerun or cancel
     // invalidates inside its fence, and the fence's end re-reads the view, so it heals there. The
     // HEAD monitor's invalidate has no fence: a known limit, tracked in #519.
-    it("#504 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running once a fence that invalidated that entry ends", async () => {
+    const doorbellEntryInvalidated = async (
+        afterInvalidate: () => Promise<unknown>,
+        bugCheck: (a: View) => Promise<void>,
+    ) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
             const a = c.view();
@@ -859,7 +862,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "running",
             ]);
             await c.invalidate();
-            await c.endFence();
+            await afterInvalidate();
             await flush();
             for (let round = 0; round < 10; round += 1) {
                 for (const [index, page] of c.pages.entries()) {
@@ -874,13 +877,32 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 vi.advanceTimersByTime(delay);
                 await flush();
             }
-            expect(states(a.last()), "A is not left showing a scan running").not.toContain(
-                "running",
-            );
+            await bugCheck(a);
         } finally {
             vi.useRealTimers();
         }
-    });
+    };
+    const notLeftRunning = async (a: View) => {
+        expect(states(a.last()), "A is not left showing a scan running").not.toContain("running");
+    };
+    it("#504 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running once a fence that invalidated that entry ends", () =>
+        doorbellEntryInvalidated(() => c.endFence(), notLeftRunning));
+    // The HEAD monitor's settle (headStatus.ts:1053) invalidates the commit with no fence, then
+    // reads it again forced, with no view's hooks.
+    const headSettle = () => c.refreshFor(() => true);
+    it("#519 F-b setup: after a HEAD settle's invalidate and forced read, the cache shows no scan running", () =>
+        doorbellEntryInvalidated(headSettle, async () => {
+            expect(
+                states(await c.openReader(() => true)),
+                "setup: the cache's entry shows no scan running",
+            ).not.toContain("running");
+        }));
+    // Known limit, Refs #519: red on b5fbb0c2. Main has no doorbell re-read, so its view never
+    // reaches admin's entry this way. Its setup checks run in the plain test above.
+    it.fails(
+        "#519 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after a HEAD settle invalidates that entry",
+        () => doorbellEntryInvalidated(headSettle, notLeftRunning),
+    );
 
     // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
     // back empty, so the view shows the error once. The rang copy carries no stand-in mark, so
