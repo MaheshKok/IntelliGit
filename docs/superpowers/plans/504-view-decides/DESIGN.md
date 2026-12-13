@@ -89,7 +89,8 @@ stopped. Green.
 
 No timeline ends on a stale error. Two end "running" unless the old account's pages come back
 (N1 and F2, unsettled). I report them, I have not patched around them: whether a page's return is
-an acceptable dependency is the owner's call (risk (b)).
+an acceptable dependency is the owner's call (risk (b)). Superseded by the build: both settle
+whether those pages land or time out ("Build results" below).
 
 ## 4. #504's five problems
 
@@ -126,8 +127,8 @@ then builds from it with `++snapshots` (`:1057`), above the floor, still showing
 running. It ends when the confirm passes: the fetch's fan-out carries the entry with the stop,
 numbered later (`:319`, `:328`). On a rejection `confirmSaved` retires every run (`:848`, no
 `runIds`) and deletes the entry (`:849`). The same window exists on main; the rule does not widen
-it. Planned test: hold the account read inside `confirmSaved` (Codex F3's harness), stop run 1
-with a page error, retire run 2, assert A's end once the confirm passes.
+it. Built as the test "#504 risk (a): a retire during a held save confirmation shows an ended
+scan running only until the confirm passes" (see "Build results").
 
 (b) **Do provider requests time out?** Each HTTP request has a 15 s socket idle timeout
 (`http.ts:343-345`), and a timed-out detail read comes back as an unavailable snapshot with no
@@ -136,8 +137,8 @@ scans (`coordinator.ts:656-663`). Not bounded: the silent sign-in read
 wait (`requestGate.ts:647-653`, bounded in practice by the 15 s requests it waits on). A re-read
 stuck in the sign-in read leaves A on its last copy, which may show the stopped scan running, and
 the queued re-read never runs. Owner's call: accept, or bound the kick with a time limit that
-then shows the error (not designed here). Planned test: hold the account read of the re-read
-forever, assert what A shows (pins today's behaviour).
+then shows the error (not designed here). Not built: the owner chose no time limit in this PR,
+and PR #520 names it as a known limit.
 
 (c) **Cost.** Measured in the falsifying test (one view, accounts reader → third → fourth →
 reader): two re-reads started (one, plus one queued), two provider detail fetches (K1's two

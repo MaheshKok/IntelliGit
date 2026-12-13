@@ -404,7 +404,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         expect(shownFirst, "A shows run 1 running and run 2 done").toEqual(["running", "done"]);
     });
 
-    it("#473 item 2: when one copy of a page arrives and the other then fails its account check, A shows the account-changed error", async () => {
+    it("#473 item 2: when one copy of a page arrives and the other then fails its account check, A re-reads instead of showing the account-changed error", async () => {
         const { a, newPages } = await afterFenceEndReread(c);
         const page = newPages().find((each) => each.runId === "2");
         expect(page, "setup: run 2 of the re-read waits on a page").toBeDefined();
@@ -1924,6 +1924,49 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         } finally {
             reads.mockRestore();
             vi.useRealTimers();
+        }
+    });
+
+    // cubic review: an empty re-read does not cover a copy served after the error and shown
+    // while that re-read was out.
+    it("#504 doorbell: a re-read that comes back empty does not replace a newer copy shown while it was out", async () => {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.signInElsewhere("admin");
+            const release = c.holdNextDetail();
+            const readsBefore = reads.mock.calls.length;
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            expect(reads.mock.calls.length, "setup 1: the error started one re-read").toBe(
+                readsBefore + 1,
+            );
+
+            // A fence re-read under another account shows a copy served after the error.
+            c.signInElsewhere("third");
+            await c.endFence();
+            await flush();
+            const newer = a.last();
+            expect(newer?.error, "setup 2: A shows the fence re-read's copy").toBeUndefined();
+
+            c.resetProviders();
+            release(twoRuns("CI 2 admin"));
+            await flush();
+            expect(
+                await reads.mock.results[readsBefore]!.value,
+                "setup 3: the doorbell re-read came back empty",
+            ).toBeUndefined();
+            expect(
+                a.last()?.error,
+                "the empty re-read does not cover the newer copy with the error",
+            ).toBeUndefined();
+        } finally {
+            reads.mockRestore();
         }
     });
 

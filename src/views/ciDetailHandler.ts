@@ -273,6 +273,7 @@ export async function answerCommitCiDetailRequest(
                 // A re-read that fails keeps the one queued behind it; a closed view starts no more.
                 do {
                     rereadAgain = false;
+                    const shownBefore = newest;
                     let reply: CommitCiDetail | undefined;
                     try {
                         // isCurrent also stops the scan pages this re-read starts once the view closes.
@@ -285,7 +286,8 @@ export async function answerCommitCiDetailRequest(
                     } catch {
                         reply = undefined;
                     }
-                    show(reply ?? rang);
+                    // An empty reply keeps a copy served since this attempt began.
+                    if (reply || newest === shownBefore) show(reply ?? rang);
                 } while (rereadAgain && isCurrent());
             } finally {
                 rereading = false;
