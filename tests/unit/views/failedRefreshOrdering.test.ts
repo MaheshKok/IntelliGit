@@ -2414,6 +2414,249 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         ]);
     });
 
+    // Each post to `a` in order: "ERR" for the account-changed error, "null" for an empty post,
+    // else its run names and scan states.
+    const timeline = (a: View): string[] =>
+        a.post.mock.calls.map((call) => {
+            const d = call[0]?.detail as CommitCiDetail | null | undefined;
+            if (!d) return "null";
+            if (d.error !== undefined) return "ERR";
+            return `${names(d)?.join("/")}:${states(d)?.join(",")}`;
+        });
+    // The ladder's second rung runs out of account tries: third, then fourth, then admin.
+    const ladderOutOfTries = async (delay: number): Promise<void> => {
+        c.signInElsewhere("third");
+        const third = c.holdNextDetail();
+        vi.advanceTimersByTime(delay);
+        await flush();
+        c.signInElsewhere("fourth");
+        const fourth = c.holdNextDetail();
+        third(twoRuns());
+        await flush();
+        c.signInElsewhere("admin");
+        fourth(twoRuns());
+        await flush();
+    };
+
+    // Codex pass 2 on #520, REQ1: the doorbell's admin reply waits on its merge-rule read while
+    // another view's forced Refresh replaces the entry, A is shown that newer entry, and the
+    // ladder then runs out of tries. The doorbell's reply is older than what A was shown.
+    it("#504 REQ1: a doorbell reply older than the error does not bring back data A has seen replaced", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            const one = twoRuns("reader");
+            c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
+            void a.ask(false);
+            await flush();
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            c.holdNextReads(2);
+            c.pages[0]!.land({ failed: [] });
+            await flush();
+            c.held[0]!();
+            await flush();
+            expect(
+                c.held,
+                "setup 1: the doorbell's reply waits on its merge-rule read",
+            ).toHaveLength(2);
+            c.holdNextDetail()({
+                ...twoRuns("admin newer"),
+                scanCursors: [{ runId: "1", runAttempt: 1, runName: "CI 1", url: "newer-11" }],
+            } as CommitCiDetailData);
+            void c.view().ask(true);
+            await flush();
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(names(a.last()), "setup 2: A shows the other view's newer entry").toEqual([
+                "CI 1",
+                "admin newer",
+            ]);
+            await ladderOutOfTries(PENDING_CHECK_RETRY_DELAYS_MS[1]);
+            expect(a.last()?.error, "setup 3: A shows the ladder's out-of-tries error").toBe(
+                ACCOUNT_CHANGED,
+            );
+            c.held[1]!();
+            await flush();
+            expect(
+                timeline(a).filter((post) => post.startsWith("CI 1/admin:")),
+                "A never goes back to the doorbell's older reply",
+            ).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // Codex pass 2 on #520, REQ2: a reply older than a shown error rings a fresh read, and that
+    // read's account read rejects. With no error rung before, nothing may blank the view.
+    it("#504 REQ2: a fresh read that rejects after a withheld fence reply does not blank the view", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            const fenceEnded = c.endFence();
+            await flush();
+            expect(
+                c.held,
+                "setup 1: the fence re-read's reply waits on its merge-rule read",
+            ).toHaveLength(1);
+            await c.readFor(
+                () => {},
+                () => true,
+            );
+            await flush();
+            c.signInElsewhere("admin");
+            const firstTry = c.holdNextDetail();
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            c.signInElsewhere("third");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns());
+            await flush();
+            c.signInElsewhere("reader");
+            secondTry(twoRuns());
+            await flush();
+            expect(a.last()?.error, "setup 2: A shows the out-of-tries error").toBe(
+                ACCOUNT_CHANGED,
+            );
+            const readsBefore = reads.mock.calls.length;
+            let rejected = false;
+            wrapAccountKey(async (original) => {
+                if (!rejected && reads.mock.calls.length === readsBefore + 1) {
+                    rejected = true;
+                    throw new Error("account read failed");
+                }
+                return original();
+            });
+            c.held[0]!();
+            await fenceEnded;
+            await flush();
+            expect(rejected, "setup 3: the fresh read's account read rejected").toBe(true);
+            expect(timeline(a), "A is never posted an empty detail").not.toContain("null");
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
+    // Codex pass 2 on #520, REQ2 and CodeRabbit 4906529880: a withheld reply's fresh read rejects
+    // after another read moved the error's mark past that reply. A then shows the error again,
+    // not the withheld reply's data. Known limit, owner decision pending on #520.
+    it.fails(
+        "#504 REQ2 old error (owner decision pending): a fresh read that rejects leaves A on the withheld reply's data",
+        async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+            try {
+                const a = c.view();
+                const one = twoRuns("reader");
+                c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
+                void a.ask(false);
+                await flush();
+                c.signInElsewhere("admin");
+                c.holdNextDetail()({
+                    ...twoRuns("admin"),
+                    scanCursors: [{ runId: "1", runAttempt: 1, runName: "CI 1", url: "admin-11" }],
+                } as CommitCiDetailData);
+                c.holdNextReads(2);
+                c.pages[0]!.land({ failed: [] });
+                await flush();
+                c.held[0]!();
+                await flush();
+                await c.readFor(
+                    () => {},
+                    () => true,
+                );
+                await flush();
+                await ladderOutOfTries(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+                expect(a.last()?.error, "setup: A shows the ladder's out-of-tries error").toBe(
+                    ACCOUNT_CHANGED,
+                );
+                const readsBefore = reads.mock.calls.length;
+                wrapAccountKey(async (original) => {
+                    if (reads.mock.calls.length === readsBefore + 1) {
+                        throw new Error("account read failed");
+                    }
+                    return original();
+                });
+                c.held[1]!();
+                await flush();
+                expect(a.last()?.error, "A keeps the withheld reply's data").toBeUndefined();
+            } finally {
+                reads.mockRestore();
+                vi.useRealTimers();
+            }
+        },
+    );
+
+    // CodeRabbit 4906529883: a ladder reply lands while an error is shown and a re-read is out;
+    // that re-read then fails. No error may be posted over data A was already shown again.
+    it("#504 CodeRabbit 4906529883: a re-read failing after a reply lands does not post the error over data", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            let rejectNext = false;
+            wrapAccountKey(async (original) => {
+                if (rejectNext) {
+                    rejectNext = false;
+                    throw new Error("account read failed");
+                }
+                return original();
+            });
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(c.held, "setup 1: the ladder's reply waits on its merge-rule read").toHaveLength(
+                1,
+            );
+            const landed = new Set<number>();
+            // Under admin a page first asks for itself again; the second answer stops the scan.
+            const stop = async (runId: string): Promise<void> => {
+                for (let k = 0; k < 2; k += 1) {
+                    const i = c.pages.findIndex((p, j) => p.runId === runId && !landed.has(j));
+                    if (i < 0) return;
+                    landed.add(i);
+                    c.pages[i]!.land({ failed: [] });
+                    await flush();
+                }
+            };
+            c.signInElsewhere("admin");
+            const release1 = c.holdNextDetail();
+            await stop("1");
+            rejectNext = true;
+            release1(twoRuns("admin"));
+            await flush();
+            expect(a.last()?.error, "setup 2: A shows the error after re-read 1 failed").toBe(
+                ACCOUNT_CHANGED,
+            );
+            const release2 = c.holdNextDetail();
+            await stop("2");
+            c.signInElsewhere("reader");
+            c.held[0]!();
+            await flush();
+            rejectNext = true;
+            release2(twoRuns("admin"));
+            await flush();
+            const posts = timeline(a);
+            const firstError = posts.indexOf("ERR");
+            const shownAgain = posts.findIndex((p, i) => i > firstError && p !== "ERR");
+            expect(
+                posts.slice(shownAgain),
+                "no error is posted over data shown after the first error",
+            ).not.toContain("ERR");
+            expect(posts.at(-1), "A ends on reader's fresh read, its scans stopped").toBe(
+                "CI 1/CI 2:stopped,stopped",
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     // Codex review of the doorbell build, P2: a view closed while its re-read's fetch is out
     // starts no more scan pages from that re-read.
     const closedDuringReread = async (pagesCheck?: () => void) => {
