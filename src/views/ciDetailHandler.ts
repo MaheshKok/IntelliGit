@@ -305,15 +305,17 @@ export async function answerCommitCiDetailRequest(
     };
     // A read's reply passed its account check when it ended, so its data replaces a shown error
     // even when a doorbell ring refused its copy (#504 F-a): the floor drops just under the
-    // reply for this one post, then comes back.
+    // reply for this one post, then comes back. Its scans may have stopped since it was built,
+    // so one that still shows a scan running rings one more re-read.
     const showReply = (reply: CommitCiDetail | undefined): void => {
         const floor = newest;
         const number = reply && snapshotOf(reply);
-        if (number !== undefined && reply?.error === undefined && detail?.error !== undefined) {
-            newest = Math.min(newest, number - 1);
-        }
+        const below =
+            number !== undefined && reply?.error === undefined && detail?.error !== undefined;
+        if (below) newest = Math.min(newest, number - 1);
         show(reply);
         newest = Math.max(newest, floor);
+        if (below && number < floor && scanInProgress(detail)) rereadAfterError();
     };
     const read = async (
         fetch: (

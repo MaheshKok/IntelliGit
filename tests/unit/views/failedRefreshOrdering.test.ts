@@ -2242,8 +2242,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             expect(a.last()?.error, "setup 3: A shows the error its failed re-read left").toBe(
                 ACCOUNT_CHANGED,
             );
+            const readsBeforeReply = reads.mock.calls.length;
             c.held[0]!();
             await flush();
+            // The ladder's reply shows no scan running, so it rings no further re-read.
+            expect(reads.mock.calls.length, "no further read starts").toBe(readsBeforeReply);
             for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) {
                 vi.advanceTimersByTime(delay);
                 await flush();
@@ -2262,16 +2265,24 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // Codex review of F-a, finding 2: the doorbell's own re-read waits on its merge-rule read
     // while the ladder runs out of account tries and shows its error with the same mark. The
     // doorbell's reply passes admin's account check when it ends, so it replaces that error too.
-    it("#504 F-a: a doorbell re-read's reply that returns after the ladder's out-of-tries error replaces it", async () => {
+    // That reply is not older than the error's mark, so it rings no further re-read.
+    const doorbellReplyAfterLadderError = async (
+        adminScans: CommitCiDetailData["scanCursors"],
+        bugCheck: (a: View, readsAfterReply: number) => void,
+    ) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         try {
             const a = c.view();
             const one = twoRuns("reader");
             c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
-            const request = a.ask(false);
+            void a.ask(false);
             await flush();
             c.signInElsewhere("admin");
-            c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            c.holdNextDetail()({
+                ...twoRuns("admin"),
+                scanCursors: adminScans,
+            } as CommitCiDetailData);
             c.holdNextReads(2);
             c.pages[0]!.land({ failed: [] });
             await flush();
@@ -2295,18 +2306,34 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 c.held,
                 "setup 2: the doorbell's reply waits on its merge-rule read",
             ).toHaveLength(2);
+            const readsBefore = reads.mock.calls.length;
             c.held[1]!();
             await flush();
-            await request;
+            bugCheck(a, reads.mock.calls.length - readsBefore);
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
+        }
+    };
+    it("#504 F-a: a doorbell re-read's reply that returns after the ladder's out-of-tries error replaces it", () =>
+        doorbellReplyAfterLadderError([], (a) => {
             expect(
                 a.last()?.error,
                 "A ends on the doorbell's reply, not the account-changed error",
             ).toBeUndefined();
             expect(names(a.last()), "A shows admin's detail").toEqual(["CI 1", "admin"]);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
+        }));
+    it("#504 F-a: a doorbell reply with a scan running that is not older than the error starts no further read", () =>
+        doorbellReplyAfterLadderError(
+            [{ runId: "1", runAttempt: 1, runName: "CI 1", url: "admin-11" }],
+            (a, readsAfterReply) => {
+                expect(states(a.last()), "setup: A shows admin's scan running").toEqual([
+                    "running",
+                    undefined,
+                ]);
+                expect(readsAfterReply, "no further read starts").toBe(0);
+            },
+        ));
 
     // Codex review of F-a, finding 1: a failed Refresh's reply, built while reader's scan still
     // ran, waits on its merge-rule read while that scan stops and the doorbell's re-read runs out
