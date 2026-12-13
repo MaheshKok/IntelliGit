@@ -1119,11 +1119,14 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         receiver.mock.calls.map(([detail]) => (detail as CommitCiDetail).error);
 
     /**
-     * What a view would show: the receiver's updates, in the order they came, replayed through the
-     * real view handler (the last one as the read's reply), so its drop rules decide. A re-read
-     * the handler starts after that brings nothing back: the replay has no newer data.
+     * What a view would show: the read's own `reply`, then every one of the receiver's updates in
+     * the order they came, each through the real view handler's scan callback, so its drop rules
+     * decide. A re-read the handler starts brings nothing back: the replay has no newer data.
      */
-    const shownBy = async (receiver: ReturnType<typeof vi.fn>) => {
+    const shownBy = async (
+        receiver: ReturnType<typeof vi.fn>,
+        reply: CommitCiDetail | undefined,
+    ) => {
         const updates = (receiver.mock.calls as [CommitCiDetail][]).map(([detail]) => detail);
         const post = vi.fn();
         const requests = new CommitCiDetailLoops();
@@ -1138,8 +1141,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             ) => {
                 if (replayed) return undefined;
                 replayed = true;
-                for (const update of updates.slice(0, -1)) onScanUpdate?.(update);
-                return updates.at(-1);
+                // Scan updates reach a view after its read's reply, as they do from the service.
+                setImmediate(() => {
+                    for (const update of updates) onScanUpdate?.(update);
+                });
+                return reply;
             },
         };
         void answerCommitCiDetailRequest(
@@ -1195,7 +1201,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
 
     it("#473 item 2: when an older update fails its account check after a newer one did, the caller ends on the account-changed error", async () => {
         const receiver = vi.fn();
-        await c.readFor(receiver, () => true);
+        const first = await c.readFor(receiver, () => true);
         await flush();
         // Another window signs in; the caller's next read serves that account's entry.
         c.signInElsewhere("admin");
@@ -1217,10 +1223,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         // The second read's run-2 page reaches the caller, numbered after that older update.
         c.pages[3]!.land({ failed: [] });
         await flush();
-        expect(states(await shownBy(receiver)), "setup: the caller shows the run-2 page").toEqual([
-            "running",
-            "done",
-        ]);
+        expect(
+            states(await shownBy(receiver, first)),
+            "setup: the caller shows the run-2 page",
+        ).toEqual(["running", "done"]);
 
         // Another window signs in again; the caller's newest read waits on its fetch.
         c.signInElsewhere("third");
@@ -1244,7 +1250,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         expect(await newest, "setup: the newest read brought nothing back").toBeUndefined();
         await flush();
         expect(
-            (await shownBy(receiver))?.error,
+            (await shownBy(receiver, first))?.error,
             "the caller ends on the account-changed error, not a stopped scan shown running",
         ).toBe(ACCOUNT_CHANGED);
     });
@@ -1682,14 +1688,20 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await bugCheck(a);
     };
     it("#473 codex F4 setup: another caller takes over admin's scan updates", () =>
-        otherCallerTakesUpdates(async () => {}));
-    // Red on af52badc: Codex found this order in its review of the #504 fix.
+        otherCallerTakesUpdates(async (a) => {
+            expect(
+                (await againstCache(a, "admin")).stopped.size,
+                "setup: the cache has a stopped scan",
+            ).toBeGreaterThan(0);
+        }));
+    // Red on af52badc: Codex found this order in its review of the #504 fix. A known limit,
+    // tracked in #519; its setup checks run in the plain test above.
     it.fails(
         "#473 codex F4: A does not show admin's stopped scan running when another caller holds its updates",
         () =>
             otherCallerTakesUpdates(async (a) => {
                 expect(
-                    await stoppedButShownRunning(a, "admin"),
+                    (await againstCache(a, "admin")).shownRunning,
                     "A does not show a scan running that the cache has stopped",
                 ).toEqual([]);
             }),
@@ -1728,14 +1740,20 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await bugCheck(a);
     };
     it("#473 codex F5 setup: a provider reset while the last update reads the merge rule", () =>
-        providerResetHidesStop(async () => {}));
-    // Red on af52badc: Codex found this order in its review of the #504 fix.
+        providerResetHidesStop(async (a) => {
+            expect(
+                (await againstCache(a, "reader")).stopped.size,
+                "setup: the cache has a stopped scan",
+            ).toBeGreaterThan(0);
+        }));
+    // Red on af52badc: Codex found this order in its review of the #504 fix. A known limit,
+    // tracked in #519; its setup checks run in the plain test above.
     it.fails(
         "#473 codex F5: A does not show run 1 running after a provider reset hid its stop",
         () =>
             providerResetHidesStop(async (a) => {
                 expect(
-                    await stoppedButShownRunning(a, "reader"),
+                    (await againstCache(a, "reader")).shownRunning,
                     "A does not show a scan running that the cache has stopped",
                 ).toEqual([]);
             }),
