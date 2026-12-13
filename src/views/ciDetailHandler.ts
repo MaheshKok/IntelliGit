@@ -226,25 +226,18 @@ export async function answerCommitCiDetailRequest(
     let held: ReturnType<typeof requestOutcome>;
     // Set when any update carries a failed Refresh's outcome, even one dropped below for newer data.
     let refreshFailed = false;
-    const show = (update: CommitCiDetail | undefined, fromRead = false): void => {
+    const show = (update: CommitCiDetail | undefined): void => {
         if (!isCurrent()) return;
         const snapshot = update && snapshotOf(update);
         const entry = update && entryOf(update);
         const outcome = update && requestOutcome(update);
         if (!admits(update, outcome)) return;
-        // A read's reply passed its account check when it ended, so its data replaces a shown
-        // error even when a doorbell ring refused its copy (#504 F-a).
-        const replacesError =
-            fromRead &&
-            update !== undefined &&
-            update.error === undefined &&
-            detail?.error !== undefined;
         let next = update;
-        if (snapshot !== undefined && snapshot <= newest && !replacesError) {
+        if (snapshot !== undefined && snapshot <= newest) {
             // The same served copy can reach this request twice (a re-read and a listed Refresh's hooks).
             if (snapshot === newest || !outcome || !detail || entry !== shownEntry) return;
             next = { ...detail, ...outcome };
-        } else if (snapshot !== undefined && snapshot > newest) {
+        } else if (snapshot !== undefined) {
             newest = snapshot;
         }
         // A re-post of the shown copy, or a dropped page's outcome on it, keeps the shown check.
@@ -316,7 +309,16 @@ export async function answerCommitCiDetailRequest(
         postEmpty = true,
     ): Promise<void> => {
         const reply = await fetch(onScan);
-        if (reply !== undefined || postEmpty) show(reply, true);
+        // A read's reply passed its account check when it ended, so its data replaces a shown error
+        // even when a doorbell ring refused its copy (#504 F-a): the floor drops just under the
+        // reply for this one post, then comes back.
+        const floor = newest;
+        const number = reply && snapshotOf(reply);
+        if (number !== undefined && reply?.error === undefined && detail?.error !== undefined) {
+            newest = Math.min(newest, number - 1);
+        }
+        if (reply !== undefined || postEmpty) show(reply);
+        newest = Math.max(newest, floor);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
