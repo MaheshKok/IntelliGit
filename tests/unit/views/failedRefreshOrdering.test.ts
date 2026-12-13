@@ -2632,7 +2632,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // Known limit, Refs #519: a failed-Refresh view has no ladder (#430), so once another reader
     // takes the doorbell re-read's hooks it is left showing the scan running.
     it.fails(
-        "#504 E8 C4b: with another reader taking the hooks, a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends",
+        "#519 C4b: with another reader taking the hooks, a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends",
         () => followsRereadScan(true, scanEnded),
     );
 
@@ -2835,7 +2835,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // Known limit, Refs #519: the view's ladder has ended, so once another reader takes the late
     // re-read's hooks it is left showing the scan running.
     it.fails(
-        "#504 E8 item 3: a plain view whose ladder ended, shown a running scan by a late re-read, is not left running after another reader takes the hooks",
+        "#519 item 3: a plain view whose ladder ended, shown a running scan by a late re-read, is not left running after another reader takes the hooks",
         () =>
             ladderEndedThenRang((a) =>
                 expect(states(a.last()), "A shows third's scans ended").toEqual(["done", "done"]),

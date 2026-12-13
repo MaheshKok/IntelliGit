@@ -49,8 +49,7 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        // isCurrent: the read, and the scan pages it starts, stop once it returns false.
-        options: CommitChecksFetchOptions & { isCurrent?: () => boolean },
+        options: CommitChecksFetchOptions,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
