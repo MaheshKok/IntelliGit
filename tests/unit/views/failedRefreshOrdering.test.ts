@@ -2052,32 +2052,37 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
 
     // Codex review of the doorbell build, P2: a view closed while its re-read's fetch is out
     // starts no more scan pages from that re-read.
-    it("#504 doorbell: a view closed while its re-read is out starts no scan pages from it", async () => {
-        const a = c.view();
-        void a.ask(false);
-        await flush();
-        c.pages[1]!.land({ failed: [] });
-        await flush();
-        c.signInElsewhere("admin");
-        const release = c.holdNextDetail();
-        c.pages[0]!.land({ failed: [] });
-        await flush();
-        expect(
-            c.provider.getDetail,
-            "setup: the error's re-read fetches under admin",
-        ).toHaveBeenCalledTimes(2);
-        const posts = a.post.mock.calls.length;
-        c.loops[0]!.dispose();
-        await flush();
-        release(twoRuns("admin"));
-        await flush();
-        await settlePages(2, "land");
-        expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
-        expect(
-            c.pages.slice(2).map((page) => page.runId),
-            "the closed view's re-read starts no scan pages",
-        ).toEqual([]);
-    });
+    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
+    // view; the fix belongs in detailService.
+    it.fails(
+        "#504 doorbell: a view closed while its re-read is out starts no scan pages from it",
+        async () => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.pages[1]!.land({ failed: [] });
+            await flush();
+            c.signInElsewhere("admin");
+            const release = c.holdNextDetail();
+            c.pages[0]!.land({ failed: [] });
+            await flush();
+            expect(
+                c.provider.getDetail,
+                "setup: the error's re-read fetches under admin",
+            ).toHaveBeenCalledTimes(2);
+            const posts = a.post.mock.calls.length;
+            c.loops[0]!.dispose();
+            await flush();
+            release(twoRuns("admin"));
+            await flush();
+            await settlePages(2, "land");
+            expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
+            expect(
+                c.pages.slice(2).map((page) => page.runId),
+                "the closed view's re-read starts no scan pages",
+            ).toEqual([]);
+        },
+    );
 
     // Codex review of the doorbell build, P7: a view closed while its re-read's reply is posted
     // does not start the re-read queued behind it.
@@ -2348,72 +2353,87 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             vi.useRealTimers();
         }
     };
-    it("#504 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
-        c3(false));
-    it("#504 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops", () =>
-        c3(true));
+    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
+    // view; the fix belongs in detailService.
+    it.fails("#504 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
+        c3(false),
+    );
+    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
+    // view; the fix belongs in detailService.
+    it.fails(
+        "#504 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops",
+        () => c3(true),
+    );
 
-    it("#504 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick", async () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        try {
-            const a = c.view();
-            void a.ask(false);
-            await flush();
-            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
-            await flush();
-            c.loops[0]!.dispose();
-            await flush();
-            const before = c.pages.length;
-            for (const page of c.pages.slice(0, 2)) {
-                page.land({
-                    failed: [],
-                    next: {
-                        runId: page.runId,
-                        runAttempt: 1,
-                        runName: `CI ${page.runId}`,
-                        url: `page-${page.runId}9`,
-                    },
-                });
+    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
+    // view; the fix belongs in detailService.
+    it.fails(
+        "#504 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick",
+        async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const a = c.view();
+                void a.ask(false);
+                await flush();
+                vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+                await flush();
+                c.loops[0]!.dispose();
+                await flush();
+                const before = c.pages.length;
+                for (const page of c.pages.slice(0, 2)) {
+                    page.land({
+                        failed: [],
+                        next: {
+                            runId: page.runId,
+                            runAttempt: 1,
+                            runName: `CI ${page.runId}`,
+                            url: `page-${page.runId}9`,
+                        },
+                    });
+                }
+                await flush();
+                expect(a.post, "setup: A was posted its first read").toHaveBeenCalled();
+                expect(c.pages.length, "a closed view's scan asks no more pages").toBe(before);
+            } finally {
+                vi.useRealTimers();
             }
-            await flush();
-            expect(a.post, "setup: A was posted its first read").toHaveBeenCalled();
-            expect(c.pages.length, "a closed view's scan asks no more pages").toBe(before);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
+        },
+    );
 
-    // The first read passes the view's isCurrent too, so a view closed before its ladder ticks
-    // stops its scan (mutation G3's witness: the ladder tick above takes the hooks over).
-    it("#504 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages", async () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        try {
-            const a = c.view();
-            void a.ask(false);
-            await flush();
-            expect(a.post, "setup: A was posted its first read").toHaveBeenCalled();
-            c.loops[0]!.dispose();
-            await flush();
-            const before = c.pages.length;
-            for (const page of c.pages.slice(0, 2)) {
-                page.land({
-                    failed: [],
-                    next: {
-                        runId: page.runId,
-                        runAttempt: 1,
-                        runName: `CI ${page.runId}`,
-                        url: `page-${page.runId}9`,
-                    },
-                });
+    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
+    // view; the fix belongs in detailService.
+    it.fails(
+        "#504 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages",
+        async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+                const a = c.view();
+                void a.ask(false);
+                await flush();
+                expect(a.post, "setup: A was posted its first read").toHaveBeenCalled();
+                c.loops[0]!.dispose();
+                await flush();
+                const before = c.pages.length;
+                for (const page of c.pages.slice(0, 2)) {
+                    page.land({
+                        failed: [],
+                        next: {
+                            runId: page.runId,
+                            runAttempt: 1,
+                            runName: `CI ${page.runId}`,
+                            url: `page-${page.runId}9`,
+                        },
+                    });
+                }
+                await flush();
+                expect(c.pages.length, "a closed view's first read asks no more scan pages").toBe(
+                    before,
+                );
+            } finally {
+                vi.useRealTimers();
             }
-            await flush();
-            expect(c.pages.length, "a closed view's first read asks no more scan pages").toBe(
-                before,
-            );
-        } finally {
-            vi.useRealTimers();
-        }
-    });
+        },
+    );
 
     // A failed-Refresh view that a scan error's re-read showed admin's entry, both scans running.
     // Admin's pages get their own urls, and reader's pages all settle before admin's scan ends,
@@ -2512,5 +2532,211 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     it.fails(
         "#504 E8 C4b: with another reader taking the hooks, a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends",
         () => followsRereadScan(true, scanEnded),
+    );
+
+    // Lands every open scan page once, oldest first, until none is open.
+    const landAll = async () => {
+        const landed = new Set<number>();
+        for (let step = 0; step < 20; step += 1) {
+            const k = c.pages.findIndex((_, index) => !landed.has(index));
+            if (k < 0) return;
+            landed.add(k);
+            c.pages[k]!.land({ failed: [] });
+            await flush();
+        }
+    };
+    // CodeRabbit comment 3: a plain view's read carries no isCurrent, so closing it does not stop
+    // a scan a failed-Refresh view still watches (detailService.ts:891 checks only the newest).
+    it("#504 E8 comment 3: a closed plain view that took the hooks does not stop the scan a failed-Refresh view still watches", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            await c.openReader(() => true);
+            await flush();
+            c.failRefresh(true);
+            await a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+            expect(states(a.last()), "setup: A shows the scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            const b = c.view();
+            void b.ask(false);
+            await flush();
+            expect(states(b.last()), "setup: B shows the scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            c.loops[1]!.dispose();
+            await flush();
+            await landAll();
+            expect(states(a.last()), "A sees the scans end").toEqual(["done", "done"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    // The doorbell re-read carries no isCurrent either: detailService.ts:891 asks only the newest
+    // requester, so a closed view's re-read would stop a scan a failed-Refresh view still watches.
+    it("#504 E8 doorbell: a closed plain view whose doorbell re-read took the hooks does not stop the scan a failed-Refresh view still watches", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const b = c.view();
+            void b.ask(false);
+            await flush();
+            const readerPages = c.pages.length;
+            expect(readerPages, "setup 1: B's read started reader's scan pages").toBeGreaterThan(0);
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({
+                ...twoRuns("admin"),
+                scanCursors: [
+                    { runId: "1", runAttempt: 1, runName: "CI 1", url: "admin-11" },
+                    { runId: "2", runAttempt: 1, runName: "admin", url: "admin-21" },
+                ],
+            } as unknown as CommitCiDetailData);
+            expect(names(await c.openReader(() => true)), "setup 2: admin's entry is read").toEqual(
+                ["CI 1", "admin"],
+            );
+            await flush();
+            const a = c.view();
+            c.failRefresh(true);
+            await a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup 3: A's Refresh failed").toBeDefined();
+            expect(states(a.last()), "setup 3: A shows admin's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            const landed = new Set<number>();
+            for (let step = 0; step < 12 && names(b.last())?.[1] !== "admin"; step += 1) {
+                const k = c.pages.findIndex(
+                    (p, i) => !landed.has(i) && !p.url.startsWith("admin-"),
+                );
+                if (k < 0) break;
+                landed.add(k);
+                c.pages[k]!.land({ failed: [] });
+                await flush();
+            }
+            expect(names(b.last()), "setup 4: B's doorbell re-read shows admin's entry").toEqual([
+                "CI 1",
+                "admin",
+            ]);
+            for (let step = 0; step < 20; step += 1) {
+                const k = c.pages.findIndex(
+                    (p, i) => !landed.has(i) && !p.url.startsWith("admin-"),
+                );
+                if (k < 0) break;
+                landed.add(k);
+                c.pages[k]!.land({ failed: [] });
+                await flush();
+            }
+            c.loops[0]!.dispose();
+            await flush();
+            for (let step = 0; step < 20; step += 1) {
+                const k = c.pages.findIndex((_, i) => !landed.has(i));
+                if (k < 0) break;
+                landed.add(k);
+                c.pages[k]!.land({ failed: [] });
+                await flush();
+            }
+            expect(states(a.last()), "A sees admin's scans end").toEqual(["done", "done"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+    // CodeRabbit comment on ciDetailHandler.ts:294: a plain view whose ladder already ended is
+    // shown a running scan by a late doorbell re-read, then another reader takes that scan's hooks.
+    const ladderEndedThenRang = async (bugCheck?: (a: View) => void) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(states(a.last()), "setup 1: A shows reader's scans running").toEqual([
+                "running",
+                "running",
+            ]);
+            const readerPages = c.pages.length;
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(names(a.last()), "setup 2: A's ladder read shows admin's entry").toEqual([
+                "CI 1",
+                "admin",
+            ]);
+            expect(states(a.last()), "setup 2: with no scan running, so the ladder ends").toEqual([
+                undefined,
+                undefined,
+            ]);
+            const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+            try {
+                vi.advanceTimersByTime(60_000);
+                await flush();
+                expect(reads, "setup 2: A's ladder has ended").not.toHaveBeenCalled();
+                c.signInElsewhere("third");
+                c.holdNextDetail()({
+                    ...twoRuns("third"),
+                    scanCursors: [
+                        { runId: "1", runAttempt: 1, runName: "CI 1", url: "third-11" },
+                        { runId: "2", runAttempt: 1, runName: "third", url: "third-21" },
+                    ],
+                } as unknown as CommitCiDetailData);
+                for (const page of c.pages.slice(0, readerPages)) {
+                    page.land({ failed: [] });
+                    await flush();
+                }
+                expect(names(a.last()), "setup 3: a late re-read shows third's entry").toEqual([
+                    "CI 1",
+                    "third",
+                ]);
+                expect(states(a.last()), "setup 3: with both scans running").toEqual([
+                    "running",
+                    "running",
+                ]);
+                const seenByB: CommitCiDetail[] = [];
+                expect(
+                    names(
+                        await c.readFor(
+                            (update) => seenByB.push(update),
+                            () => true,
+                        ),
+                    ),
+                    "setup 4: B reads third's entry and takes the scan's hooks",
+                ).toEqual(["CI 1", "third"]);
+                await flush();
+                const readsBefore = reads.mock.calls.length;
+                for (const page of c.pages.filter((p) => p.url.startsWith("third-"))) {
+                    page.land({ failed: [] });
+                    await flush();
+                }
+                expect(
+                    reads,
+                    "setup 5: no re-read starts while third's scan ends",
+                ).toHaveBeenCalledTimes(readsBefore);
+                expect(states(seenByB.at(-1)), "setup 5: B is shown third's scans ended").toEqual([
+                    "done",
+                    "done",
+                ]);
+                bugCheck?.(a);
+            } finally {
+                reads.mockRestore();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    };
+    it("#504 E8 item 3 setup: a plain view whose ladder ended is shown a running scan by a late re-read, and another reader sees that scan end", () =>
+        ladderEndedThenRang());
+    // Known limit, Refs #519: the view's ladder has ended, so once another reader takes the late
+    // re-read's hooks it is left showing the scan running.
+    it.fails(
+        "#504 E8 item 3: a plain view whose ladder ended, shown a running scan by a late re-read, is not left running after another reader takes the hooks",
+        () =>
+            ladderEndedThenRang((a) =>
+                expect(states(a.last()), "A shows third's scans ended").toEqual(["done", "done"]),
+            ),
     );
 });

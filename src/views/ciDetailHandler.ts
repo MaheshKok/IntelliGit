@@ -280,13 +280,7 @@ export async function answerCommitCiDetailRequest(
                     const shownBefore = newest;
                     let reply: CommitCiDetail | undefined;
                     try {
-                        // isCurrent also stops the scan pages this re-read starts once the view closes.
-                        reply = await source.getDetail(
-                            hash,
-                            { force: false, isCurrent },
-                            ctx,
-                            onScan,
-                        );
+                        reply = await source.getDetail(hash, { force: false }, ctx, onScan);
                     } catch {
                         reply = undefined;
                     }
@@ -320,8 +314,7 @@ export async function answerCommitCiDetailRequest(
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
-            (onScanUpdate) =>
-                source.getDetail(hash, { force: false, isCurrent }, ctx, onScanUpdate),
+            (onScanUpdate) => source.getDetail(hash, { force: false }, ctx, onScanUpdate),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -335,7 +328,7 @@ export async function answerCommitCiDetailRequest(
     await read((onScanUpdate) =>
         force === true && source.actions
             ? source.actions.refresh(hash, ctx, onScanUpdate)
-            : source.getDetail(hash, { force: force === true, isCurrent }, ctx, onScanUpdate),
+            : source.getDetail(hash, { force: force === true }, ctx, onScanUpdate),
     );
     if (!isCurrent()) return;
     if (force === true) {
