@@ -226,6 +226,13 @@ export async function answerCommitCiDetailRequest(
     let held: ReturnType<typeof requestOutcome>;
     // Set when any update carries a failed Refresh's outcome, even one dropped below for newer data.
     let refreshFailed = false;
+    // Notes the cache entry an update belongs to and its failed Refresh's outcome, which every
+    // later copy of that entry carries.
+    const noteEntry = (entry: unknown, outcome: ReturnType<typeof requestOutcome>): void => {
+        if (entry !== shownEntry) held = undefined;
+        shownEntry = entry;
+        held = outcome ?? held;
+    };
     const show = (update: CommitCiDetail | undefined): void => {
         if (!isCurrent()) return;
         const snapshot = update && snapshotOf(update);
@@ -243,9 +250,7 @@ export async function answerCommitCiDetailRequest(
         // A re-post of the shown copy, or a dropped page's outcome on it, keeps the shown check.
         if (next === update && update !== detail) shownCheck = outdatedCheckOf(update);
         if (entry !== undefined) {
-            if (entry !== shownEntry) held = undefined;
-            shownEntry = entry;
-            held = outcome ?? held;
+            noteEntry(entry, outcome);
             if (held && next) next = { ...next, ...held };
         }
         detail =
@@ -303,19 +308,27 @@ export async function answerCommitCiDetailRequest(
         if (update.error === undefined) show(update);
         else ring(update);
     };
-    // A read's reply passed its account check when it ended, so its data replaces a shown error
-    // even when a doorbell ring refused its copy (#504 F-a): the floor drops just under the
-    // reply for this one post, then comes back. Its scans may have stopped since it was built,
-    // so one that still shows a scan running rings one more re-read.
+    // A read's reply no newer than a shown account-changed error is not shown (#504 F-a): it may
+    // be older than data this view has seen replaced. It rings a fresh read instead, whose
+    // failure shows that same error again. Its failed Refresh's outcome still counts.
     const showReply = (reply: CommitCiDetail | undefined): void => {
-        const floor = newest;
+        const shown = detail;
         const number = reply && snapshotOf(reply);
-        const below =
-            number !== undefined && reply?.error === undefined && detail?.error !== undefined;
-        if (below) newest = Math.min(newest, number - 1);
-        show(reply);
-        newest = Math.max(newest, floor);
-        if (below && number < floor && scanInProgress(detail)) rereadAfterError();
+        if (
+            !reply ||
+            !shown ||
+            number === undefined ||
+            number > newest ||
+            reply.error !== undefined ||
+            shown.error === undefined
+        ) {
+            show(reply);
+            return;
+        }
+        const outcome = requestOutcome(reply);
+        if (outcome) refreshFailed = true;
+        noteEntry(entryOf(reply), outcome);
+        ring(shown);
     };
     const read = async (
         fetch: (
