@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- When you sign in to a different account in another VS Code window while a commit's CI details are open, the details view now reads the CI results again for the account that is signed in. It no longer shows a stale "The signed-in account changed" message over good results, or a failed-job search as still running after the account change stopped it. The message shows only when that new read itself cannot finish. A details view you have already closed is no longer sent that message.
+- When you sign in to a different account in another VS Code window while a commit's CI details are open, the details view now reads the CI results again for the account that is signed in. It no longer shows a stale "The signed-in account changed" message, or a failed-job search as still running after the account change stopped it. The message shows only when that new read itself cannot finish, and then it replaces whatever the view was showing. A details view you have already closed is no longer sent that message.
 
 ## [0.43.57] - 2026-12-12
 

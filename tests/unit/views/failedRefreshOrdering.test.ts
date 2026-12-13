@@ -31,6 +31,8 @@ import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coor
 import {
     CommitCiDetailService,
     snapshotOf,
+    snapshotsSoFar,
+    standInOf,
 } from "../../../src/services/commitChecks/detailService";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
 import { PENDING_CHECK_RETRY_DELAYS_MS } from "../../../src/shared/ci/pollSchedule";
@@ -1923,5 +1925,266 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             reads.mockRestore();
             vi.useRealTimers();
         }
+    });
+
+    // Codex review of the doorbell build, P1: a re-read that rejects keeps the one queued
+    // behind it, so the second error's re-read still runs.
+    it("#504 doorbell: a re-read that rejects does not drop the re-read queued behind it", async () => {
+        const a = c.view();
+        await c.openReader(() => true);
+        await flush();
+        c.failRefresh(true);
+        await a.ask(true);
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup 1: A's Refresh failed").toBeDefined();
+        // Admin's entry is cached, with no scans.
+        c.signInElsewhere("admin");
+        c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+        expect(names(await c.openReader(() => true)), "setup 2: admin's entry is cached").toEqual([
+            "CI 1",
+            "admin",
+        ]);
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            // The first re-read's account read waits, then rejects.
+            const gate = deferred<void>();
+            let rejected = false;
+            wrapAccountKey(async (original) => {
+                if (!rejected && reads.mock.calls.length === 1) {
+                    rejected = true;
+                    await gate.promise;
+                    throw new Error("account read failed");
+                }
+                return original();
+            });
+            // Reader's two scans each end with an account-changed error: the first starts a
+            // re-read, the second queues one.
+            await settlePages(0, "land");
+            expect(rejected, "setup 3: the first re-read's account read waits").toBe(true);
+            expect(
+                c.delivered.filter((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup 3: both scan errors reached A",
+            ).toHaveLength(2);
+            expect(reads, "setup 3: one re-read is out").toHaveBeenCalledTimes(1);
+            gate.resolve();
+            await flush();
+            expect(reads, "the queued re-read runs after the first rejects").toHaveBeenCalledTimes(
+                2,
+            );
+            expect(
+                a.last()?.error,
+                "A ends on admin's cached detail, not the error",
+            ).toBeUndefined();
+            expect(names(a.last()), "A shows admin's cached detail").toEqual(["CI 1", "admin"]);
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    // Codex review of the doorbell build, P2: a view closed while its re-read's fetch is out
+    // starts no more scan pages from that re-read.
+    it("#504 doorbell: a view closed while its re-read is out starts no scan pages from it", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        c.signInElsewhere("admin");
+        const release = c.holdNextDetail();
+        c.pages[0]!.land({ failed: [] });
+        await flush();
+        expect(
+            c.provider.getDetail,
+            "setup: the error's re-read fetches under admin",
+        ).toHaveBeenCalledTimes(2);
+        const posts = a.post.mock.calls.length;
+        c.loops[0]!.dispose();
+        await flush();
+        release(twoRuns("admin"));
+        await flush();
+        await settlePages(2, "land");
+        expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
+        expect(
+            c.pages.slice(2).map((page) => page.runId),
+            "the closed view's re-read starts no scan pages",
+        ).toEqual([]);
+    });
+
+    // Codex review of the doorbell build, P7: a view closed while its re-read's reply is posted
+    // does not start the re-read queued behind it.
+    it("#504 doorbell: a view closed during a re-read's post does not start the queued re-read", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.signInElsewhere("admin");
+        const release = c.holdNextDetail();
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            await settlePages(0, "land");
+            expect(
+                c.delivered.filter((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup: both scan errors reached A, so a re-read is out and one is queued",
+            ).toHaveLength(2);
+            a.post.mockImplementationOnce(() => {
+                c.loops[0]!.dispose();
+                c.signInElsewhere("third");
+            });
+            release({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            await flush();
+            expect(
+                reads,
+                "the queued re-read does not start after the view closed",
+            ).toHaveBeenCalledTimes(1);
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    // Codex review of the doorbell build, P3: a view closed before a late scan error starts no
+    // re-read for it.
+    it("#504 doorbell: a view closed before a scan's account-changed error starts no re-read", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.signInElsewhere("admin");
+        c.loops[0]!.dispose();
+        await flush();
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const posts = a.post.mock.calls.length;
+            await settlePages(0, "land");
+            expect(
+                c.delivered.some((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup: the scan's error reached the closed view's hooks",
+            ).toBe(true);
+            expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
+            expect(reads, "no re-read starts for a closed view").not.toHaveBeenCalled();
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    // Codex review of the doorbell build, P4: a view closed while its re-read is out, with one
+    // queued, is posted nothing and starts no queued re-read.
+    it("#504 doorbell: a view closed while a re-read is out and one is queued is posted nothing", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.signInElsewhere("admin");
+        const release = c.holdNextDetail();
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            await settlePages(0, "land");
+            expect(
+                c.delivered.filter((detail) => detail.error === ACCOUNT_CHANGED),
+                "setup: both scan errors reached A",
+            ).toHaveLength(2);
+            const posts = a.post.mock.calls.length;
+            c.loops[0]!.dispose();
+            await flush();
+            release({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            await flush();
+            expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
+            expect(reads, "the queued re-read does not start").toHaveBeenCalledTimes(1);
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    // Codex review of the doorbell build, P8: a shown out-of-tries error raises the floor to its
+    // own mark, so a fence reply built before it cannot replace it.
+    it("#504: a fence reply built before a shown out-of-tries error does not replace it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            const fenceEnded = c.endFence();
+            await flush();
+            expect(
+                c.held,
+                "setup 1: the fence re-read's reply waits on its merge-rule read",
+            ).toHaveLength(1);
+            // The ladder's re-read runs out of account tries.
+            c.signInElsewhere("admin");
+            const firstTry = c.holdNextDetail();
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            c.signInElsewhere("third");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns());
+            await flush();
+            c.signInElsewhere("reader");
+            secondTry(twoRuns());
+            await flush();
+            expect(a.last()?.error, "setup 2: A shows the out-of-tries error").toBe(
+                ACCOUNT_CHANGED,
+            );
+            c.held[0]!();
+            await fenceEnded;
+            await flush();
+            expect(
+                a.last()?.error,
+                "the fence reply built before the error does not replace it",
+            ).toBe(ACCOUNT_CHANGED);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // Codex review of the doorbell build, P9: a caller that joined another's fetch which then
+    // stopped keeps the snapshot count from when it began through its own retries.
+    it("#504: a joined read whose fetch stopped keeps its first mark when it runs out of tries", async () => {
+        const provider = c.provider as unknown as {
+            capabilities: object;
+            getUsualDuration?: () => Promise<number>;
+            getDetail: ReturnType<typeof vi.fn>;
+        };
+        provider.capabilities = { ...provider.capabilities, usualDuration: true };
+        provider.getUsualDuration = vi.fn(async () => 0);
+        let open = true;
+        const release = c.holdNextDetail();
+        const owner = c.openReader(() => open);
+        await flush();
+        const mark = snapshotsSoFar();
+        const joined = c.openReader(() => true);
+        await flush();
+        expect(
+            provider.getDetail,
+            "setup 1: the second read joined the first's fetch",
+        ).toHaveBeenCalledTimes(1);
+        // Another harness serves copies meanwhile, so the snapshot count moves past the mark.
+        const other = setup();
+        other.holdNextDetail()({ ...twoRuns(), scanCursors: [] } as CommitCiDetailData);
+        await other.openReader(() => true);
+        await flush();
+        other.fences.dispose();
+        expect(snapshotsSoFar(), "setup 2: copies were served after the mark").toBeGreaterThan(
+            mark,
+        );
+        // The fetch's owner closes, so the joined read starts its own, which runs out of tries.
+        open = false;
+        const firstTry = c.holdNextDetail();
+        const data = twoRuns();
+        release({
+            ...data,
+            runs: data.runs.map((run) => ({ ...run, state: "running" })),
+        } as CommitCiDetailData);
+        await flush();
+        expect(await owner, "setup 3: the closed owner brings nothing back").toBeUndefined();
+        c.signInElsewhere("admin");
+        const secondTry = c.holdNextDetail();
+        firstTry(twoRuns());
+        await flush();
+        c.signInElsewhere("reader");
+        secondTry(twoRuns());
+        await flush();
+        const answer = await joined;
+        expect(answer?.error, "setup 4: the joined read ran out of tries").toBe(ACCOUNT_CHANGED);
+        expect(
+            standInOf(answer!)?.snapshot,
+            "the joined read keeps the mark from when it began",
+        ).toBe(mark);
     });
 });

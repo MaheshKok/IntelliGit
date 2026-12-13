@@ -49,7 +49,8 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        options: CommitChecksFetchOptions,
+        // isCurrent: the read, and the scan pages it starts, stop once it returns false.
+        options: CommitChecksFetchOptions & { isCurrent?: () => boolean },
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
@@ -269,14 +270,23 @@ export async function answerCommitCiDetailRequest(
         rereading = true;
         void (async () => {
             try {
+                // A re-read that fails keeps the one queued behind it; a closed view starts no more.
                 do {
                     rereadAgain = false;
-                    const reply = await source.getDetail(hash, { force: false }, ctx, onScan);
-                    if (!isCurrent()) return;
+                    let reply: CommitCiDetail | undefined;
+                    try {
+                        // isCurrent also stops the scan pages this re-read starts once the view closes.
+                        reply = await source.getDetail(
+                            hash,
+                            { force: false, isCurrent },
+                            ctx,
+                            onScan,
+                        );
+                    } catch {
+                        reply = undefined;
+                    }
                     show(reply ?? rang);
-                } while (rereadAgain);
-            } catch {
-                if (isCurrent()) show(rang);
+                } while (rereadAgain && isCurrent());
             } finally {
                 rereading = false;
             }
