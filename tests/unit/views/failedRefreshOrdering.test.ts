@@ -2308,6 +2308,53 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     });
 
+    // Codex review of F-a, finding 1: a failed Refresh's reply, built while reader's scan still
+    // ran, waits on its merge-rule read while that scan stops and the doorbell's re-read runs out
+    // of tries. The reply is current for reader, so it replaces the error, but its scan may have
+    // stopped since it was built, and a failed Refresh starts no ladder to find out.
+    it("#504 F-a: a failed Refresh's reply built before its scan stopped is not left showing that scan running", async () => {
+        const a = c.view();
+        const one = twoRuns("reader");
+        c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
+        await c.openReader(() => true);
+        await flush();
+        c.holdNextReads(1);
+        c.failRefresh(true);
+        const refresh = a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(c.held, "setup 1: the Refresh's reply waits on its merge-rule read").toHaveLength(1);
+        c.pages[0]!.fail(new Error("timed out"));
+        await flush();
+        c.signInElsewhere("third");
+        const third = c.holdNextDetail();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        c.signInElsewhere("fourth");
+        const fourth = c.holdNextDetail();
+        third(twoRuns());
+        await flush();
+        c.signInElsewhere("reader");
+        fourth(twoRuns());
+        await flush();
+        expect(a.last()?.error, "setup 2: A shows the doorbell's out-of-tries error").toBe(
+            ACCOUNT_CHANGED,
+        );
+        c.held[0]!();
+        await refresh;
+        await flush();
+        expect(a.last()?.refreshError, "setup 3: A's Refresh failed").toBeDefined();
+        const cached = await c.openReader(() => true);
+        expect(states(cached), "setup 4: the cache has reader's scan stopped").toEqual([
+            "stopped",
+            undefined,
+        ]);
+        expect(states(a.last()), "A shows reader's scan as the cache holds it").toEqual([
+            "stopped",
+            undefined,
+        ]);
+    });
+
     // Codex review of the doorbell build, P2: a view closed while its re-read's fetch is out
     // starts no more scan pages from that re-read.
     const closedDuringReread = async (pagesCheck?: () => void) => {
