@@ -325,9 +325,12 @@ export async function answerCommitCiDetailRequest(
             show(reply);
             return;
         }
+        // Without an outcome it notes nothing: another entry would drop the shown one's held outcome.
         const outcome = requestOutcome(reply);
-        if (outcome) refreshFailed = true;
-        noteEntry(entryOf(reply), outcome);
+        if (outcome) {
+            refreshFailed = true;
+            noteEntry(entryOf(reply), outcome);
+        }
         ring(shown);
     };
     const read = async (
