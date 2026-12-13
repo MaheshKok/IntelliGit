@@ -816,11 +816,15 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // only on reader's, so an invalidate of admin's entry tells it nothing. A rerun or cancel
     // invalidates inside its fence, and the fence's end re-reads the view, so it heals there. The
     // HEAD monitor's invalidate has no fence: a known limit, tracked in #519.
+    // The reply of a settle's forced read, kept because the ladder delays below outlast the
+    // detail cache, so the cache read in the end check cannot tell the settle ran.
+    let settledRead: CommitCiDetail | undefined;
     const doorbellEntryInvalidated = async (
-        afterInvalidate: () => Promise<unknown>,
+        settle: () => Promise<unknown>,
         bugCheck: (a: View) => Promise<void>,
     ) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        settledRead = undefined;
         try {
             const a = c.view();
             await c.openReader(() => true);
@@ -861,8 +865,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "running",
                 "running",
             ]);
-            await c.invalidate();
-            await afterInvalidate();
+            await settle();
             await flush();
             for (let round = 0; round < 10; round += 1) {
                 for (const [index, page] of c.pages.entries()) {
@@ -888,27 +891,56 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         expect(names(a.last()), "A shows the fresh read's entry").toEqual(["CI 1", "CI 2"]);
     };
     it("#504 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running once a fence that invalidated that entry ends", () =>
-        doorbellEntryInvalidated(() => c.endFence(), notLeftRunning));
+        doorbellEntryInvalidated(async () => {
+            await c.invalidate();
+            await c.endFence();
+        }, notLeftRunning));
     // The HEAD monitor's settle (headStatus.ts:1053) invalidates the commit with no fence, then
     // reads it again forced, with no view's hooks.
-    const headSettle = () => c.refreshFor(() => true);
+    const headSettle = async () => {
+        await c.invalidate();
+        settledRead = await c.refreshFor(() => true);
+    };
+    const freshEntrySettled = async () => {
+        expect(
+            states(settledRead),
+            "setup: the forced read after the invalidate built a fresh entry with its scans running",
+        ).toEqual(["running", "running"]);
+        const cached = await c.openReader(() => true);
+        expect(names(cached), "setup: the cache holds the fresh read's entry").toEqual([
+            "CI 1",
+            "CI 2",
+        ]);
+        expect(states(cached), "setup: the cache's entry shows no scan running").toEqual([
+            "done",
+            "done",
+        ]);
+    };
     it("#519 F-b setup: after a HEAD settle's invalidate and forced read, the cache shows no scan running", () =>
-        doorbellEntryInvalidated(headSettle, async () => {
-            const cached = await c.openReader(() => true);
-            expect(names(cached), "setup: the cache holds the fresh read's entry").toEqual([
-                "CI 1",
-                "CI 2",
-            ]);
-            expect(states(cached), "setup: the cache's entry shows no scan running").toEqual([
-                "done",
-                "done",
-            ]);
-        }));
+        doorbellEntryInvalidated(headSettle, freshEntrySettled));
     // Known limit, Refs #519: red on b5fbb0c2. Main has no doorbell re-read, so its view never
     // reaches admin's entry this way. Its setup checks run in the plain test above.
     it.fails(
         "#519 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after a HEAD settle invalidates that entry",
         () => doorbellEntryInvalidated(headSettle, notLeftRunning),
+    );
+    // Codex review of the Fable R1 round, R3: another view's Refresh during a fence
+    // (refreshCiDetail, ciActions.ts:157-161) ends the fence first, whose end re-reads this view,
+    // then invalidates the entry and reads it again forced, with no view's hooks. The steps
+    // below follow that order.
+    const otherViewsRefresh = async () => {
+        expect(await c.endFence(), "setup: the fence ended").toBe(true);
+        await flush();
+        await c.invalidate();
+        settledRead = await c.refreshFor(() => true);
+    };
+    it("#519 R3 setup: after another view's Refresh ends the fence and then invalidates, the cache shows no scan running", () =>
+        doorbellEntryInvalidated(otherViewsRefresh, freshEntrySettled));
+    // Known limit, Refs #519: the fence's re-read runs before the invalidate, so nothing reads
+    // this view again. Its setup checks run in the plain test above.
+    it.fails(
+        "#519 R3: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after another view's Refresh ends the fence and then invalidates that entry",
+        () => doorbellEntryInvalidated(otherViewsRefresh, notLeftRunning),
     );
 
     // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
