@@ -205,15 +205,19 @@ export async function answerCommitCiDetailRequest(
     let newest = -1;
     let shownEntry: unknown;
     // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
-    // out-of-tries error older than the shown data.
+    // out-of-tries error older than the shown data, which rings the doorbell below instead: the
+    // account changed since that data was read, so only a fresh read can say what is current.
     const admits = (
         update: CommitCiDetail | undefined,
         outcome: ReturnType<typeof requestOutcome>,
     ): boolean => {
         if (outcome) refreshFailed = true;
         const standIn = update && standInOf(update);
-        if (standIn) {
-            if (newest > standIn.snapshot) return false;
+        if (update && standIn) {
+            if (newest > standIn.snapshot) {
+                ring(update);
+                return false;
+            }
             newest = standIn.snapshot;
         }
         return true;
@@ -294,16 +298,16 @@ export async function answerCommitCiDetailRequest(
             }
         })();
     });
-    // The only error a scan update carries is the account-changed one.
-    const onScan = (update: CommitCiDetail): void => {
-        if (update.error === undefined) {
-            show(update);
-            return;
-        }
+    const ring = (update: CommitCiDetail): void => {
         if (!isCurrent()) return;
         rang = withoutSnapshot(update);
         newest = Math.max(newest, snapshotsSoFar());
         rereadAfterError();
+    };
+    // The only error a scan update carries is the account-changed one.
+    const onScan = (update: CommitCiDetail): void => {
+        if (update.error === undefined) show(update);
+        else ring(update);
     };
     const read = async (
         fetch: (
@@ -316,7 +320,8 @@ export async function answerCommitCiDetailRequest(
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
-            (onScanUpdate) => source.getDetail(hash, { force: false }, ctx, onScanUpdate),
+            (onScanUpdate) =>
+                source.getDetail(hash, { force: false, isCurrent }, ctx, onScanUpdate),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -330,7 +335,7 @@ export async function answerCommitCiDetailRequest(
     await read((onScanUpdate) =>
         force === true && source.actions
             ? source.actions.refresh(hash, ctx, onScanUpdate)
-            : source.getDetail(hash, { force: force === true }, ctx, onScanUpdate),
+            : source.getDetail(hash, { force: force === true, isCurrent }, ctx, onScanUpdate),
     );
     if (!isCurrent()) return;
     if (force === true) {
