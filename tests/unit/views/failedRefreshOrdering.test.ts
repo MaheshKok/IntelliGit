@@ -2562,7 +2562,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
 
     // Codex pass 2 on #520, REQ2 and CodeRabbit 4906529880: a withheld reply's fresh read rejects
     // after another read moved the error's mark past that reply.
-    const freshReadRejects = async (bugCheck: (a: View, errorShown: unknown) => void) => {
+    const freshReadRejects = async (
+        bugCheck: (a: View, errorShown: unknown, postsBefore: number) => void,
+    ) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         try {
@@ -2592,6 +2594,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 ACCOUNT_CHANGED,
             );
             const readsBefore = reads.mock.calls.length;
+            const postsBefore = a.post.mock.calls.length;
             wrapAccountKey(async (original) => {
                 if (reads.mock.calls.length === readsBefore + 1) {
                     throw new Error("account read failed");
@@ -2601,14 +2604,17 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             c.held[1]!();
             await flush();
             expect(reads.mock.calls.length, "setup: one fresh read started").toBe(readsBefore + 1);
-            bugCheck(a, errorShown);
+            bugCheck(a, errorShown, postsBefore);
         } finally {
             reads.mockRestore();
             vi.useRealTimers();
         }
     };
     it("#504 REQ2: a fresh read that rejects shows again the error A showed, not an older one", () =>
-        freshReadRejects((a, errorShown) => {
+        freshReadRejects((a, errorShown, postsBefore) => {
+            expect(a.post.mock.calls.length, "the rejected fresh read posts once").toBe(
+                postsBefore + 1,
+            );
             expect(a.last(), "A shows the same error again").toEqual(errorShown);
         }));
     // Known limit, owner decision pending on #520: A then shows the error again, not the
@@ -2622,8 +2628,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     );
 
     // CodeRabbit 4906529883: a ladder reply lands while an error is shown and a re-read is out;
-    // that re-read then fails. No error may be posted over data A was already shown again.
-    it("#504 CodeRabbit 4906529883: a re-read failing after a reply lands does not post the error over data", async () => {
+    // that re-read then fails. The reply is withheld, so no error is posted over data.
+    it("#504 CodeRabbit 4906529883: a reply landing while an error shows and a re-read is out is withheld, so that re-read's failure posts no error over data", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
             let rejectNext = false;
@@ -2668,6 +2674,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             c.signInElsewhere("reader");
             c.held[0]!();
             await flush();
+            expect(a.last()?.error, "the ladder's reply is withheld while the error shows").toBe(
+                ACCOUNT_CHANGED,
+            );
             rejectNext = true;
             release2(twoRuns("admin"));
             await flush();
@@ -2809,10 +2818,11 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     });
 
     // Codex review of the doorbell build, P8, reversed by #504 F-a: a fence reply built before a
-    // shown out-of-tries error passes its account check when it ends, so its data replaces the
-    // error, as on main.
-    it("#504 F-a: a fence reply built before a shown out-of-tries error replaces it once it ends", async () => {
+    // shown out-of-tries error is no newer than it, so once it ends it rings one fresh read, whose
+    // data replaces the error.
+    it("#504 F-a: a fence reply built before a shown out-of-tries error rings one fresh read once it ends, which replaces the error", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         try {
             const a = c.view();
             void a.ask(false);
@@ -2839,15 +2849,17 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             expect(a.last()?.error, "setup 2: A shows the out-of-tries error").toBe(
                 ACCOUNT_CHANGED,
             );
+            const readsBefore = reads.mock.calls.length;
             c.held[0]!();
             await fenceEnded;
             await flush();
-            expect(
-                a.last()?.error,
-                "the fence reply built before the error replaces it once it ends",
-            ).toBeUndefined();
-            expect(names(a.last()), "A shows the fence reply's runs").toEqual(["CI 1", "CI 2"]);
+            expect(reads.mock.calls.length, "the fence reply rings one fresh read").toBe(
+                readsBefore + 1,
+            );
+            expect(a.last()?.error, "the fresh read replaces the error").toBeUndefined();
+            expect(names(a.last()), "A shows the fresh read's runs").toEqual(["CI 1", "CI 2"]);
         } finally {
+            reads.mockRestore();
             vi.useRealTimers();
         }
     });
