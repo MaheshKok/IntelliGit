@@ -2467,9 +2467,15 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "running",
             ]);
             const readsAtSetup3 = reads.mock.calls.length;
+            const seenByB: CommitCiDetail[] = [];
             if (otherReaderTakesHooks) {
                 expect(
-                    names(await c.openReader(() => true)),
+                    names(
+                        await c.readFor(
+                            (update) => seenByB.push(update),
+                            () => true,
+                        ),
+                    ),
                     "setup 4: B reads admin's entry and takes the scan's hooks",
                 ).toEqual(["CI 1", "admin"]);
                 await flush();
@@ -2483,6 +2489,13 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 reads,
                 "setup 5: no re-read starts while admin's scan ends",
             ).toHaveBeenCalledTimes(readsBefore);
+            if (otherReaderTakesHooks) {
+                // B holds the hooks, so this tells a scan that ended apart from one that did not.
+                expect(states(seenByB.at(-1)), "setup 5: B is shown admin's scans ended").toEqual([
+                    "done",
+                    "done",
+                ]);
+            }
             bugCheck?.(a);
         } finally {
             reads.mockRestore();
