@@ -1,7 +1,7 @@
 # #504 design: let the CI details view decide when a late account-changed error is stale
 
-Status: the owner's re-read rule ("doorbell") is built (GO 12 Dec, commits 3df62e91 and
-650dcb4a); "Build results" below records what the build changed from the design.
+Status: the owner's re-read rule ("doorbell") is built (GO 12 Dec, commits 3df62e91, 650dcb4a
+and the review fixes in 8a153eb7); "Build results" below records what the build changed from the design.
 The `servedAfter` rule built at 115eb0ba/af52badc (sections 6 and 7) is superseded: Codex's review
 found a regression against main there (F1). Base: `origin/main` 3483464d (0.43.57).
 
@@ -221,9 +221,17 @@ planned witness (`.git/intelligit-archive/g14-doorbell-d2-witness.snippet.ts`).
   cache has no stopped scan. F4 and F5 stay `it.fails`, out of scope.
 - **Risk (a)** is a plain test: the retire shows the ended run 1 running only until the save
   confirmation passes; its fan-out ends the window.
-- **Mutations**, both #504 files, 40 tests: D1 1, D2 1, D3 16, D4 1, D5 1, D6 13, D7 17 killed; no
-  survivor. D5 needed its own witness (a re-read that comes back empty after a provider reset): the
-  `shownBy` replay hands its read the scan error as the reply, so it could not see D5.
+- **Codex review (one round, REJECT, 2 REQUIRED, 2 MINOR), all fixed in 8a153eb7.** A re-read
+  that rejects no longer drops the one queued behind it; the re-read passes the view's
+  `isCurrent`, so a view closed during it starts no scan pages; the queued re-read does not start
+  once the view closed; the changelog says the error shows when the new read cannot finish. Its
+  four surviving mutations (M3, M5, M9, M11) each got a witness. M9's line, a current check after
+  the re-read's await, was deleted: `show()` and the loop condition already check, so no test
+  could tell it apart.
+- **Mutations**, both #504 files, 47 tests, final code: D1 2, D2 1, D3 20, D4 4, D5 1, D6 17, D7
+  21, D8 1, D9 1, D10 2, D11 1, D12 1, D13 1, D14 2 killed; no survivor. D5 needed its own witness
+  (a re-read that comes back empty after a provider reset): the `shownBy` replay hands its read
+  the scan error as the reply, so it could not see D5.
 
 ## 6. Files and symbols, with impact (the superseded `servedAfter` build)
 
