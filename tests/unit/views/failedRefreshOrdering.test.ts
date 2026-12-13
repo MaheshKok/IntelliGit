@@ -883,7 +883,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     };
     const notLeftRunning = async (a: View) => {
-        expect(states(a.last()), "A is not left showing a scan running").not.toContain("running");
+        expect(a.last()?.error, "A shows data, not an error").toBeUndefined();
+        expect(states(a.last()), "A is not left showing a scan running").toEqual(["done", "done"]);
+        expect(names(a.last()), "A shows the fresh read's entry").toEqual(["CI 1", "CI 2"]);
     };
     it("#504 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running once a fence that invalidated that entry ends", () =>
         doorbellEntryInvalidated(() => c.endFence(), notLeftRunning));
@@ -892,10 +894,15 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     const headSettle = () => c.refreshFor(() => true);
     it("#519 F-b setup: after a HEAD settle's invalidate and forced read, the cache shows no scan running", () =>
         doorbellEntryInvalidated(headSettle, async () => {
-            expect(
-                states(await c.openReader(() => true)),
-                "setup: the cache's entry shows no scan running",
-            ).not.toContain("running");
+            const cached = await c.openReader(() => true);
+            expect(names(cached), "setup: the cache holds the fresh read's entry").toEqual([
+                "CI 1",
+                "CI 2",
+            ]);
+            expect(states(cached), "setup: the cache's entry shows no scan running").toEqual([
+                "done",
+                "done",
+            ]);
         }));
     // Known limit, Refs #519: red on b5fbb0c2. Main has no doorbell re-read, so its view never
     // reaches admin's entry this way. Its setup checks run in the plain test above.
@@ -2461,6 +2468,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 a.last()?.error,
                 "the fence reply built before the error replaces it once it ends",
             ).toBeUndefined();
+            expect(names(a.last()), "A shows the fence reply's runs").toEqual(["CI 1", "CI 2"]);
         } finally {
             vi.useRealTimers();
         }
