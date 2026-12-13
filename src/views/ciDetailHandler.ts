@@ -284,7 +284,8 @@ export async function answerCommitCiDetailRequest(
                         reply = undefined;
                     }
                     // An empty reply keeps a copy served since this attempt began.
-                    if (reply || newest === shownBefore) show(reply ?? rang);
+                    if (reply) showReply(reply);
+                    else if (newest === shownBefore) show(rang);
                 } while (rereadAgain && isCurrent());
             } finally {
                 rereading = false;
@@ -302,6 +303,18 @@ export async function answerCommitCiDetailRequest(
         if (update.error === undefined) show(update);
         else ring(update);
     };
+    // A read's reply passed its account check when it ended, so its data replaces a shown error
+    // even when a doorbell ring refused its copy (#504 F-a): the floor drops just under the
+    // reply for this one post, then comes back.
+    const showReply = (reply: CommitCiDetail | undefined): void => {
+        const floor = newest;
+        const number = reply && snapshotOf(reply);
+        if (number !== undefined && reply?.error === undefined && detail?.error !== undefined) {
+            newest = Math.min(newest, number - 1);
+        }
+        show(reply);
+        newest = Math.max(newest, floor);
+    };
     const read = async (
         fetch: (
             onScanUpdate: (update: CommitCiDetail) => void,
@@ -309,16 +322,7 @@ export async function answerCommitCiDetailRequest(
         postEmpty = true,
     ): Promise<void> => {
         const reply = await fetch(onScan);
-        // A read's reply passed its account check when it ended, so its data replaces a shown error
-        // even when a doorbell ring refused its copy (#504 F-a): the floor drops just under the
-        // reply for this one post, then comes back.
-        const floor = newest;
-        const number = reply && snapshotOf(reply);
-        if (number !== undefined && reply?.error === undefined && detail?.error !== undefined) {
-            newest = Math.min(newest, number - 1);
-        }
-        if (reply !== undefined || postEmpty) show(reply);
-        newest = Math.max(newest, floor);
+        if (reply !== undefined || postEmpty) showReply(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
