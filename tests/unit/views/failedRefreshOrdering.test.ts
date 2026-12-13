@@ -812,6 +812,59 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             ]);
         }));
 
+    // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
+    // back empty, so the view shows the error once. The rang copy carries no stand-in mark, so
+    // showing it does not ring again.
+    it("#504 F-c: an out-of-tries error whose re-read comes back empty is shown once and rings no second re-read", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(c.held, "setup 1: the ladder re-read waits on its merge-rule read").toHaveLength(
+                1,
+            );
+            c.pages[1]!.land({ failed: [] });
+            await flush();
+            expect(states(a.last()), "setup 2: A shows run 2's page").toEqual(["running", "done"]);
+            await c.invalidate();
+            const firstTry = c.holdNextDetail();
+            c.held[0]!();
+            await flush();
+            c.signInElsewhere("admin");
+            const secondTry = c.holdNextDetail();
+            firstTry(twoRuns("CI 2 old"));
+            await flush();
+            c.signInElsewhere("reader");
+            const doorbell = c.holdNextDetail();
+            const readsAtError = reads.mock.calls.length;
+            secondTry(twoRuns("CI 2 admin"));
+            await flush();
+            expect(
+                reads.mock.calls.length,
+                "setup 3: the dropped out-of-tries error rang one re-read",
+            ).toBe(readsAtError + 1);
+            const postsBefore = a.post.mock.calls.length;
+            c.resetProviders();
+            doorbell(twoRuns("CI 2 later"));
+            await flush();
+            expect(
+                await reads.mock.results[readsAtError]!.value,
+                "setup 4: the doorbell re-read came back empty",
+            ).toBeUndefined();
+            expect(reads.mock.calls.length, "no further re-read starts").toBe(readsAtError + 1);
+            expect(a.post.mock.calls.length, "A is posted once").toBe(postsBefore + 1);
+            expect(a.last()?.error, "A shows the account-changed error").toBe(ACCOUNT_CHANGED);
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
+        }
+    }, 10_000);
+
     // The account returns to one whose entry is still cached while the newer entry's scan error is
     // shown, so the error, and any later one from the newer entry, is older than what A then shows.
     const accountReturnsToCachedEntry = async (): Promise<View> => {
@@ -2047,6 +2100,63 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             expect(names(a.last()), "A shows admin's cached detail").toEqual(["CI 1", "admin"]);
         } finally {
             reads.mockRestore();
+        }
+    });
+
+    // Fable R1 F-a of #504: a ladder reply waits on its merge-rule read while an old scan's error
+    // rings and the doorbell's re-read fails. The ladder's reply is checked against the signed-in
+    // account when it ends, so it replaces the error the failed re-read left (main shows it too).
+    it("#504 F-a: a ladder reply that returns after a failed doorbell re-read replaces the account-changed error", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(
+                c.pages.map((page) => page.runId),
+                "setup 1: both scans wait on a page",
+            ).toEqual(["1", "2"]);
+            c.signInElsewhere("admin");
+            c.holdNextDetail()({ ...twoRuns("admin"), scanCursors: [] } as CommitCiDetailData);
+            c.holdNextReads(1);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            await flush();
+            expect(c.held, "setup 2: the ladder re-read waits on its merge-rule read").toHaveLength(
+                1,
+            );
+            const readsBefore = reads.mock.calls.length;
+            let rejected = false;
+            wrapAccountKey(async (original) => {
+                if (!rejected && reads.mock.calls.length === readsBefore + 1) {
+                    rejected = true;
+                    throw new Error("account read failed");
+                }
+                return original();
+            });
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await flush();
+            expect(rejected, "setup 3: the doorbell re-read's account read rejected").toBe(true);
+            expect(a.last()?.error, "setup 3: A shows the error its failed re-read left").toBe(
+                ACCOUNT_CHANGED,
+            );
+            c.held[0]!();
+            await flush();
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) {
+                vi.advanceTimersByTime(delay);
+                await flush();
+            }
+            expect(
+                a.last()?.error,
+                "A ends on the ladder's reply, not the account-changed error",
+            ).toBeUndefined();
+            expect(names(a.last()), "A shows admin's detail").toEqual(["CI 1", "admin"]);
+        } finally {
+            reads.mockRestore();
+            vi.useRealTimers();
         }
     });
 
