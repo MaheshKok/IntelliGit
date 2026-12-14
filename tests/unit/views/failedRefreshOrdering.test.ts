@@ -3395,3 +3395,104 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             ),
     );
 });
+
+// #522: a provider reset discards a ladder re-read in flight, and the discarded read comes back
+// empty. It must not blank whatever the view was shown since that re-read began.
+describe("#522: a discarded ladder re-read keeps what was posted since it began", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    /** A view's ladder re-read waits on its account read; `discard` resets providers, then frees it. */
+    async function heldLadder() {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        const initial = await reads.mock.results[0]!.value;
+        const release = c.holdNextAccountRead();
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        const discard = async () => {
+            c.resetProviders();
+            release();
+            await flush();
+            expect(
+                await reads.mock.results[1]!.value,
+                "setup: the re-read was discarded",
+            ).toBeUndefined();
+        };
+        return { a, reads, initial, discard };
+    }
+
+    it("a newer scan page shown while the re-read was in flight stays shown", async () => {
+        const { a, discard } = await heldLadder();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "setup: A shows run 2's scan done").toEqual(["running", "done"]);
+        await discard();
+        expect(states(a.last()), "A keeps the newer page, not a blank").toEqual([
+            "running",
+            "done",
+        ]);
+    });
+
+    it("an account-changed error posted under the shown snapshot's number stays shown", async () => {
+        const { a, reads, initial, discard } = await heldLadder();
+        const first = c.holdNextDetail();
+        const ended = c.endFence();
+        await flush();
+        c.signInElsewhere("admin");
+        const second = c.holdNextDetail();
+        first(twoRuns("old"));
+        await flush();
+        c.signInElsewhere("reader");
+        second(twoRuns("admin"));
+        await ended;
+        await flush();
+        const error = await reads.mock.results[2]!.value;
+        expect(
+            standInOf(error)?.snapshot,
+            "setup: the error stands in for the shown snapshot",
+        ).toBe(snapshotOf(initial));
+        expect(a.last()?.error, "setup: A shows the account-changed error").toBe(ACCOUNT_CHANGED);
+        await discard();
+        expect(a.last()?.error, "A keeps the account-changed error, not a blank").toBe(
+            ACCOUNT_CHANGED,
+        );
+    });
+
+    it("an action fence posted while the re-read was in flight stays shown", async () => {
+        const { a, discard } = await heldLadder();
+        await c.fences.begin({
+            repoKey: "/repo",
+            hash: HASH,
+            provider: "github",
+            action: "rerunFailed",
+            targetId: "9",
+            runId: "9",
+            before: { attempt: 1, state: "failure" },
+            evidence: "runAttempt",
+        });
+        await flush();
+        await vi.runOnlyPendingTimersAsync();
+        expect(a.last()?.actionFence?.notSeen, "setup: A shows the fence").toBe(true);
+        await discard();
+        expect(a.last()?.actionFence, "A keeps the fence, not a blank").toBeDefined();
+    });
+});
