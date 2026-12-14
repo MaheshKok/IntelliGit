@@ -207,6 +207,10 @@ export async function answerCommitCiDetailRequest(
     // unchanged re-post (annotations, a fence timer) is not newer than an empty reply.
     let posts = 0;
     let lastPosted: CommitCiDetail | null | undefined;
+    const notePost = (message: CommitCiDetail | null): void => {
+        if (!isDeepStrictEqual(message, lastPosted)) posts += 1;
+        lastPosted = message;
+    };
     let shownEntry: unknown;
     // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
     // out-of-tries error older than the shown data, which rings the doorbell below instead: the
@@ -263,9 +267,9 @@ export async function answerCommitCiDetailRequest(
             withoutSnapshot(fences ? withFence(next, fences.fenceFor(repoKey, hash)) : next);
         const posted =
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
-        post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
-        if (!isDeepStrictEqual(posted ?? null, lastPosted)) posts += 1;
-        lastPosted = posted ?? null;
+        const message = posted ?? null;
+        post({ type: "commitCiDetail", requestId, repoKey, hash, detail: message });
+        notePost(message);
     };
     // A scan update's account-changed error (#504) is never shown: a reply built before the scan
     // stopped may still be on its way, and only a read begun after the stop can say what the
