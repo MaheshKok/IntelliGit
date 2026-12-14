@@ -25,7 +25,10 @@ vi.mock("vscode", () => ({
 }));
 
 import { setE2eControlChannelActive } from "../../../src/e2e/activationState";
-import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
+import {
+    ACTION_FENCE_NOT_SEEN_MS,
+    CiActionFenceStore,
+} from "../../../src/services/commitChecks/ciActionFence";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
 import {
@@ -192,6 +195,7 @@ function setup() {
         held,
         delivered,
         fences,
+        gitOps,
         provider,
         loops,
         failRefresh: (fails: boolean) => (refreshFails = fails),
@@ -3520,5 +3524,87 @@ describe("#522: a discarded ladder re-read keeps what was posted since it began"
         expect(a.last()?.error, "the fresh read shows the account-changed error").toBe(
             ACCOUNT_CHANGED,
         );
+    });
+});
+
+// #522: a re-post of the same detail is not something newer. A ladder re-read that genuinely
+// finds no provider still clears the view and stops the ladder at once.
+describe("#522: an unchanged re-post does not hold back a genuinely empty ladder reply", () => {
+    let c: ReturnType<typeof setup>;
+    let annotationsChanged: () => void = () => {};
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        setE2eControlChannelActive(true);
+        c = setup();
+        c.useAnnotations({
+            viewFor: () => undefined,
+            onDidChange: (listener: () => void) => {
+                annotationsChanged = listener;
+                return { dispose() {} };
+            },
+            refresh: async () => {},
+        });
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+    const beginFence = (id: string) =>
+        c.fences.begin({
+            repoKey: "/repo",
+            hash: HASH,
+            provider: "github",
+            action: "rerunFailed",
+            targetId: id,
+            runId: id,
+            before: { attempt: 1, state: "failure" },
+            evidence: "runAttempt",
+        });
+    const advance = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await flush();
+    };
+
+    /** `repost` re-posts the shown detail unchanged while the ladder's re-read finds no remote. */
+    async function emptyLadderReplyAfter(repost: () => Promise<void>) {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        let finished = false;
+        void a.ask(false).then(() => (finished = true));
+        await flush();
+        const shown = a.last();
+        expect(states(shown), "setup: A shows both scans running").toEqual(["running", "running"]);
+        const remotes = deferred<string[]>();
+        c.resetProviders();
+        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(remotes.promise);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        await repost();
+        expect(a.post, "setup: the shown detail was re-posted").toHaveBeenCalledTimes(2);
+        expect(a.last(), "setup: the re-post is unchanged").toEqual(shown);
+        remotes.resolve([]);
+        await flush();
+        expect(await reads.mock.results[1]!.value, "setup: no provider serves it").toBeUndefined();
+        expect(
+            [a.last() ?? null, finished, reads.mock.calls.length],
+            "the empty reply clears the view and stops the ladder",
+        ).toEqual([null, true, 2]);
+    }
+
+    it("an unchanged annotations re-post", () =>
+        emptyLadderReplyAfter(async () => {
+            annotationsChanged();
+            await flush();
+        }));
+
+    it("an older fence's timer re-posting the unchanged newest fence", async () => {
+        const lag = PENDING_CHECK_RETRY_DELAYS_MS[0];
+        await beginFence("8");
+        await advance(ACTION_FENCE_NOT_SEEN_MS - lag - 10);
+        await beginFence("9");
+        await emptyLadderReplyAfter(() => advance(10));
     });
 });
