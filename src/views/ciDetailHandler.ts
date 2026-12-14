@@ -13,7 +13,7 @@ import type {
 } from "../services/commitChecks/ciDiagnostics";
 import type { CiGenerations, CiOperationContext } from "../services/commitChecks/ciGenerations";
 import type { CiLogMemoryStore } from "../services/commitChecks/ciLogMemoryStore";
-import type { CiLogTarget } from "../services/commitChecks/coordinator";
+import type { CiLogTarget, DiscardNotice } from "../services/commitChecks/coordinator";
 import {
     entryOf,
     outdatedCheckOf,
@@ -49,7 +49,7 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        options: CommitChecksFetchOptions,
+        options: CommitChecksFetchOptions & DiscardNotice,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
@@ -127,6 +127,7 @@ export interface CiActionAccess {
         hash: string,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
+        onDiscarded?: () => void,
     ): Promise<CommitCiDetail | undefined>;
     /** The docs page on tokens that can re-run or cancel; absent when it cannot be named. */
     helpUrl?: string;
@@ -336,15 +337,21 @@ export async function answerCommitCiDetailRequest(
     const read = async (
         fetch: (
             onScanUpdate: (update: CommitCiDetail) => void,
+            onDiscarded: () => void,
         ) => Promise<CommitCiDetail | undefined>,
         postEmpty = true,
     ): Promise<void> => {
-        const reply = await fetch(onScan);
+        let discarded = false;
+        const reply = await fetch(onScan, () => (discarded = true));
+        // A discarded read (#522) says nothing about the commit: the view keeps what it shows and
+        // the ladder goes on. With nothing shown yet, its empty reply is posted as before.
+        if (discarded && detail !== undefined) return;
         if (reply !== undefined || postEmpty) showReply(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
-            (onScanUpdate) => source.getDetail(hash, { force: false }, ctx, onScanUpdate),
+            (onScanUpdate, onDiscarded) =>
+                source.getDetail(hash, { force: false, onDiscarded }, ctx, onScanUpdate),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -355,10 +362,10 @@ export async function answerCommitCiDetailRequest(
         });
         stopped.addEventListener("abort", () => changed.dispose(), { once: true });
     }
-    await read((onScanUpdate) =>
+    await read((onScanUpdate, onDiscarded) =>
         force === true && source.actions
-            ? source.actions.refresh(hash, ctx, onScanUpdate)
-            : source.getDetail(hash, { force: force === true }, ctx, onScanUpdate),
+            ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
+            : source.getDetail(hash, { force: force === true, onDiscarded }, ctx, onScanUpdate),
     );
     if (!isCurrent()) return;
     if (force === true) {

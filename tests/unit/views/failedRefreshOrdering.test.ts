@@ -25,7 +25,11 @@ vi.mock("vscode", () => ({
 }));
 
 import { setE2eControlChannelActive } from "../../../src/e2e/activationState";
-import { CiActionFenceStore } from "../../../src/services/commitChecks/ciActionFence";
+import {
+    ACTION_FENCE_NOT_SEEN_MS,
+    CiActionFenceStore,
+} from "../../../src/services/commitChecks/ciActionFence";
+import { refreshCiDetail } from "../../../src/services/commitChecks/ciActions";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
 import {
@@ -182,8 +186,20 @@ function setup() {
         actions: {
             fences,
             run: vi.fn(),
-            refresh: (hash: string, ctx: never, update?: (detail: CommitCiDetail) => void) =>
-                coordinator.getDetail(hash, { force: true }, ctx, update && deliver(update)),
+            // The real Refresh, so what it forwards to the coordinator is what the view gets.
+            refresh: (
+                hash: string,
+                ctx: never,
+                update?: (detail: CommitCiDetail) => void,
+                onDiscarded?: () => void,
+            ) =>
+                refreshCiDetail(
+                    { coordinator, fences },
+                    hash,
+                    ctx,
+                    update && deliver(update),
+                    onDiscarded,
+                ),
         },
     };
     const loops: CommitCiDetailLoops[] = [];
@@ -192,6 +208,7 @@ function setup() {
         held,
         delivered,
         fences,
+        gitOps,
         provider,
         loops,
         failRefresh: (fails: boolean) => (refreshFails = fails),
@@ -224,6 +241,13 @@ function setup() {
                 { force: false, isCurrent: isOpen },
                 generations.capture("/repo"),
                 receiver,
+            ),
+        /** A read outside any view, current while `isOpen` says so, told when it is discarded. */
+        readNoticing: (isOpen: () => boolean, onDiscarded: () => void) =>
+            coordinator.getDetail(
+                HASH,
+                { force: false, isCurrent: isOpen, onDiscarded },
+                generations.capture("/repo"),
             ),
         /** A forced read outside any view, current while `isOpen` says so. */
         refreshFor: (isOpen: () => boolean) =>
@@ -3394,4 +3418,515 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 expect(states(a.last()), "A shows third's scans ended").toEqual(["done", "done"]),
             ),
     );
+});
+
+// #522: a provider reset discards a read in flight, and the discarded read comes back empty. It
+// says nothing about the commit, so it must not blank what the view shows or stop the ladder.
+describe("#522: a discarded read keeps what the view shows", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    /** A view's ladder re-read waits on its account read; `discard` resets providers, then frees it. */
+    async function heldLadder() {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        const initial = await reads.mock.results[0]!.value;
+        const release = c.holdNextAccountRead();
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        const discard = async () => {
+            c.resetProviders();
+            release();
+            await flush();
+            expect(
+                await reads.mock.results[1]!.value,
+                "setup: the re-read was discarded",
+            ).toBeUndefined();
+        };
+        return { a, reads, initial, discard };
+    }
+
+    /** Counts every call of the discard hooks the views hand to the coordinator. */
+    function countDiscards() {
+        const fired = vi.fn();
+        const getDetail = CommitChecksCoordinator.prototype.getDetail;
+        vi.spyOn(CommitChecksCoordinator.prototype, "getDetail").mockImplementation(function (
+            this: CommitChecksCoordinator,
+            hash,
+            options,
+            ctx,
+            onScanUpdate,
+        ) {
+            const hook = options.onDiscarded;
+            const counted = hook && { ...options, onDiscarded: () => (fired(), hook()) };
+            return getDetail.call(this, hash, counted || options, ctx, onScanUpdate);
+        });
+        return fired;
+    }
+
+    // E9's Fable R1: readDetail runs itself again when a joined fetch stops; that run must keep
+    // the caller's discard hook.
+    it("a re-read that joined a fetch which stopped, then was discarded on its own, keeps the shown scans", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        // A fetch also asks the usual duration, a request its closed owner refuses: that stops it.
+        const provider = c.provider as unknown as {
+            capabilities: object;
+            getUsualDuration?: () => Promise<number>;
+        };
+        provider.capabilities = { ...provider.capabilities, usualDuration: true };
+        provider.getUsualDuration = vi.fn(async () => 0);
+        const fired = countDiscards();
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        await c.invalidate();
+        const fetches = c.provider.getDetail.mock.calls.length;
+        let open = true;
+        const releaseFetch = c.holdNextDetail();
+        void c.openReader(() => open);
+        await flush();
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(
+            c.provider.getDetail,
+            "setup: A's re-read joined the other reader's fetch",
+        ).toHaveBeenCalledTimes(fetches + 1);
+        // The fetch's owner closes, so A's re-read runs again on its own, and that run's fetch is
+        // held.
+        open = false;
+        const runs = vi.spyOn(
+            CommitChecksCoordinator.prototype as unknown as { readDetail: () => unknown },
+            "readDetail",
+        );
+        const releaseOwnFetch = c.holdNextDetail();
+        const data = twoRuns();
+        const running = {
+            ...data,
+            runs: data.runs.map((run) => ({ ...run, state: "running" })),
+        } as CommitCiDetailData;
+        releaseFetch(running);
+        await flush();
+        expect(runs, "setup: A's re-read ran again on its own").toHaveBeenCalledTimes(1);
+        expect(
+            c.provider.getDetail,
+            "setup: the run again fetches for itself",
+        ).toHaveBeenCalledTimes(fetches + 2);
+        expect(states(a.last()), "setup: nothing reached A yet").toEqual(["running", "running"]);
+        c.resetProviders();
+        releaseOwnFetch(running);
+        await flush();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(fired, "the run started again reports its discard once").toHaveBeenCalledTimes(1);
+    });
+
+    // E9's Fable R1: readDetail also runs itself again when its detail went out of date while
+    // the merge rule was read.
+    it("a re-read whose detail went out of date, then was discarded on its own, keeps the shown scans", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const fired = countDiscards();
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        c.holdNextReads(1);
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        const releaseRule = c.held.at(-1)!;
+        const runs = vi.spyOn(
+            CommitChecksCoordinator.prototype as unknown as { readDetail: () => unknown },
+            "readDetail",
+        );
+        const fetches = c.provider.getDetail.mock.calls.length;
+        const releaseOwnFetch = c.holdNextDetail();
+        // This window's own invalidate lands while the re-read waits on its merge rule.
+        await c.invalidate();
+        releaseRule();
+        await flush();
+        expect(runs, "setup: A's re-read ran again on its own").toHaveBeenCalledTimes(1);
+        expect(
+            c.provider.getDetail,
+            "setup: the run again fetches for itself",
+        ).toHaveBeenCalledTimes(fetches + 1);
+        expect(states(a.last()), "setup: nothing reached A yet").toEqual(["running", "running"]);
+        c.resetProviders();
+        const data = twoRuns();
+        releaseOwnFetch({
+            ...data,
+            runs: data.runs.map((run) => ({ ...run, state: "running" })),
+        } as CommitCiDetailData);
+        await flush();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(fired, "the run started again reports its discard once").toHaveBeenCalledTimes(1);
+    });
+
+    it("a re-read discarded with nothing posted meanwhile keeps the shown scans and the ladder going", async () => {
+        const { a, reads, discard } = await heldLadder();
+        await discard();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        vi.advanceTimersByTime(
+            PENDING_CHECK_RETRY_DELAYS_MS[1] ?? PENDING_CHECK_RETRY_DELAYS_MS[0],
+        );
+        await flush();
+        expect(reads, "the ladder keeps re-reading").toHaveBeenCalledTimes(3);
+    });
+
+    it("a re-read discarded while it resolved the provider keeps the shown scans", () =>
+        rereadDiscardedWhileResolving(false));
+    it("a re-read whose provider lookup fails after a reset keeps the shown scans", () =>
+        rereadDiscardedWhileResolving(true));
+    it("a re-read whose provider lookup fails with no reset posts null and stops", async () => {
+        const { a, reads, remotes } = await rereadDuringLookup(true);
+        remotes.resolve(["origin"]);
+        await flush();
+        expect(
+            [a.last(), reads.mock.calls.length],
+            "a failed lookup on a live read is an empty reply: it clears the view and stops the ladder",
+        ).toEqual([null, 2]);
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS.at(-1)! * 2);
+        await flush();
+        expect(reads, "the empty reply stops the ladder").toHaveBeenCalledTimes(2);
+    });
+
+    /** A view showing running scans whose ladder re-read waits on the remote lookup. */
+    async function rereadDuringLookup(fails: boolean) {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        // A first reset, so the ladder's re-read resolves the provider again.
+        c.resetProviders();
+        const remotes = deferred<string[]>();
+        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(
+            fails
+                ? remotes.promise.then(() => Promise.reject(new Error("git remote failed")))
+                : remotes.promise,
+        );
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        return { a, reads, remotes };
+    }
+
+    /** `fails` = the remote lookup throws once the reset has happened, instead of answering. */
+    async function rereadDiscardedWhileResolving(fails: boolean) {
+        const { a, reads, remotes } = await rereadDuringLookup(fails);
+        c.resetProviders();
+        remotes.resolve(["origin"]);
+        await flush();
+        expect(
+            await reads.mock.results[1]!.value,
+            "setup: the re-read was discarded",
+        ).toBeUndefined();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+    }
+
+    /** `force` = a Refresh. Its reply waits on its merge-rule read while its own scan page lands. */
+    async function firstReadDiscardedAfterItsPage(force: boolean) {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        c.holdNextReads(1);
+        void a.ask(force);
+        await flush();
+        expect(a.post, "setup: the reply waits on its merge-rule read").not.toHaveBeenCalled();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "setup: A shows its own read's page").toEqual(["running", "done"]);
+        c.resetProviders();
+        c.held[0]!();
+        await flush();
+        expect(await reads.mock.results[0]!.value, "setup: the read was discarded").toBeUndefined();
+        expect(states(a.last()), "A keeps its own read's page, not a blank").toEqual([
+            "running",
+            "done",
+        ]);
+    }
+
+    // Codex round 5: a caller's own liveness check can turn true again (head status's fence
+    // check does) while withAccount confirms the account after the read gave up.
+    it("a read that gave up after its account read says so even if its caller is current again", async () => {
+        const { read, onDiscarded } = await gaveUpThenCurrentAgain(false);
+        expect(await read, "setup: the read gave up").toBeUndefined();
+        expect(onDiscarded, "a read that gave up reports the discard").toHaveBeenCalledTimes(1);
+    });
+    it("an account switch after a read gave up lets the next attempt answer", async () => {
+        const { read, onDiscarded } = await gaveUpThenCurrentAgain(true);
+        expect(states(await read), "the next attempt's answer is served").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(onDiscarded, "an answered read reports no discard").not.toHaveBeenCalled();
+    });
+    // Codex round 6: withAccount answers "account changed" itself once its attempts run out.
+    it("a read whose account changes on every attempt answers the account change, not a discard", async () => {
+        let open = true;
+        const onDiscarded = vi.fn();
+        const releaseFirst = c.holdNextAccountRead();
+        const read = c.readNoticing(() => open, onDiscarded);
+        await flush();
+        open = false;
+        const releaseFirstConfirm = c.holdNextAccountRead();
+        releaseFirst();
+        await flush();
+        c.signInElsewhere("admin");
+        const releaseSecond = c.holdNextAccountRead();
+        releaseFirstConfirm();
+        await flush();
+        const releaseSecondConfirm = c.holdNextAccountRead();
+        releaseSecond();
+        await flush();
+        open = true;
+        c.signInElsewhere("reader");
+        releaseSecondConfirm();
+        expect((await read)?.error, "the read answers the account change").toEqual(
+            expect.stringContaining("account changed"),
+        );
+        expect(onDiscarded, "an answered read reports no discard").not.toHaveBeenCalled();
+    });
+
+    /** `switches` = another window signs in while the account is confirmed, so it runs again. */
+    async function gaveUpThenCurrentAgain(switches: boolean) {
+        let open = true;
+        const onDiscarded = vi.fn();
+        const releaseFirst = c.holdNextAccountRead();
+        const read = c.readNoticing(() => open, onDiscarded);
+        await flush();
+        open = false;
+        const releaseConfirm = c.holdNextAccountRead();
+        releaseFirst();
+        await flush();
+        open = true;
+        if (switches) c.signInElsewhere("admin");
+        releaseConfirm();
+        return { read, onDiscarded };
+    }
+
+    it("a first read discarded with nothing shown yet still answers the view", async () => {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        const release = c.holdNextAccountRead();
+        const answered = a.ask(false);
+        await flush();
+        expect(a.post, "setup: the reply waits on its account read").not.toHaveBeenCalled();
+        c.resetProviders();
+        release();
+        await answered;
+        expect(await reads.mock.results[0]!.value, "setup: the read was discarded").toBeUndefined();
+        expect(
+            a.post.mock.calls.map(([message]) => message.detail),
+            "a view with nothing shown is answered, not left waiting",
+        ).toEqual([null]);
+    });
+
+    it("a first read discarded after its own scan page keeps that page", () =>
+        firstReadDiscardedAfterItsPage(false));
+
+    it("a Refresh discarded after its own scan page keeps that page", () =>
+        firstReadDiscardedAfterItsPage(true));
+
+    it("a newer scan page shown while the re-read was in flight stays shown", async () => {
+        const { a, discard } = await heldLadder();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "setup: A shows run 2's scan done").toEqual(["running", "done"]);
+        await discard();
+        expect(states(a.last()), "A keeps the newer page, not a blank").toEqual([
+            "running",
+            "done",
+        ]);
+    });
+
+    it("an account-changed error posted under the shown snapshot's number stays shown", async () => {
+        const { a, reads, initial, discard } = await heldLadder();
+        const first = c.holdNextDetail();
+        const ended = c.endFence();
+        await flush();
+        c.signInElsewhere("admin");
+        const second = c.holdNextDetail();
+        first(twoRuns("old"));
+        await flush();
+        c.signInElsewhere("reader");
+        second(twoRuns("admin"));
+        await ended;
+        await flush();
+        const error = await reads.mock.results[2]!.value;
+        expect(
+            standInOf(error)?.snapshot,
+            "setup: the error stands in for the shown snapshot",
+        ).toBe(snapshotOf(initial));
+        expect(a.last()?.error, "setup: A shows the account-changed error").toBe(ACCOUNT_CHANGED);
+        await discard();
+        expect(a.last()?.error, "A keeps the account-changed error, not a blank").toBe(
+            ACCOUNT_CHANGED,
+        );
+    });
+
+    it("an action fence posted while the re-read was in flight stays shown", async () => {
+        const { a, discard } = await heldLadder();
+        await c.fences.begin({
+            repoKey: "/repo",
+            hash: HASH,
+            provider: "github",
+            action: "rerunFailed",
+            targetId: "9",
+            runId: "9",
+            before: { attempt: 1, state: "failure" },
+            evidence: "runAttempt",
+        });
+        await flush();
+        await vi.runOnlyPendingTimersAsync();
+        expect(a.last()?.actionFence?.notSeen, "setup: A shows the fence").toBe(true);
+        await discard();
+        expect(a.last()?.actionFence, "A keeps the fence, not a blank").toBeDefined();
+    });
+
+    it("after an account change rang a fresh read, the discarded re-read leaves that read to answer", async () => {
+        const { a, reads, initial, discard } = await heldLadder();
+        c.signInElsewhere("admin");
+        const finish = c.holdNextDetail();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(
+            c.delivered.some((update) => update.error === ACCOUNT_CHANGED),
+            "setup: a scan page carried the account-changed error",
+        ).toBe(true);
+        expect(reads, "setup: the error rang a fresh read").toHaveBeenCalledTimes(3);
+        expect(snapshotsSoFar(), "setup: copies were served since the shown one").toBeGreaterThan(
+            snapshotOf(initial)!,
+        );
+        await discard();
+        expect(a.post, "the discarded re-read posts no blank").toHaveBeenCalledTimes(1);
+        finish(twoRuns("admin"));
+        await flush();
+        expect(a.last()?.error, "the fresh read shows the account-changed error").toBe(
+            ACCOUNT_CHANGED,
+        );
+    });
+});
+
+// #522: a re-post of the same detail is not something newer. A ladder re-read that genuinely
+// finds no provider still clears the view and stops the ladder at once.
+describe("#522: an unchanged re-post does not hold back a genuinely empty ladder reply", () => {
+    let c: ReturnType<typeof setup>;
+    let annotationsChanged: () => void = () => {};
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        setE2eControlChannelActive(true);
+        c = setup();
+        c.useAnnotations({
+            viewFor: () => undefined,
+            onDidChange: (listener: () => void) => {
+                annotationsChanged = listener;
+                return { dispose() {} };
+            },
+            refresh: async () => {},
+        });
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+    const beginFence = (id: string) =>
+        c.fences.begin({
+            repoKey: "/repo",
+            hash: HASH,
+            provider: "github",
+            action: "rerunFailed",
+            targetId: id,
+            runId: id,
+            before: { attempt: 1, state: "failure" },
+            evidence: "runAttempt",
+        });
+    const advance = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await flush();
+    };
+
+    /** `repost` re-posts the shown detail unchanged while the ladder's re-read finds no remote. */
+    async function emptyLadderReplyAfter(repost: () => Promise<void>) {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        let finished = false;
+        void a.ask(false).then(() => (finished = true));
+        await flush();
+        const shown = a.last();
+        expect(states(shown), "setup: A shows both scans running").toEqual(["running", "running"]);
+        const remotes = deferred<string[]>();
+        c.resetProviders();
+        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(remotes.promise);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        await repost();
+        expect(a.post, "setup: the shown detail was re-posted").toHaveBeenCalledTimes(2);
+        expect(a.last(), "setup: the re-post is unchanged").toEqual(shown);
+        remotes.resolve([]);
+        await flush();
+        expect(await reads.mock.results[1]!.value, "setup: no provider serves it").toBeUndefined();
+        expect(
+            [a.last() ?? null, finished, reads.mock.calls.length],
+            "the empty reply clears the view and stops the ladder",
+        ).toEqual([null, true, 2]);
+    }
+
+    it("an unchanged annotations re-post", () =>
+        emptyLadderReplyAfter(async () => {
+            annotationsChanged();
+            await flush();
+        }));
+
+    it("an older fence's timer re-posting the unchanged newest fence", async () => {
+        const lag = PENDING_CHECK_RETRY_DELAYS_MS[0];
+        await beginFence("8");
+        await advance(ACTION_FENCE_NOT_SEEN_MS - lag - 10);
+        await beginFence("9");
+        await emptyLadderReplyAfter(() => advance(10));
+    });
 });

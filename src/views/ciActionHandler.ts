@@ -38,7 +38,8 @@ export function ciActionAccess(
         fences: options.fences,
         run: (hash, request, ctx, currentRepoKey) =>
             runCiAction(deps, hash, request, ctx, currentRepoKey),
-        refresh: (hash, ctx, onScanUpdate) => refreshCiDetail(deps, hash, ctx, onScanUpdate),
+        refresh: (hash, ctx, onScanUpdate, onDiscarded) =>
+            refreshCiDetail(deps, hash, ctx, onScanUpdate, onDiscarded),
         ...(options.helpUrl !== undefined && { helpUrl: options.helpUrl }),
     };
 }

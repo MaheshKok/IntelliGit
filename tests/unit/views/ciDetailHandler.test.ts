@@ -593,7 +593,7 @@ describe("answerCommitCiDetailRequest", () => {
         );
         expect(getDetail).toHaveBeenCalledWith(
             HASH,
-            { force: true },
+            { force: true, onDiscarded: expect.any(Function) },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
         );
@@ -666,10 +666,11 @@ describe("answerCommitCiDetailRequest", () => {
                 { state: "done", found: 3 },
             ]);
             // Re-reads join the scan's cached progress; they never force a new fetch.
+            const reread = { force: false, onDiscarded: expect.any(Function) };
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
-                { force: false },
-                { force: false },
-                { force: false },
+                reread,
+                reread,
+                reread,
             ]);
         } finally {
             vi.useRealTimers();
@@ -786,6 +787,72 @@ describe("answerCommitCiDetailRequest", () => {
                 [8, { state: "running", found: 0 }],
                 [8, { state: "done", found: 2 }],
             ]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // #522: a provider reset discards a read in flight; the discarded read says so, then returns undefined.
+    it("a ladder re-read discarded after a newer page was shown keeps that page", async () => {
+        vi.useFakeTimers();
+        try {
+            let reads = 0;
+            const post = vi.fn();
+            const answered = answerCommitCiDetailRequest(
+                {
+                    repoKey: () => "/repo",
+                    generations: new CiGenerations(),
+                    getDetail: async (_hash, options, _ctx, onUpdate) => {
+                        reads += 1;
+                        if (reads === 1) return snapshot(scanned("running", 0));
+                        if (reads > 2) return snapshot(scanned("done", 2));
+                        onUpdate?.(await snapshot(scanned("running", 1)));
+                        options.onDiscarded?.();
+                        return undefined;
+                    },
+                },
+                { type: "requestCommitCiDetail", requestId: 11, repoKey: "/repo", hash: HASH },
+                post,
+                new CommitCiDetailLoops(),
+            );
+            await vi.runAllTimersAsync();
+            await answered;
+            expect(
+                post.mock.calls.map(([reply]) => reply.detail?.runs[0].failedScan.found ?? null),
+                "a discarded read keeps the newer page, not a blank",
+            ).toEqual([0, 1, 2]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("a ladder re-read that comes back empty with nothing newer shown posts null and stops", async () => {
+        vi.useFakeTimers();
+        try {
+            let reads = 0;
+            const post = vi.fn();
+            const loops = new CommitCiDetailLoops();
+            const answered = answerCommitCiDetailRequest(
+                {
+                    repoKey: () => "/repo",
+                    generations: new CiGenerations(),
+                    getDetail: async () => {
+                        reads += 1;
+                        return reads === 1 ? snapshot(scanned("running", 0)) : undefined;
+                    },
+                },
+                { type: "requestCommitCiDetail", requestId: 12, repoKey: "/repo", hash: HASH },
+                post,
+                loops,
+            );
+            await vi.advanceTimersByTimeAsync(LONG_MS);
+            loops.dispose();
+            await answered;
+            expect(
+                post.mock.calls.map(([reply]) => reply.detail?.runs[0].failedScan.found ?? null),
+                "a genuinely empty reply still posts null",
+            ).toEqual([0, null]);
+            expect(reads, "the empty reply stops the ladder").toBe(2);
         } finally {
             vi.useRealTimers();
         }
