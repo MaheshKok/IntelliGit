@@ -195,6 +195,8 @@ function setup() {
         provider,
         loops,
         failRefresh: (fails: boolean) => (refreshFails = fails),
+        /** Gives every view HEAD's annotations, as the extension does. */
+        useAnnotations: (annotations: unknown) => Object.assign(source, { annotations }),
         // A provider reset, as a badge request does when it sees the checks cache was cleared.
         resetProviders: () => coordinator.clearProviderResolution(),
         // This window's own invalidate of the commit, so a read in flight reads it again.
@@ -901,7 +903,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await c.invalidate();
         settledRead = await c.refreshFor(() => true);
     };
-    const freshEntrySettled = async () => {
+    const freshEntrySettled = async (a: View) => {
+        expect(a.last()?.error, "setup: A still shows detail, not an error").toBeUndefined();
         expect(
             states(settledRead),
             "setup: the forced read after the invalidate built a fresh entry with its scans running",
@@ -2389,7 +2392,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // ran, waits on its merge-rule read while that scan stops and the doorbell's re-read runs out
     // of tries. The reply is current for reader, so it replaces the error, but its scan may have
     // stopped since it was built, and a failed Refresh starts no ladder to find out.
-    it("#504 F-a: a failed Refresh's reply built before its scan stopped is not left showing that scan running", async () => {
+    const failedRefreshWithheld = async (bugCheck: (a: View) => Promise<void>) => {
         const a = c.view();
         const one = twoRuns("reader");
         c.holdNextDetail()({ ...one, scanCursors: one.scanCursors!.slice(0, 1) });
@@ -2421,15 +2424,33 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         await refresh;
         await flush();
         expect(a.last()?.refreshError, "setup 3: A's Refresh failed").toBeDefined();
-        const cached = await c.openReader(() => true);
-        expect(states(cached), "setup 4: the cache has reader's scan stopped").toEqual([
-            "stopped",
-            undefined,
-        ]);
-        expect(states(a.last()), "A shows reader's scan as the cache holds it").toEqual([
-            "stopped",
-            undefined,
-        ]);
+        await bugCheck(a);
+    };
+    it("#504 F-a: a failed Refresh's reply built before its scan stopped is not left showing that scan running", () =>
+        failedRefreshWithheld(async (a) => {
+            const cached = await c.openReader(() => true);
+            expect(states(cached), "setup 4: the cache has reader's scan stopped").toEqual([
+                "stopped",
+                undefined,
+            ]);
+            expect(states(a.last()), "A shows reader's scan as the cache holds it").toEqual([
+                "stopped",
+                undefined,
+            ]);
+        }));
+    // CodeRabbit 4909971362: a failed Refresh whose reply is withheld behind the account-changed
+    // error keeps HEAD's annotations, as it does when its reply is shown with its refreshError.
+    it("#504 F-a: a failed Refresh whose reply is withheld does not read HEAD's annotations again", async () => {
+        const refresh = vi.fn(async () => {});
+        c.useAnnotations({
+            viewFor: () => undefined,
+            onDidChange: () => ({ dispose: () => {} }),
+            open: async () => {},
+            refresh,
+        });
+        await failedRefreshWithheld(async () => {
+            expect(refresh, "HEAD's annotations are not read again").not.toHaveBeenCalled();
+        });
     });
 
     // Each post to `a` in order: "ERR" for the account-changed error, "null" for an empty post,
