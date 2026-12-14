@@ -2610,6 +2610,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             vi.useRealTimers();
         }
     };
+    // Owner rule (14 Dec 2026): a failed fresh read keeps the error A showed, not the withheld
+    // reply's data and not a blank view.
     it("#504 REQ2: a fresh read that rejects shows again the error A showed, not an older one", () =>
         freshReadRejects((a, errorShown, postsBefore) => {
             expect(a.post.mock.calls.length, "the rejected fresh read posts once").toBe(
@@ -2617,15 +2619,6 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             );
             expect(a.last(), "A shows the same error again").toEqual(errorShown);
         }));
-    // Known limit, owner decision pending on #520: A then shows the error again, not the
-    // withheld reply's data.
-    it.fails(
-        "#504 REQ2 old error (owner decision pending): a fresh read that rejects leaves A on the withheld reply's data",
-        () =>
-            freshReadRejects((a) => {
-                expect(a.last()?.error, "A keeps the withheld reply's data").toBeUndefined();
-            }),
-    );
 
     // CodeRabbit 4906529883: a ladder reply lands while an error is shown and a re-read is out;
     // that re-read then fails. The reply is withheld, so no error is posted over data.
