@@ -3561,6 +3561,21 @@ describe("#522: a discarded read keeps what the view shows", () => {
     // Codex round 5: a caller's own liveness check can turn true again (head status's fence
     // check does) while withAccount confirms the account after the read gave up.
     it("a read that gave up after its account read says so even if its caller is current again", async () => {
+        const { read, onDiscarded } = await gaveUpThenCurrentAgain(false);
+        expect(await read, "setup: the read gave up").toBeUndefined();
+        expect(onDiscarded, "a read that gave up reports the discard").toHaveBeenCalledTimes(1);
+    });
+    it("an account switch after a read gave up lets the next attempt answer", async () => {
+        const { read, onDiscarded } = await gaveUpThenCurrentAgain(true);
+        expect(states(await read), "the next attempt's answer is served").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(onDiscarded, "an answered read reports no discard").not.toHaveBeenCalled();
+    });
+
+    /** `switches` = another window signs in while the account is confirmed, so it runs again. */
+    async function gaveUpThenCurrentAgain(switches: boolean) {
         let open = true;
         const onDiscarded = vi.fn();
         const releaseFirst = c.holdNextAccountRead();
@@ -3571,10 +3586,10 @@ describe("#522: a discarded read keeps what the view shows", () => {
         releaseFirst();
         await flush();
         open = true;
+        if (switches) c.signInElsewhere("admin");
         releaseConfirm();
-        expect(await read, "setup: the read gave up").toBeUndefined();
-        expect(onDiscarded, "a read that gave up reports the discard").toHaveBeenCalledTimes(1);
-    });
+        return { read, onDiscarded };
+    }
 
     it("a first read discarded with nothing shown yet still answers the view", async () => {
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");

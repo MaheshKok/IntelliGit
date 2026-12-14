@@ -682,6 +682,8 @@ export class CommitChecksCoordinator {
         let outdated = false;
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
+        // The account callback found the caller stale: its own isCurrent may turn true again.
+        let gaveUp = false;
         // The detail and its required marks are read and published under one account: a switch
         // anywhere in between starts both over, so no account's rule marks another's detail.
         let marked = await this.withAccount(
@@ -689,7 +691,10 @@ export class CommitChecksCoordinator {
             fetchDetail,
             async (account, checkedFetch, confirm, scoped) => {
                 // The account read was awaited: a caller gone stale meanwhile sends nothing.
-                if (!live()) return undefined;
+                // Set on every attempt: an account switch runs this again, and a later live
+                // attempt's answer is not discarded.
+                gaveUp = !live();
+                if (gaveUp) return undefined;
                 // Read beside the detail and applied at serve time, so the detail cache never holds it.
                 const required = this.readRequired(match, account, confirm, live);
                 const markRequired = (
@@ -818,7 +823,7 @@ export class CommitChecksCoordinator {
             // Keeps the one re-read budget: a join that stopped is not a new read.
             return this.readDetail(hash, options, ctx, onScanUpdate, retried, asOf);
         }
-        if (!live()) return this.discard(ctx, hash, options, provider.id);
+        if (gaveUp || !live()) return this.discard(ctx, hash, options, provider.id);
         // Only the answer that passed every account check and reaches the caller records its account.
         const servedUnder = marked ? detailAccount(marked)?.account : undefined;
         if (servedUnder !== undefined) {
