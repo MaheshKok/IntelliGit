@@ -363,7 +363,8 @@ export async function answerCommitCiDetailRequest(
     if (!isCurrent()) return;
     if (force === true) {
         // A failed Refresh whose reply was withheld shows an error without its refreshError.
-        const shownUnlessFailed = () => (refreshFailed ? undefined : detail);
+        const shownUnlessFailed = () =>
+            refreshFailed && detail?.error !== undefined ? undefined : detail;
         await rereadAnnotations(
             source.annotations,
             { repoKey, hash, ctx },
