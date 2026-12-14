@@ -164,20 +164,30 @@ function unread(history: CiHistory): CiHistory {
  */
 class StaleCallerError extends Error {}
 
+/** Tells a read discarded in flight from a genuinely empty one; both return undefined (#522). */
+export interface DiscardNotice {
+    /**
+     * Called before a read returns undefined because it was discarded: the provider resolution
+     * was cleared, the sign-in, CI settings or repository moved on, or `isCurrent` turned false.
+     */
+    onDiscarded?: () => void;
+}
+
 /**
  * Fetch options with the caller's own liveness check, run again before any provider request.
  * `sendGuard` is also read inside the request gate, after any wait for a slot (`withSendGuard`);
  * a refusal there stores nothing and rejects the shared fetch like a stale caller.
  */
-type LiveFetchOptions = CommitChecksFetchOptions & {
-    isCurrent?: () => boolean;
-    sendGuard?: () => boolean;
-    /**
-     * Cache first, but a commit cached as an error or as a partial read is asked again: one read
-     * either way.
-     */
-    refreshUnavailable?: true;
-};
+type LiveFetchOptions = CommitChecksFetchOptions &
+    DiscardNotice & {
+        isCurrent?: () => boolean;
+        sendGuard?: () => boolean;
+        /**
+         * Cache first, but a commit cached as an error or as a partial read is asked again: one read
+         * either way.
+         */
+        refreshUnavailable?: true;
+    };
 
 /**
  * Default cache TTL for pending snapshots, aligned with the webview poll interval
@@ -646,7 +656,7 @@ export class CommitChecksCoordinator {
         } catch {
             return undefined;
         }
-        if (!live()) return this.discard(ctx, hash);
+        if (!live()) return this.discard(ctx, hash, options);
         if (!match) return undefined;
         const { provider, ref } = match;
         const getDetail = provider.getDetail?.bind(provider);
@@ -808,7 +818,7 @@ export class CommitChecksCoordinator {
             // Keeps the one re-read budget: a join that stopped is not a new read.
             return this.readDetail(hash, options, ctx, onScanUpdate, retried, asOf);
         }
-        if (!live()) return this.discard(ctx, hash, provider.id);
+        if (!live()) return this.discard(ctx, hash, options, provider.id);
         // Only the answer that passed every account check and reaches the caller records its account.
         const servedUnder = marked ? detailAccount(marked)?.account : undefined;
         if (servedUnder !== undefined) {
@@ -1006,7 +1016,13 @@ export class CommitChecksCoordinator {
                 ctx.repoKey === currentRepoKey());
     }
 
-    private discard(ctx: CiOperationContext, hash: string, provider?: ProviderId): undefined {
+    private discard(
+        ctx: CiOperationContext,
+        hash: string,
+        notice: DiscardNotice,
+        provider?: ProviderId,
+    ): undefined {
+        notice.onDiscarded?.();
         this.trace?.({
             kind: "detail",
             outcome: "discarded-generation",

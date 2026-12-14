@@ -12,7 +12,7 @@ import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations"
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
 import { PENDING_CHECK_RETRY_DELAYS_MS } from "../../../src/shared/ci/pollSchedule";
 import type { CommitCiDetail } from "../../../src/types";
-import { answerCiActionMessage } from "../../../src/views/ciActionHandler";
+import { answerCiActionMessage, ciActionAccess } from "../../../src/views/ciActionHandler";
 import {
     answerCommitCiDetailRequest,
     CommitCiDetailLoops,
@@ -103,6 +103,30 @@ beforeEach(() => setE2eControlChannelActive(true));
 afterEach(() => {
     setE2eControlChannelActive(false);
     vi.useRealTimers();
+});
+
+describe("ciActionAccess", () => {
+    // #522: the view tells a discarded Refresh from an empty one only if the hook reaches the read.
+    it("Refresh hands the view's discard hook to the coordinator's forced read", async () => {
+        const fences = new CiActionFenceStore(memento());
+        const getDetail = vi.fn(async () => undefined);
+        const onScanUpdate = vi.fn();
+        const onDiscarded = vi.fn();
+        const ctx = { repoKey: REPO } as never;
+        await ciActionAccess({ getDetail } as never, { fences }).refresh(
+            HASH,
+            ctx,
+            onScanUpdate,
+            onDiscarded,
+        );
+        expect(getDetail).toHaveBeenCalledWith(
+            HASH,
+            { force: true, onDiscarded },
+            ctx,
+            onScanUpdate,
+        );
+        fences.dispose();
+    });
 });
 
 describe("fence re-post", () => {
@@ -326,6 +350,7 @@ describe("fence re-post", () => {
         expect(refresh).toHaveBeenCalledWith(
             HASH,
             expect.objectContaining({ repoKey: REPO }),
+            expect.any(Function),
             expect.any(Function),
         );
         expect(getDetail).not.toHaveBeenCalled();

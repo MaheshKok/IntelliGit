@@ -147,18 +147,20 @@ export async function runCiAction(
  * @param hash - The commit shown.
  * @param ctx - The operation's context.
  * @param onScanUpdate - Receives the detail again after each failed-job overflow scan page.
+ * @param onDiscarded - Called when the fetch was discarded in flight rather than found empty.
  */
 export async function refreshCiDetail(
     deps: Pick<CiActionDeps, "coordinator" | "fences">,
     hash: string,
     ctx: CiOperationContext,
     onScanUpdate?: (detail: CommitCiDetail) => void,
+    onDiscarded?: () => void,
 ): Promise<CommitCiDetail | undefined> {
     const fence = deps.fences.fenceFor(ctx.repoKey, hash);
     if (fence && (await deps.fences.endByUserRefresh(ctx.repoKey, hash, fence.targetId))) {
         await invalidateQuietly(deps, hash);
     }
-    return deps.coordinator.getDetail(hash, { force: true }, ctx, onScanUpdate);
+    return deps.coordinator.getDetail(hash, { force: true, onDiscarded }, ctx, onScanUpdate);
 }
 
 /**

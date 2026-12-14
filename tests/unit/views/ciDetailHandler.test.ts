@@ -593,7 +593,7 @@ describe("answerCommitCiDetailRequest", () => {
         );
         expect(getDetail).toHaveBeenCalledWith(
             HASH,
-            { force: true },
+            { force: true, onDiscarded: expect.any(Function) },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
         );
@@ -666,10 +666,11 @@ describe("answerCommitCiDetailRequest", () => {
                 { state: "done", found: 3 },
             ]);
             // Re-reads join the scan's cached progress; they never force a new fetch.
+            const reread = { force: false, onDiscarded: expect.any(Function) };
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
-                { force: false },
-                { force: false },
-                { force: false },
+                reread,
+                reread,
+                reread,
             ]);
         } finally {
             vi.useRealTimers();
@@ -791,7 +792,7 @@ describe("answerCommitCiDetailRequest", () => {
         }
     });
 
-    // #522: a provider reset discards a read in flight, and the discarded read returns undefined.
+    // #522: a provider reset discards a read in flight; the discarded read says so, then returns undefined.
     it("a ladder re-read discarded after a newer page was shown keeps that page", async () => {
         vi.useFakeTimers();
         try {
@@ -801,11 +802,12 @@ describe("answerCommitCiDetailRequest", () => {
                 {
                     repoKey: () => "/repo",
                     generations: new CiGenerations(),
-                    getDetail: async (_hash, _options, _ctx, onUpdate) => {
+                    getDetail: async (_hash, options, _ctx, onUpdate) => {
                         reads += 1;
                         if (reads === 1) return snapshot(scanned("running", 0));
                         if (reads > 2) return snapshot(scanned("done", 2));
                         onUpdate?.(await snapshot(scanned("running", 1)));
+                        options.onDiscarded?.();
                         return undefined;
                     },
                 },

@@ -3,7 +3,6 @@
 // exists: same repository on screen, same sign-in, same CI settings.
 
 import { AsyncResource } from "node:async_hooks";
-import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
@@ -14,7 +13,7 @@ import type {
 } from "../services/commitChecks/ciDiagnostics";
 import type { CiGenerations, CiOperationContext } from "../services/commitChecks/ciGenerations";
 import type { CiLogMemoryStore } from "../services/commitChecks/ciLogMemoryStore";
-import type { CiLogTarget } from "../services/commitChecks/coordinator";
+import type { CiLogTarget, DiscardNotice } from "../services/commitChecks/coordinator";
 import {
     entryOf,
     outdatedCheckOf,
@@ -50,7 +49,7 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        options: CommitChecksFetchOptions,
+        options: CommitChecksFetchOptions & DiscardNotice,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
@@ -128,6 +127,7 @@ export interface CiActionAccess {
         hash: string,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
+        onDiscarded?: () => void,
     ): Promise<CommitCiDetail | undefined>;
     /** The docs page on tokens that can re-run or cancel; absent when it cannot be named. */
     helpUrl?: string;
@@ -203,14 +203,6 @@ export async function answerCommitCiDetailRequest(
     const fences = source.actions?.fences;
     let detail: CommitCiDetail | undefined;
     let newest = -1;
-    // How many times this request posted something other than what the view already showed: an
-    // unchanged re-post (annotations, a fence timer) is not newer than an empty reply.
-    let posts = 0;
-    let lastPosted: CommitCiDetail | null | undefined;
-    const notePost = (message: CommitCiDetail | null): void => {
-        if (!isDeepStrictEqual(message, lastPosted)) posts += 1;
-        lastPosted = message;
-    };
     let shownEntry: unknown;
     // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
     // out-of-tries error older than the shown data, which rings the doorbell below instead: the
@@ -267,9 +259,7 @@ export async function answerCommitCiDetailRequest(
             withoutSnapshot(fences ? withFence(next, fences.fenceFor(repoKey, hash)) : next);
         const posted =
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
-        const message = posted ?? null;
-        post({ type: "commitCiDetail", requestId, repoKey, hash, detail: message });
-        notePost(message);
+        post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
     };
     // A scan update's account-changed error (#504) is never shown: a reply built before the scan
     // stopped may still be on its way, and only a read begun after the stop can say what the
@@ -347,21 +337,21 @@ export async function answerCommitCiDetailRequest(
     const read = async (
         fetch: (
             onScanUpdate: (update: CommitCiDetail) => void,
+            onDiscarded: () => void,
         ) => Promise<CommitCiDetail | undefined>,
         postEmpty = true,
     ): Promise<void> => {
-        const shownBefore = newest;
-        const postedBefore = posts;
-        const reply = await fetch(onScan);
-        // An empty reply keeps a copy served, or anything new posted, since this read began (#522):
-        // a provider reset discards a read in flight, and the discarded read comes back empty too.
-        // An account-changed error or a fence change can be posted without a newer copy.
-        const nothingSince = newest === shownBefore && posts === postedBefore;
-        if (reply !== undefined || (postEmpty && nothingSince)) showReply(reply);
+        let discarded = false;
+        const reply = await fetch(onScan, () => (discarded = true));
+        // A discarded read (#522) says nothing about the commit: the view keeps what it shows and
+        // the ladder goes on. With nothing shown yet, its empty reply is posted as before.
+        if (discarded && detail !== undefined) return;
+        if (reply !== undefined || postEmpty) showReply(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
-            (onScanUpdate) => source.getDetail(hash, { force: false }, ctx, onScanUpdate),
+            (onScanUpdate, onDiscarded) =>
+                source.getDetail(hash, { force: false, onDiscarded }, ctx, onScanUpdate),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -372,10 +362,10 @@ export async function answerCommitCiDetailRequest(
         });
         stopped.addEventListener("abort", () => changed.dispose(), { once: true });
     }
-    await read((onScanUpdate) =>
+    await read((onScanUpdate, onDiscarded) =>
         force === true && source.actions
-            ? source.actions.refresh(hash, ctx, onScanUpdate)
-            : source.getDetail(hash, { force: force === true }, ctx, onScanUpdate),
+            ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
+            : source.getDetail(hash, { force: force === true, onDiscarded }, ctx, onScanUpdate),
     );
     if (!isCurrent()) return;
     if (force === true) {

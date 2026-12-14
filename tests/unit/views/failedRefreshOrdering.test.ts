@@ -29,6 +29,7 @@ import {
     ACTION_FENCE_NOT_SEEN_MS,
     CiActionFenceStore,
 } from "../../../src/services/commitChecks/ciActionFence";
+import { refreshCiDetail } from "../../../src/services/commitChecks/ciActions";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
 import {
@@ -185,8 +186,20 @@ function setup() {
         actions: {
             fences,
             run: vi.fn(),
-            refresh: (hash: string, ctx: never, update?: (detail: CommitCiDetail) => void) =>
-                coordinator.getDetail(hash, { force: true }, ctx, update && deliver(update)),
+            // The real Refresh, so what it forwards to the coordinator is what the view gets.
+            refresh: (
+                hash: string,
+                ctx: never,
+                update?: (detail: CommitCiDetail) => void,
+                onDiscarded?: () => void,
+            ) =>
+                refreshCiDetail(
+                    { coordinator, fences },
+                    hash,
+                    ctx,
+                    update && deliver(update),
+                    onDiscarded,
+                ),
         },
     };
     const loops: CommitCiDetailLoops[] = [];
@@ -3509,6 +3522,23 @@ describe("#522: a discarded read keeps what the view shows", () => {
             "done",
         ]);
     }
+
+    it("a first read discarded with nothing shown yet still answers the view", async () => {
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        const release = c.holdNextAccountRead();
+        const answered = a.ask(false);
+        await flush();
+        expect(a.post, "setup: the reply waits on its account read").not.toHaveBeenCalled();
+        c.resetProviders();
+        release();
+        await answered;
+        expect(await reads.mock.results[0]!.value, "setup: the read was discarded").toBeUndefined();
+        expect(
+            a.post.mock.calls.map(([message]) => message.detail),
+            "a view with nothing shown is answered, not left waiting",
+        ).toEqual([null]);
+    });
 
     it("a first read discarded after its own scan page keeps that page", () =>
         firstReadDiscardedAfterItsPage(false));

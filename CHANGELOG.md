@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A commit's CI details view no longer goes blank while a failed-job search is still running. Before, if a background re-check was cancelled after something newer had already appeared (newer results, a "signed-in account changed" message, or a note about a re-run you started), the view could empty out and stay empty until you opened the commit again. It now keeps what it was showing. When a re-check really finds nothing, the view still shows that.
+- A commit's CI details view no longer goes blank when IntelliGit cancels a CI read that is still in progress, for example after its CI provider settings were reset. Before, the view could empty out and stay empty until you opened the commit again, even while a failed-job search was still running. It now keeps what it was showing and keeps checking a running search, including after Refresh. When a read really finds no CI for the commit, the view still shows that.
 
 ## [0.43.58] - 2026-12-12
 
