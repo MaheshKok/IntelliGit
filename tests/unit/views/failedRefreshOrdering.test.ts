@@ -3464,6 +3464,132 @@ describe("#522: a discarded read keeps what the view shows", () => {
         return { a, reads, initial, discard };
     }
 
+    /** Counts every call of the discard hooks the views hand to the coordinator. */
+    function countDiscards() {
+        const fired = vi.fn();
+        const getDetail = CommitChecksCoordinator.prototype.getDetail;
+        vi.spyOn(CommitChecksCoordinator.prototype, "getDetail").mockImplementation(function (
+            this: CommitChecksCoordinator,
+            hash,
+            options,
+            ctx,
+            onScanUpdate,
+        ) {
+            const hook = options.onDiscarded;
+            const counted = hook && { ...options, onDiscarded: () => (fired(), hook()) };
+            return getDetail.call(this, hash, counted || options, ctx, onScanUpdate);
+        });
+        return fired;
+    }
+
+    // E9's Fable R1: readDetail runs itself again when a joined fetch stops; that run must keep
+    // the caller's discard hook.
+    it("a re-read that joined a fetch which stopped, then was discarded on its own, keeps the shown scans", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        // A fetch also asks the usual duration, a request its closed owner refuses: that stops it.
+        const provider = c.provider as unknown as {
+            capabilities: object;
+            getUsualDuration?: () => Promise<number>;
+        };
+        provider.capabilities = { ...provider.capabilities, usualDuration: true };
+        provider.getUsualDuration = vi.fn(async () => 0);
+        const fired = countDiscards();
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        await c.invalidate();
+        const fetches = c.provider.getDetail.mock.calls.length;
+        let open = true;
+        const releaseFetch = c.holdNextDetail();
+        void c.openReader(() => open);
+        await flush();
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(
+            c.provider.getDetail,
+            "setup: A's re-read joined the other reader's fetch",
+        ).toHaveBeenCalledTimes(fetches + 1);
+        // The fetch's owner closes, so A's re-read runs again on its own, and that run's fetch is
+        // held.
+        open = false;
+        const runs = vi.spyOn(
+            CommitChecksCoordinator.prototype as unknown as { readDetail: () => unknown },
+            "readDetail",
+        );
+        const releaseOwnFetch = c.holdNextDetail();
+        const data = twoRuns();
+        const running = {
+            ...data,
+            runs: data.runs.map((run) => ({ ...run, state: "running" })),
+        } as CommitCiDetailData;
+        releaseFetch(running);
+        await flush();
+        expect(runs, "setup: A's re-read ran again on its own").toHaveBeenCalledTimes(1);
+        expect(
+            c.provider.getDetail,
+            "setup: the run again fetches for itself",
+        ).toHaveBeenCalledTimes(fetches + 2);
+        expect(states(a.last()), "setup: nothing reached A yet").toEqual(["running", "running"]);
+        c.resetProviders();
+        releaseOwnFetch(running);
+        await flush();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(fired, "the run started again reports its discard once").toHaveBeenCalledTimes(1);
+    });
+
+    // E9's Fable R1: readDetail also runs itself again when its detail went out of date while
+    // the merge rule was read.
+    it("a re-read whose detail went out of date, then was discarded on its own, keeps the shown scans", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const fired = countDiscards();
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        c.holdNextReads(1);
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        const releaseRule = c.held.at(-1)!;
+        const runs = vi.spyOn(
+            CommitChecksCoordinator.prototype as unknown as { readDetail: () => unknown },
+            "readDetail",
+        );
+        const fetches = c.provider.getDetail.mock.calls.length;
+        const releaseOwnFetch = c.holdNextDetail();
+        // This window's own invalidate lands while the re-read waits on its merge rule.
+        await c.invalidate();
+        releaseRule();
+        await flush();
+        expect(runs, "setup: A's re-read ran again on its own").toHaveBeenCalledTimes(1);
+        expect(
+            c.provider.getDetail,
+            "setup: the run again fetches for itself",
+        ).toHaveBeenCalledTimes(fetches + 1);
+        expect(states(a.last()), "setup: nothing reached A yet").toEqual(["running", "running"]);
+        c.resetProviders();
+        const data = twoRuns();
+        releaseOwnFetch({
+            ...data,
+            runs: data.runs.map((run) => ({ ...run, state: "running" })),
+        } as CommitCiDetailData);
+        await flush();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        expect(fired, "the run started again reports its discard once").toHaveBeenCalledTimes(1);
+    });
+
     it("a re-read discarded with nothing posted meanwhile keeps the shown scans and the ladder going", async () => {
         const { a, reads, discard } = await heldLadder();
         await discard();
