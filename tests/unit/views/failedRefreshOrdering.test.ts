@@ -3475,9 +3475,21 @@ describe("#522: a discarded read keeps what the view shows", () => {
         rereadDiscardedWhileResolving(false));
     it("a re-read whose provider lookup fails after a reset keeps the shown scans", () =>
         rereadDiscardedWhileResolving(true));
+    it("a re-read whose provider lookup fails with no reset posts null and stops", async () => {
+        const { a, reads, remotes } = await rereadDuringLookup(true);
+        remotes.resolve(["origin"]);
+        await flush();
+        expect(
+            [a.last(), reads.mock.calls.length],
+            "a failed lookup on a live read is an empty reply: it clears the view and stops the ladder",
+        ).toEqual([null, 2]);
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS.at(-1)! * 2);
+        await flush();
+        expect(reads, "the empty reply stops the ladder").toHaveBeenCalledTimes(2);
+    });
 
-    /** `fails` = the remote lookup throws once the reset has happened, instead of answering. */
-    async function rereadDiscardedWhileResolving(fails: boolean) {
+    /** A view showing running scans whose ladder re-read waits on the remote lookup. */
+    async function rereadDuringLookup(fails: boolean) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         const a = c.view();
@@ -3498,6 +3510,12 @@ describe("#522: a discarded read keeps what the view shows", () => {
         vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
         await flush();
         expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        return { a, reads, remotes };
+    }
+
+    /** `fails` = the remote lookup throws once the reset has happened, instead of answering. */
+    async function rereadDiscardedWhileResolving(fails: boolean) {
+        const { a, reads, remotes } = await rereadDuringLookup(fails);
         c.resetProviders();
         remotes.resolve(["origin"]);
         await flush();

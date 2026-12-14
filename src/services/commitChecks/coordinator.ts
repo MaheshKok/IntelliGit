@@ -654,7 +654,7 @@ export class CommitChecksCoordinator {
         try {
             match = await this.resolveEnabledMatch();
         } catch {
-            return undefined;
+            return live() ? undefined : this.discard(ctx, hash, options);
         }
         if (!live()) return this.discard(ctx, hash, options);
         if (!match) return undefined;
