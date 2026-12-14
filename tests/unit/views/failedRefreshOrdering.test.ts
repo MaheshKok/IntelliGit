@@ -3471,7 +3471,13 @@ describe("#522: a discarded read keeps what the view shows", () => {
         expect(reads, "the ladder keeps re-reading").toHaveBeenCalledTimes(3);
     });
 
-    it("a re-read discarded while it resolved the provider keeps the shown scans", async () => {
+    it("a re-read discarded while it resolved the provider keeps the shown scans", () =>
+        rereadDiscardedWhileResolving(false));
+    it("a re-read whose provider lookup fails after a reset keeps the shown scans", () =>
+        rereadDiscardedWhileResolving(true));
+
+    /** `fails` = the remote lookup throws once the reset has happened, instead of answering. */
+    async function rereadDiscardedWhileResolving(fails: boolean) {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
         const a = c.view();
@@ -3484,7 +3490,11 @@ describe("#522: a discarded read keeps what the view shows", () => {
         // A first reset, so the ladder's re-read resolves the provider again.
         c.resetProviders();
         const remotes = deferred<string[]>();
-        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(remotes.promise);
+        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(
+            fails
+                ? remotes.promise.then(() => Promise.reject(new Error("git remote failed")))
+                : remotes.promise,
+        );
         vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
         await flush();
         expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
@@ -3499,7 +3509,7 @@ describe("#522: a discarded read keeps what the view shows", () => {
             "running",
             "running",
         ]);
-    });
+    }
 
     /** `force` = a Refresh. Its reply waits on its merge-rule read while its own scan page lands. */
     async function firstReadDiscardedAfterItsPage(force: boolean) {
