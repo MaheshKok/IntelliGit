@@ -208,8 +208,7 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         ).toEqual([]);
     });
 
-    /** Runs twice: as a plain test, so a broken setup or control line turns the suite red, and as
-     * `it.fails` with `bugCheck`, so the expected failure can only come from the bug line. */
+    /** Runs its setup and control lines first; `bugCheck` holds the assertion #504 fixed. */
     const viewClosesDuringRuleRead = async (bugCheck: (shown: CommitCiDetail[]) => void) => {
         let viewOpen = true;
         let closeOnBranchRead = false;
@@ -238,17 +237,11 @@ describe("a scan-stopped message after an account change (#473 item 1)", () => {
         expect(viewOpen, "control: the view closed during the update's rule read").toBe(false);
         bugCheck(shown);
     };
-    it("#504 setup: a view closes while an update reads the merge rule and another window signs in", () =>
-        viewClosesDuringRuleRead(() => {}));
-    // #504: a view that closed while an update was reading the merge rule is still sent the account-changed message.
-    it.fails(
-        "#473 item 1: a view that closes while an update reads the merge rule gets no account-changed post",
-        () =>
-            viewClosesDuringRuleRead((shown) => {
-                expect(
-                    shown.map((each) => each.error),
-                    "a closed view is not told the account changed",
-                ).not.toContain("The signed-in account changed during the request.");
-            }),
-    );
+    it("#473 item 1: a view that closes while an update reads the merge rule gets no account-changed post", () =>
+        viewClosesDuringRuleRead((shown) => {
+            expect(
+                shown.map((each) => each.error),
+                "a closed view is not told the account changed",
+            ).not.toContain("The signed-in account changed during the request.");
+        }));
 });

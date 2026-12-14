@@ -2,6 +2,7 @@
 // details pane. A reply is posted only while the world the request started in still
 // exists: same repository on screen, same sign-in, same CI settings.
 
+import { AsyncResource } from "node:async_hooks";
 import * as vscode from "vscode";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
@@ -17,6 +18,8 @@ import {
     entryOf,
     outdatedCheckOf,
     snapshotOf,
+    snapshotsSoFar,
+    standInOf,
     withoutSnapshot,
 } from "../services/commitChecks/detailService";
 import type { CommitChecksFetchOptions } from "../services/commitChecks/service";
@@ -194,21 +197,48 @@ export async function answerCommitCiDetailRequest(
     // every later update of the same cache entry and goes with the first one of a newer entry.
     // A reply or page carries the fence of the moment it was built, so every post takes the
     // store's live fence instead, with no await.
+    // A read that ran out of account tries says how many copies had been served when it began
+    // (#504): it is shown unless the view already shows a copy served since.
     const fences = source.actions?.fences;
     let detail: CommitCiDetail | undefined;
     let newest = -1;
     let shownEntry: unknown;
+    // Notes a failed Refresh's outcome, even on an update dropped here or below. False for an
+    // out-of-tries error older than the shown data, which rings the doorbell below instead: the
+    // account changed since that data was read, so only a fresh read can say what is current.
+    const admits = (
+        update: CommitCiDetail | undefined,
+        outcome: ReturnType<typeof requestOutcome>,
+    ): boolean => {
+        if (outcome) refreshFailed = true;
+        const standIn = update && standInOf(update);
+        if (update && standIn) {
+            if (newest > standIn.snapshot) {
+                ring(update);
+                return false;
+            }
+            newest = standIn.snapshot;
+        }
+        return true;
+    };
     // The shown detail's outdated check, kept here because the shown copy drops it.
     let shownCheck: (() => boolean) | undefined;
     let held: ReturnType<typeof requestOutcome>;
     // Set when any update carries a failed Refresh's outcome, even one dropped below for newer data.
     let refreshFailed = false;
+    // Notes the cache entry an update belongs to and its failed Refresh's outcome, which every
+    // later copy of that entry carries.
+    const noteEntry = (entry: unknown, outcome: ReturnType<typeof requestOutcome>): void => {
+        if (entry !== shownEntry) held = undefined;
+        shownEntry = entry;
+        held = outcome ?? held;
+    };
     const show = (update: CommitCiDetail | undefined): void => {
         if (!isCurrent()) return;
         const snapshot = update && snapshotOf(update);
         const entry = update && entryOf(update);
         const outcome = update && requestOutcome(update);
-        if (outcome) refreshFailed = true;
+        if (!admits(update, outcome)) return;
         let next = update;
         if (snapshot !== undefined && snapshot <= newest) {
             // The same served copy can reach this request twice (a re-read and a listed Refresh's hooks).
@@ -220,9 +250,7 @@ export async function answerCommitCiDetailRequest(
         // A re-post of the shown copy, or a dropped page's outcome on it, keeps the shown check.
         if (next === update && update !== detail) shownCheck = outdatedCheckOf(update);
         if (entry !== undefined) {
-            if (entry !== shownEntry) held = undefined;
-            shownEntry = entry;
-            held = outcome ?? held;
+            noteEntry(entry, outcome);
             if (held && next) next = { ...next, ...held };
         }
         detail =
@@ -232,14 +260,87 @@ export async function answerCommitCiDetailRequest(
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
     };
+    // A scan update's account-changed error (#504) is never shown: a reply built before the scan
+    // stopped may still be on its way, and only a read begun after the stop can say what the
+    // signed-in account sees. So it refuses every copy served so far and makes sure one re-read
+    // starts now; one already out gets one more queued behind it. Only that re-read's own failure
+    // is shown: its out-of-tries error, or the error itself when it comes back empty.
+    let rang: CommitCiDetail | undefined;
+    let rereading = false;
+    let rereadAgain = false;
+    // Bound to this request's own async context: a scan update arrives inside the scan's account
+    // scope, and a read started there is refused once that account has changed.
+    const rereadAfterError = AsyncResource.bind((): void => {
+        if (rereading) {
+            rereadAgain = true;
+            return;
+        }
+        rereading = true;
+        void (async () => {
+            try {
+                // A re-read that fails keeps the one queued behind it; a closed view starts no more.
+                do {
+                    rereadAgain = false;
+                    const shownBefore = newest;
+                    let reply: CommitCiDetail | undefined;
+                    try {
+                        reply = await source.getDetail(hash, { force: false }, ctx, onScan);
+                    } catch {
+                        reply = undefined;
+                    }
+                    // An empty reply keeps a copy served since this attempt began.
+                    if (reply) showReply(reply);
+                    else if (newest === shownBefore) show(rang);
+                } while (rereadAgain && isCurrent());
+            } finally {
+                rereading = false;
+            }
+        })();
+    });
+    const ring = (update: CommitCiDetail): void => {
+        if (!isCurrent()) return;
+        rang = withoutSnapshot(update);
+        newest = Math.max(newest, snapshotsSoFar());
+        rereadAfterError();
+    };
+    // The only error a scan update carries is the account-changed one.
+    const onScan = (update: CommitCiDetail): void => {
+        if (update.error === undefined) show(update);
+        else ring(update);
+    };
+    // A read's reply no newer than a shown account-changed error is not shown (#504 F-a): it may
+    // be older than data this view has seen replaced. It rings a fresh read instead, whose
+    // failure shows that same error again. Its failed Refresh's outcome still counts.
+    const showReply = (reply: CommitCiDetail | undefined): void => {
+        const shown = detail;
+        const number = reply && snapshotOf(reply);
+        if (
+            !reply ||
+            !shown ||
+            number === undefined ||
+            number > newest ||
+            reply.error !== undefined ||
+            shown.error === undefined
+        ) {
+            show(reply);
+            return;
+        }
+        // Without an outcome it notes nothing: another entry would drop the shown one's held outcome.
+        const outcome = requestOutcome(reply);
+        if (outcome) {
+            refreshFailed = true;
+            noteEntry(entryOf(reply), outcome);
+        }
+        ring(shown);
+    };
     const read = async (
         fetch: (
             onScanUpdate: (update: CommitCiDetail) => void,
         ) => Promise<CommitCiDetail | undefined>,
         postEmpty = true,
     ): Promise<void> => {
-        const reply = await fetch(show);
-        if (reply !== undefined || postEmpty) show(reply);
+        const reply = await fetch(onScan);
+        if (reply !== undefined || postEmpty) showReply(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
@@ -261,7 +362,15 @@ export async function answerCommitCiDetailRequest(
     );
     if (!isCurrent()) return;
     if (force === true) {
-        await rereadAnnotations(source.annotations, { repoKey, hash, ctx }, () => detail, show);
+        // A failed Refresh whose reply was withheld shows an error without its refreshError.
+        const shownUnlessFailed = () =>
+            refreshFailed && detail?.error !== undefined ? undefined : detail;
+        await rereadAnnotations(
+            source.annotations,
+            { repoKey, hash, ctx },
+            shownUnlessFailed,
+            show,
+        );
         if (!isCurrent()) return;
     }
     if (source.actions) {
