@@ -391,14 +391,16 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         vi.useRealTimers();
     });
 
-    it("F1: a late failed reply dropped for newer data never starts a re-read ladder", async () => {
-        const f = fixture({ ttlMs: 1000 });
+    // A Refresh whose failed reply lands after another view's Refresh served newer data: the
+    // reply is dropped, and A shows the newer data with no refreshError.
+    async function lateFailedReplyDropped(f: ReturnType<typeof fixture>, source: never = f.source) {
         const inFlightPage = deferred<object>();
         const failureCaptured = deferred<void>();
         const releaseFailure = deferred<void>();
         f.page.mockReturnValueOnce(inFlightPage.promise).mockReturnValue(new Promise(() => {}));
-        const underlyingRead = f.getDetail.getDetail.bind(f.getDetail);
-        f.getDetail.getDetail = async (...args) => {
+        const reader = source as typeof f.getDetail;
+        const underlyingRead = reader.getDetail.bind(reader);
+        reader.getDetail = async (...args) => {
             const reply = await underlyingRead(...args);
             if (reply?.refreshError) {
                 failureCaptured.resolve();
@@ -406,7 +408,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             }
             return reply;
         };
-        const a = view(f.source);
+        const a = view(source);
         void a.ask();
         await settle();
         f.fetch.mockResolvedValueOnce(failed());
@@ -425,6 +427,12 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         releaseFailure.resolve();
         await settle();
         expect(a.last()?.refreshError, "the newer data never shows the late error").toBeUndefined();
+        return a;
+    }
+
+    it("F1: a late failed reply dropped for newer data never starts a re-read ladder", async () => {
+        const f = fixture({ ttlMs: 1000 });
+        const a = await lateFailedReplyDropped(f);
         const reads = f.read.mock.calls.length;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(f.read, "no ladder read after the failed Refresh").toHaveBeenCalledTimes(reads);
@@ -432,6 +440,26 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             3,
         );
         expect(a.last()?.refreshError, "the last post carries no error").toBeUndefined();
+    });
+
+    // cubic 4910233211: only a failed Refresh whose error stays shown keeps HEAD's annotations.
+    // Newer data that dropped the failed reply is read for them as on main.
+    it("F1: a Refresh whose late failed reply was dropped for newer data reads HEAD's annotations from that data", async () => {
+        const f = fixture({ ttlMs: 1000 });
+        const refresh = vi.fn(async () => undefined);
+        const source = {
+            ...(f.source as object),
+            annotations: {
+                viewFor: () => undefined,
+                onDidChange: () => ({ dispose: () => undefined }),
+                open: vi.fn(),
+                refresh,
+            },
+        } as never;
+        const a = await lateFailedReplyDropped(f, source);
+        await settle();
+        expect(refresh, "A's Refresh reads HEAD's annotations once").toHaveBeenCalledTimes(1);
+        expect(refresh.mock.calls[0]?.[0]?.detail, "from the newer data A shows").toEqual(a.last());
     });
 
     it("F2: a terminal page landing while the failed reply settles reaches the first view", async () => {

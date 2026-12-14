@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Comparing a file with a revision that does not have it, such as a file added after that revision, no longer fails with `git show … exited with 128`. That side now opens empty. It failed when Git shows its messages in another language, such as Chinese, and whenever the comparison opened in VS Code's own diff editor. With Git in another language, the diff of an untracked file saved in a stash failed the same way and now opens too.
 
+## [0.43.58] - 2026-12-12
+
+### Fixed
+
+- When you sign in to a different account in another VS Code window while a commit's CI details are open, the details view now reads the CI results again for the account that is signed in. It no longer shows a stale "The signed-in account changed" message, and in most cases it no longer shows a failed-job search as still running after the account change stopped it. The message shows only when that new read itself cannot finish and the view has no newer results to show, and it stays until a later read brings CI results back. A details view you have already closed is no longer sent that message.
+
 ## [0.43.57] - 2026-12-12
 
 ### Changed

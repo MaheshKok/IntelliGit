@@ -33,6 +33,8 @@ import {
     attach,
     CommitCiDetailService,
     MAX_DETAIL_ENTRIES,
+    snapshotsSoFar,
+    standingInAsOf,
     type CiFailedScanHooks,
 } from "./detailService";
 import { floorDetail, summaryForState, unavailableSnapshot } from "./normalize";
@@ -616,6 +618,21 @@ export class CommitChecksCoordinator {
         onScanUpdate?: (detail: CommitCiDetail) => void,
         retried = false,
     ): Promise<CommitCiDetail | undefined> {
+        return this.readDetail(hash, options, ctx, onScanUpdate, retried, snapshotsSoFar());
+    }
+
+    /**
+     * {@link getDetail}'s body. `asOf` is the snapshot count when the caller's read began, kept
+     * through every read-again, so the out-of-tries error ranks below anything served since.
+     */
+    private async readDetail(
+        hash: string,
+        options: LiveFetchOptions,
+        ctx: CiOperationContext,
+        onScanUpdate: ((detail: CommitCiDetail) => void) | undefined,
+        retried: boolean,
+        asOf: number,
+    ): Promise<CommitCiDetail | undefined> {
         if (!this.enabled) return undefined;
         const seeded = this.fixture?.(hash);
         if (seeded)
@@ -716,9 +733,9 @@ export class CommitChecksCoordinator {
                         ((update) => {
                             const updateNumber = ++newestUpdate;
                             void (async () => {
+                                // live() also covers the caller's own close, so a closed view hears nothing.
                                 const stale = (): boolean =>
-                                    updateNumber !== newestUpdate ||
-                                    !this.isCurrent(ctx, providerGeneration);
+                                    updateNumber !== newestUpdate || !live();
                                 try {
                                     // Re-read through the 1 h cache (K21), so an update after the
                                     // hour carries the current rule, not the one the scan started with.
@@ -736,6 +753,7 @@ export class CommitChecksCoordinator {
                                     // it stopped rather than waiting on it (#473). This window's own
                                     // sign-in change fails isCurrent: its invalidation re-reads the view.
                                     if (!(err instanceof AccountChangedError) || stale()) return;
+                                    // The view re-reads on it rather than showing it (#504).
                                     onScanUpdate(unavailable(ACCOUNT_CHANGED()));
                                 }
                             })().catch(() => undefined);
@@ -776,17 +794,19 @@ export class CommitChecksCoordinator {
                 lastServed = { reply: served, stillServable };
                 return served;
             },
-            unavailable,
+            (error) => standingInAsOf(unavailable(error), asOf),
         ).catch((err: unknown) => {
             if (err instanceof StaleCallerError) return null;
             throw err;
         });
         ({ marked, outdated } = recheckServed(marked, outdated, retried, lastServed));
-        if (outdated && live()) return this.getDetail(hash, options, ctx, onScanUpdate, true);
+        if (outdated && live()) {
+            return this.readDetail(hash, options, ctx, onScanUpdate, true, asOf);
+        }
         // Joined another caller's fetch that stopped: a caller still live starts its own.
         if (marked === null && live()) {
             // Keeps the one re-read budget: a join that stopped is not a new read.
-            return this.getDetail(hash, options, ctx, onScanUpdate, retried);
+            return this.readDetail(hash, options, ctx, onScanUpdate, retried, asOf);
         }
         if (!live()) return this.discard(ctx, hash, provider.id);
         // Only the answer that passed every account check and reaches the caller records its account.
