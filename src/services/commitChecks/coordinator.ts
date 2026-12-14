@@ -823,7 +823,11 @@ export class CommitChecksCoordinator {
             // Keeps the one re-read budget: a join that stopped is not a new read.
             return this.readDetail(hash, options, ctx, onScanUpdate, retried, asOf);
         }
-        if (gaveUp || !live()) return this.discard(ctx, hash, options, provider.id);
+        // gaveUp counts only when the answer is that attempt's own undefined: once its attempts
+        // run out, withAccount answers "account changed" itself.
+        if ((gaveUp && marked === undefined) || !live()) {
+            return this.discard(ctx, hash, options, provider.id);
+        }
         // Only the answer that passed every account check and reaches the caller records its account.
         const servedUnder = marked ? detailAccount(marked)?.account : undefined;
         if (servedUnder !== undefined) {
