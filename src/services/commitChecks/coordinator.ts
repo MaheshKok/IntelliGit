@@ -654,7 +654,8 @@ export class CommitChecksCoordinator {
         try {
             match = await this.resolveEnabledMatch();
         } catch {
-            return live() ? undefined : this.discard(ctx, hash, options);
+            // A failed lookup answers like no provider, unless the read was discarded meanwhile.
+            match = null;
         }
         if (!live()) return this.discard(ctx, hash, options);
         if (!match) return undefined;
