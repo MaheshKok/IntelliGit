@@ -3573,6 +3573,32 @@ describe("#522: a discarded read keeps what the view shows", () => {
         ]);
         expect(onDiscarded, "an answered read reports no discard").not.toHaveBeenCalled();
     });
+    // Codex round 6: withAccount answers "account changed" itself once its attempts run out.
+    it("a read whose account changes on every attempt answers the account change, not a discard", async () => {
+        let open = true;
+        const onDiscarded = vi.fn();
+        const releaseFirst = c.holdNextAccountRead();
+        const read = c.readNoticing(() => open, onDiscarded);
+        await flush();
+        open = false;
+        const releaseFirstConfirm = c.holdNextAccountRead();
+        releaseFirst();
+        await flush();
+        c.signInElsewhere("admin");
+        const releaseSecond = c.holdNextAccountRead();
+        releaseFirstConfirm();
+        await flush();
+        const releaseSecondConfirm = c.holdNextAccountRead();
+        releaseSecond();
+        await flush();
+        open = true;
+        c.signInElsewhere("reader");
+        releaseSecondConfirm();
+        expect((await read)?.error, "the read answers the account change").toEqual(
+            expect.stringContaining("account changed"),
+        );
+        expect(onDiscarded, "an answered read reports no discard").not.toHaveBeenCalled();
+    });
 
     /** `switches` = another window signs in while the account is confirmed, so it runs again. */
     async function gaveUpThenCurrentAgain(switches: boolean) {
