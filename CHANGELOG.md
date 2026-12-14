@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.59] - 2026-12-14
+
+### Fixed
+
+- A commit's CI details view no longer goes blank while a failed-job search is still running. Before, if a background re-check was cancelled after newer results had already appeared, the view could empty out and stay empty until you opened the commit again. It now keeps the newer results. When a re-check really finds nothing, the view still shows that.
+
 ## [0.43.58] - 2026-12-12
 
 ### Fixed

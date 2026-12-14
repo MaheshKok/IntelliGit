@@ -339,8 +339,11 @@ export async function answerCommitCiDetailRequest(
         ) => Promise<CommitCiDetail | undefined>,
         postEmpty = true,
     ): Promise<void> => {
+        const shownBefore = newest;
         const reply = await fetch(onScan);
-        if (reply !== undefined || postEmpty) showReply(reply);
+        // An empty reply keeps a copy served since this read began (#522): a provider reset
+        // discards a read in flight, and the discarded read comes back empty too.
+        if (reply !== undefined || (postEmpty && newest === shownBefore)) showReply(reply);
     };
     const reread = (postEmpty = true): Promise<void> =>
         read(
