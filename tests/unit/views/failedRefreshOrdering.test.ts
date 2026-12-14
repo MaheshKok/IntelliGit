@@ -3495,4 +3495,30 @@ describe("#522: a discarded ladder re-read keeps what was posted since it began"
         await discard();
         expect(a.last()?.actionFence, "A keeps the fence, not a blank").toBeDefined();
     });
+
+    it("after an account change rang a fresh read, the discarded re-read leaves that read to answer", async () => {
+        const { a, reads, initial, discard } = await heldLadder();
+        c.signInElsewhere("admin");
+        const finish = c.holdNextDetail();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(
+            c.delivered.some((update) => update.error === ACCOUNT_CHANGED),
+            "setup: a scan page carried the account-changed error",
+        ).toBe(true);
+        expect(reads, "setup: the error rang a fresh read").toHaveBeenCalledTimes(3);
+        expect(snapshotsSoFar(), "setup: copies were served since the shown one").toBeGreaterThan(
+            snapshotOf(initial)!,
+        );
+        await discard();
+        expect(a.post, "the discarded re-read posts no blank").toHaveBeenCalledTimes(1);
+        finish(twoRuns("admin"));
+        await flush();
+        expect(a.last()?.error, "the fresh read shows the account-changed error").toBe(
+            ACCOUNT_CHANGED,
+        );
+    });
 });
