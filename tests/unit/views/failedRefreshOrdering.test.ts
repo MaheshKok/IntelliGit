@@ -3400,9 +3400,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     );
 });
 
-// #522: a provider reset discards a ladder re-read in flight, and the discarded read comes back
-// empty. It must not blank whatever the view was shown since that re-read began.
-describe("#522: a discarded ladder re-read keeps what was posted since it began", () => {
+// #522: a provider reset discards a read in flight, and the discarded read comes back empty. It
+// says nothing about the commit, so it must not blank what the view shows or stop the ladder.
+describe("#522: a discarded read keeps what the view shows", () => {
     let c: ReturnType<typeof setup>;
     beforeEach(() => {
         setE2eControlChannelActive(true);
@@ -3443,6 +3443,78 @@ describe("#522: a discarded ladder re-read keeps what was posted since it began"
         };
         return { a, reads, initial, discard };
     }
+
+    it("a re-read discarded with nothing posted meanwhile keeps the shown scans and the ladder going", async () => {
+        const { a, reads, discard } = await heldLadder();
+        await discard();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+        vi.advanceTimersByTime(
+            PENDING_CHECK_RETRY_DELAYS_MS[1] ?? PENDING_CHECK_RETRY_DELAYS_MS[0],
+        );
+        await flush();
+        expect(reads, "the ladder keeps re-reading").toHaveBeenCalledTimes(3);
+    });
+
+    it("a re-read discarded while it resolved the provider keeps the shown scans", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(states(a.last()), "setup: A shows both scans running").toEqual([
+            "running",
+            "running",
+        ]);
+        // A first reset, so the ladder's re-read resolves the provider again.
+        c.resetProviders();
+        const remotes = deferred<string[]>();
+        vi.mocked(c.gitOps.getRemotes).mockReturnValueOnce(remotes.promise);
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        expect(reads, "setup: the ladder's re-read started").toHaveBeenCalledTimes(2);
+        c.resetProviders();
+        remotes.resolve(["origin"]);
+        await flush();
+        expect(
+            await reads.mock.results[1]!.value,
+            "setup: the re-read was discarded",
+        ).toBeUndefined();
+        expect(states(a.last()), "A keeps the running scans, not a blank").toEqual([
+            "running",
+            "running",
+        ]);
+    });
+
+    /** `force` = a Refresh. Its reply waits on its merge-rule read while its own scan page lands. */
+    async function firstReadDiscardedAfterItsPage(force: boolean) {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        const a = c.view();
+        c.holdNextReads(1);
+        void a.ask(force);
+        await flush();
+        expect(a.post, "setup: the reply waits on its merge-rule read").not.toHaveBeenCalled();
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "setup: A shows its own read's page").toEqual(["running", "done"]);
+        c.resetProviders();
+        c.held[0]!();
+        await flush();
+        expect(await reads.mock.results[0]!.value, "setup: the read was discarded").toBeUndefined();
+        expect(states(a.last()), "A keeps its own read's page, not a blank").toEqual([
+            "running",
+            "done",
+        ]);
+    }
+
+    it("a first read discarded after its own scan page keeps that page", () =>
+        firstReadDiscardedAfterItsPage(false));
+
+    it("a Refresh discarded after its own scan page keeps that page", () =>
+        firstReadDiscardedAfterItsPage(true));
 
     it("a newer scan page shown while the re-read was in flight stays shown", async () => {
         const { a, discard } = await heldLadder();
