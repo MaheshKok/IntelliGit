@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.59] - 2026-12-14
+## [0.43.60] - 2026-12-14
 
 ### Fixed
 
 - A commit's CI details view no longer goes blank while a failed-job search is still running. Before, if one of the view's background re-checks was cancelled partway, for example because IntelliGit looked up the repository's CI provider again in the background, the view emptied out and stopped checking until you opened the commit again. The same happened when a first read or a Refresh was cancelled after it had already shown its first results. The view now keeps what it shows and keeps checking. When a re-check really finds no CI for the commit, the view still shows that.
+
+## [0.43.59] - 2026-12-14
+
+### Fixed
+
+- Comparing a file with a revision that does not have it, such as a file added after that revision, no longer fails with `git show … exited with 128`. That side now opens empty. It failed when Git shows its messages in another language, such as Chinese, and whenever the comparison opened in VS Code's own diff editor. With Git in another language, the diff of an untracked file saved in a stash failed the same way and now opens too.
 
 ## [0.43.58] - 2026-12-12
 
