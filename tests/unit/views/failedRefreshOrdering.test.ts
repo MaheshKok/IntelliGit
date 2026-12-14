@@ -242,6 +242,13 @@ function setup() {
                 generations.capture("/repo"),
                 receiver,
             ),
+        /** A read outside any view, current while `isOpen` says so, told when it is discarded. */
+        readNoticing: (isOpen: () => boolean, onDiscarded: () => void) =>
+            coordinator.getDetail(
+                HASH,
+                { force: false, isCurrent: isOpen, onDiscarded },
+                generations.capture("/repo"),
+            ),
         /** A forced read outside any view, current while `isOpen` says so. */
         refreshFor: (isOpen: () => boolean) =>
             coordinator.getDetail(
@@ -3550,6 +3557,24 @@ describe("#522: a discarded read keeps what the view shows", () => {
             "done",
         ]);
     }
+
+    // Codex round 5: a caller's own liveness check can turn true again (head status's fence
+    // check does) while withAccount confirms the account after the read gave up.
+    it("a read that gave up after its account read says so even if its caller is current again", async () => {
+        let open = true;
+        const onDiscarded = vi.fn();
+        const releaseFirst = c.holdNextAccountRead();
+        const read = c.readNoticing(() => open, onDiscarded);
+        await flush();
+        open = false;
+        const releaseConfirm = c.holdNextAccountRead();
+        releaseFirst();
+        await flush();
+        open = true;
+        releaseConfirm();
+        expect(await read, "setup: the read gave up").toBeUndefined();
+        expect(onDiscarded, "a read that gave up reports the discard").toHaveBeenCalledTimes(1);
+    });
 
     it("a first read discarded with nothing shown yet still answers the view", async () => {
         const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
