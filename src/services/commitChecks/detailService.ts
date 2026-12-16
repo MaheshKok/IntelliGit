@@ -889,7 +889,8 @@ export class CommitCiDetailService {
                 // but keeps the budget the page froze, so a later page cannot raise it.
                 const after = this.captureGeneration(key);
                 const liveAfter = this.isScanLive(key, scan, after);
-                if (!this.watcher(key, latest) || !liveAfter) {
+                const next = this.watcher(key, latest);
+                if (!next || !liveAfter) {
                     const frozen = "next" in page ? page.next?.jobsTotal : undefined;
                     if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
                         scan.cursor = { ...scan.cursor, jobsTotal: frozen };
@@ -901,9 +902,10 @@ export class CommitCiDetailService {
                     }
                     return;
                 }
-                // A page the replaced requester could not deliver (its sign-in changed, say) is
-                // read again under the newer one from the same cursor, not shown as a failure.
-                if (latest !== requester && "error" in page && !("runChanged" in page)) continue;
+                // A page the replaced requester could not deliver (its sign-in changed, say), or one
+                // whose reader's view closed while reading, is read again from the same cursor by a
+                // view still open, not shown as a failure (#521).
+                if (readsAgain(page, latest !== requester, reader, next)) continue;
                 const entry = this.cache.get(key) as DetailEntry;
                 let outcome: CiTraceOutcome;
                 if ("runChanged" in page) {
@@ -1123,6 +1125,21 @@ export class CommitCiDetailService {
             ...(reason && { reason }),
         });
     }
+}
+
+/**
+ * An error page its reader could not deliver: the requester was replaced, or the reader's view
+ * closed while reading and `next`, another open view's hooks, reads it instead. Re-reading only
+ * through other hooks keeps the loop bounded: each closed reader is passed over once.
+ */
+function readsAgain(
+    page: CiFailedScanPage,
+    replaced: boolean,
+    reader: CiFailedScanHooks,
+    next: CiFailedScanHooks,
+): boolean {
+    if (!("error" in page) || "runChanged" in page) return false;
+    return replaced || (!reader.isCurrent() && next !== reader);
 }
 
 /** Adds a read page's new failed jobs and next cursor to the scan; returns the trace outcome. */

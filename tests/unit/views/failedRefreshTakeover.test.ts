@@ -1451,6 +1451,43 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         ).toEqual(["page-12"]);
     });
 
+    // #521, Codex review round 1: the newest requester reads the next page while it is open, and
+    // closes during that read (its sign-in or gate wait). The cancelled read comes back as an
+    // error page with no text; A, still open, reads the same page instead of being told the scan
+    // stopped.
+    it("#521: a newest requester that closes while reading a page hands that page to A", async () => {
+        const f = fixture();
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        let bOpen = true;
+        const bRead = deferred<object>();
+        const bPage = vi.fn(async (_cursor: typeof cursor): Promise<object> => bRead.promise);
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: bPage,
+            isCurrent: () => bOpen,
+        } as never);
+        pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await settle();
+        expect(
+            [bPage.mock.calls.map(([read]) => read.url), f.page.mock.calls.length],
+            "while both are open, the newest requester reads the next page",
+        ).toEqual([["page-12"], 1]);
+        const postsBefore = a.post.mock.calls.length;
+        bOpen = false;
+        bRead.resolve({ error: "" });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(
+            f.page.mock.calls.slice(1).map(([read]) => read.url),
+            "A reads the page the closed requester could not deliver",
+        ).toEqual(["page-12"]);
+        const shown = a.post.mock.calls
+            .slice(postsBefore)
+            .map(([reply]) => reply.detail?.runs[0]?.failedScan?.state);
+        expect(shown, "A is never told the scan stopped").not.toContain("stopped");
+        expect(state(a), "A sees the scan end").toBe("done");
+    });
+
     // #521, owner condition (c): a page read through a listed view's hooks comes back an error
     // while the newest requester is unchanged; it is shown, not read again, so the rule that
     // re-reads a replaced requester's error page cannot loop on the listed view.
