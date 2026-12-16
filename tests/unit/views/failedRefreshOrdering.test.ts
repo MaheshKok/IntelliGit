@@ -1646,7 +1646,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         resume!();
         await other;
         await flush();
-        expect(states(a.last())?.[0], "the confirm's fan-out ends the window").not.toBe("running");
+        expect(states(a.last())?.[0], "the confirm's fan-out ends the window").toBe("done");
     });
 
     /**
