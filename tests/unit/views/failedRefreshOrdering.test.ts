@@ -2760,10 +2760,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#504 doorbell: a view closed while its re-read is out is posted nothing", () =>
         closedDuringReread());
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 doorbell: a view closed while its re-read is out starts no scan pages from it",
+    it(
+        "#521 doorbell: a view closed while its re-read is out starts no scan pages from it",
         () =>
             closedDuringReread(() =>
                 expect(
@@ -3022,7 +3020,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     };
     // A plain view rings and its re-read shows admin's entry; then it closes, before or after a
-    // ladder tick, and admin's pages land. `checkStop` adds the known-limit check (#521).
+    // ladder tick, and admin's pages land. `checkStop` adds the stop check (#521).
     const c3 = async (ladderTick: boolean, checkStop = false) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
@@ -3059,20 +3057,16 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c3(false));
     it("#504 E8 C3 setup: a plain view's re-read shows admin's entry, a ladder tick, then it closes", () =>
         c3(true));
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails("#504 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
+    it("#521 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
         c3(false, true),
     );
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops",
+    it(
+        "#521 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops",
         () => c3(true, true),
     );
 
     // A plain view is posted its first read and closes, before or after a ladder tick, and its
-    // scan's pages land. `checkStop` adds the known-limit check (#521).
+    // scan's pages land. `checkStop` adds the stop check (#521).
     const closedPlainView = async (ladderTick: boolean, checkStop = false) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
@@ -3101,16 +3095,12 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         closedPlainView(true));
     it("#504 E8 C3 first read setup: a plain view is posted its first read, then it closes", () =>
         closedPlainView(false));
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick",
+    it(
+        "#521 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick",
         () => closedPlainView(true, true),
     );
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages",
+    it(
+        "#521 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages",
         () => closedPlainView(false, true),
     );
 
