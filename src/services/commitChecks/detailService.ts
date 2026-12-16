@@ -891,10 +891,7 @@ export class CommitCiDetailService {
                 const liveAfter = this.isScanLive(key, scan, after);
                 const next = this.watcher(key, latest);
                 if (!next || !liveAfter) {
-                    const frozen = "next" in page ? page.next?.jobsTotal : undefined;
-                    if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
-                        scan.cursor = { ...scan.cursor, jobsTotal: frozen };
-                    }
+                    freezeBudget(scan, page);
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
                     if (this.isScanOwned(key, scan, after)) {
@@ -904,8 +901,11 @@ export class CommitCiDetailService {
                 }
                 // A page the replaced requester could not deliver (its sign-in changed, say), or one
                 // whose reader's view closed while reading, is read again from the same cursor by a
-                // view still open, not shown as a failure (#521).
-                if (readsAgain(page, latest !== requester, reader, next)) continue;
+                // view still open, not shown as a failure (#521). It keeps the budget the page froze.
+                if (readsAgain(page, latest !== requester, reader, next)) {
+                    freezeBudget(scan, page);
+                    continue;
+                }
                 const entry = this.cache.get(key) as DetailEntry;
                 let outcome: CiTraceOutcome;
                 if ("runChanged" in page) {
@@ -1128,9 +1128,23 @@ export class CommitCiDetailService {
 }
 
 /**
+ * A page that is not applied leaves the cursor where it was, but keeps the job count the page
+ * froze (a number, or null when the first count was missing), so a later page cannot raise it.
+ */
+function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
+    const frozen = "next" in page ? page.next?.jobsTotal : undefined;
+    if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
+        scan.cursor = { ...scan.cursor, jobsTotal: frozen };
+    }
+}
+
+/**
  * An error page its reader could not deliver: the requester was replaced, or the reader's view
- * closed while reading and `next`, another open view's hooks, reads it instead. Re-reading only
- * through other hooks keeps the loop bounded: each closed reader is passed over once.
+ * closed while reading and `next`, another open view's hooks, reads it instead. A view never
+ * turns current again once closed (an aborted request stays aborted, generations only rise), so
+ * each closed reader is passed over once; `next !== reader` stops a reader that did from reading
+ * its own failed page again in a loop. A replaced requester's page is read once more by the newer
+ * one, as before #521.
  */
 function readsAgain(
     page: CiFailedScanPage,

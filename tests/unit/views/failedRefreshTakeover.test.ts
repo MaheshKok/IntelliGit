@@ -1488,6 +1488,33 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(state(a), "A sees the scan end").toBe("done");
     });
 
+    // #521, Codex review round 2: the cancelled page carries the job count the scan's first page
+    // froze (a number, or null when it was missing); A re-reads it under that same budget.
+    it.each([1100, null])(
+        "#521: a page re-read after its reader closed keeps the frozen job count (%s)",
+        async (jobsTotal) => {
+            const f = fixture();
+            const pending = deferred<object>();
+            f.page.mockReturnValueOnce(pending.promise);
+            await openAndFail(f);
+            let bOpen = true;
+            const bRead = deferred<object>();
+            await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+                continueScan: vi.fn(async () => bRead.promise),
+                isCurrent: () => bOpen,
+            } as never);
+            pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+            await settle();
+            bOpen = false;
+            bRead.resolve({ error: "", next: { ...cursor, url: "page-12", jobsTotal } });
+            await vi.advanceTimersByTimeAsync(120_000);
+            expect(
+                f.page.mock.calls.slice(1).map(([read]) => [read.url, read.jobsTotal]),
+                "A re-reads the page under the budget the cancelled page froze",
+            ).toEqual([["page-12", jobsTotal]]);
+        },
+    );
+
     // #521, owner condition (c): a page read through a listed view's hooks comes back an error
     // while the newest requester is unchanged; it is shown, not read again, so the rule that
     // re-reads a replaced requester's error page cannot loop on the listed view.
