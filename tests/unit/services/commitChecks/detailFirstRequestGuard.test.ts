@@ -98,7 +98,7 @@ function setup() {
     const read = (isCurrent: () => boolean): Promise<CommitCiDetail | undefined> =>
         coordinator.getDetail(HASH, { isCurrent }, generations.capture(REPO));
     const runListsSent = () => requests.mock.calls.filter(([url]) => url.includes(RUN_LIST)).length;
-    return { signIn, entered, read, runListsSent };
+    return { signIn, entered, read, runListsSent, sessionReads: () => sessionReads };
 }
 
 describe("CI detail's first GitHub request after the sign-in wait (#521)", () => {
@@ -138,6 +138,7 @@ describe("CI detail's first GitHub request after the sign-in wait (#521)", () =>
         await s.entered.promise;
         const second = s.read(() => true);
         await flush();
+        expect(s.sessionReads(), "setup: the second view joined the first view's read").toBe(1);
         firstOpen = false;
         s.signIn.resolve();
 

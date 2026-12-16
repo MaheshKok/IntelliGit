@@ -1630,8 +1630,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             postsBefore,
         );
 
-        // 3. The other read closes; A is still open, so run 2's page retires nothing.
+        // 3. The other read closes; A is still open, so run 2's page retires nothing and its
+        // scan goes on through A.
         open = false;
+        const pagesBefore = c.pages.length;
         c.pages[1]!.land({
             failed: [],
             next: { runId: "2", runAttempt: 1, runName: "CI 2", url: "page-22" },
@@ -1641,12 +1643,16 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             a.post.mock.calls.length,
             "no retire posts a stale copy to A while the save confirms",
         ).toBe(postsBefore);
+        expect(c.pages.length, "run 2's scan asks its next page through A").toBe(pagesBefore + 1);
 
-        // 4. The save confirmation passes; its fan-out carries run 1's end.
+        // 4. The save confirmation passes; its fan-out carries run 1's end, and run 2 still runs.
         resume!();
         await other;
         await flush();
-        expect(states(a.last())?.[0], "the confirm's fan-out ends the window").toBe("done");
+        expect(states(a.last()), "the confirm's fan-out ends run 1 and keeps run 2").toEqual([
+            "done",
+            "running",
+        ]);
     });
 
     /**
