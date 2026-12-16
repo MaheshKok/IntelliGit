@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.61] - 2026-12-16
+
+### Fixed
+
+- Closing a commit's CI details view now stops its background GitHub requests, unless the last thing the view did was a Refresh. Before, a view you had just closed could still start one more request and keep loading failed-job pages. Another view that is still open on the same commit now keeps getting those pages and sees the search finish, instead of being told it stopped.
+
 ## [0.43.60] - 2026-12-14
 
 ### Fixed
