@@ -593,7 +593,7 @@ describe("answerCommitCiDetailRequest", () => {
         );
         expect(getDetail).toHaveBeenCalledWith(
             HASH,
-            { force: true, onDiscarded: expect.any(Function) },
+            { force: true, onDiscarded: expect.any(Function), isCurrent: expect.any(Function) },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
         );
@@ -666,7 +666,11 @@ describe("answerCommitCiDetailRequest", () => {
                 { state: "done", found: 3 },
             ]);
             // Re-reads join the scan's cached progress; they never force a new fetch.
-            const reread = { force: false, onDiscarded: expect.any(Function) };
+            const reread = {
+                force: false,
+                onDiscarded: expect.any(Function),
+                isCurrent: expect.any(Function),
+            };
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
                 reread,
                 reread,

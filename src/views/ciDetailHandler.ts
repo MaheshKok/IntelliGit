@@ -49,7 +49,11 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        options: CommitChecksFetchOptions & DiscardNotice,
+        options: CommitChecksFetchOptions &
+            DiscardNotice & {
+                /** The view's own liveness check: false once it closed or moved on (#521). */
+                isCurrent?: () => boolean;
+            },
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
@@ -285,7 +289,12 @@ export async function answerCommitCiDetailRequest(
                     const shownBefore = newest;
                     let reply: CommitCiDetail | undefined;
                     try {
-                        reply = await source.getDetail(hash, { force: false }, ctx, onScan);
+                        reply = await source.getDetail(
+                            hash,
+                            { force: false, isCurrent },
+                            ctx,
+                            onScan,
+                        );
                     } catch {
                         reply = undefined;
                     }
@@ -351,7 +360,7 @@ export async function answerCommitCiDetailRequest(
     const reread = (postEmpty = true): Promise<void> =>
         read(
             (onScanUpdate, onDiscarded) =>
-                source.getDetail(hash, { force: false, onDiscarded }, ctx, onScanUpdate),
+                source.getDetail(hash, { force: false, onDiscarded, isCurrent }, ctx, onScanUpdate),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -365,7 +374,12 @@ export async function answerCommitCiDetailRequest(
     await read((onScanUpdate, onDiscarded) =>
         force === true && source.actions
             ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
-            : source.getDetail(hash, { force: force === true, onDiscarded }, ctx, onScanUpdate),
+            : source.getDetail(
+                  hash,
+                  { force: force === true, onDiscarded, isCurrent },
+                  ctx,
+                  onScanUpdate,
+              ),
     );
     if (!isCurrent()) return;
     if (force === true) {

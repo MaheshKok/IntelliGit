@@ -49,7 +49,11 @@ async function flush(): Promise<void> {
 function setup() {
     const signIn = deferred();
     const entered = deferred();
+    // A read refused while its view is open would retry without end; the sign-in gives up after
+    // 20 reads so such a test ends on its assertion instead of hanging.
+    let sessionReads = 0;
     ui.session.mockImplementation(async () => {
+        if (++sessionReads > 20) throw new Error("sign-in read without end");
         entered.resolve();
         await signIn.promise;
         return {
@@ -60,13 +64,11 @@ function setup() {
         };
     });
     // The forge: every request that reaches it is recorded. A commit with no runs or checks.
-    const requests = vi.fn(
-        async (_url: string): Promise<FetchResponse> => ({
-            statusCode: 200,
-            headers: {},
-            body: { total_count: 0, workflow_runs: [], check_runs: [], statuses: [] },
-        }),
-    );
+    const requests = vi.fn(async (_url: string): Promise<FetchResponse> => ({
+        statusCode: 200,
+        headers: {},
+        body: { total_count: 0, workflow_runs: [], check_runs: [], statuses: [] },
+    }));
     const meta = gatedFetchWithMeta(
         new CommitChecksRequestGateRegistry("cooling down"),
         "github",
@@ -95,8 +97,7 @@ function setup() {
     );
     const read = (isCurrent: () => boolean): Promise<CommitCiDetail | undefined> =>
         coordinator.getDetail(HASH, { isCurrent }, generations.capture(REPO));
-    const runListsSent = () =>
-        requests.mock.calls.filter(([url]) => url.includes(RUN_LIST)).length;
+    const runListsSent = () => requests.mock.calls.filter(([url]) => url.includes(RUN_LIST)).length;
     return { signIn, entered, read, runListsSent };
 }
 
@@ -122,17 +123,10 @@ describe("CI detail's first GitHub request after the sign-in wait (#521)", () =>
         const reply = s.read(() => true);
         await s.entered.promise;
         s.signIn.resolve();
-        // Polled before the reply is awaited: a read refused while its view is open would retry
-        // without end rather than answer.
-        await vi.waitFor(
-            () =>
-                expect(
-                    s.runListsSent(),
-                    "an open view's read sends the run-list request",
-                ).toBeGreaterThan(0),
-            { timeout: 1000 },
-        );
-        expect(await reply, "an open view's read answers").toBeDefined();
+        const answered = await reply;
+
+        expect(s.runListsSent(), "an open view's read sends the run-list request").toBe(1);
+        expect(answered, "an open view's read answers").toBeDefined();
     });
 
     // A second view that joined the first view's read is still open when the first one closes:

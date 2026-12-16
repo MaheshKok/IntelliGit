@@ -1316,7 +1316,9 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(a.last()?.refreshError, "A keeps its own error").toBe("HTTP 502");
     });
 
-    it("S4: a newest requester that leaves while a page is read retires A's scan", async () => {
+    // #521: a page is dropped only when no view that wants it is open, so a newest requester that
+    // leaves hands the scan to the failed-Refresh view still open instead of stopping it.
+    it("S4 (#521): a newest requester that leaves while a page is read leaves the scan going for A, which sees it end", async () => {
         const f = fixture();
         const pending = deferred<object>();
         f.page.mockReturnValueOnce(pending.promise);
@@ -1333,11 +1335,8 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
         await vi.advanceTimersByTimeAsync(120_000);
         expect(f.fetch, "nothing re-reads the provider").toHaveBeenCalledTimes(2);
-        expect(f.page, "nothing reads the next page").toHaveBeenCalledTimes(1);
-        expect(
-            ["running", "paused"],
-            "A cannot show progress after the newest requester left",
-        ).not.toContain(state(a));
+        expect(f.page, "A's hooks read the next page").toHaveBeenCalledTimes(2);
+        expect(state(a), "A sees the scan end, not stop").toBe("done");
         expect(a.last()?.refreshError, "A keeps its own error").toBe("HTTP 502");
     });
 
@@ -1383,7 +1382,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         await settle();
     });
 
-    it("S7: a newest requester that leaves during a pause retires A's scan when it resumes", async () => {
+    it("S7 (#521): a newest requester that leaves during a pause leaves the scan to resume for A", async () => {
         const f = fixture();
         const pending = deferred<object>();
         f.page.mockReturnValueOnce(pending.promise);
@@ -1398,12 +1397,82 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(state(a), "setup: A sees the pause").toBe("paused");
         open = false;
         await vi.advanceTimersByTimeAsync(120_000);
-        expect(f.page, "nothing reads the next page").toHaveBeenCalledTimes(1);
+        expect(f.page, "A's hooks read the page after the pause").toHaveBeenCalledTimes(2);
         expect(f.fetch, "nothing re-reads the provider").toHaveBeenCalledTimes(2);
+        expect(state(a), "A sees the resumed scan end").toBe("done");
+    });
+
+    // #521, owner condition (a): a listed view gone stale (its sign-in changed) is never the one
+    // whose hooks read a page, so no page is read under an account that is not the scan's.
+    it("#521: a listed failed-Refresh view gone stale never reads a page; an open one does", async () => {
+        const f = fixture();
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const plain = view(f.source);
+        void plain.ask();
+        await settle();
+        const refresh = (continueScan: typeof f.page, isCurrent: () => boolean) => {
+            f.fetch.mockResolvedValueOnce(failed());
+            return f.service.getOrFetch(
+                KEY,
+                f.fetch,
+                serve,
+                { force: true, hash: HASH },
+                undefined,
+                { continueScan, isCurrent } as never,
+            );
+        };
+        let staleOpen = true;
+        const stalePage = vi.fn(async (_cursor: typeof cursor): Promise<object> => terminal);
+        const openPage = vi.fn(async (_cursor: typeof cursor): Promise<object> => terminal);
         expect(
-            ["running", "paused"],
-            "A cannot show progress after the newest requester left during a pause",
-        ).not.toContain(state(a));
+            (await refresh(stalePage, () => staleOpen)).refreshError,
+            "setup: X's Refresh failed while the scan ran",
+        ).toBe("HTTP 502");
+        expect(
+            (await refresh(openPage, () => true)).refreshError,
+            "setup: Y's Refresh failed while the scan ran",
+        ).toBe("HTTP 502");
+        expect(f.retained().get(KEY), "setup: X and Y are both listed").toHaveLength(2);
+        let newestOpen = true;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => newestOpen,
+        } as never);
+        // X's sign-in changed, and the newest requester closed: only Y still wants the scan.
+        staleOpen = false;
+        newestOpen = false;
+        pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(stalePage, "a listed view gone stale never reads a page").not.toHaveBeenCalled();
+        expect(
+            openPage.mock.calls.map(([read]) => read.url),
+            "the open listed view reads the next page",
+        ).toEqual(["page-12"]);
+    });
+
+    // #521, owner condition (c): a page read through a listed view's hooks comes back an error
+    // while the newest requester is unchanged; it is shown, not read again, so the rule that
+    // re-reads a replaced requester's error page cannot loop on the listed view.
+    it("#521: an error page read through a listed view's hooks is not read again", async () => {
+        const f = fixture();
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        let open = true;
+        await f.service.getOrFetch(KEY, f.fetch, serve, {}, undefined, {
+            continueScan: f.page,
+            isCurrent: () => open,
+        } as never);
+        open = false;
+        // The listed view's read fails once; a second read would wait here, never in a loop.
+        f.page
+            .mockResolvedValueOnce({ error: "HTTP 500" })
+            .mockReturnValueOnce(new Promise(() => undefined));
+        pending.resolve({ failed: [], next: { ...cursor, url: "page-12" } });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(f.page, "the error page is read once, not again").toHaveBeenCalledTimes(2);
+        expect(state(a), "A sees the scan stop on the error").toBe("stopped");
     });
 
     it("T1: a forced reply can arrive after the last requester left", async () => {
@@ -1442,7 +1511,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         ).toHaveBeenCalledTimes(posts);
     });
 
-    it("T2: a replacement confirmation after the newest requester left", async () => {
+    it("T2 (#521): a replacement confirmed after the newest requester left scans on for A", async () => {
         const confirmation = deferred<void>();
         const confirm = vi.fn(async () => {});
         const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
@@ -1466,13 +1535,15 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const reply = await b;
         expect(
             reply.runs[0]?.failedScan?.state,
-            "the requester's reply shows the replacement stopped too",
-        ).toBe("stopped");
+            "the requester's reply shows the replacement's scan going for A",
+        ).toBe("running");
         oldPage.resolve(terminal);
         await vi.advanceTimersByTimeAsync(120_000);
-        expect(f.page, "neither scan can send any more pages").toHaveBeenCalledTimes(1);
+        expect(f.page, "A's hooks read the replacement's page").toHaveBeenCalledTimes(2);
         expect(f.fetch, "no failed-Refresh retry").toHaveBeenCalledTimes(3);
-        expect(state(a), "replacement must not revive progress after retirement").toBe("stopped");
+        expect([a.last()?.runs[0]?.attempt, state(a)], "A sees the replacement's scan end").toEqual(
+            [2, "done"],
+        );
     });
 
     it("T3: terminal scan tracing can synchronously invalidate", async () => {
@@ -1581,7 +1652,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         ]);
     });
 
-    it("U2: invalidation does not repost a replacement already shown stopped", async () => {
+    it("U2: invalidation does not repost a replacement already shown ended", async () => {
         const confirmation = deferred<void>();
         const confirm = vi.fn(async () => {});
         const f = fixture({ ttlMs: 1_000 }, undefined, confirm);
@@ -1600,16 +1671,18 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         bOpen = false;
         confirmation.resolve();
         await b;
-        expect([a.last()?.runs[0]?.attempt, state(a)], "setup: replacement shown stopped").toEqual([
+        await settle();
+        // #521: A is still open, so the replacement's scan reads on for it and ends.
+        expect([a.last()?.runs[0]?.attempt, state(a)], "setup: replacement shown ended").toEqual([
             2,
-            "stopped",
+            "done",
         ]);
         const posts = a.post.mock.calls.length;
         await f.service.invalidate(KEY);
         oldPage.resolve(terminal);
         await vi.advanceTimersByTimeAsync(120_000);
         expect(f.fetch).toHaveBeenCalledTimes(3);
-        expect(f.page).toHaveBeenCalledTimes(1);
+        expect(f.page).toHaveBeenCalledTimes(2);
         expect(a.post, "nothing shown running is left to retire").toHaveBeenCalledTimes(posts);
     });
 
@@ -1705,7 +1778,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         await settle();
     });
 
-    it("W8: a paused run resuming with no requester retires only itself", async () => {
+    it("W8 (#521): a paused run resuming after the newest requester left resumes for A", async () => {
         const f = fixture();
         const first = deferred<object>();
         const second = deferred<object>();
@@ -1723,15 +1796,16 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         expect(states(), "setup: run 1 paused, run 2 reading").toEqual(["paused", "running"]);
         open = false;
         await vi.advanceTimersByTimeAsync(1_000);
-        expect(states(), "only the resumed run with no requester is stopped").toEqual([
-            "stopped",
+        expect(states(), "the resumed run ends for A; its sibling still reads").toEqual([
+            "done",
             "running",
         ]);
         second.resolve(terminal);
         await settle();
+        expect(states(), "the sibling's page reaches A too").toEqual(["done", "done"]);
     });
 
-    it("W1: retiring one run's scan leaves a sibling that can still deliver", async () => {
+    it("W1 (#521): with the newest requester gone, each run's last page still reaches A", async () => {
         const f = fixture();
         const first = deferred<object>();
         const second = deferred<object>();
@@ -1753,8 +1827,8 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         } as never);
         second.resolve(terminal);
         await settle();
-        expect(afterFirst, "only the run whose page loop exited is stopped").toEqual([
-            "stopped",
+        expect(afterFirst, "run 1's last page reaches A while run 2 reads on").toEqual([
+            "done",
             "running",
         ]);
         expect(a.last()?.runs[1]?.failedScan?.state, "the sibling's page reaches A").toBe("done");

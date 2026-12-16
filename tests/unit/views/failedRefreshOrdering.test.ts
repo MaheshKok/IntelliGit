@@ -1592,10 +1592,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
 
     // Risk (a) of the #504 design: a scan's last page reaches an entry whose save is still being
-    // confirmed, so it posts nothing, and a retire of another run then numbers a copy built from
-    // what the failed Refresh was last shown, the ended run still running. The confirm's fan-out
-    // carries the entry with that run's end.
-    it("#504 risk (a): a retire during a held save confirmation shows an ended scan running only until the confirm passes", async () => {
+    // confirmed, so it posts nothing. Before #521 the other read's close then retired run 2 from
+    // what the failed Refresh was last shown, the ended run still running. Now A is still open, so
+    // nothing is retired and no stale copy is posted; the confirm's fan-out carries run 1's end.
+    it("#521 risk (a): a closed other read retires nothing from a failed Refresh still open during a held save confirmation", async () => {
         await c.openReader(() => true);
         await flush();
         const a = c.view();
@@ -1630,7 +1630,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             postsBefore,
         );
 
-        // 3. The other read closes, so run 2's page retires run 2 from what A was last shown.
+        // 3. The other read closes; A is still open, so run 2's page retires nothing.
         open = false;
         c.pages[1]!.land({
             failed: [],
@@ -1638,9 +1638,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         });
         await flush();
         expect(
-            states(a.last()),
-            "the window: the retire shows run 1 running after its scan ended",
-        ).toEqual(["running", "stopped"]);
+            a.post.mock.calls.length,
+            "no retire posts a stale copy to A while the save confirms",
+        ).toBe(postsBefore);
 
         // 4. The save confirmation passes; its fan-out carries run 1's end.
         resume!();
@@ -2760,16 +2760,13 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#504 doorbell: a view closed while its re-read is out is posted nothing", () =>
         closedDuringReread());
-    it(
-        "#521 doorbell: a view closed while its re-read is out starts no scan pages from it",
-        () =>
-            closedDuringReread(() =>
-                expect(
-                    c.pages.slice(2).map((page) => page.runId),
-                    "the closed view's re-read starts no scan pages",
-                ).toEqual([]),
-            ),
-    );
+    it("#521 doorbell: a view closed while its re-read is out starts no scan pages from it", () =>
+        closedDuringReread(() =>
+            expect(
+                c.pages.slice(2).map((page) => page.runId),
+                "the closed view's re-read starts no scan pages",
+            ).toEqual([]),
+        ));
 
     // Codex review of the doorbell build, P7: a view closed while its re-read's reply is posted
     // does not start the re-read queued behind it.
@@ -3058,12 +3055,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     it("#504 E8 C3 setup: a plain view's re-read shows admin's entry, a ladder tick, then it closes", () =>
         c3(true));
     it("#521 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
-        c3(false, true),
-    );
-    it(
-        "#521 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops",
-        () => c3(true, true),
-    );
+        c3(false, true));
+    it("#521 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops", () =>
+        c3(true, true));
 
     // A plain view is posted its first read and closes, before or after a ladder tick, and its
     // scan's pages land. `checkStop` adds the stop check (#521).
@@ -3095,14 +3089,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         closedPlainView(true));
     it("#504 E8 C3 first read setup: a plain view is posted its first read, then it closes", () =>
         closedPlainView(false));
-    it(
-        "#521 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick",
-        () => closedPlainView(true, true),
-    );
-    it(
-        "#521 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages",
-        () => closedPlainView(false, true),
-    );
+    it("#521 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick", () =>
+        closedPlainView(true, true));
+    it("#521 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages", () =>
+        closedPlainView(false, true));
 
     // A failed-Refresh view that a scan error's re-read showed admin's entry, both scans running.
     // Admin's pages get their own urls, and reader's pages all settle before admin's scan ends,

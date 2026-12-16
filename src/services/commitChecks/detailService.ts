@@ -871,7 +871,8 @@ export class CommitCiDetailService {
                 const requester = this.scanHooks.get(key);
                 const generation = this.captureGeneration(key);
                 const live = this.isScanLive(key, scan, generation);
-                if (!requester?.hooks.isCurrent() || !live) {
+                const reader = this.watcher(key, requester);
+                if (!requester || !reader || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
                     if (this.isScanOwned(key, scan, generation)) {
@@ -881,14 +882,14 @@ export class CommitCiDetailService {
                 }
                 // Serial by design: the gate paces the scan one page at a time (plan §3).
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
-                const page = await requester.hooks.continueScan(scan.cursor);
+                const page = await reader.continueScan(scan.cursor);
                 // Read again: a newer request may have replaced the hooks during the await.
                 const latest = this.scanHooks.get(key) ?? requester;
-                // A stale requester's page is dropped; the cursor stays for the next request
+                // A page no open view wants is dropped; the cursor stays for the next request
                 // but keeps the budget the page froze, so a later page cannot raise it.
                 const after = this.captureGeneration(key);
                 const liveAfter = this.isScanLive(key, scan, after);
-                if (!latest.hooks.isCurrent() || !liveAfter) {
+                if (!this.watcher(key, latest) || !liveAfter) {
                     const frozen = "next" in page ? page.next?.jobsTotal : undefined;
                     if (scan.cursor.jobsTotal === undefined && frozen !== undefined) {
                         scan.cursor = { ...scan.cursor, jobsTotal: frozen };
@@ -925,6 +926,17 @@ export class CommitCiDetailService {
         } finally {
             scan.active = false;
         }
+    }
+
+    /**
+     * The hooks that read a scan's next page: the newest requester's while its view is open, else
+     * those of a listed failed-Refresh view still open (#521). Undefined when no view that wants
+     * the scan is open, so a closed view's scan stops without telling an open one it stopped.
+     */
+    private watcher(key: string, newest: ScanRequester | undefined): CiFailedScanHooks | undefined {
+        if (!newest) return undefined;
+        if (newest.hooks.isCurrent()) return newest.hooks;
+        return this.failedRefreshHooks.get(key)?.find((hooks) => hooks.isCurrent());
     }
 
     /**
