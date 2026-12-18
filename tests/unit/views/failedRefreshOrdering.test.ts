@@ -3916,3 +3916,55 @@ describe("#522: an unchanged re-post does not hold back a genuinely empty ladder
         await emptyLadderReplyAfter(() => advance(10));
     });
 });
+
+describe("#526 window: the page lands while the failing Refresh waits on its account read", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+    });
+
+    it("#526 window: the open view's own scan goes on after its failed Refresh and reaches done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans wait on a page",
+        ).toEqual(["1", "2"]);
+
+        // The Refresh stops the plain read's request at once, then waits on its account read,
+        // before it registers its own hooks. Run 1's page lands and is handled in that window.
+        c.failRefresh(true);
+        const releaseAccount = c.holdNextAccountRead();
+        const refreshed = a.ask(true);
+        await flush();
+        const pagesBeforeLanding = c.pages.length;
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        const askedInWindow = c.pages.length - pagesBeforeLanding;
+        releaseAccount();
+        await refreshed;
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: the Refresh failed").toBeDefined();
+
+        const next = c.pages.find((page) => page.url === "page-12");
+        expect(
+            { askedInWindow, asked: next !== undefined },
+            "run 1's scan asks its next page for the still-open view",
+        ).toEqual({ askedInWindow: 1, asked: true });
+        next?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "the open view sees both scans end").toEqual(["done", "done"]);
+    });
+});
