@@ -4137,6 +4137,23 @@ describe("#526 two views: an open view keeps its scan when another view that too
         expect(sent(), "no view is open, so nothing more is asked").toEqual(before);
     });
 
+    // A Refresh's hooks name no view and stay current after it closes (#527), so they must not
+    // outlive the view's own later read in the requester list.
+    it("#526: a closed view's earlier Refresh does not keep its scan asking pages", async () => {
+        const a = c.view();
+        void a.ask(true);
+        await flush();
+        expect(
+            c.pages.map((page) => page.url),
+            "setup: the Refresh started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        void a.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        await landRun1();
+        expect(c.pages.length, "the closed view's scan asks no more pages").toBe(2);
+    });
+
     it("#526 bound: the requester list keeps one entry per open view after many asks and closes", async () => {
         const a = c.view();
         for (let i = 0; i < 20; i++) {
