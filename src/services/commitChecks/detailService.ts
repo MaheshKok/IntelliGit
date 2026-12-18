@@ -788,6 +788,7 @@ export class CommitCiDetailService {
             if (!oldest) return;
             this.retireFailedRefreshHooks(oldest);
             this.cache.delete(oldest);
+            this.scanHooks.delete(oldest);
             this.failedRefreshHooks.delete(oldest);
             this.failedRefreshShown.delete(oldest);
         }
