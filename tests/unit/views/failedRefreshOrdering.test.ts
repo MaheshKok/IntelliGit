@@ -149,11 +149,12 @@ function setup() {
         keys: () => [],
         update: async () => {},
     });
+    const detailService = new CommitCiDetailService({ fences });
     const coordinator = new CommitChecksCoordinator(
         gitOps,
         [provider],
         {},
-        { generations, detailService: new CommitCiDetailService({ fences }) },
+        { generations, detailService },
     );
     // Every update the coordinator hands a view, before the view's own drop rule.
     const delivered: CommitCiDetail[] = [];
@@ -211,6 +212,8 @@ function setup() {
         gitOps,
         provider,
         loops,
+        /** How many scan requesters the detail service keeps, per commit key. */
+        requesterCounts: () => [...detailService["scanHooks"].values()].map((list) => list.length),
         failRefresh: (fails: boolean) => (refreshFails = fails),
         /** Gives every view HEAD's annotations, as the extension does. */
         useAnnotations: (annotations: unknown) => Object.assign(source, { annotations }),
@@ -4077,5 +4080,76 @@ describe("#526 two views: an open view keeps its scan when another view that too
         expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
             { asked: true, states: ["done", "done"] },
         );
+    });
+
+    it("#526 two views: B took A's plain scan over and closed; A reads the next page and is shown it", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    it("#526 three views: B and C took A's scan over in turn and both closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const third = c.view();
+        void a.ask(false);
+        await flush();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        void b.ask(false);
+        await flush();
+        void third.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        c.loops[2]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    it("#526 every view closed: no further scan page or detail request is sent", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        c.loops[1]!.dispose();
+        const sent = () => ({
+            pages: c.pages.length,
+            details: vi.mocked(c.provider.getDetail!).mock.calls.length,
+        });
+        const before = sent();
+        await landRun1();
+        expect(sent(), "no view is open, so nothing more is asked").toEqual(before);
+    });
+
+    it("#526 bound: the requester list keeps one entry per open view after many asks and closes", async () => {
+        const a = c.view();
+        for (let i = 0; i < 20; i++) {
+            void a.ask(false);
+            await flush();
+        }
+        for (let i = 0; i < 20; i++) {
+            void c.view().ask(false);
+            await flush();
+            c.loops.at(-1)!.dispose();
+        }
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "A and the last view are open; the others closed").toEqual([2]);
     });
 });
