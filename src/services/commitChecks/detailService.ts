@@ -788,7 +788,12 @@ export class CommitCiDetailService {
             if (!oldest) return;
             this.retireFailedRefreshHooks(oldest);
             this.cache.delete(oldest);
-            this.scanHooks.delete(oldest);
+            // An open view may have its own fetch for the key still out: it keeps its place.
+            const open = (this.scanHooks.get(oldest) ?? []).filter((each) =>
+                each.hooks.isCurrent(),
+            );
+            if (open.length > 0) this.scanHooks.set(oldest, open);
+            else this.scanHooks.delete(oldest);
             this.failedRefreshHooks.delete(oldest);
             this.failedRefreshShown.delete(oldest);
         }
@@ -967,7 +972,7 @@ export class CommitCiDetailService {
     private newestOpen(key: string): ScanRequester | undefined {
         const requesters = this.scanHooks.get(key) ?? [];
         for (let i = requesters.length - 1; i >= 0; i--) {
-            if (requesters[i]!.hooks.isCurrent()) return requesters[i];
+            if (requesters[i].hooks.isCurrent()) return requesters[i];
         }
         return undefined;
     }
