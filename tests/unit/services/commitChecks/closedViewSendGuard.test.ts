@@ -178,7 +178,7 @@ function setup(path: Path, swallowFailures = false) {
                   generations.capture(REPO),
                   undefined,
                   undefined,
-                  { isCurrent, viewer: {} },
+                  { isCurrent, viewer: {}, order: 1 },
               )
             : coordinator.getDetail(HASH, { isCurrent }, generations.capture(REPO));
     return {

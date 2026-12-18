@@ -133,7 +133,7 @@ describe("ciActionAccess", () => {
         const fences = new CiActionFenceStore(memento());
         const getDetail = vi.fn(async () => undefined);
         const onDiscarded = vi.fn();
-        const view = { isCurrent: () => true, viewer: {} };
+        const view = { isCurrent: () => true, viewer: {}, order: 1 };
         const ctx = { repoKey: REPO } as never;
         await ciActionAccess({ getDetail } as never, { fences }).refresh(
             HASH,
@@ -147,7 +147,13 @@ describe("ciActionAccess", () => {
             "#527: the forced read carries the view's isCurrent and viewer",
         ).toHaveBeenCalledWith(
             HASH,
-            { force: true, onDiscarded, isCurrent: view.isCurrent, viewer: view.viewer },
+            {
+                force: true,
+                onDiscarded,
+                isCurrent: view.isCurrent,
+                viewer: view.viewer,
+                order: view.order,
+            },
             ctx,
             undefined,
         );
@@ -382,7 +388,11 @@ describe("fence re-post", () => {
             expect.objectContaining({ repoKey: REPO }),
             expect.any(Function),
             expect.any(Function),
-            { isCurrent: expect.any(Function), viewer: expect.any(CommitCiDetailLoops) },
+            {
+                isCurrent: expect.any(Function),
+                viewer: expect.any(CommitCiDetailLoops),
+                order: expect.any(Number),
+            },
         );
         expect(getDetail).not.toHaveBeenCalled();
         fences.dispose();

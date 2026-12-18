@@ -38,6 +38,11 @@ import {
     snapshotsSoFar,
     standInOf,
 } from "../../../src/services/commitChecks/detailService";
+import {
+    CommitChecksRequestGateRegistry,
+    gatedFetchWithMeta,
+    tagCredential,
+} from "../../../src/services/commitChecks/requestGate";
 import { NO_CI_CAPABILITIES } from "../../../src/shared/ci/capabilities";
 import { PENDING_CHECK_RETRY_DELAYS_MS } from "../../../src/shared/ci/pollSchedule";
 import {
@@ -193,7 +198,7 @@ function setup() {
                 ctx: never,
                 update?: (detail: CommitCiDetail) => void,
                 onDiscarded?: () => void,
-                view?: { isCurrent: () => boolean; viewer: object },
+                view?: { isCurrent: () => boolean; viewer: object; order: number },
             ) =>
                 refreshCiDetail(
                     { coordinator, fences },
@@ -4281,6 +4286,41 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
         ]);
     });
 
+    // R1 review of the #527 fix: a scan page's merge-rule read joins another view's rule read,
+    // whose view closes while it waits on the request gate. The refused read is no answer for A,
+    // which then reads the rule on its own (issue comment 7765149827).
+    it("#527 item 3: a scan update whose rule read joined a closed view's refused read still reaches A", async () => {
+        const a = c.view();
+        await failedRefreshWhileScanning(a);
+        // The rule read waits, then sends through the real request gate, which asks the reader's
+        // liveness right before the request.
+        const forge = vi.fn(async () => ({ statusCode: 200, headers: {}, body: {} }));
+        const send = gatedFetchWithMeta(
+            new CommitChecksRequestGateRegistry("cooling down"),
+            "github",
+            (() => forge) as never,
+        );
+        const ruleWait = deferred<void>();
+        vi.mocked(c.provider.getRequiredChecks!).mockImplementation(async () => {
+            await ruleWait.promise;
+            await send(
+                "https://api.github.com/repos/octo/app/rules/branches/main",
+                tagCredential({}, "account-reader"),
+            );
+            return { status: "known", names: [] };
+        });
+        let open = true;
+        void c.openReader(() => open);
+        await flush();
+        c.pages[0]!.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        open = false;
+        ruleWait.resolve();
+        await flush();
+        expect(states(a.last()), "item 3: A sees both scans end").toEqual(["done", "done"]);
+    });
+
     // Codex round 5 case 3: the probe's red line was
     // `expected { listed: [ 20 ], updates: 20, … } to deeply equal { listed: [ 1 ], updates: 1, … }`.
     it("#527 case 3: twenty failed Refreshes in one view list one hook, and a page updates it once", async () => {
@@ -4339,6 +4379,36 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
         c.pages[1]!.land({ failed: [] });
         await flush();
         expect(states(a.last()), "viewer order: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    // Codex review of the #527 fix, blocker 2: a view's older Refresh waits on its fence end while
+    // the view's newer Refresh runs and fails; the older one then fails too. Its rank is taken when
+    // its request began, so it replaces none of the newer request's hooks.
+    it("#527 viewer order: an older Refresh held at its fence end ranks below the view's newer Refresh", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        c.failRefresh(true);
+        const fenceEnd = deferred<boolean>();
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({ targetId: "9" } as never);
+        vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
+        const older = a.ask(true);
+        await flush();
+        await a.ask(true);
+        await flush();
+        fenceEnd.resolve(false);
+        await older;
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's newer Refresh failed").toBeDefined();
+        c.pages[0]!.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "viewer order: A's newer Refresh sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
     });
 
     // The requester list on its own: no Refresh fails, so only that list can lose A's newer read.
