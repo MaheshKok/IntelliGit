@@ -49,7 +49,13 @@ export interface CommitCiDetailSource {
     generations?: CiGenerations;
     getDetail(
         hash: string,
-        options: CommitChecksFetchOptions & DiscardNotice,
+        options: CommitChecksFetchOptions &
+            DiscardNotice & {
+                /** The view's own liveness check: false once it closed or moved on (#521). */
+                isCurrent?: () => boolean;
+                /** The view that asks; its newer read replaces this one as the scan's requester. */
+                viewer?: object;
+            },
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
     ): Promise<CommitCiDetail | undefined>;
@@ -174,19 +180,23 @@ export async function answerCommitCiDetailRequest(
     // the tab is hidden, no message may start a CI detail fetch or its overflow scan.
     if (!isE2eControlChannelActive()) return;
     if (repoKey !== source.repoKey()) return;
-    const stopped = loops.start(requestId);
+    const stopped = loops.start(requestId, `${repoKey}\n${hash}`);
+    const watched = loops.watched();
     const ctx: CiOperationContext = source.generations?.capture(repoKey) ?? {
         repoKey,
         authGeneration: 0,
         lifecycleGeneration: 0,
     };
-    const isCurrent = (): boolean => {
-        if (stopped.aborted) return false;
+    const inContext = (): boolean => {
         const currentRepoKey = source.repoKey();
         return source.generations
             ? source.generations.isCurrent(ctx, currentRepoKey)
             : repoKey === currentRepoKey;
     };
+    const isCurrent = (): boolean => !stopped.aborted && inContext();
+    // The liveness this request's reads hand the coordinator: this view's newer request for the
+    // same commit keeps it, so the scan goes on until that request takes it over (#526).
+    const stillWatched = (): boolean => !watched.aborted && inContext();
     // Each overflow-scan page re-posts at once while this request is still the loop's newest,
     // and becomes the shown detail a fence change re-posts. A reply or page waits on the
     // merge-rule read and the account check after its snapshot is built, so they can arrive out
@@ -285,7 +295,12 @@ export async function answerCommitCiDetailRequest(
                     const shownBefore = newest;
                     let reply: CommitCiDetail | undefined;
                     try {
-                        reply = await source.getDetail(hash, { force: false }, ctx, onScan);
+                        reply = await source.getDetail(
+                            hash,
+                            { force: false, isCurrent: stillWatched, viewer: loops },
+                            ctx,
+                            onScan,
+                        );
                     } catch {
                         reply = undefined;
                     }
@@ -351,7 +366,12 @@ export async function answerCommitCiDetailRequest(
     const reread = (postEmpty = true): Promise<void> =>
         read(
             (onScanUpdate, onDiscarded) =>
-                source.getDetail(hash, { force: false, onDiscarded }, ctx, onScanUpdate),
+                source.getDetail(
+                    hash,
+                    { force: false, onDiscarded, isCurrent: stillWatched, viewer: loops },
+                    ctx,
+                    onScanUpdate,
+                ),
             postEmpty,
         );
     // Listening before the first read: a publication between the first reply and the end of
@@ -365,7 +385,12 @@ export async function answerCommitCiDetailRequest(
     await read((onScanUpdate, onDiscarded) =>
         force === true && source.actions
             ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
-            : source.getDetail(hash, { force: force === true, onDiscarded }, ctx, onScanUpdate),
+            : source.getDetail(
+                  hash,
+                  { force: force === true, onDiscarded, isCurrent: stillWatched, viewer: loops },
+                  ctx,
+                  onScanUpdate,
+              ),
     );
     if (!isCurrent()) return;
     if (force === true) {
@@ -411,13 +436,32 @@ export async function answerCommitCiDetailRequest(
  */
 export class CommitCiDetailLoops {
     private current: { requestId: number; controller: AbortController } | undefined;
+    private interest: { subject: string; controller: AbortController } | undefined;
 
-    /** Stops the running loop and returns the signal that stops this request's loop. */
-    start(requestId: number): AbortSignal {
-        this.dispose();
+    /**
+     * Stops the running loop and returns the signal that stops this request's loop. A `subject`
+     * different from the newest request's ends the view's interest in that one (see watched()).
+     */
+    start(requestId: number, subject?: string): AbortSignal {
+        this.current?.controller.abort();
+        if (this.interest?.subject !== subject) {
+            this.interest?.controller.abort();
+            this.interest =
+                subject === undefined ? undefined : { subject, controller: new AbortController() };
+        }
         const controller = new AbortController();
         this.current = { requestId, controller };
         return controller.signal;
+    }
+
+    /**
+     * Aborts once the view stops watching the subject of its newest request: a request for
+     * another subject, a cancel, or the view's disposal. A newer request for the same subject
+     * keeps it, unlike start()'s signal (#526). So a view that re-asks for the same subject
+     * without a cancel keeps the older requests' reads live too, as every read was before #521.
+     */
+    watched(): AbortSignal {
+        return this.interest?.controller.signal ?? AbortSignal.abort();
     }
 
     /**
@@ -437,6 +481,8 @@ export class CommitCiDetailLoops {
     dispose(): void {
         this.current?.controller.abort();
         this.current = undefined;
+        this.interest?.controller.abort();
+        this.interest = undefined;
     }
 }
 

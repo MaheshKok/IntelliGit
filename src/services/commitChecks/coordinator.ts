@@ -182,6 +182,8 @@ type LiveFetchOptions = CommitChecksFetchOptions &
     DiscardNotice & {
         isCurrent?: () => boolean;
         sendGuard?: () => boolean;
+        /** The view that asks; its newer read replaces this one as the scan's requester (#526). */
+        viewer?: object;
         /**
          * Cache first, but a commit cached as an error or as a partial read is asked again: one read
          * either way.
@@ -663,14 +665,28 @@ export class CommitChecksCoordinator {
         const getDetail = provider.getDetail?.bind(provider);
         const fetchDetail = getDetail
             ? async (): Promise<CiDetailFetch> => {
+                  // Asked again inside the request gate, after the sign-in wait and any wait for a
+                  // slot, so a caller gone stale sends not even the first request (#521).
+                  let refused = false;
+                  let detail: CiDetailFetch;
                   try {
-                      return await getDetail(ref, hash, ctx);
+                      detail = await withSendGuard(
+                          () => {
+                              if (!live()) refused = true;
+                              return !refused;
+                          },
+                          () => getDetail(ref, hash, ctx),
+                      );
                   } catch (err) {
-                      return floorDetail(
+                      detail = floorDetail(
                           unavailableSnapshot(hash, getErrorMessage(err)),
                           provider.id,
                       );
                   }
+                  // Providers turn a failed request into a detail: a refused one is not an answer,
+                  // and a caller that joined this fetch and is still live starts its own.
+                  if (refused) throw new StaleCallerError();
+                  return detail;
               }
             : async (): Promise<CiDetailFetch> =>
                   floorDetail(await this.fetchSnapshot(match, hash, options), provider.id);
@@ -744,6 +760,7 @@ export class CommitChecksCoordinator {
                         }
                     },
                     isCurrent: live,
+                    viewer: options.viewer,
                     onUpdate:
                         onScanUpdate &&
                         ((update) => {

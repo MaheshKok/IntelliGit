@@ -85,6 +85,54 @@ describe("CommitCiDetailService", () => {
         expect(fetchDetail).toHaveBeenCalledTimes(1);
     });
 
+    it("#526: an evicted key keeps no closed view's scan requester", async () => {
+        const details = new CommitCiDetailService({ maxEntries: 1 });
+        let open = true;
+        const hooks = (isCurrent: () => boolean): CiFailedScanHooks => ({
+            continueScan: async () => ({ failed: [] }),
+            isCurrent,
+            viewer: {},
+        });
+        await details.getOrFetch(
+            KEY,
+            async () => detail(),
+            SERVE,
+            {},
+            undefined,
+            hooks(() => open),
+        );
+        open = false;
+        await details.getOrFetch(
+            `${KEY}2`,
+            async () => detail(),
+            SERVE,
+            {},
+            undefined,
+            hooks(() => true),
+        );
+        expect(
+            [...details["scanHooks"].keys()],
+            "only the cached key keeps its requesters",
+        ).toEqual([`${KEY}2`]);
+    });
+
+    // CodeRabbit on #526: a view open on an evicted key with no fetch out reads again to see it,
+    // and that read registers again; a kept record would outlive the view's close.
+    it("#526: an evicted key with no fetch out keeps no open view's scan requester either", async () => {
+        const details = new CommitCiDetailService({ maxEntries: 1 });
+        const hooks = (): CiFailedScanHooks => ({
+            continueScan: async () => ({ failed: [] }),
+            isCurrent: () => true,
+            viewer: {},
+        });
+        await details.getOrFetch(KEY, async () => detail(), SERVE, {}, undefined, hooks());
+        await details.getOrFetch(`${KEY}2`, async () => detail(), SERVE, {}, undefined, hooks());
+        expect(
+            [...details["scanHooks"].keys()],
+            "only the cached key keeps its requesters",
+        ).toEqual([`${KEY}2`]);
+    });
+
     it("a cache-only read never joins an in-flight fetch", async () => {
         const { service: details } = service();
         const pending = deferred<CommitCiDetailData>();
@@ -377,6 +425,32 @@ describe("CommitCiDetailService", () => {
             },
             "page-12": { failed: [failed("job 1900")] },
         };
+
+        // cubic on #526: an eviction during a view's own fetch for the key must not drop it.
+        it("#526: an open view whose forced fetch was in flight when its key was evicted still reads its scan", async () => {
+            const details = new CommitCiDetailService({ maxEntries: 1 });
+            await details.getOrFetch(KEY, async () => detail(), SERVE, {});
+            const pending = deferred<CiDetailFetch>();
+            const continueScan = vi.fn(async (cursor: CiFailedScanCursor) => pages[cursor.url]!);
+            const refreshed = details.getOrFetch(
+                KEY,
+                () => pending.promise,
+                SERVE,
+                { force: true },
+                undefined,
+                { continueScan, isCurrent: () => true, viewer: {} },
+            );
+            // Another commit's read evicts the old entry while the forced fetch is out.
+            await details.getOrFetch(`${KEY}2`, async () => detail(), SERVE, {});
+            pending.resolve(capped());
+            await refreshed;
+            await vi.waitFor(() =>
+                expect(
+                    continueScan,
+                    "the open view reads its scan's first page",
+                ).toHaveBeenCalled(),
+            );
+        });
 
         it("scan detail is never persisted", async () => {
             const state = memento();

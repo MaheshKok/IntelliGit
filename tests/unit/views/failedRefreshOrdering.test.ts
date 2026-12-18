@@ -149,11 +149,12 @@ function setup() {
         keys: () => [],
         update: async () => {},
     });
+    const detailService = new CommitCiDetailService({ fences });
     const coordinator = new CommitChecksCoordinator(
         gitOps,
         [provider],
         {},
-        { generations, detailService: new CommitCiDetailService({ fences }) },
+        { generations, detailService },
     );
     // Every update the coordinator hands a view, before the view's own drop rule.
     const delivered: CommitCiDetail[] = [];
@@ -211,6 +212,8 @@ function setup() {
         gitOps,
         provider,
         loops,
+        /** How many scan requesters the detail service keeps, per commit key. */
+        requesterCounts: () => [...detailService["scanHooks"].values()].map((list) => list.length),
         failRefresh: (fails: boolean) => (refreshFails = fails),
         /** Gives every view HEAD's annotations, as the extension does. */
         useAnnotations: (annotations: unknown) => Object.assign(source, { annotations }),
@@ -266,16 +269,17 @@ function setup() {
                 () => {},
             ),
         view: () => {
+            let id = 0;
             const requests = new CommitCiDetailLoops();
             loops.push(requests);
             const post = vi.fn();
             return {
                 post,
                 last: () => post.mock.calls.at(-1)?.[0]?.detail as CommitCiDetail | undefined,
-                ask: (force: boolean) =>
+                ask: (force: boolean, hash = HASH) =>
                     answerCommitCiDetailRequest(
                         source as never,
-                        { requestId: 1, repoKey: "/repo", hash: HASH, force },
+                        { requestId: ++id, repoKey: "/repo", hash, force },
                         post,
                         requests,
                     ),
@@ -1592,10 +1596,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
 
     // Risk (a) of the #504 design: a scan's last page reaches an entry whose save is still being
-    // confirmed, so it posts nothing, and a retire of another run then numbers a copy built from
-    // what the failed Refresh was last shown, the ended run still running. The confirm's fan-out
-    // carries the entry with that run's end.
-    it("#504 risk (a): a retire during a held save confirmation shows an ended scan running only until the confirm passes", async () => {
+    // confirmed, so it posts nothing. Before #521 the other read's close then retired run 2 from
+    // what the failed Refresh was last shown, the ended run still running. Now A is still open, so
+    // nothing is retired and no stale copy is posted; the confirm's fan-out carries run 1's end.
+    it("#521 risk (a): a closed other read retires nothing from a failed Refresh still open during a held save confirmation", async () => {
         await c.openReader(() => true);
         await flush();
         const a = c.view();
@@ -1630,23 +1634,29 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             postsBefore,
         );
 
-        // 3. The other read closes, so run 2's page retires run 2 from what A was last shown.
+        // 3. The other read closes; A is still open, so run 2's page retires nothing and its
+        // scan goes on through A.
         open = false;
+        const pagesBefore = c.pages.length;
         c.pages[1]!.land({
             failed: [],
             next: { runId: "2", runAttempt: 1, runName: "CI 2", url: "page-22" },
         });
         await flush();
         expect(
-            states(a.last()),
-            "the window: the retire shows run 1 running after its scan ended",
-        ).toEqual(["running", "stopped"]);
+            a.post.mock.calls.length,
+            "no retire posts a stale copy to A while the save confirms",
+        ).toBe(postsBefore);
+        expect(c.pages.length, "run 2's scan asks its next page through A").toBe(pagesBefore + 1);
 
-        // 4. The save confirmation passes; its fan-out carries run 1's end.
+        // 4. The save confirmation passes; its fan-out carries run 1's end, and run 2 still runs.
         resume!();
         await other;
         await flush();
-        expect(states(a.last())?.[0], "the confirm's fan-out ends the window").not.toBe("running");
+        expect(states(a.last()), "the confirm's fan-out ends run 1 and keeps run 2").toEqual([
+            "done",
+            "running",
+        ]);
     });
 
     /**
@@ -2760,18 +2770,13 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#504 doorbell: a view closed while its re-read is out is posted nothing", () =>
         closedDuringReread());
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 doorbell: a view closed while its re-read is out starts no scan pages from it",
-        () =>
-            closedDuringReread(() =>
-                expect(
-                    c.pages.slice(2).map((page) => page.runId),
-                    "the closed view's re-read starts no scan pages",
-                ).toEqual([]),
-            ),
-    );
+    it("#521 doorbell: a view closed while its re-read is out starts no scan pages from it", () =>
+        closedDuringReread(() =>
+            expect(
+                c.pages.slice(2).map((page) => page.runId),
+                "the closed view's re-read starts no scan pages",
+            ).toEqual([]),
+        ));
 
     // Codex review of the doorbell build, P7: a view closed while its re-read's reply is posted
     // does not start the re-read queued behind it.
@@ -3022,7 +3027,7 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         }
     };
     // A plain view rings and its re-read shows admin's entry; then it closes, before or after a
-    // ladder tick, and admin's pages land. `checkStop` adds the known-limit check (#521).
+    // ladder tick, and admin's pages land. `checkStop` adds the stop check (#521).
     const c3 = async (ladderTick: boolean, checkStop = false) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
@@ -3059,20 +3064,13 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         c3(false));
     it("#504 E8 C3 setup: a plain view's re-read shows admin's entry, a ladder tick, then it closes", () =>
         c3(true));
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails("#504 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
-        c3(false, true),
-    );
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops",
-        () => c3(true, true),
-    );
+    it("#521 E8 C3 control: closed before any ladder tick, the re-read's scan stops", () =>
+        c3(false, true));
+    it("#521 E8 C3: closed after a ladder tick took the re-read's scan hooks, the scan stops", () =>
+        c3(true, true));
 
     // A plain view is posted its first read and closes, before or after a ladder tick, and its
-    // scan's pages land. `checkStop` adds the known-limit check (#521).
+    // scan's pages land. `checkStop` adds the stop check (#521).
     const closedPlainView = async (ladderTick: boolean, checkStop = false) => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         try {
@@ -3101,18 +3099,10 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         closedPlainView(true));
     it("#504 E8 C3 first read setup: a plain view is posted its first read, then it closes", () =>
         closedPlainView(false));
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick",
-        () => closedPlainView(true, true),
-    );
-    // Known limit, Refs #521: the handler-side stop trips detailService.ts:891 for a failed-Refresh
-    // view; the fix belongs in detailService.
-    it.fails(
-        "#504 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages",
-        () => closedPlainView(false, true),
-    );
+    it("#521 E8 C3 base (main-runnable): a closed plain view's scan asks no more pages after a ladder tick", () =>
+        closedPlainView(true, true));
+    it("#521 E8 C3 first read: a plain view closed before its ladder ticks asks no more scan pages", () =>
+        closedPlainView(false, true));
 
     // A failed-Refresh view that a scan error's re-read showed admin's entry, both scans running.
     // Admin's pages get their own urls, and reader's pages all settle before admin's scan ends,
@@ -3928,5 +3918,274 @@ describe("#522: an unchanged re-post does not hold back a genuinely empty ladder
         await advance(ACTION_FENCE_NOT_SEEN_MS - lag - 10);
         await beginFence("9");
         await emptyLadderReplyAfter(() => advance(10));
+    });
+});
+
+describe("#526 window: the page lands while the failing Refresh waits on its account read", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+    });
+
+    it("#526 window: the open view's own scan goes on after its failed Refresh and reaches done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans wait on a page",
+        ).toEqual(["1", "2"]);
+
+        // The Refresh stops the plain read's request at once, then waits on its account read,
+        // before it registers its own hooks. Run 1's page lands and is handled in that window.
+        c.failRefresh(true);
+        const releaseAccount = c.holdNextAccountRead();
+        const refreshed = a.ask(true);
+        await flush();
+        const pagesBeforeLanding = c.pages.length;
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        const askedInWindow = c.pages.length - pagesBeforeLanding;
+        releaseAccount();
+        await refreshed;
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: the Refresh failed").toBeDefined();
+
+        const next = c.pages.find((page) => page.url === "page-12");
+        expect(
+            { askedInWindow, asked: next !== undefined },
+            "run 1's scan asks its next page for the still-open view",
+        ).toEqual({ askedInWindow: 1, asked: true });
+        next?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "the open view sees both scans end").toEqual(["done", "done"]);
+    });
+
+    // The other side of the window test: a view that moved on to another commit no longer
+    // watches the first one, so that commit's scan asks no more pages (#521).
+    it("#526: a view that moved to another commit asks no more scan pages for the first", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans wait on a page",
+        ).toEqual(["1", "2"]);
+        // The other commit's read fails, so it starts no scans of its own.
+        c.failRefresh(true);
+        void a.ask(false, "b".repeat(40));
+        await flush();
+        c.failRefresh(false);
+        const before = c.pages.length;
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(c.pages.length, "the first commit's scan asks no more pages").toBe(before);
+    });
+});
+
+describe("#526 two views: an open view keeps its scan when another view that took it over closes", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+    });
+
+    /** Lands run 1's next page and run 2's page, and returns what A ends on. */
+    const finish = async (a: View) => {
+        c.pages.find((page) => page.url === "page-12")?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        return {
+            asked: c.pages.some((page) => page.url === "page-12"),
+            states: states(a.last()),
+        };
+    };
+    const landRun1 = async () => {
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+    };
+
+    // Codex round 4, blocker 2: A's Refresh waits on its account read while B, which took the
+    // scan over from A's plain read, closes; run 1's page lands, then A's Refresh fails.
+    it("#526 two views: B took A's scan over and closed while A's Refresh waited; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.url),
+            "setup: one page per scan",
+        ).toEqual(["page-11", "page-21"]);
+        c.failRefresh(true);
+        const release = c.holdNextAccountRead();
+        const refreshed = a.ask(true);
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        release();
+        await refreshed;
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    // Codex round 4, blocker 1: B's first read, held at its account read, lands after B's own
+    // Refresh and A's read; B closes, run 1's page lands, then A's Refresh fails.
+    it("#526 two views: B's late first read took the scan over and B closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const releaseB = c.holdNextAccountRead();
+        void b.ask(false);
+        await flush();
+        void b.ask(true);
+        await flush();
+        void a.ask(false);
+        await flush();
+        releaseB();
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    it("#526 two views: B took A's plain scan over and closed; A reads the next page and is shown it", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    it("#526 three views: B and C took A's scan over in turn and both closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const third = c.view();
+        void a.ask(false);
+        await flush();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        void b.ask(false);
+        await flush();
+        void third.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        c.loops[2]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    // No failed Refresh here, so A has no listed fallback: only the requester list keeps it.
+    it("#526 three plain views: B and C took A's scan over in turn and both closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const third = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        void third.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        c.loops[2]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    it("#526 every view closed: no further scan page or detail request is sent", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        c.loops[1]!.dispose();
+        const sent = () => ({
+            pages: c.pages.length,
+            details: vi.mocked(c.provider.getDetail!).mock.calls.length,
+        });
+        const before = sent();
+        await landRun1();
+        expect(sent(), "no view is open, so nothing more is asked").toEqual(before);
+    });
+
+    // A Refresh's hooks name no view and stay current after it closes (#527), so they must not
+    // outlive the view's own later read in the requester list.
+    it("#526: a closed view's earlier Refresh does not keep its scan asking pages", async () => {
+        const a = c.view();
+        void a.ask(true);
+        await flush();
+        expect(
+            c.pages.map((page) => page.url),
+            "setup: the Refresh started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        void a.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        await landRun1();
+        expect(c.pages.length, "the closed view's scan asks no more pages").toBe(2);
+    });
+
+    it("#526 bound: the requester list keeps one entry per open view after many asks and closes", async () => {
+        const a = c.view();
+        for (let i = 0; i < 20; i++) {
+            void a.ask(false);
+            await flush();
+        }
+        for (let i = 0; i < 20; i++) {
+            void c.view().ask(false);
+            await flush();
+            c.loops.at(-1)!.dispose();
+        }
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "A and the last view are open; the others closed").toEqual([2]);
     });
 });

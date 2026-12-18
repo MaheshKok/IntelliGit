@@ -579,6 +579,7 @@ describe("answerCommitCiDetailRequest", () => {
         const generations = new CiGenerations();
         const post = vi.fn();
         const getDetail = vi.fn(async () => detail("/repo"));
+        const loops = new CommitCiDetailLoops();
         await answerCommitCiDetailRequest(
             { repoKey: () => "/repo", generations, getDetail },
             {
@@ -589,11 +590,17 @@ describe("answerCommitCiDetailRequest", () => {
                 force: true,
             },
             post,
-            new CommitCiDetailLoops(),
+            loops,
         );
         expect(getDetail).toHaveBeenCalledWith(
             HASH,
-            { force: true, onDiscarded: expect.any(Function) },
+            {
+                force: true,
+                onDiscarded: expect.any(Function),
+                isCurrent: expect.any(Function),
+                // The asking view, so its newer read replaces this one as the scan's requester.
+                viewer: loops,
+            },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
         );
@@ -648,11 +655,12 @@ describe("answerCommitCiDetailRequest", () => {
             ];
             const getDetail = vi.fn(async () => steps.shift());
             const post = vi.fn();
+            const loops = new CommitCiDetailLoops();
             const answered = answerCommitCiDetailRequest(
                 { repoKey: () => "/repo", generations: new CiGenerations(), getDetail },
                 { type: "requestCommitCiDetail", requestId: 9, repoKey: "/repo", hash: HASH },
                 post,
-                new CommitCiDetailLoops(),
+                loops,
             );
             await vi.runAllTimersAsync();
             await answered;
@@ -666,7 +674,12 @@ describe("answerCommitCiDetailRequest", () => {
                 { state: "done", found: 3 },
             ]);
             // Re-reads join the scan's cached progress; they never force a new fetch.
-            const reread = { force: false, onDiscarded: expect.any(Function) };
+            const reread = {
+                force: false,
+                onDiscarded: expect.any(Function),
+                isCurrent: expect.any(Function),
+                viewer: loops,
+            };
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
                 reread,
                 reread,
