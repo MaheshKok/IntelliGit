@@ -373,11 +373,16 @@ describe("fence re-post", () => {
             new CommitCiDetailLoops(),
         );
 
-        expect(refresh).toHaveBeenCalledWith(
+        // #527: with the view's own liveness check and identity, as its ordinary reads carry them.
+        expect(
+            refresh,
+            "#527: Refresh is handed the view's isCurrent and viewer",
+        ).toHaveBeenCalledWith(
             HASH,
             expect.objectContaining({ repoKey: REPO }),
             expect.any(Function),
             expect.any(Function),
+            { isCurrent: expect.any(Function), viewer: expect.any(CommitCiDetailLoops) },
         );
         expect(getDetail).not.toHaveBeenCalled();
         fences.dispose();
