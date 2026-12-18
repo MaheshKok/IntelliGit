@@ -127,6 +127,32 @@ describe("ciActionAccess", () => {
         );
         fences.dispose();
     });
+
+    // #527: a closed view's Refresh sends nothing only if its liveness check reaches the read.
+    it("#527 Refresh hands the view's liveness check and identity to the coordinator's forced read", async () => {
+        const fences = new CiActionFenceStore(memento());
+        const getDetail = vi.fn(async () => undefined);
+        const onDiscarded = vi.fn();
+        const view = { isCurrent: () => true, viewer: {} };
+        const ctx = { repoKey: REPO } as never;
+        await ciActionAccess({ getDetail } as never, { fences }).refresh(
+            HASH,
+            ctx,
+            undefined,
+            onDiscarded,
+            view,
+        );
+        expect(
+            getDetail,
+            "#527: the forced read carries the view's isCurrent and viewer",
+        ).toHaveBeenCalledWith(
+            HASH,
+            { force: true, onDiscarded, isCurrent: view.isCurrent, viewer: view.viewer },
+            ctx,
+            undefined,
+        );
+        fences.dispose();
+    });
 });
 
 describe("fence re-post", () => {
