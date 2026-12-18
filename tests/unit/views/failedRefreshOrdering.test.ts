@@ -266,6 +266,7 @@ function setup() {
                 () => {},
             ),
         view: () => {
+            let id = 0;
             const requests = new CommitCiDetailLoops();
             loops.push(requests);
             const post = vi.fn();
@@ -275,7 +276,7 @@ function setup() {
                 ask: (force: boolean, hash = HASH) =>
                     answerCommitCiDetailRequest(
                         source as never,
-                        { requestId: 1, repoKey: "/repo", hash, force },
+                        { requestId: ++id, repoKey: "/repo", hash, force },
                         post,
                         requests,
                     ),
@@ -3990,5 +3991,91 @@ describe("#526 window: the page lands while the failing Refresh waits on its acc
         });
         await flush();
         expect(c.pages.length, "the first commit's scan asks no more pages").toBe(before);
+    });
+});
+
+describe("#526 two views: an open view keeps its scan when another view that took it over closes", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        setE2eControlChannelActive(false);
+    });
+
+    /** Lands run 1's next page and run 2's page, and returns what A ends on. */
+    const finish = async (a: View) => {
+        c.pages.find((page) => page.url === "page-12")?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        return {
+            asked: c.pages.some((page) => page.url === "page-12"),
+            states: states(a.last()),
+        };
+    };
+    const landRun1 = async () => {
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+    };
+
+    // Codex round 4, blocker 2: A's Refresh waits on its account read while B, which took the
+    // scan over from A's plain read, closes; run 1's page lands, then A's Refresh fails.
+    it("#526 two views: B took A's scan over and closed while A's Refresh waited; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.url),
+            "setup: one page per scan",
+        ).toEqual(["page-11", "page-21"]);
+        c.failRefresh(true);
+        const release = c.holdNextAccountRead();
+        const refreshed = a.ask(true);
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        release();
+        await refreshed;
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
+    // Codex round 4, blocker 1: B's first read, held at its account read, lands after B's own
+    // Refresh and A's read; B closes, run 1's page lands, then A's Refresh fails.
+    it("#526 two views: B's late first read took the scan over and B closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const releaseB = c.holdNextAccountRead();
+        void b.ask(false);
+        await flush();
+        void b.ask(true);
+        await flush();
+        void a.ask(false);
+        await flush();
+        releaseB();
+        await flush();
+        c.loops[1]!.dispose();
+        await landRun1();
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
     });
 });
