@@ -788,10 +788,11 @@ export class CommitCiDetailService {
             if (!oldest) return;
             this.retireFailedRefreshHooks(oldest);
             this.cache.delete(oldest);
-            // An open view may have its own fetch for the key still out: it keeps its place.
-            const open = (this.scanHooks.get(oldest) ?? []).filter((each) =>
-                each.hooks.isCurrent(),
-            );
+            // An open view whose own fetch for the key is still out keeps its place; with none out,
+            // a view still open reads again to see the key and registers then.
+            const open = this.inflight.has(oldest)
+                ? (this.scanHooks.get(oldest) ?? []).filter((each) => each.hooks.isCurrent())
+                : [];
             if (open.length > 0) this.scanHooks.set(oldest, open);
             else this.scanHooks.delete(oldest);
             this.failedRefreshHooks.delete(oldest);
