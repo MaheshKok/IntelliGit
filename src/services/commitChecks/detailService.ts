@@ -51,16 +51,21 @@ interface ScanState {
     remoteChanged?: true;
 }
 
-/** How the detail service reads overflow-scan pages for a key and tells the newest requester. */
+/** How the detail service reads overflow-scan pages for a key and tells the view that watches. */
 export interface CiFailedScanHooks {
     readonly continueScan: (cursor: CiFailedScanCursor) => Promise<CiFailedScanPage>;
     /** False once the operation that asked may no longer publish. */
     readonly isCurrent: () => boolean;
     /** Receives the detail again after every scan page. */
     readonly onUpdate?: (detail: CommitCiDetail) => void;
+    /**
+     * The view that asked: its newer request replaces this one as the key's requester (#526).
+     * Hooks naming no view are replaced by any newer requester.
+     */
+    readonly viewer?: object;
 }
 
-/** The newest requester of a key: its scan hooks and where its detail is shown. */
+/** A requester of a key: its scan hooks and where its detail is shown. */
 interface ScanRequester {
     hooks: CiFailedScanHooks;
     serve: CiDetailServeContext;
@@ -204,8 +209,10 @@ export interface CommitCiDetailServiceOptions {
 export class CommitCiDetailService {
     private readonly cache = new Map<string, DetailEntry>();
     private readonly inflight = new Map<string, Promise<ServedDetailData>>();
-    // The newest requester's scan hooks per key, so each scan page reaches whoever shows it now.
-    private readonly scanHooks = new Map<string, ScanRequester>();
+    // Each view's newest requester per key, newest last, so a scan page reaches a view still
+    // open on it however many others asked since (#526). A requester joining drops the stale ones
+    // and its own view's older one: at most one per open view, plus the newest if it names none.
+    private readonly scanHooks = new Map<string, ScanRequester[]>();
     // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
     // later page of the key reaches them too, even after a newer requester takes the hooks.
     private readonly failedRefreshHooks = new Map<string, CiFailedScanHooks[]>();
@@ -289,7 +296,17 @@ export class CommitCiDetailService {
         confirm?: () => Promise<void>,
         scan?: CiFailedScanHooks,
     ): Promise<CommitCiDetail> {
-        if (scan) this.scanHooks.set(key, { hooks: scan, serve });
+        if (scan) {
+            // Hooks naming no view (a Refresh's, say) may stay current after their view closed,
+            // so any newer requester replaces them, as before #526.
+            const kept = (this.scanHooks.get(key) ?? []).filter(
+                (each) =>
+                    each.hooks.viewer !== undefined &&
+                    each.hooks.viewer !== scan.viewer &&
+                    each.hooks.isCurrent(),
+            );
+            this.scanHooks.set(key, [...kept, { hooks: scan, serve }]);
+        }
         let data = await this.getData(key, fetchDetail, serve, options, confirm);
         if (scan && data.refreshError !== undefined) {
             // A page may have landed since the failed reply was built, before these hooks were
@@ -303,8 +320,11 @@ export class CommitCiDetailService {
                     ...(data.signInHost !== undefined && { signInHost: data.signInHost }),
                 });
                 if (showsScanning(data)) {
-                    const live = (this.failedRefreshHooks.get(key) ?? []).filter((each) =>
-                        each.isCurrent(),
+                    // A view's newer failed Refresh replaces its older one, which stays current.
+                    const live = (this.failedRefreshHooks.get(key) ?? []).filter(
+                        (each) =>
+                            (scan.viewer === undefined || each.viewer !== scan.viewer) &&
+                            each.isCurrent(),
                     );
                     this.failedRefreshHooks.set(key, [...live, scan]);
                     this.failedRefreshShown.set(key, data);
@@ -494,13 +514,12 @@ export class CommitCiDetailService {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
                         this.startScans(key, entry);
-                        // The newest requester outside the failed-Refresh list missed the held
-                        // pages; a finished scan sends it none later. Read before the fan-out,
-                        // which may drop the list.
-                        const newest = held ? this.scanHooks.get(key) : undefined;
+                        // The newest open requester outside the failed-Refresh list missed the
+                        // held pages; a finished scan sends it none later. Read before the
+                        // fan-out, which may drop the list.
+                        const newest = held ? this.newestOpen(key) : undefined;
                         const missed =
-                            newest?.hooks.isCurrent() &&
-                            !this.failedRefreshHooks.get(key)?.includes(newest.hooks)
+                            newest && !this.failedRefreshHooks.get(key)?.includes(newest.hooks)
                                 ? newest
                                 : undefined;
                         const reply = this.fanOutFetched(key, entry, data, serve);
@@ -868,11 +887,10 @@ export class CommitCiDetailService {
         scan.active = true;
         try {
             while (scan.state === "running") {
-                const requester = this.scanHooks.get(key);
                 const generation = this.captureGeneration(key);
                 const live = this.isScanLive(key, scan, generation);
-                const reader = this.watcher(key, requester);
-                if (!requester || !reader || !live) {
+                const reader = this.watcher(key);
+                if (!reader || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
                     if (this.isScanOwned(key, scan, generation)) {
@@ -882,14 +900,13 @@ export class CommitCiDetailService {
                 }
                 // Serial by design: the gate paces the scan one page at a time (plan §3).
                 // react-doctor-disable-next-line react-doctor/async-await-in-loop
-                const page = await reader.continueScan(scan.cursor);
-                // Read again: a newer request may have replaced the hooks during the await.
-                const latest = this.scanHooks.get(key) ?? requester;
+                const page = await reader.hooks.continueScan(scan.cursor);
+                // Read again: a request may have joined, or the reader's view closed, meanwhile.
                 // A page no open view wants is dropped; the cursor stays for the next request
                 // but keeps the budget the page froze, so a later page cannot raise it.
                 const after = this.captureGeneration(key);
                 const liveAfter = this.isScanLive(key, scan, after);
-                const next = this.watcher(key, latest);
+                const next = this.watcher(key);
                 if (!next || !liveAfter) {
                     freezeBudget(scan, page);
                     // Nothing reads the next page until another view asks, and failed Refreshes
@@ -899,10 +916,10 @@ export class CommitCiDetailService {
                     }
                     return;
                 }
-                // A page the replaced requester could not deliver (its sign-in changed, say), or one
-                // whose reader's view closed while reading, is read again from the same cursor by a
-                // view still open, not shown as a failure (#521). It keeps the budget the page froze.
-                if (readsAgain(page, latest !== requester, reader)) {
+                // A page read through hooks that no longer watch (a newer request joined, or the
+                // reader's view closed) is read again from the same cursor by the view that watches
+                // now, not shown as a failure (#521). It keeps the budget the page froze.
+                if (readsAgain(page, reader.hooks, next.hooks)) {
                     freezeBudget(scan, page);
                     continue;
                 }
@@ -921,9 +938,10 @@ export class CommitCiDetailService {
                 } else {
                     outcome = applyPage(scan, page);
                 }
-                this.publishScanPage(key, entry, latest.hooks, latest.serve);
+                // To the view that watches now, even when a closed view asked last (#526).
+                this.publishScanPage(key, entry, next.hooks, next.serve);
                 // After the updates: a trace sink may invalidate the key synchronously.
-                this.traceScan(outcome, entry.data, requester.serve);
+                this.traceScan(outcome, entry.data, reader.serve);
             }
         } finally {
             scan.active = false;
@@ -931,14 +949,26 @@ export class CommitCiDetailService {
     }
 
     /**
-     * The hooks that read a scan's next page: the newest requester's while its view is open, else
-     * those of a listed failed-Refresh view still open (#521). Undefined when no view that wants
-     * the scan is open, so a closed view's scan stops without telling an open one it stopped.
+     * Who reads a scan's next page and is shown it: the newest requester whose view is open, else
+     * a listed failed-Refresh view still open, shown where the newest requester's detail is
+     * (#521, #526). Undefined when no view that wants the scan is open, so the scan stops without
+     * telling an open view it stopped.
      */
-    private watcher(key: string, newest: ScanRequester | undefined): CiFailedScanHooks | undefined {
-        if (!newest) return undefined;
-        if (newest.hooks.isCurrent()) return newest.hooks;
-        return this.failedRefreshHooks.get(key)?.find((hooks) => hooks.isCurrent());
+    private watcher(key: string): ScanRequester | undefined {
+        const open = this.newestOpen(key);
+        if (open) return open;
+        const listed = this.failedRefreshHooks.get(key)?.find((hooks) => hooks.isCurrent());
+        const serve = this.scanHooks.get(key)?.at(-1)?.serve;
+        return listed && serve && { hooks: listed, serve };
+    }
+
+    /** The newest requester of the key whose view is still open. */
+    private newestOpen(key: string): ScanRequester | undefined {
+        const requesters = this.scanHooks.get(key) ?? [];
+        for (let i = requesters.length - 1; i >= 0; i--) {
+            if (requesters[i]!.hooks.isCurrent()) return requesters[i];
+        }
+        return undefined;
     }
 
     /**
@@ -1041,7 +1071,7 @@ export class CommitCiDetailService {
     private retireFailedRefreshHooks(key: string, runIds?: ReadonlySet<string>): void {
         const listed = this.failedRefreshHooks.get(key);
         const shown = this.failedRefreshShown.get(key);
-        const serve = this.scanHooks.get(key)?.serve;
+        const serve = this.scanHooks.get(key)?.at(-1)?.serve;
         if (!listed || !shown || !serve) return;
         const stops = (run: ServedDetailData["runs"][number]): boolean =>
             isScanning(run.failedScan?.state) && (!runIds || runIds.has(run.id));
@@ -1139,16 +1169,19 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
 }
 
 /**
- * An error page its reader could not deliver: the requester was replaced, or the reader's view
- * stopped watching while reading and another open view's hooks read it instead. This bounds the
- * re-reads: a view never turns current again once it stops watching (an aborted signal stays
- * aborted, generations only rise), so each such reader is passed over once and the caller's
- * watcher, current a moment ago, is never it. A replaced requester's page is read once more by the
- * newer one, as before #521.
+ * An error page read through hooks other than the ones that watch now: a newer request joined
+ * while it was read, or the reader's view stopped watching. The watcher changes only on such an
+ * event, and a view that stopped watching never turns current again (an aborted signal stays
+ * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
+ * them. A replaced requester's page is read once more by the newer one, as before #521.
  */
-function readsAgain(page: CiFailedScanPage, replaced: boolean, reader: CiFailedScanHooks): boolean {
+function readsAgain(
+    page: CiFailedScanPage,
+    reader: CiFailedScanHooks,
+    watcher: CiFailedScanHooks,
+): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
-    return replaced || !reader.isCurrent();
+    return reader !== watcher;
 }
 
 /** Adds a read page's new failed jobs and next cursor to the scan; returns the trace outcome. */

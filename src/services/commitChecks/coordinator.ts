@@ -182,6 +182,8 @@ type LiveFetchOptions = CommitChecksFetchOptions &
     DiscardNotice & {
         isCurrent?: () => boolean;
         sendGuard?: () => boolean;
+        /** The view that asks; its newer read replaces this one as the scan's requester (#526). */
+        viewer?: object;
         /**
          * Cache first, but a commit cached as an error or as a partial read is asked again: one read
          * either way.
@@ -758,6 +760,7 @@ export class CommitChecksCoordinator {
                         }
                     },
                     isCurrent: live,
+                    viewer: options.viewer,
                     onUpdate:
                         onScanUpdate &&
                         ((update) => {

@@ -53,6 +53,8 @@ export interface CommitCiDetailSource {
             DiscardNotice & {
                 /** The view's own liveness check: false once it closed or moved on (#521). */
                 isCurrent?: () => boolean;
+                /** The view that asks; its newer read replaces this one as the scan's requester. */
+                viewer?: object;
             },
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
@@ -295,7 +297,7 @@ export async function answerCommitCiDetailRequest(
                     try {
                         reply = await source.getDetail(
                             hash,
-                            { force: false, isCurrent: stillWatched },
+                            { force: false, isCurrent: stillWatched, viewer: loops },
                             ctx,
                             onScan,
                         );
@@ -366,7 +368,7 @@ export async function answerCommitCiDetailRequest(
             (onScanUpdate, onDiscarded) =>
                 source.getDetail(
                     hash,
-                    { force: false, onDiscarded, isCurrent: stillWatched },
+                    { force: false, onDiscarded, isCurrent: stillWatched, viewer: loops },
                     ctx,
                     onScanUpdate,
                 ),
@@ -385,7 +387,7 @@ export async function answerCommitCiDetailRequest(
             ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
             : source.getDetail(
                   hash,
-                  { force: force === true, onDiscarded, isCurrent: stillWatched },
+                  { force: force === true, onDiscarded, isCurrent: stillWatched, viewer: loops },
                   ctx,
                   onScanUpdate,
               ),
