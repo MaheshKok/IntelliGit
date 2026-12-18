@@ -2818,7 +2818,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // Codex review of the doorbell build, P3: a view closed before a late scan error starts no
     // re-read for it.
     it("#504 doorbell: a view closed before a scan's account-changed error starts no re-read", async () => {
-        // A forced Refresh: its read takes no isCurrent, so its hooks still hear the scan.
+        // A forced Refresh: since #527 its read carries the view's isCurrent, so its hooks go stale
+        // with the view and hear nothing of the scan; before, they still heard it.
         const a = c.view();
         void a.ask(true);
         await flush();
@@ -2831,8 +2832,8 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
             await settlePages(0, "land");
             expect(
                 c.delivered.some((detail) => detail.error === ACCOUNT_CHANGED),
-                "setup: the scan's error reached the closed view's hooks",
-            ).toBe(true);
+                "#527: the scan's error reaches none of the closed view's hooks",
+            ).toBe(false);
             expect(a.post.mock.calls.length, "the closed view is posted nothing").toBe(posts);
             expect(reads, "no re-read starts for a closed view").not.toHaveBeenCalled();
         } finally {
@@ -4340,6 +4341,70 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
         expect(states(a.last()), "viewer order: A sees both scans end").toEqual(["done", "done"]);
     });
 
+    // The requester list on its own: no Refresh fails, so only that list can lose A's newer read.
+    it("#527 viewer order: a view's older plain read that lands after its newer one leaves the scan to the newer one", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        const releaseOlder = c.holdNextAccountRead();
+        void a.ask(false);
+        await flush();
+        void a.ask(false);
+        await flush();
+        releaseOlder();
+        await flush();
+        await landRun1();
+        c.pages.find((page) => page.url === "page-12")?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "viewer order: A's newest request sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
+    });
+
+    // The failed-Refresh list on its own: another view B asks last, so A hears the scan only
+    // through its listed Refresh hooks, which A's older read must not replace.
+    it("#527 viewer order: with another view asking last, A's listed Refresh still hears the scan end", async () => {
+        c.fences.dispose();
+        vi.useFakeTimers({ toFake: ["Date"] });
+        c = setup();
+        const start = Date.now();
+        const a = c.view(false);
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        vi.setSystemTime(start + 60_000);
+        const releasePlain = c.holdNextAccountRead();
+        void a.ask(false);
+        await flush();
+        let failForced!: (error: Error) => void;
+        vi.mocked(c.provider.getDetail!).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (failForced = reject)),
+        );
+        const refreshed = a.ask(true);
+        await flush();
+        releasePlain();
+        await flush();
+        failForced(new Error("forge unreachable"));
+        await refreshed;
+        await flush();
+        expect(a.last()?.refreshError, "setup: A's Refresh failed").toBeDefined();
+        // B reads the entry while it is fresh again, so it joins the same scans.
+        vi.setSystemTime(start);
+        void c.view().ask(false);
+        await flush();
+        await landRun1();
+        c.pages.find((page) => page.url === "page-12")?.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "viewer order: A's failed Refresh sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
+    });
+
     // Codex round 5 case 4: the probe's red line was `expected 'running' to deeply equal
     // 'stopped'` after 12 injected HTTP 500s and 13 reads of `page-11`.
     it("#527 case 4: one view's own ladder re-reads do not read an error page again", async () => {
@@ -4366,5 +4431,24 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
             },
             "case 4: the error page is read once and its scan shows stopped",
         ).toEqual({ reads: 1, state: "stopped" });
+    });
+
+    // Control for case 4: the view's older read went stale (a provider reset) while it read the
+    // page, so the error is no answer and the view's newer read asks the page again (#521).
+    it("#527 case 4 control: an error page read through a view's own read that went stale is read again", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        c.resetProviders();
+        vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        await flush();
+        c.pages[0]!.fail(new Error("HTTP 500"));
+        await flush();
+        expect(
+            urls().filter((url) => url === "page-11").length,
+            "case 4 control: the stale read's error page is read again by the newer read",
+        ).toBe(2);
     });
 });

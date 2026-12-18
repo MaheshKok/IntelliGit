@@ -79,7 +79,7 @@ type Path = "refresh" | "snapshot" | "rules" | "usual";
  * The real GitHub provider behind the real request gate and coordinator; its sign-in waits. Only
  * the path under test reaches the forge: the others read nothing or are switched off.
  */
-function setup(path: Path) {
+function setup(path: Path, swallowFailures = false) {
     const signIn = deferred();
     const entered = deferred();
     // A read refused while its view is open would retry without end; the sign-in gives up after
@@ -96,18 +96,32 @@ function setup(path: Path) {
             scopes: ["repo"],
         };
     });
-    // The forge: every request that reaches it is recorded. Nothing runs and nothing is required.
-    const requests = vi.fn(async (_url: string): Promise<FetchResponse> => ({
+    // The forge: every request that reaches it is recorded. Nothing runs and nothing is required;
+    // the running run's workflow last succeeded in five minutes.
+    const requests = vi.fn(async (url: string): Promise<FetchResponse> => ({
         statusCode: 200,
         headers: {},
-        body: {
-            total_count: 0,
-            workflow_runs: [],
-            check_runs: [],
-            statuses: [],
-            contexts: [],
-            checks: [],
-        },
+        body: url.includes("/actions/workflows/7/runs?")
+            ? {
+                  total_count: 1,
+                  workflow_runs: [
+                      {
+                          id: 99,
+                          name: "CI",
+                          run_started_at: "2026-11-30T00:00:00Z",
+                          updated_at: "2026-11-30T00:05:00Z",
+                      },
+                  ],
+              }
+            : {
+                  total_count: 0,
+                  workflow_runs: [],
+                  jobs: [],
+                  check_runs: [],
+                  statuses: [],
+                  contexts: [],
+                  checks: [],
+              },
     }));
     const meta = gatedFetchWithMeta(
         new CommitChecksRequestGateRegistry("cooling down"),
@@ -136,7 +150,13 @@ function setup(path: Path) {
         ...(path === "refresh" && { getDetail: real.getDetail.bind(real) }),
         ...((path === "rules" || path === "usual") && { getDetail: async () => runningDetail() }),
         ...(path === "rules" && { getRequiredChecks: real.getRequiredChecks.bind(real) }),
-        ...(path === "usual" && { getUsualDuration: real.getUsualDuration.bind(real) }),
+        // A provider may turn a failed request into an answer; a refused one must still not count.
+        ...(path === "usual" && {
+            getUsualDuration: swallowFailures
+                ? (ref: ProviderRepoRef, run: never) =>
+                      real.getUsualDuration(ref, run).catch(() => null)
+                : real.getUsualDuration.bind(real),
+        }),
     } as CommitChecksProvider;
     const generations = new CiGenerations();
     const coordinator = new CommitChecksCoordinator(
@@ -243,6 +263,25 @@ describe("#527 a view that joined a read whose starter closed still gets its own
             { status: joined?.requiredStatus, branch: joined?.defaultBranch },
             "the joined view gets main's merge rule",
         ).toEqual({ status: "known", branch: "main" });
+        expect(await first, "the closed starter answers nothing").toBeUndefined();
+    });
+
+    it("#527 usual: the joined view gets the run's usual duration, even from a provider that answers a refused request", async () => {
+        const s = setup("usual", true);
+        let firstOpen = true;
+        const first = s.read(() => firstOpen);
+        await s.entered.promise;
+        const second = s.read(() => true);
+        await flush();
+        expect(s.sessionReads(), "setup: the second view joined the first view's read").toBe(1);
+        firstOpen = false;
+        s.signIn.resolve();
+
+        const joined = await second;
+        expect(
+            joined?.runs[0]?.usualDurationMs,
+            "the joined view gets the run's usual duration of five minutes",
+        ).toBe(300_000);
         expect(await first, "the closed starter answers nothing").toBeUndefined();
     });
 });
