@@ -116,6 +116,23 @@ describe("CommitCiDetailService", () => {
         ).toEqual([`${KEY}2`]);
     });
 
+    // CodeRabbit on #526: a view open on an evicted key with no fetch out reads again to see it,
+    // and that read registers again; a kept record would outlive the view's close.
+    it("#526: an evicted key with no fetch out keeps no open view's scan requester either", async () => {
+        const details = new CommitCiDetailService({ maxEntries: 1 });
+        const hooks = (): CiFailedScanHooks => ({
+            continueScan: async () => ({ failed: [] }),
+            isCurrent: () => true,
+            viewer: {},
+        });
+        await details.getOrFetch(KEY, async () => detail(), SERVE, {}, undefined, hooks());
+        await details.getOrFetch(`${KEY}2`, async () => detail(), SERVE, {}, undefined, hooks());
+        expect(
+            [...details["scanHooks"].keys()],
+            "only the cached key keeps its requesters",
+        ).toEqual([`${KEY}2`]);
+    });
+
     it("a cache-only read never joins an in-flight fetch", async () => {
         const { service: details } = service();
         const pending = deferred<CommitCiDetailData>();
