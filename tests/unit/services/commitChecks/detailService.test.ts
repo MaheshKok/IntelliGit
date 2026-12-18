@@ -85,6 +85,21 @@ describe("CommitCiDetailService", () => {
         expect(fetchDetail).toHaveBeenCalledTimes(1);
     });
 
+    it("#526: an evicted key keeps no scan requester", async () => {
+        const details = new CommitCiDetailService({ maxEntries: 1 });
+        const hooks = (): CiFailedScanHooks => ({
+            continueScan: async () => ({ failed: [] }),
+            isCurrent: () => true,
+            viewer: {},
+        });
+        await details.getOrFetch(KEY, async () => detail(), SERVE, {}, undefined, hooks());
+        await details.getOrFetch(`${KEY}2`, async () => detail(), SERVE, {}, undefined, hooks());
+        expect(
+            [...details["scanHooks"].keys()],
+            "only the cached key keeps its requesters",
+        ).toEqual([`${KEY}2`]);
+    });
+
     it("a cache-only read never joins an in-flight fetch", async () => {
         const { service: details } = service();
         const pending = deferred<CommitCiDetailData>();

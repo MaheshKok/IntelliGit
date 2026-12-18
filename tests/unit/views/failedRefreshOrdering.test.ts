@@ -4119,6 +4119,25 @@ describe("#526 two views: an open view keeps its scan when another view that too
         );
     });
 
+    // No failed Refresh here, so A has no listed fallback: only the requester list keeps it.
+    it("#526 three plain views: B and C took A's scan over in turn and both closed; A's scan ends done", async () => {
+        const a = c.view();
+        const b = c.view();
+        const third = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        void third.ask(false);
+        await flush();
+        c.loops[1]!.dispose();
+        c.loops[2]!.dispose();
+        await landRun1();
+        expect(await finish(a), "A, still open, reads run 1's next page and sees both end").toEqual(
+            { asked: true, states: ["done", "done"] },
+        );
+    });
+
     it("#526 every view closed: no further scan page or detail request is sent", async () => {
         const a = c.view();
         const b = c.view();
