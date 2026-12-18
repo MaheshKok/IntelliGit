@@ -272,10 +272,10 @@ function setup() {
             return {
                 post,
                 last: () => post.mock.calls.at(-1)?.[0]?.detail as CommitCiDetail | undefined,
-                ask: (force: boolean) =>
+                ask: (force: boolean, hash = HASH) =>
                     answerCommitCiDetailRequest(
                         source as never,
-                        { requestId: 1, repoKey: "/repo", hash: HASH, force },
+                        { requestId: 1, repoKey: "/repo", hash, force },
                         post,
                         requests,
                     ),
@@ -3966,5 +3966,29 @@ describe("#526 window: the page lands while the failing Refresh waits on its acc
         c.pages[1]!.land({ failed: [] });
         await flush();
         expect(states(a.last()), "the open view sees both scans end").toEqual(["done", "done"]);
+    });
+
+    // The other side of the window test: a view that moved on to another commit no longer
+    // watches the first one, so that commit's scan asks no more pages (#521).
+    it("#526: a view that moved to another commit asks no more scan pages for the first", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(
+            c.pages.map((page) => page.runId),
+            "setup: both scans wait on a page",
+        ).toEqual(["1", "2"]);
+        // The other commit's read fails, so it starts no scans of its own.
+        c.failRefresh(true);
+        void a.ask(false, "b".repeat(40));
+        await flush();
+        c.failRefresh(false);
+        const before = c.pages.length;
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(c.pages.length, "the first commit's scan asks no more pages").toBe(before);
     });
 });

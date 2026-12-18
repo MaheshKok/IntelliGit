@@ -902,7 +902,7 @@ export class CommitCiDetailService {
                 // A page the replaced requester could not deliver (its sign-in changed, say), or one
                 // whose reader's view closed while reading, is read again from the same cursor by a
                 // view still open, not shown as a failure (#521). It keeps the budget the page froze.
-                if (readsAgain(page, latest !== requester, reader, next)) {
+                if (readsAgain(page, latest !== requester, reader)) {
                     freezeBudget(scan, page);
                     continue;
                 }
@@ -1140,20 +1140,15 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
 
 /**
  * An error page its reader could not deliver: the requester was replaced, or the reader's view
- * closed while reading and `next`, another open view's hooks, reads it instead. A view never
- * turns current again once closed (an aborted request stays aborted, generations only rise), so
- * each closed reader is passed over once; `next !== reader` stops a reader that did from reading
- * its own failed page again in a loop. A replaced requester's page is read once more by the newer
- * one, as before #521.
+ * stopped watching while reading and another open view's hooks read it instead. This bounds the
+ * re-reads: a view never turns current again once it stops watching (an aborted signal stays
+ * aborted, generations only rise), so each such reader is passed over once and the caller's
+ * watcher, current a moment ago, is never it. A replaced requester's page is read once more by the
+ * newer one, as before #521.
  */
-function readsAgain(
-    page: CiFailedScanPage,
-    replaced: boolean,
-    reader: CiFailedScanHooks,
-    next: CiFailedScanHooks,
-): boolean {
+function readsAgain(page: CiFailedScanPage, replaced: boolean, reader: CiFailedScanHooks): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
-    return replaced || (!reader.isCurrent() && next !== reader);
+    return replaced || !reader.isCurrent();
 }
 
 /** Adds a read page's new failed jobs and next cursor to the scan; returns the trace outcome. */
