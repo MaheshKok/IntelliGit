@@ -600,6 +600,8 @@ describe("answerCommitCiDetailRequest", () => {
                 isCurrent: expect.any(Function),
                 // The asking view, so its newer read replaces this one as the scan's requester.
                 viewer: loops,
+                // The request's rank, taken when it began (#527).
+                order: expect.any(Number),
             },
             expect.objectContaining({ repoKey: "/repo" }),
             expect.any(Function),
@@ -679,6 +681,8 @@ describe("answerCommitCiDetailRequest", () => {
                 onDiscarded: expect.any(Function),
                 isCurrent: expect.any(Function),
                 viewer: loops,
+                // Re-reads keep the rank the request took when it began (#527).
+                order: getDetail.mock.calls[0]![1].order,
             };
             expect(getDetail.mock.calls.slice(1).map(([, options]) => options)).toEqual([
                 reread,

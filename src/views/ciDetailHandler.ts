@@ -6,7 +6,7 @@ import { AsyncResource } from "node:async_hooks";
 import * as vscode from "vscode";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CiActionFenceStore } from "../services/commitChecks/ciActionFence";
-import type { CiActionOutcome } from "../services/commitChecks/ciActions";
+import type { CiActionOutcome, CiRefreshingView } from "../services/commitChecks/ciActions";
 import type {
     CiAnnotationsAccess,
     CiDiagnosticsTarget,
@@ -55,6 +55,8 @@ export interface CommitCiDetailSource {
                 isCurrent?: () => boolean;
                 /** The view that asks; its newer read replaces this one as the scan's requester. */
                 viewer?: object;
+                /** When the view's request began: its older request landing late replaces none. */
+                order?: number;
             },
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
@@ -128,12 +130,16 @@ export interface CiActionAccess {
         ctx: CiOperationContext,
         currentRepoKey: () => string,
     ): Promise<CiActionOutcome>;
-    /** The Refresh button: ends a "not seen yet" fence, then fetches with `force`. */
+    /**
+     * The Refresh button: ends a "not seen yet" fence, then fetches with `force`. `view` is the
+     * asking view's liveness check and identity, as its ordinary reads carry them (#527).
+     */
     refresh(
         hash: string,
         ctx: CiOperationContext,
         onScanUpdate?: (detail: CommitCiDetail) => void,
         onDiscarded?: () => void,
+        view?: CiRefreshingView,
     ): Promise<CommitCiDetail | undefined>;
     /** The docs page on tokens that can re-run or cancel; absent when it cannot be named. */
     helpUrl?: string;
@@ -145,6 +151,9 @@ interface CiLogAccess {
     /** The store key and download record of a job's log; undefined when no provider has logs. */
     target(hash: string, job: CiLogJob, ctx: CiOperationContext): Promise<CiLogTarget | undefined>;
 }
+
+/** Checks tab requests begun in this window; ranks one view's requests (#527). */
+let requestsBegun = 0;
 
 /**
  * Validates a `requestCommitCiDetail` message, fetches the detail and posts the reply,
@@ -181,6 +190,8 @@ export async function answerCommitCiDetailRequest(
     if (!isE2eControlChannelActive()) return;
     if (repoKey !== source.repoKey()) return;
     const stopped = loops.start(requestId, `${repoKey}\n${hash}`);
+    // Taken before any await, so a request that waits longer than a newer one still ranks below it.
+    const order = ++requestsBegun;
     const watched = loops.watched();
     const ctx: CiOperationContext = source.generations?.capture(repoKey) ?? {
         repoKey,
@@ -297,7 +308,7 @@ export async function answerCommitCiDetailRequest(
                     try {
                         reply = await source.getDetail(
                             hash,
-                            { force: false, isCurrent: stillWatched, viewer: loops },
+                            { force: false, isCurrent: stillWatched, viewer: loops, order },
                             ctx,
                             onScan,
                         );
@@ -368,7 +379,7 @@ export async function answerCommitCiDetailRequest(
             (onScanUpdate, onDiscarded) =>
                 source.getDetail(
                     hash,
-                    { force: false, onDiscarded, isCurrent: stillWatched, viewer: loops },
+                    { force: false, onDiscarded, isCurrent: stillWatched, viewer: loops, order },
                     ctx,
                     onScanUpdate,
                 ),
@@ -384,10 +395,20 @@ export async function answerCommitCiDetailRequest(
     }
     await read((onScanUpdate, onDiscarded) =>
         force === true && source.actions
-            ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded)
+            ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded, {
+                  isCurrent: stillWatched,
+                  viewer: loops,
+                  order,
+              })
             : source.getDetail(
                   hash,
-                  { force: force === true, onDiscarded, isCurrent: stillWatched, viewer: loops },
+                  {
+                      force: force === true,
+                      onDiscarded,
+                      isCurrent: stillWatched,
+                      viewer: loops,
+                      order,
+                  },
                   ctx,
                   onScanUpdate,
               ),

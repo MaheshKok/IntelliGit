@@ -164,6 +164,26 @@ function unread(history: CiHistory): CiHistory {
  */
 class StaleCallerError extends Error {}
 
+/**
+ * Sends `send` with `live` asked again inside the request gate, after the sign-in wait and any
+ * wait for a slot. A refusal there is not an answer, even one a provider turned into a result: it
+ * rejects with {@link StaleCallerError}, so a caller that joined the read and is live reads on its
+ * own (#521, #527). Once refused, every later request of `send` is refused too.
+ */
+async function sendWhileLive<T>(live: () => boolean, send: () => Promise<T>): Promise<T> {
+    let refused = false;
+    try {
+        const result = await withSendGuard(() => {
+            if (!live()) refused = true;
+            return !refused;
+        }, send);
+        if (refused) throw new StaleCallerError();
+        return result;
+    } catch (err) {
+        throw refused ? new StaleCallerError() : err;
+    }
+}
+
 /** Tells a read discarded in flight from a genuinely empty one; both return undefined (#522). */
 export interface DiscardNotice {
     /**
@@ -184,6 +204,8 @@ type LiveFetchOptions = CommitChecksFetchOptions &
         sendGuard?: () => boolean;
         /** The view that asks; its newer read replaces this one as the scan's requester (#526). */
         viewer?: object;
+        /** When the viewer's request began: its older request landing late replaces none (#527). */
+        order?: number;
         /**
          * Cache first, but a commit cached as an error or as a partial read is asked again: one read
          * either way.
@@ -689,7 +711,11 @@ export class CommitChecksCoordinator {
                   return detail;
               }
             : async (): Promise<CiDetailFetch> =>
-                  floorDetail(await this.fetchSnapshot(match, hash, options), provider.id);
+                  // Asked inside the request gate too, as the branch above is (#527).
+                  floorDetail(
+                      await this.fetchSnapshot(match, hash, { ...options, sendGuard: live }),
+                      provider.id,
+                  );
         const serve = { repoKey: ctx.repoKey, capabilities: provider.capabilities };
         const continueFailedScan = provider.continueFailedScan?.bind(provider);
         const unavailable = (error: string): CommitCiDetail =>
@@ -761,6 +787,7 @@ export class CommitChecksCoordinator {
                     },
                     isCurrent: live,
                     viewer: options.viewer,
+                    order: options.order,
                     onUpdate:
                         onScanUpdate &&
                         ((update) => {
@@ -896,7 +923,7 @@ export class CommitChecksCoordinator {
                 const usual = await this.detailService.usualDurations.get(
                     usualCacheKey(account === undefined ? scope : `${scope}|${account}`, run),
                     async () => {
-                        const found = await getUsualDuration(ref, run);
+                        const found = await sendWhileLive(live, () => getUsualDuration(ref, run));
                         // A throw here is a rejected fetch, which the cache drops.
                         await confirm();
                         return found;
@@ -904,7 +931,9 @@ export class CommitChecksCoordinator {
                 );
                 runs.push(applyUsual(run, usual));
             } catch (err) {
-                if (err instanceof AccountChangedError) throw err;
+                // A refused lookup stops this detail's fetch: a caller that joined it reads again.
+                if (err instanceof AccountChangedError || err instanceof StaleCallerError)
+                    throw err;
                 runs.push(run);
             }
         }
@@ -946,7 +975,10 @@ export class CommitChecksCoordinator {
                 async () => {
                     // The Git read and the account check were awaited: a caller gone stale sends nothing.
                     if (!live()) throw new StaleCallerError();
-                    const rule = await getRequiredChecks(ref, branch.name);
+                    // Asked again after the sign-in wait (#527); a caller that joined reads again.
+                    const rule = await sendWhileLive(live, () =>
+                        getRequiredChecks(ref, branch.name),
+                    );
                     // A throw here is a rejected fetch, which the cache drops.
                     await confirm();
                     return rule;
@@ -954,6 +986,11 @@ export class CommitChecksCoordinator {
             );
             return { checks, defaultBranchUnknown: false, defaultBranch: branch.name };
         } catch (err) {
+            // Joined a read whose caller went stale: a caller still live reads on its own, so a
+            // scan update, which has no read-again of its own, is not dropped (#527).
+            if (err instanceof StaleCallerError && live()) {
+                return this.readRequired(match, account, confirm, live);
+            }
             if (err instanceof AccountChangedError || err instanceof StaleCallerError) throw err;
             return { checks: UNKNOWN_REQUIRED, defaultBranchUnknown: false };
         }

@@ -138,6 +138,16 @@ export async function runCiAction(
     return { outcome: "ok" };
 }
 
+/** The view a Refresh is for, as its ordinary reads name it to the coordinator (#527). */
+export interface CiRefreshingView {
+    /** False once the view closed or moved on. */
+    isCurrent: () => boolean;
+    /** The view that asks. */
+    viewer: object;
+    /** When the view's request began: its older request landing late replaces none. */
+    order: number;
+}
+
 /**
  * The user's Refresh on the Checks tab: a target that reads "not seen yet" ends its fence
  * first, so the fetched result is shown and cached by the normal rules; before that the
@@ -148,6 +158,8 @@ export async function runCiAction(
  * @param ctx - The operation's context.
  * @param onScanUpdate - Receives the detail again after each failed-job overflow scan page.
  * @param onDiscarded - Called when the fetch was discarded in flight rather than found empty.
+ * @param view - The asking view's liveness check and identity: a closed view's Refresh sends no
+ *   request, and its scan hooks go stale with the view and replace its own older ones (#527).
  */
 export async function refreshCiDetail(
     deps: Pick<CiActionDeps, "coordinator" | "fences">,
@@ -155,12 +167,18 @@ export async function refreshCiDetail(
     ctx: CiOperationContext,
     onScanUpdate?: (detail: CommitCiDetail) => void,
     onDiscarded?: () => void,
+    view?: CiRefreshingView,
 ): Promise<CommitCiDetail | undefined> {
     const fence = deps.fences.fenceFor(ctx.repoKey, hash);
     if (fence && (await deps.fences.endByUserRefresh(ctx.repoKey, hash, fence.targetId))) {
         await invalidateQuietly(deps, hash);
     }
-    return deps.coordinator.getDetail(hash, { force: true, onDiscarded }, ctx, onScanUpdate);
+    return deps.coordinator.getDetail(
+        hash,
+        { force: true, onDiscarded, ...view },
+        ctx,
+        onScanUpdate,
+    );
 }
 
 /**
