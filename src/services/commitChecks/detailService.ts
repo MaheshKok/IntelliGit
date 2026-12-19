@@ -63,6 +63,8 @@ export interface CiFailedScanHooks {
      * Hooks naming no view are replaced by any newer requester.
      */
     readonly viewer?: object;
+    /** When the view's request began: its older request landing late replaces none (#527). */
+    readonly order?: number;
 }
 
 /** A requester of a key: its scan hooks and where its detail is shown. */
@@ -296,10 +298,11 @@ export class CommitCiDetailService {
         confirm?: () => Promise<void>,
         scan?: CiFailedScanHooks,
     ): Promise<CommitCiDetail> {
-        if (scan) {
-            // Hooks naming no view (a Refresh's, say) may stay current after their view closed,
-            // so any newer requester replaces them, as before #526.
-            const kept = (this.scanHooks.get(key) ?? []).filter(
+        const requesters = this.scanHooks.get(key) ?? [];
+        if (scan && !requesters.some((each) => newerOfSameView(each.hooks, scan))) {
+            // Hooks naming no view may stay current after their view closed, so any newer
+            // requester replaces them, as before #526.
+            const kept = requesters.filter(
                 (each) =>
                     each.hooks.viewer !== undefined &&
                     each.hooks.viewer !== scan.viewer &&
@@ -319,9 +322,10 @@ export class CommitCiDetailService {
                     refreshError: data.refreshError,
                     ...(data.signInHost !== undefined && { signInHost: data.signInHost }),
                 });
-                if (showsScanning(data)) {
+                const listed = this.failedRefreshHooks.get(key) ?? [];
+                if (showsScanning(data) && !listed.some((each) => newerOfSameView(each, scan))) {
                     // A view's newer failed Refresh replaces its older one, which stays current.
-                    const live = (this.failedRefreshHooks.get(key) ?? []).filter(
+                    const live = listed.filter(
                         (each) =>
                             (scan.viewer === undefined || each.viewer !== scan.viewer) &&
                             each.isCurrent(),
@@ -1176,11 +1180,13 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
 }
 
 /**
- * An error page read through hooks other than the ones that watch now: a newer request joined
+ * An error page read through hooks other than the ones that watch now: another request joined
  * while it was read, or the reader's view stopped watching. The watcher changes only on such an
  * event, and a view that stopped watching never turns current again (an aborted signal stays
  * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
- * them. A replaced requester's page is read once more by the newer one, as before #521.
+ * them. A replaced requester's page is read once more by the newer one, as before #521. A re-read
+ * of the reader's own request, while the reader is still current, is no such event: a view's
+ * ladder re-reads replace its hooks without any user action, so the error is its answer (#527).
  */
 function readsAgain(
     page: CiFailedScanPage,
@@ -1188,7 +1194,27 @@ function readsAgain(
     watcher: CiFailedScanHooks,
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
+    if (
+        reader.viewer !== undefined &&
+        reader.viewer === watcher.viewer &&
+        reader.order === watcher.order &&
+        reader.isCurrent()
+    ) {
+        return false;
+    }
     return reader !== watcher;
+}
+
+/** `each` is the same view's read begun after `hooks`' own, and is still current (#527). */
+function newerOfSameView(each: CiFailedScanHooks, hooks: CiFailedScanHooks): boolean {
+    return (
+        hooks.viewer !== undefined &&
+        each.viewer === hooks.viewer &&
+        each.order !== undefined &&
+        hooks.order !== undefined &&
+        each.order > hooks.order &&
+        each.isCurrent()
+    );
 }
 
 /** Adds a read page's new failed jobs and next cursor to the scan; returns the trace outcome. */
