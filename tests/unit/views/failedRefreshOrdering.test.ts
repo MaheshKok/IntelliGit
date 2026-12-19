@@ -4521,4 +4521,67 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
             "case 4 control: the stale read's error page is read again by the newer read",
         ).toBe(2);
     });
+
+    // Codex review of the #527 fix, round 2 blocker: a separate Refresh of the same view is a new
+    // request, not a ladder re-read, so an error page its older read brings back is read again.
+    it("#527 case 4 control: an error page read through a view's older request is read again by its newer Refresh", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        void a.ask(true);
+        await flush();
+        c.pages[0]!.fail(new Error("HTTP 500"));
+        await flush();
+        expect(
+            urls().filter((url) => url === "page-11").length,
+            "case 4 control: the older request's error page is read again by the Refresh",
+        ).toBe(2);
+        for (const page of c.pages.slice(1)) page.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "case 4 control: A's Refresh sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
+    });
+
+    // Codex review of the #527 fix, round 2: the re-read an account-changed error rings keeps its
+    // request's rank, so held until after the view's newer Refresh it replaces none of its hooks.
+    it("#527 viewer order: an error's re-read held past the view's newer Refresh leaves the scan to the Refresh", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        c.signInElsewhere("other");
+        // The re-read registers its hooks after its account read, so that read is the one held:
+        // the first one after the error reached A.
+        const rereadAccount = deferred<void>();
+        let holding = false;
+        const accountKey = c.provider.accountKey.bind(c.provider);
+        vi.spyOn(c.provider, "accountKey").mockImplementation(async (...args) => {
+            if (!holding && c.delivered.some((detail) => detail.error === ACCOUNT_CHANGED)) {
+                holding = true;
+                await rereadAccount.promise;
+            }
+            return accountKey(...args);
+        });
+        await landRun1();
+        expect(
+            c.delivered.some((detail) => detail.error === ACCOUNT_CHANGED),
+            "setup: the scan's account-changed error reached A",
+        ).toBe(true);
+        void a.ask(true);
+        await flush();
+        expect(holding, "setup: the re-read waits on its account read").toBe(true);
+        rereadAccount.resolve();
+        await flush();
+        // Every page still out ends its scan (the first one, page-11 under reader, was landed).
+        for (const page of c.pages.slice(2)) page.land({ failed: [] });
+        c.pages[1]!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "viewer order: A's Refresh sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
+    });
 });
