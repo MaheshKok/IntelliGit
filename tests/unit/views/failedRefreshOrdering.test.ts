@@ -4317,16 +4317,27 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
             );
             return { status: "known", names: [] };
         });
+        // Counted from here: the setup's reads used the failing rule.
+        vi.mocked(c.provider.getRequiredChecks!).mockClear();
         let open = true;
         void c.openReader(() => open);
         await flush();
         c.pages[0]!.land({ failed: [] });
         c.pages[1]!.land({ failed: [] });
         await flush();
+        const rules = vi.mocked(c.provider.getRequiredChecks!);
+        expect(rules, "setup: one rule read waits on the gate").toHaveBeenCalledTimes(1);
         open = false;
         ruleWait.resolve();
         await flush();
         expect(states(a.last()), "item 3: A sees both scans end").toEqual(["done", "done"]);
+        expect(
+            { reads: rules.mock.calls.length, sent: forge.mock.calls.length },
+            "item 3: the closed reader's read is refused and A's own read sends the one request",
+        ).toEqual({ reads: 2, sent: 1 });
+        expect(a.last()?.requiredStatus, "item 3: A's last update has the merge rule").toBe(
+            "known",
+        );
     });
 
     // Codex round 5 case 3: the probe's red line was
