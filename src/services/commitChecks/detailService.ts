@@ -1197,6 +1197,7 @@ function readsAgain(
     if (
         reader.viewer !== undefined &&
         reader.viewer === watcher.viewer &&
+        reader.order !== undefined &&
         reader.order === watcher.order &&
         reader.isCurrent()
     ) {
