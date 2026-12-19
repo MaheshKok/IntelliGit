@@ -85,10 +85,15 @@ function setup(path: Path, swallowFailures = false) {
     // A read refused while its view is open would retry without end; the sign-in gives up after
     // 20 reads so such a test ends on its assertion instead of hanging.
     let sessionReads = 0;
+    // Sign-in reads wait on this; `holdNextSignIn` swaps in a new wait for the reads after it.
+    let signInWait = signIn.promise;
+    let enteredAgain: (() => void) | undefined;
     ui.session.mockImplementation(async () => {
         if (++sessionReads > 20) throw new Error("sign-in read without end");
         entered.resolve();
-        await signIn.promise;
+        const wait = signInWait;
+        enteredAgain?.();
+        await wait;
         return {
             id: "session",
             accessToken: "gh-token",
@@ -187,6 +192,14 @@ function setup(path: Path, swallowFailures = false) {
         read,
         sent: () => requests.mock.calls.length,
         sessionReads: () => sessionReads,
+        /** Holds the sign-in reads from the next one on, until `release`. */
+        holdNextSignIn: () => {
+            const held = deferred();
+            const next = deferred();
+            signInWait = held.promise;
+            enteredAgain = () => next.resolve();
+            return { entered: next.promise, release: () => held.resolve() };
+        },
     };
 }
 
@@ -264,6 +277,30 @@ describe("#527 a view that joined a read whose starter closed still gets its own
             "the joined view gets main's merge rule",
         ).toEqual({ status: "known", branch: "main" });
         expect(await first, "the closed starter answers nothing").toBeUndefined();
+    });
+
+    // Codex round 3 on the #527 fix: the joined view's own read is guarded by its own liveness.
+    it("#527 rules: a joined view closed during its own read's sign-in wait sends no GitHub request", async () => {
+        const s = setup("rules");
+        let firstOpen = true;
+        let secondOpen = true;
+        const first = s.read(() => firstOpen);
+        await s.entered.promise;
+        const second = s.read(() => secondOpen);
+        await flush();
+        expect(s.sessionReads(), "setup: the second view joined the first view's rule read").toBe(
+            1,
+        );
+        const again = s.holdNextSignIn();
+        firstOpen = false;
+        s.signIn.resolve();
+        await again.entered;
+        secondOpen = false;
+        again.release();
+        await Promise.allSettled([first, second]);
+        await flush();
+
+        expect(s.sent(), "rules: neither closed view sends a GitHub request").toBe(0);
     });
 
     it("#527 usual: the joined view gets the run's usual duration, even from a provider that answers a refused request", async () => {
