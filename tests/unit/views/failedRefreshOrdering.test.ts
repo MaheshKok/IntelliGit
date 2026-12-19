@@ -264,6 +264,14 @@ function setup() {
                 { force: false, isCurrent: isOpen, onDiscarded },
                 generations.capture("/repo"),
             ),
+        /** A plain read naming `viewer` but no request rank, as a caller other than the view may. */
+        viewerRead: (viewer: object) =>
+            coordinator.getDetail(
+                HASH,
+                { force: false, isCurrent: () => true, viewer },
+                generations.capture("/repo"),
+                () => {},
+            ),
         /** A forced read outside any view, current while `isOpen` says so. */
         refreshFor: (isOpen: () => boolean) =>
             coordinator.getDetail(
@@ -4583,5 +4591,22 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
             "done",
             "done",
         ]);
+    });
+
+    // cubic on #528: hooks that name a view but carry no rank are not known to be one request, so
+    // an error page read through the older of them is read again, as on main.
+    it("#527 case 4 control: reads naming a view but no rank read an error page again", async () => {
+        const viewer = {};
+        void c.viewerRead(viewer);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        void c.viewerRead(viewer);
+        await flush();
+        c.pages[0]!.fail(new Error("HTTP 500"));
+        await flush();
+        expect(
+            urls().filter((url) => url === "page-11").length,
+            "case 4 control: the unranked older read's error page is read again",
+        ).toBe(2);
     });
 });
