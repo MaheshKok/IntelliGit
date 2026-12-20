@@ -4717,6 +4717,36 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
         ).toHaveLength(1);
     });
 
+    // Codex review of #519, finding 3: a post that shows a scan running while a rung's read is out
+    // asks for the ladder, which is busy; that read's rejection must not drop the ask.
+    it("#519: a scan shown running while a rung's read is out keeps the ladder going after that read rejects", async () => {
+        const a = await failedRefresh();
+        let rejectRead: ((reason: Error) => void) | undefined;
+        reads.mockImplementationOnce(
+            () => new Promise((_, reject) => (rejectRead = reject)) as never,
+        );
+        await rung(0);
+        expect(rejectRead, "setup: the rung's read is out").toBeDefined();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        expect(states(a.last()), "setup: a page shows both scans still running").toEqual([
+            "running",
+            "running",
+        ]);
+        rejectRead!(new Error("ladder read failed"));
+        await flush();
+        const after = reads.mock.calls.length;
+        vi.advanceTimersByTime(10 * 60_000);
+        await flush();
+        expect(
+            reads.mock.calls.length - after,
+            "the ladder re-checks the scan shown running during the rejected read",
+        ).toBeGreaterThan(0);
+    });
+
     it("#519 condition 2: a ladder rung that reads the same entry keeps the failed Refresh's error shown", async () => {
         const a = await failedRefresh();
         const before = reads.mock.calls.length;
