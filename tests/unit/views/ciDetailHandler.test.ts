@@ -1010,6 +1010,29 @@ describe("answerCommitCiDetailRequest", () => {
         }
     });
 
+    // #519 condition 3, pinned on its own: the reply's error ends the ladder even when the same
+    // reply still shows a scan running.
+    it("a shown error ends the ladder even beside a scan shown running", async () => {
+        vi.useFakeTimers();
+        try {
+            const getDetail = vi.fn(async () => ({
+                ...scanned("running", 0),
+                error: "HTTP 502",
+            }));
+            const answered = answerCommitCiDetailRequest(
+                { repoKey: () => "/repo", generations: new CiGenerations(), getDetail },
+                { type: "requestCommitCiDetail", requestId: 1, repoKey: "/repo", hash: HASH },
+                vi.fn(),
+                new CommitCiDetailLoops(),
+            );
+            await answered;
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(getDetail, "no ladder read after a shown error").toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     /** Starts request `requestId` on `loops` against a scan that never ends. */
     function endlessScan(loops: CommitCiDetailLoops, requestId: number, post: Post) {
         return answerCommitCiDetailRequest(

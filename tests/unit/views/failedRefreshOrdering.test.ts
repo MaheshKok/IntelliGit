@@ -4800,7 +4800,14 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
             await new Promise((done) => setImmediate(done));
             expect(reads.mock.calls.length - before, "setup: the rung's read was made").toBe(1);
             expect(unhandled, "a rejected ladder read is not left unhandled").toEqual([]);
-            await rung(1);
+            vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[1]! - 1);
+            await flush();
+            expect(
+                reads.mock.calls.length - before,
+                "the wait after a rejected read is the next rung's, not the first's again",
+            ).toBe(1);
+            vi.advanceTimersByTime(1);
+            await flush();
             expect(
                 reads.mock.calls.length - before,
                 "the next rung reads again after a rejected read",
