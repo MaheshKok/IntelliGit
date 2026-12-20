@@ -4752,6 +4752,27 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
         expect(reads.mock.calls.length - after, "no read after a shown error").toBe(0);
     });
 
+    // The request no longer awaits the ladder, so a rejected ladder read has no caller to reach.
+    it("#519: a rejected ladder read ends the ladder and is not left unhandled", async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", onUnhandled);
+        try {
+            await failedRefresh();
+            reads.mockImplementationOnce(() => Promise.reject(new Error("ladder read failed")));
+            const before = reads.mock.calls.length;
+            await rung(0);
+            await new Promise((done) => setImmediate(done));
+            expect(reads.mock.calls.length - before, "setup: the rung's read was made").toBe(1);
+            expect(unhandled, "a rejected ladder read is not left unhandled").toEqual([]);
+            vi.advanceTimersByTime(10 * 60_000);
+            await flush();
+            expect(reads.mock.calls.length - before, "a rejected read ends the ladder").toBe(1);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+    });
+
     it("#519 condition 4: a closed failed-Refresh view's ladder stops, and every ladder read carries its liveness and viewer", async () => {
         await failedRefresh();
         const aLoops = c.loops.at(-1)!;
