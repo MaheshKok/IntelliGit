@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.63] - 2026-12-20
+
+### Fixed
+
+- A CI details view no longer stays on "running" after its failed-jobs search has ended. Before, this could happen after a failed Refresh, or when another window signed in with a different GitHub account. While a search runs, the view now checks again on its own. A failed Refresh's error stays shown until newer results arrive, and the Refresh itself is never retried for you.
+
 ## [0.43.62] - 2026-12-18
 
 ### Fixed
