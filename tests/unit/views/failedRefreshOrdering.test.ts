@@ -969,12 +969,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#519 F-b setup: after a HEAD settle's invalidate and forced read, the cache shows no scan running", () =>
         doorbellEntryInvalidated(headSettle, freshEntrySettled));
-    // Known limit, Refs #519: red on b5fbb0c2. Main has no doorbell re-read, so its view never
-    // reaches admin's entry this way. Its setup checks run in the plain test above.
-    it.fails(
-        "#519 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after a HEAD settle invalidates that entry",
-        () => doorbellEntryInvalidated(headSettle, notLeftRunning),
-    );
+    // #519: the view's re-read joins the scan's watchers, so the settle's stop reaches it.
+    it("#519 F-b: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after a HEAD settle invalidates that entry", () =>
+        doorbellEntryInvalidated(headSettle, notLeftRunning));
     // Codex review of the Fable R1 round, R3: another view's Refresh during a fence
     // (refreshCiDetail, ciActions.ts:157-161) ends the fence first, whose end re-reads this view,
     // then invalidates the entry and reads it again forced, with no view's hooks. The steps
@@ -987,12 +984,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#519 R3 setup: after another view's Refresh ends the fence and then invalidates, the cache shows no scan running", () =>
         doorbellEntryInvalidated(otherViewsRefresh, freshEntrySettled));
-    // Known limit, Refs #519: the fence's re-read runs before the invalidate, so nothing reads
-    // this view again. Its setup checks run in the plain test above.
-    it.fails(
-        "#519 R3: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after another view's Refresh ends the fence and then invalidates that entry",
-        () => doorbellEntryInvalidated(otherViewsRefresh, notLeftRunning),
-    );
+    // #519: the fence's re-read runs before the invalidate; the stop must still reach this view.
+    it("#519 R3: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after another view's Refresh ends the fence and then invalidates that entry", () =>
+        doorbellEntryInvalidated(otherViewsRefresh, notLeftRunning));
 
     // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
     // back empty, so the view shows the error once. The rang copy carries no stand-in mark, so
@@ -1939,18 +1933,14 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "setup: the cache has a stopped scan",
             ).toBeGreaterThan(0);
         }));
-    // Red on af52badc: Codex found this order in its review of the #504 fix. A known limit,
-    // tracked in #519; its setup checks run in the plain test above.
-    it.fails(
-        "#473 codex F4: A does not show admin's stopped scan running when another caller holds its updates",
-        () =>
-            otherCallerTakesUpdates(async (a) => {
-                expect(
-                    (await againstCache(a, "admin")).shownRunning,
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-            }),
-    );
+    // Codex found this order in its review of the #504 fix (#519 F4).
+    it("#473 codex F4: A does not show admin's stopped scan running when another caller holds its updates", () =>
+        otherCallerTakesUpdates(async (a) => {
+            expect(
+                (await againstCache(a, "admin")).shownRunning,
+                "A does not show a scan running that the cache has stopped",
+            ).toEqual([]);
+        }));
 
     // Codex finding 5 (probe p5): a provider reset while the scan's last update reads the merge rule.
     const providerResetHidesStop = async (bugCheck: (a: View) => Promise<void>) => {
@@ -1991,18 +1981,14 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
                 "setup: the cache has a stopped scan",
             ).toBeGreaterThan(0);
         }));
-    // Red on af52badc: Codex found this order in its review of the #504 fix. A known limit,
-    // tracked in #519; its setup checks run in the plain test above.
-    it.fails(
-        "#473 codex F5: A does not show run 1 running after a provider reset hid its stop",
-        () =>
-            providerResetHidesStop(async (a) => {
-                expect(
-                    (await againstCache(a, "reader")).shownRunning,
-                    "A does not show a scan running that the cache has stopped",
-                ).toEqual([]);
-            }),
-    );
+    // Codex found this order in its review of the #504 fix (#519 F5).
+    it("#473 codex F5: A does not show run 1 running after a provider reset hid its stop", () =>
+        providerResetHidesStop(async (a) => {
+            expect(
+                (await againstCache(a, "reader")).shownRunning,
+                "A does not show a scan running that the cache has stopped",
+            ).toEqual([]);
+        }));
 
     // #504 doorbell rule (owner's decision, 12 Dec): a scan's account-changed error is never shown;
     // it makes the view re-read, and only that re-read's own failure is shown.
@@ -3217,12 +3203,9 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
         followsRereadScan(false, scanEnded));
     it("#504 E8 C4b setup: another reader takes the re-read entry's hooks, and admin's scan ends with no re-read", () =>
         followsRereadScan(true));
-    // Known limit, Refs #519: a failed-Refresh view has no ladder (#430), so once another reader
-    // takes the doorbell re-read's hooks it is left showing the scan running.
-    it.fails(
-        "#519 C4b: with another reader taking the hooks, a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends",
-        () => followsRereadScan(true, scanEnded),
-    );
+    // #519: another reader taking the doorbell re-read's hooks must not leave this view running.
+    it("#519 C4b: with another reader taking the hooks, a failed-Refresh view shown the re-read's entry with a scan running is not left running after that scan ends", () =>
+        followsRereadScan(true, scanEnded));
 
     // Lands every open scan page once, oldest first, until none is open.
     const landAll = async () => {
@@ -3420,15 +3403,12 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     };
     it("#504 E8 item 3 setup: a plain view whose ladder ended is shown a running scan by a late re-read, and another reader sees that scan end", () =>
         ladderEndedThenRang());
-    // Known limit, Refs #519: the view's ladder has ended, so once another reader takes the late
-    // re-read's hooks it is left showing the scan running.
-    it.fails(
-        "#519 item 3: a plain view whose ladder ended, shown a running scan by a late re-read, is not left running after another reader takes the hooks",
-        () =>
-            ladderEndedThenRang((a) =>
-                expect(states(a.last()), "A shows third's scans ended").toEqual(["done", "done"]),
-            ),
-    );
+    // #519: the view's ladder has ended; another reader taking the late re-read's hooks must not
+    // leave it running.
+    it("#519 item 3: a plain view whose ladder ended, shown a running scan by a late re-read, is not left running after another reader takes the hooks", () =>
+        ladderEndedThenRang((a) =>
+            expect(states(a.last()), "A shows third's scans ended").toEqual(["done", "done"]),
+        ));
 });
 
 // #522: a provider reset discards a read in flight, and the discarded read comes back empty. It
