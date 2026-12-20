@@ -4742,12 +4742,11 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
         rejectRead!(new Error("ladder read failed"));
         await flush();
         const after = reads.mock.calls.length;
-        vi.advanceTimersByTime(10 * 60_000);
-        await flush();
+        await rung(1);
         expect(
             reads.mock.calls.length - after,
-            "the ladder re-checks the scan shown running during the rejected read",
-        ).toBeGreaterThan(0);
+            "the ladder re-checks the scan shown running during the rejected read, once",
+        ).toBe(1);
     });
 
     it("#519 condition 2: a ladder rung that reads the same entry keeps the failed Refresh's error shown", async () => {
@@ -4785,8 +4784,11 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
         expect(reads.mock.calls.length - after, "no read after a shown error").toBe(0);
     });
 
-    // The request no longer awaits the ladder, so a rejected ladder read has no caller to reach.
-    it("#519: a rejected ladder read ends the ladder and is not left unhandled", async () => {
+    // Fable R1 of #519: a rejected read says nothing about the commit, like a discarded one (#522),
+    // so the ladder goes on while the scan is shown; with no post since, it is the only way the
+    // view can learn the scan ended. The request no longer awaits the ladder, so the rejection
+    // has no caller to reach either.
+    it("#519: a rejected ladder read keeps the ladder going while the scan is shown and is not left unhandled", async () => {
         const unhandled: unknown[] = [];
         const onUnhandled = (reason: unknown) => unhandled.push(reason);
         process.on("unhandledRejection", onUnhandled);
@@ -4798,9 +4800,11 @@ describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
             await new Promise((done) => setImmediate(done));
             expect(reads.mock.calls.length - before, "setup: the rung's read was made").toBe(1);
             expect(unhandled, "a rejected ladder read is not left unhandled").toEqual([]);
-            vi.advanceTimersByTime(10 * 60_000);
-            await flush();
-            expect(reads.mock.calls.length - before, "a rejected read ends the ladder").toBe(1);
+            await rung(1);
+            expect(
+                reads.mock.calls.length - before,
+                "the next rung reads again after a rejected read",
+            ).toBe(2);
         } finally {
             process.off("unhandledRejection", onUnhandled);
         }
