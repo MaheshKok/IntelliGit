@@ -987,6 +987,36 @@ describe("#473 item 2: the two copies of one scan page sent to a view that holds
     // #519: the fence's re-read runs before the invalidate; the stop must still reach this view.
     it("#519 R3: a failed-Refresh view shown admin's entry by a doorbell re-read is not left running after another view's Refresh ends the fence and then invalidates that entry", () =>
         doorbellEntryInvalidated(otherViewsRefresh, notLeftRunning));
+    // Codex review round 5 of #526 (probe rc5dual, #519 comment 7850219172): B opens the commit A
+    // was moved to and stays open, so every scan page goes to B, the newest requester.
+    let b: View | undefined;
+    const otherViewOpens = async () => {
+        b = c.view();
+        void b.ask(false);
+        await flush();
+    };
+    const bothEndDone = (check: (a: View) => void) => async (a: View) => {
+        vi.advanceTimersByTime(10 * 60_000);
+        await flush();
+        expect(names(b!.last()), "setup: B shows admin's entry").toEqual(["CI 1", "admin"]);
+        expect(states(b!.last()), "setup: B shows admin's scans ended").toEqual(["done", "done"]);
+        check(a);
+    };
+    it("#519 rc5dual setup: two real views, A after failed refresh moves to admin and B stays open, and B sees both scans end", () =>
+        doorbellEntryInvalidated(
+            otherViewOpens,
+            bothEndDone(() => {}),
+        ));
+    it("#519 rc5dual: two real views, A after failed refresh moves to admin and B stays open, and A is not left running", () =>
+        doorbellEntryInvalidated(
+            otherViewOpens,
+            bothEndDone((a) =>
+                expect(states(a.last()), "A shows admin's scans ended like B").toEqual([
+                    "done",
+                    "done",
+                ]),
+            ),
+        ));
 
     // Fable R1 F-c of #504: an out-of-tries error dropped for newer data rings, and its re-read comes
     // back empty, so the view shows the error once. The rang copy carries no stand-in mark, so
