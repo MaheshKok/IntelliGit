@@ -3962,6 +3962,9 @@ describe("#522: an unchanged re-post does not hold back a genuinely empty ladder
             [a.last() ?? null, finished, reads.mock.calls.length],
             "the empty reply clears the view and stops the ladder",
         ).toEqual([null, true, 2]);
+        // The request no longer awaits its ladder (#519), so only time shows the ladder ended.
+        await advance(10 * 60_000);
+        expect(reads, "the stopped ladder reads nothing more").toHaveBeenCalledTimes(2);
     }
 
     it("an unchanged annotations re-post", () =>

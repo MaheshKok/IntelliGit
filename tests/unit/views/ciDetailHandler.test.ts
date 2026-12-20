@@ -240,7 +240,8 @@ describe("answerCommitCiDetailRequest", () => {
     });
 
     // #519: a view whose Refresh failed keeps the error shown and re-checks only while a scan runs.
-    it("a failed forced Refresh of a running overflow scan is re-checked only with non-forced reads", async () => {
+    // E9 decision (option A): a newer provider failure is newer data, as for a plain view on main.
+    it("a failed forced Refresh of a running overflow scan is re-checked only with non-forced reads, and once its entry expires the provider's failure is shown and the ladder reads no more", async () => {
         vi.useFakeTimers();
         try {
             const forcedFlags: boolean[] = [];
@@ -1038,8 +1039,9 @@ describe("answerCommitCiDetailRequest", () => {
             const ids = post.mock.calls.map(([reply]) => reply.requestId);
             expect(ids.length, "the newest loop keeps posting").toBeGreaterThan(1);
             expect(new Set(ids), "re-posts after replacement").toEqual(new Set([3]));
-            // Replaced loops have finished, not merely gone quiet.
+            // Replaced loops have finished, not merely gone quiet: only the newest one still waits.
             await Promise.all(answered.slice(0, 2));
+            expect(vi.getTimerCount(), "only the newest loop's wait is pending").toBe(1);
             loops.dispose();
             await vi.advanceTimersByTimeAsync(0);
             await Promise.all(answered);

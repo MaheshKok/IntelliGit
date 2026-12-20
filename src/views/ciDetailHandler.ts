@@ -398,9 +398,15 @@ export async function answerCommitCiDetailRequest(
     // its async context, as a post from a scan page runs inside the scan's account scope.
     let answered = false;
     let laddering = false;
+    // Asked for while busy: a post during a rung's read, which a rejected read must not drop.
+    let ladderAgain = false;
     const scanShown = (): boolean => scanInProgress(detail) && detail?.error === undefined;
     const ladder = AsyncResource.bind((): void => {
-        if (laddering || !isCurrent()) return;
+        if (!isCurrent()) return;
+        if (laddering) {
+            ladderAgain = true;
+            return;
+        }
         laddering = true;
         void (async () => {
             try {
@@ -409,6 +415,7 @@ export async function answerCommitCiDetailRequest(
                     await sleep(delays[Math.min(rung, delays.length - 1)], stopped);
                     // A post during the wait (a retire, the scan's last page) may have ended it.
                     if (!isCurrent() || !scanShown()) return;
+                    ladderAgain = false;
                     await reread();
                     if (!isCurrent()) return;
                 }
@@ -416,6 +423,10 @@ export async function answerCommitCiDetailRequest(
                 // A rejected read ends the ladder, as it did when the request awaited the loop.
             } finally {
                 laddering = false;
+                if (ladderAgain) {
+                    ladderAgain = false;
+                    ladder();
+                }
             }
         })();
     });
