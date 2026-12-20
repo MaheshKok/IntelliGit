@@ -239,9 +239,11 @@ describe("answerCommitCiDetailRequest", () => {
         loops.dispose();
     });
 
-    it("a failed forced Refresh of a running overflow scan is not re-read automatically", async () => {
+    // #519: a view whose Refresh failed keeps the error shown and re-checks only while a scan runs.
+    it("a failed forced Refresh of a running overflow scan is re-checked only with non-forced reads", async () => {
         vi.useFakeTimers();
         try {
+            const forcedFlags: boolean[] = [];
             const service = new CommitCiDetailService({ now: () => Date.now() });
             const serve = { repoKey: "/repo", capabilities: NO_CI_CAPABILITIES };
             const key = "snapshot#detail";
@@ -262,8 +264,10 @@ describe("answerCommitCiDetailRequest", () => {
                 {
                     repoKey: () => "/repo",
                     generations: new CiGenerations(),
-                    getDetail: (_hash, options) =>
-                        service.getOrFetch(key, fetchProvider, serve, options),
+                    getDetail: (_hash, options) => {
+                        forcedFlags.push(options.force === true);
+                        return service.getOrFetch(key, fetchProvider, serve, options);
+                    },
                 },
                 {
                     type: "requestCommitCiDetail",
@@ -277,14 +281,26 @@ describe("answerCommitCiDetailRequest", () => {
             );
             // Long enough for the pending cache entry to expire and the ladder to re-read it.
             await vi.advanceTimersByTimeAsync(60_000);
-            loops.dispose();
-            await vi.advanceTimersByTimeAsync(0);
             await answered;
-            expect(post.mock.calls[0]?.[0].detail.refreshError).toBe("HTTP 502");
-            expect(fetchProvider, "provider reads after the failed Refresh").toHaveBeenCalledTimes(
-                1,
+            const errors = post.mock.calls.map((call) => call[0].detail);
+            expect(errors[0]?.refreshError).toBe("HTTP 502");
+            expect(forcedFlags[0], "the user's Refresh is forced").toBe(true);
+            expect(forcedFlags.slice(1).filter(Boolean), "the ladder never forces a read").toEqual(
+                [],
             );
-            expect(post, "the failure stays shown until the next Refresh").toHaveBeenCalledTimes(1);
+            expect(forcedFlags.length, "the ladder re-checked the running scan").toBeGreaterThan(1);
+            expect(
+                errors.slice(0, -1).map((shown) => shown.refreshError),
+                "the failure stays shown over the cached entry",
+            ).toEqual(errors.slice(0, -1).map(() => "HTTP 502"));
+            expect(
+                errors.at(-1)?.error,
+                "the expired entry's re-check fails and shows the error",
+            ).toBe("HTTP 502");
+            const readsAtError = forcedFlags.length;
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(forcedFlags.length, "the ladder ends on the shown error").toBe(readsAtError);
+            loops.dispose();
         } finally {
             vi.useRealTimers();
         }
@@ -384,9 +400,11 @@ describe("answerCommitCiDetailRequest", () => {
         ).toBe("github.com");
     });
 
-    it("a failed Refresh held past a running scan page is not re-read automatically", async () => {
+    // #519: the ladder re-checks the running scan without forcing, and the error stays shown.
+    it("a failed Refresh held past a running scan page shows its error on that page and is re-checked only with non-forced reads", async () => {
         vi.useFakeTimers();
         try {
+            const forcedFlags: boolean[] = [];
             const service = new CommitCiDetailService({ now: () => Date.now() });
             const serve = { repoKey: "/repo", capabilities: NO_CI_CAPABILITIES };
             const cursor = { runId: "1", runAttempt: 1, runName: "CI", url: "page-11" };
@@ -419,6 +437,7 @@ describe("answerCommitCiDetailRequest", () => {
                     _ctx: unknown,
                     onScanUpdate?: (update: CommitCiDetail) => void,
                 ) => {
+                    forcedFlags.push(options.force === true);
                     const reply = await service.getOrFetch(
                         "snapshot#detail",
                         fetchDetail,
@@ -467,19 +486,28 @@ describe("answerCommitCiDetailRequest", () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(post, "the running page posts while the reply is held").toHaveBeenCalledTimes(1);
             replyHeld.resolve();
-            // Long enough for the pending cache entry to expire and the ladder to re-read it.
-            await vi.advanceTimersByTimeAsync(60_000);
-            loops.dispose();
             await vi.advanceTimersByTimeAsync(0);
             await Promise.all([forced, first]);
-
-            expect(fetches, "provider reads after the failed Refresh").toBe(2);
-            expect(post, "the failure stays shown until the next Refresh").toHaveBeenCalledTimes(2);
-            expect(post.mock.calls.at(-1)?.[0].detail?.refreshError).toBe("HTTP 502");
+            expect(post.mock.calls[1]?.[0].detail?.refreshError).toBe("HTTP 502");
             expect(
-                post.mock.calls.at(-1)?.[0].detail?.runs[0].failedScan.state,
+                post.mock.calls[1]?.[0].detail?.runs[0].failedScan.state,
                 "the error shows on the newer running page's data",
             ).toBe("running");
+            // Long enough for the pending cache entry to expire and the ladder to re-read it.
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(fetches, "the expired entry's re-check reaches the provider").toBe(3);
+            expect(
+                forcedFlags.filter(Boolean),
+                "the user's Refresh is the only forced read",
+            ).toEqual([true]);
+            expect(
+                post.mock.calls.at(-1)?.[0].detail?.error,
+                "the re-check's failure is shown",
+            ).toBe("HTTP 502");
+            const readsAtError = forcedFlags.length;
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(forcedFlags.length, "the ladder ends on the shown error").toBe(readsAtError);
+            loops.dispose();
         } finally {
             vi.useRealTimers();
         }

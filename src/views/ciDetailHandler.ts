@@ -281,6 +281,9 @@ export async function answerCommitCiDetailRequest(
         const posted =
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
+        // A late post (a doorbell or fence re-read, a scan page) can show a scan running after the
+        // ladder ended; only a re-read can show its end, which may reach another requester (#519).
+        if (answered) ladder();
     };
     // A scan update's account-changed error (#504) is never shown: a reply built before the scan
     // stopped may still be on its way, and only a read begun after the stop can say what the
@@ -385,6 +388,37 @@ export async function answerCommitCiDetailRequest(
                 ),
             postEmpty,
         );
+    // The scan pages reach only one requester of a commit's detail, and a stop can be lost on its
+    // way (#519), so while a scan runs its progress is also re-read and re-posted under the same
+    // request id until the scan ends. A newer request or a hidden tab stops the loop, its pending
+    // wait included, and the loop ends on a shown error. A view whose Refresh failed keeps the
+    // error shown and re-checks only while a scan runs: the loop's reads are never forced, so a
+    // failed Refresh is never retried on its own, and its error stays shown over every copy of
+    // the same entry until newer data or the next request. Not awaited by the request; bound to
+    // its async context, as a post from a scan page runs inside the scan's account scope.
+    let answered = false;
+    let laddering = false;
+    const scanShown = (): boolean => scanInProgress(detail) && detail?.error === undefined;
+    const ladder = AsyncResource.bind((): void => {
+        if (laddering || !isCurrent()) return;
+        laddering = true;
+        void (async () => {
+            try {
+                for (let rung = 0; scanShown(); rung += 1) {
+                    const delays = PENDING_CHECK_RETRY_DELAYS_MS;
+                    await sleep(delays[Math.min(rung, delays.length - 1)], stopped);
+                    // A post during the wait (a retire, the scan's last page) may have ended it.
+                    if (!isCurrent() || !scanShown()) return;
+                    await reread();
+                    if (!isCurrent()) return;
+                }
+            } catch {
+                // A rejected read ends the ladder, as it did when the request awaited the loop.
+            } finally {
+                laddering = false;
+            }
+        })();
+    });
     // Listening before the first read: a publication between the first reply and the end of
     // this request is re-posted, not lost.
     if (source.annotations && !stopped.aborted) {
@@ -433,22 +467,8 @@ export async function answerCommitCiDetailRequest(
             refetch: () => reread(false),
         });
     }
-    // The scan pages reach the newest requester of a commit's detail, so its progress is also
-    // re-read and re-posted under the same request id until the scan ends: another view asking
-    // for the same commit takes the page updates over. A newer request or a hidden tab stops
-    // the loop, its pending wait included. A request that has seen a failed forced Refresh never
-    // starts the loop, even when its error is gone with newer data, and the loop ends on a shown
-    // error: a failed Refresh is never retried on its own. Its error stays shown over the same
-    // data, scan pages included, until newer data or the next request, and the detail service
-    // keeps sending this request the scan's pages, so the scan's end still shows.
-    if (refreshFailed) return;
-    for (let rung = 0; scanInProgress(detail) && detail?.refreshError === undefined; rung += 1) {
-        const delays = PENDING_CHECK_RETRY_DELAYS_MS;
-        await sleep(delays[Math.min(rung, delays.length - 1)], stopped);
-        if (!isCurrent()) return;
-        await reread();
-        if (!isCurrent()) return;
-    }
+    answered = true;
+    ladder();
 }
 
 /**

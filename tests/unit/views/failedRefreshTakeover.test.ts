@@ -430,15 +430,18 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         return a;
     }
 
-    it("F1: a late failed reply dropped for newer data never starts a re-read ladder", async () => {
+    // #519: a view whose Refresh failed re-checks only while a scan runs, never forcing a read.
+    it("F1: a late failed reply dropped for newer data shows no error, and the ladder re-checks the running scan only with non-forced reads", async () => {
         const f = fixture({ ttlMs: 1000 });
         const a = await lateFailedReplyDropped(f);
         const reads = f.read.mock.calls.length;
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(f.read, "no ladder read after the failed Refresh").toHaveBeenCalledTimes(reads);
-        expect(f.fetch, "no provider detail fetch after the failed Refresh").toHaveBeenCalledTimes(
-            3,
-        );
+        const ladderReads = f.read.mock.calls.slice(reads);
+        expect(ladderReads.length, "the ladder re-checks the running scan").toBeGreaterThan(0);
+        expect(
+            ladderReads.filter((call) => (call[1] as { force?: boolean })?.force === true),
+            "no ladder read is forced",
+        ).toEqual([]);
         expect(a.last()?.refreshError, "the last post carries no error").toBeUndefined();
     });
 
@@ -595,7 +598,11 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             expect(state(a), "setup: the gate paused the scan").toBe("paused");
             await w.elsewhere.begin(rerun);
             await vi.advanceTimersByTimeAsync(5_000);
-            expect(f.page, "the pause does not resume past the re-run").toHaveBeenCalledTimes(1);
+            // #519: the ladder's re-read may fetch the re-run's new entry and start its own scan.
+            expect(
+                f.page.mock.calls.map(([asked]) => asked.url),
+                "the pause does not resume past the re-run",
+            ).not.toContain("page-12");
             expect(
                 ["running", "paused"],
                 "A must not keep showing a paused scan that another window's re-run stopped",
@@ -711,13 +718,14 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             });
             const before = a.post.mock.calls.length;
             await vi.advanceTimersByTimeAsync(pauseMs);
+            // #519: later posts are the ladder's re-read of the re-run's new entry.
+            const retired = a.post.mock.calls[before]?.[0].detail as CommitCiDetail | undefined;
             expect(
-                a.post,
+                ["running", "paused", undefined],
                 "setup: the retired pause posted its stopped scan",
-            ).toHaveBeenCalledTimes(before + 1);
-            expect(["running", "paused"], "setup: the scan shows stopped").not.toContain(state(a));
+            ).not.toContain(retired?.runs[0]?.failedScan?.state);
             expect(
-                a.last(),
+                retired,
                 "the job tree read before another window's re-run must not come back as current",
             ).toMatchObject({ mayBeOld: true });
         } finally {
@@ -1005,7 +1013,8 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         }
     });
 
-    it("a running ladder stops when its read joins another view's failed Refresh", async () => {
+    // #519: a ladder that joins a failed Refresh keeps re-checking the running scan, never forcing.
+    it("a running ladder whose read joins another view's failed Refresh re-checks only with non-forced reads", async () => {
         const f = fixture({ ttlMs: 1 });
         const pendingPage = deferred<object>();
         const pendingRefresh = deferred<ReturnType<typeof failed>>();
@@ -1027,14 +1036,14 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             "HTTP 502",
         );
         await vi.advanceTimersByTimeAsync(PENDING_CHECK_RETRY_DELAYS_MS[1]);
+        const laterReads = f.read.mock.calls.slice(3);
+        expect(laterReads.length, "the ladder keeps re-checking the running scan").toBeGreaterThan(
+            0,
+        );
         expect(
-            f.read,
-            "a ladder that already started does not read again after a failed Refresh",
-        ).toHaveBeenCalledTimes(3);
-        expect(
-            f.fetch,
-            "the already-started ladder made no extra provider fetch",
-        ).toHaveBeenCalledTimes(2);
+            laterReads.filter((call) => (call[1] as { force?: boolean })?.force === true),
+            "a ladder that joined a failed Refresh never forces a read",
+        ).toEqual([]);
     });
 
     it("a shared replacement appears once when the callback trails the joined reply", async () => {
