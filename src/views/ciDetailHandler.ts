@@ -391,22 +391,17 @@ export async function answerCommitCiDetailRequest(
     // The scan pages reach only one requester of a commit's detail, and a stop can be lost on its
     // way (#519), so while a scan runs its progress is also re-read and re-posted under the same
     // request id until the scan ends. A newer request or a hidden tab stops the loop, its pending
-    // wait included, and the loop ends on a shown error. A view whose Refresh failed keeps the
-    // error shown and re-checks only while a scan runs: the loop's reads are never forced, so a
-    // failed Refresh is never retried on its own, and its error stays shown over every copy of
-    // the same entry until newer data or the next request. Not awaited by the request; bound to
-    // its async context, as a post from a scan page runs inside the scan's account scope.
+    // wait included, and the loop ends on a shown error, not on a rejected read. A view whose
+    // Refresh failed keeps the error shown and re-checks only while a scan runs: the loop's reads
+    // are never forced, so a failed Refresh is never retried on its own, and its error stays shown
+    // over every copy of the same entry until newer data or the next request. Not awaited by the
+    // request; bound to its async context, as a post from a scan page runs inside the scan's
+    // account scope.
     let answered = false;
     let laddering = false;
-    // Asked for while busy: a post during a rung's read, which a rejected read must not drop.
-    let ladderAgain = false;
     const scanShown = (): boolean => scanInProgress(detail) && detail?.error === undefined;
     const ladder = AsyncResource.bind((): void => {
-        if (!isCurrent()) return;
-        if (laddering) {
-            ladderAgain = true;
-            return;
-        }
+        if (laddering || !isCurrent()) return;
         laddering = true;
         void (async () => {
             try {
@@ -415,18 +410,15 @@ export async function answerCommitCiDetailRequest(
                     await sleep(delays[Math.min(rung, delays.length - 1)], stopped);
                     // A post during the wait (a retire, the scan's last page) may have ended it.
                     if (!isCurrent() || !scanShown()) return;
-                    ladderAgain = false;
-                    await reread();
+                    try {
+                        await reread();
+                    } catch {
+                        // Says nothing about the commit, like a discarded read (#522): go on.
+                    }
                     if (!isCurrent()) return;
                 }
-            } catch {
-                // A rejected read ends the ladder, as it did when the request awaited the loop.
             } finally {
                 laddering = false;
-                if (ladderAgain) {
-                    ladderAgain = false;
-                    ladder();
-                }
             }
         })();
     });
