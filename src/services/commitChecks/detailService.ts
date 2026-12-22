@@ -600,7 +600,10 @@ export class CommitCiDetailService {
         this.retireFailedRefreshHooks(key);
         this.cache.delete(key);
         this.inflight.delete(key);
-        this.scanHooks.delete(key);
+        // An open view keeps its place: its older request may be the one that fetches next (#529).
+        const open = (this.scanHooks.get(key) ?? []).filter((each) => each.hooks.isCurrent());
+        if (open.length > 0) this.scanHooks.set(key, open);
+        else this.scanHooks.delete(key);
         this.failedRefreshHooks.delete(key);
         this.failedRefreshShown.delete(key);
         try {

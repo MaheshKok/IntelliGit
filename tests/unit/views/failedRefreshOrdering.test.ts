@@ -29,7 +29,7 @@ import {
     ACTION_FENCE_NOT_SEEN_MS,
     CiActionFenceStore,
 } from "../../../src/services/commitChecks/ciActionFence";
-import { refreshCiDetail } from "../../../src/services/commitChecks/ciActions";
+import { refreshCiDetail, runCiAction } from "../../../src/services/commitChecks/ciActions";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
 import {
@@ -233,6 +233,16 @@ function setup() {
         resetProviders: () => coordinator.clearProviderResolution(),
         // This window's own invalidate of the commit, so a read in flight reads it again.
         invalidate: () => coordinator.invalidate(HASH),
+        // The clear a sign-out or a CI settings change makes.
+        clearCaches: () => detailService.clear(),
+        /** The user's re-run or cancel of run 1, through the real action. */
+        act: (action: "rerunFailed" | "cancel") =>
+            runCiAction(
+                { coordinator, fences },
+                HASH,
+                { action, runId: "1" },
+                generations.capture("/repo"),
+            ),
         // This window's own sign-in change.
         signInHere: () => generations.bumpAuth(),
         holdNextReads: (count: number) => (holdReads = count),
@@ -4681,6 +4691,8 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
 
     const urls = () => c.pages.map((page) => page.url);
     const errorPageReads = () => urls().filter((url) => url === "page-11").length;
+    const jobIds = (detail: CommitCiDetail | undefined) =>
+        detail?.runs.flatMap((run) => run.jobs.map((job) => job.id));
     const advance = async (ms: number) => {
         vi.advanceTimersByTime(ms);
         await flush();
@@ -4754,9 +4766,97 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             restarted.map((page) => page.url),
             "setup: the older Refresh's fetch started both scans",
         ).toEqual(["page-11", "page-21"]);
+        const delivered = c.delivered.length;
+        for (const page of c.pages.slice(0, before)) page.land({ failed: [] });
+        await flush();
+        expect(
+            c.delivered.slice(delivered).map(states),
+            "case B: no page asked before the drop reaches A's kept hooks",
+        ).toEqual([]);
         for (const page of restarted) page.land({ failed: [] });
         await flush();
         expect(states(a.last()), "case B: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    it.each([
+        { action: "rerunFailed", evidence: "runAttempt", was: "failure", next: { attempt: 2 } },
+        { action: "cancel", evidence: "cancelled", was: "running", next: { state: "cancelled" } },
+    ] as const)(
+        "#529 case B: after a $action, no page asked before it reaches the open view, which sees the new scans end",
+        async ({ action, evidence, was, next }) => {
+            const job = (id: string) => ({
+                id,
+                logicalId: id,
+                name: id,
+                checkName: id,
+                state: "failure",
+                steps: [],
+            });
+            let acted = false;
+            vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+                const detail = twoRuns() as CommitCiDetailData & {
+                    scanCursors: { runAttempt: number }[];
+                };
+                Object.assign(detail.runs[0]!, { state: was }, acted && next);
+                if (acted && "attempt" in next) detail.scanCursors[0]!.runAttempt = next.attempt;
+                return detail;
+            });
+            Object.assign(c.provider, {
+                capabilities: { ...c.provider.capabilities, [action]: true },
+                actionEvidence: () => evidence,
+                runAction: async (_ref: unknown, _request: unknown, send: () => Promise<void>) => {
+                    await send();
+                    acted = true;
+                },
+            });
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+            expect(await c.act(action), "setup: the action was sent").toEqual({ outcome: "ok" });
+            await flush();
+            const asked = c.pages.slice(2);
+            expect(
+                asked.map((page) => page.url),
+                "setup: the read after the action started both scans again",
+            ).toEqual(["page-11", "page-21"]);
+            const delivered = c.delivered.length;
+            for (const page of c.pages.slice(0, 2)) page.land({ failed: [job("old")] });
+            await flush();
+            expect(
+                c.delivered.slice(delivered).map(states),
+                "case B: no page asked before the action reaches A",
+            ).toEqual([]);
+            for (const page of asked) page.land({ failed: [job(`new ${page.runId}`)] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            expect(
+                { states: states(a.last()), jobs: jobIds(a.last()) },
+                "case B: A sees the new scans end, with only their jobs",
+            ).toEqual({ states: ["done", "done"], jobs: ["new 1", "new 2"] });
+        },
+    );
+
+    it("#529 case B: an invalidation drops the hooks of closed views, so the list cannot grow", async () => {
+        void c.view().ask(false);
+        await flush();
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "setup: both open views wait for pages").toEqual([2]);
+        c.loops[1]!.dispose();
+        await c.invalidate();
+        expect(c.requesterCounts(), "only the open view's hooks are kept").toEqual([1]);
+        c.loops[0]!.dispose();
+        await c.invalidate();
+        expect(c.requesterCounts(), "with no view open, the commit keeps no list").toEqual([]);
+    });
+
+    it("#529 case B: a sign-out or settings change still drops the hooks of open views too", async () => {
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "setup: the open view waits for pages").toEqual([1]);
+        c.clearCaches();
+        expect(c.requesterCounts(), "a clear keeps no hooks").toEqual([]);
     });
 
     it("#529 case C: two open views' staggered ladders do not keep reading an error page", async () => {
