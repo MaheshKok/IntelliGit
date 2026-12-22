@@ -1254,6 +1254,54 @@ describe("Commit details Checks tab", () => {
         }
     });
 
+    // #533: the host posts to a view that did not ask when another view's search ends.
+    it("a post nobody asked for restarts the current wait and never adds a poll past the last rung", () => {
+        vi.useFakeTimers();
+        try {
+            mount(pane(HASH_A));
+            const incomplete = () => ciDetail(HASH_A, { complete: false, outcome: "failure" });
+            for (const [rung, delay] of PENDING_CHECK_RETRY_DELAYS_MS.entries()) {
+                reply(lastRequest(), incomplete());
+                act(() => vi.advanceTimersByTime(delay - 1));
+                reply(lastRequest(), incomplete());
+                act(() => vi.advanceTimersByTime(delay - 1));
+                expect(detailRequests(), `requests while rung ${rung} waits`).toHaveLength(
+                    rung + 1,
+                );
+                act(() => vi.advanceTimersByTime(1));
+                expect(detailRequests(), `requests after rung ${rung}`).toHaveLength(rung + 2);
+            }
+            const asked = detailRequests().length;
+            for (const detail of [incomplete(), incomplete(), ciDetail(HASH_A)]) {
+                reply(lastRequest(), detail);
+                act(() => vi.advanceTimersByTime(10 * 60_000));
+            }
+            expect(detailRequests().length, "requests once every rung is used up").toBe(asked);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("a post that clears a failed Refresh's error goes on at the rung the error left", () => {
+        vi.useFakeTimers();
+        try {
+            mount(pane(HASH_A));
+            const incomplete = ciDetail(HASH_A, { complete: false, outcome: "failure" });
+            reply(lastRequest(), incomplete);
+            act(() => vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[0]));
+            reply(lastRequest(), { ...incomplete, refreshError: "HTTP 502" });
+            act(() => vi.advanceTimersByTime(10 * 60_000));
+            expect(detailRequests(), "requests while the error shows").toHaveLength(2);
+            reply(lastRequest(), incomplete);
+            act(() => vi.advanceTimersByTime(PENDING_CHECK_RETRY_DELAYS_MS[1] - 1));
+            expect(detailRequests(), "the first rung is not used again").toHaveLength(2);
+            act(() => vi.advanceTimersByTime(1));
+            expect(detailRequests(), "requests after the second rung").toHaveLength(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("a commit with no checks is not re-polled", () => {
         vi.useFakeTimers();
         try {

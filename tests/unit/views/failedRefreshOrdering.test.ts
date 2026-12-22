@@ -5224,6 +5224,246 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    /** `a` rests: run 1's scan stopped on an error page, run 2's ended, and no re-check waits. */
+    const rest = async (a: View, run2: "done" | "stopped" = "done") => {
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        if (run2 === "done") await landRun2();
+        else c.pages[1]!.fail(new Error("HTTP 500"));
+        await flush();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(states(a.last()), "setup: A rests").toEqual(["stopped", run2]);
+        a.post.mockClear();
+    };
+    const refreshBy = async (view: View) => {
+        void view.ask(true);
+        await flush();
+    };
+    /** Lands the newest page asked for a run. */
+    const landNewest = async (runId: string, page: object = { failed: [] }) => {
+        c.pages
+            .filter((each) => each.runId === runId)
+            .at(-1)!
+            .land(page);
+        await flush();
+    };
+    const nextPage = (url: string) => ({ runId: "1", runAttempt: 1, runName: "CI 1", url });
+    /** Each update handed over reads the merge rule, which fails here and so is never cached. */
+    const handedOver = () => vi.mocked(c.gitOps.readDefaultBranch).mock.calls.length;
+
+    it("#533: a resting view is told once, at the end of another view's ten-page search, and asks for nothing", async () => {
+        const a = c.view();
+        await rest(a);
+        const b = c.view();
+        const reads = vi.spyOn(CommitChecksCoordinator.prototype, "getDetail");
+        try {
+            await refreshBy(b);
+            for (let n = 1; n <= 10; n += 1) {
+                await advance(5_000);
+                expect(a.post, `A hears nothing before page ${n}`).not.toHaveBeenCalled();
+                await landNewest("1", {
+                    failed: [],
+                    ...(n < 10 && { next: nextPage(`page-1${n}-next`) }),
+                });
+            }
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+            // Three detail reads: A's, B's Refresh, B's re-check past the entry's 30 s. The page
+            // asked twice is the error page, which B's Refresh reads again.
+            expect(
+                {
+                    posts: a.post.mock.calls.length,
+                    states: states(a.last()),
+                    readsByA: reads.mock.calls.filter(([, options]) => {
+                        return (options as { viewer?: object }).viewer === c.loops[0];
+                    }).length,
+                    detailReads: detailReads(),
+                    pages: urls().slice(2).length,
+                    pagesAskedTwice: urls().length - new Set(urls()).size,
+                },
+                "A is told once; the requests are those main sends for B alone",
+            ).toEqual({
+                posts: 1,
+                states: ["done", "done"],
+                readsByA: 0,
+                detailReads: 3,
+                pages: 10,
+                pagesAskedTwice: 1,
+            });
+        } finally {
+            reads.mockRestore();
+        }
+    });
+
+    it("#533: a resting view is told when another view's search stops on an error again, and no page is re-read", async () => {
+        const a = c.view();
+        await rest(a);
+        await refreshBy(c.view());
+        const job = { id: "new", logicalId: "new", name: "new", checkName: "new" };
+        await landNewest("1", { failed: [job], next: nextPage("page-12") });
+        c.pages.at(-1)!.fail(new Error("HTTP 502"));
+        await flush();
+        expect(
+            [a.post.mock.calls.length, states(a.last()), jobIds(a.last())],
+            "A is told where the search stopped",
+        ).toEqual([1, ["stopped", "done"], ["new"]]);
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(
+            [a.post.mock.calls.length, urls().filter((url) => url === "page-12").length],
+            "nothing reads the page again without a click",
+        ).toEqual([1, 1]);
+    });
+
+    it.each(["running", "paused"])(
+        "#533: with another search still %s, a resting view is told once, when the last one ends",
+        async (second) => {
+            const a = c.view();
+            await rest(a, "stopped");
+            const b = c.view();
+            await refreshBy(b);
+            if (second === "paused") {
+                await landNewest("2", { pausedUntil: Date.now() + 10_000 });
+            }
+            await landNewest("1");
+            expect(states(b.last()), "setup: only run 1's search ended").toEqual(["done", second]);
+            expect(a.post, "A is not told at the first end").not.toHaveBeenCalled();
+            await advance(10_000);
+            await landNewest("2");
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+            expect(
+                [a.post.mock.calls.length, states(a.last())],
+                "A is told once, at the last end",
+            ).toEqual([1, ["done", "done"]]);
+        },
+    );
+
+    it("#533: newer data clears a resting view's own failed-Refresh error", async () => {
+        const a = c.view();
+        await rest(a);
+        c.failRefresh(true);
+        await refreshBy(a);
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A shows its own error").toBe("forge unreachable");
+        a.post.mockClear();
+        await refreshBy(c.view());
+        await landNewest("1");
+        expect(
+            [a.post.mock.calls.length, states(a.last()), a.last()?.refreshError],
+            "A shows the newer data without the old error",
+        ).toEqual([1, ["done", "done"], undefined]);
+    });
+
+    // A's failed Refresh is listed. With a re-check since, A also holds a plain requester.
+    it.each([false, true])(
+        "#533: a view told through its failed Refresh gets the last page once and keeps its error (re-check: %s)",
+        async (recheck) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.failRefresh(true);
+            await refreshBy(a);
+            c.failRefresh(false);
+            if (recheck) await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            const b = c.view();
+            void b.ask(false);
+            await flush();
+            await landNewest("1");
+            a.post.mockClear();
+            b.post.mockClear();
+            const before = handedOver();
+            await landNewest("2");
+            expect(
+                [a, b].map((view) => [
+                    view.post.mock.calls.length,
+                    states(view.last()),
+                    view.last()?.refreshError,
+                ]),
+                "each view gets the page once, and A's error stays on the same data",
+            ).toEqual([
+                [1, ["done", "done"], "forge unreachable"],
+                [1, ["done", "done"], undefined],
+            ]);
+            if (!recheck) expect(handedOver() - before, "one update for each view").toBe(2);
+        },
+    );
+
+    it("#533: a closed view is not told that another view's search ended", async () => {
+        const a = c.view();
+        await rest(a);
+        const b = c.view();
+        await refreshBy(b);
+        c.loops[0]!.dispose();
+        b.post.mockClear();
+        const before = handedOver();
+        await landNewest("1");
+        expect(
+            [a.post.mock.calls.length, b.post.mock.calls.length, handedOver() - before],
+            "only B gets the page, once",
+        ).toEqual([0, 1, 1]);
+    });
+
+    it.each([true, false])(
+        "#533: a last page that lands during a save reaches a resting view only if the save passes (%s)",
+        async (passes) => {
+            const a = c.view();
+            await rest(a);
+            const b = c.view();
+            await refreshBy(b);
+            let resume: (() => void) | undefined;
+            const provider = c.provider as unknown as { accountKey: () => Promise<string> };
+            const accountKey = provider.accountKey;
+            provider.accountKey = async () => {
+                if (!resume && new Error().stack?.includes("confirmSaved")) {
+                    await new Promise<void>((done) => (resume = done));
+                }
+                return accountKey();
+            };
+            await refreshBy(b);
+            expect(resume, "setup: the newer entry's save waits").toBeDefined();
+            await landNewest("1");
+            expect(a.post, "nothing is posted while the save waits").not.toHaveBeenCalled();
+            if (!passes) c.signInElsewhere("admin");
+            resume!();
+            await flush();
+            expect(
+                a.post.mock.calls.map(([message]) => states(message.detail)),
+                "A is told once the save passed, else not at all",
+            ).toEqual(passes ? [["done", "done"]] : []);
+        },
+    );
+
+    it.each(["a re-run", "a cancel", "a clear", "an invalidate"])(
+        "#533: %s between the last page and its posts leaves no view on the old data as current",
+        async (action) => {
+            Object.assign(c.provider, {
+                capabilities: { ...c.provider.capabilities, rerunFailed: true, cancel: true },
+                actionEvidence: () => "runAttempt",
+                runAction: (_ref: unknown, _request: unknown, send: () => Promise<void>) => send(),
+            });
+            const a = c.view();
+            await rest(a);
+            await refreshBy(c.view());
+            c.holdNextReads(2);
+            await landNewest("1");
+            expect(c.held.length, "setup: the posts to A and B wait").toBe(2);
+            if (action === "a clear") c.clearCaches();
+            else if (action === "an invalidate") await c.invalidate();
+            else {
+                const sent = await c.act(action === "a cancel" ? "cancel" : "rerunFailed");
+                expect(sent, "setup: the action was sent").toEqual({ outcome: "ok" });
+            }
+            for (const release of c.held) release();
+            await flush();
+            expect(
+                a.post.mock.calls
+                    .map(([message]) => message.detail as CommitCiDetail)
+                    .filter((detail) => states(detail)?.[0] === "done")
+                    .filter((detail) => !detail.mayBeOld && !detail.actionFence),
+                "A is not shown the outdated end as current",
+            ).toEqual([]);
+        },
+    );
+
     it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
         const a = c.view();
         void a.ask(false);
