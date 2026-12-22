@@ -730,8 +730,9 @@ export class CommitCiDetailService {
 
     /**
      * A held answer past the pending time may be the old one: a failed refresh drops it. A failed
-     * read that is no refresh keeps the entry only while it has a scan some view may watch (#531),
-     * and not when it asks for a sign-in, which the Checks tab offers only in place of the tree.
+     * read that is no refresh keeps the entry only while it has a running or paused scan, watched
+     * or not (#531), and not when it asks for a sign-in, which the Checks tab offers only in place
+     * of the tree.
      */
     private keepsOnFailedRefresh(
         entry: DetailEntry,
