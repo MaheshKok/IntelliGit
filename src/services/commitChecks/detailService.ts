@@ -217,8 +217,9 @@ export class CommitCiDetailService {
     // open on it however many others asked since (#526). A requester joining drops the stale ones
     // and its own view's older one: at most one per open view, plus the newest if it names none.
     private readonly scanHooks = new Map<string, ScanRequester[]>();
-    // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
-    // later page of the key reaches them too, even after a newer requester takes the hooks.
+    // Requesters whose forced refresh, or ordinary read that takes updates, failed while a scan
+    // ran: every later page of the key reaches them too, even after a newer requester takes the
+    // hooks.
     private readonly failedRefreshHooks = new Map<string, CiFailedScanHooks[]>();
     // The copy the listed hooks last got, so a drop retires the scans they were shown, whatever
     // entry the cache holds by then; kept only while it shows a scan still running or paused.
@@ -281,7 +282,8 @@ export class CommitCiDetailService {
      *   sharing the fetch.
      * @param scan - Reads failed-job pages past the page bound for the cursors the fetch
      *   returns; the latest call's hooks receive every later scan page for the key, and so do
-     *   the hooks of a call whose forced refresh failed while a scan ran, until the scans end.
+     *   the hooks of a call whose read failed while a scan ran, until the scans end, except an
+     *   ordinary read's that take no updates.
      */
     getOrFetch(
         key: string,
@@ -326,7 +328,13 @@ export class CommitCiDetailService {
                     ...(data.signInHost !== undefined && { signInHost: data.signInHost }),
                 });
                 const listed = this.failedRefreshHooks.get(key) ?? [];
-                if (showsScanning(data) && !listed.some((each) => newerOfSameView(each, scan))) {
+                // An ordinary read that takes no updates (a log's) is not listed: it would keep the
+                // scan reading after the last view closed (#531).
+                if (
+                    (options.force === true || scan.onUpdate) &&
+                    showsScanning(data) &&
+                    !listed.some((each) => newerOfSameView(each, scan))
+                ) {
                     // A view's newer failed Refresh replaces its older one, which stays current.
                     const live = listed.filter(
                         (each) =>
