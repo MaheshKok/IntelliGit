@@ -1324,12 +1324,12 @@ describe("failed-job overflow scan", () => {
             isCurrent: () => true,
             onUpdate: (detail) => posts.push(detail),
         };
-        const get = (force = false) =>
+        const get = (force = false, keepStopped?: true) =>
             service.getOrFetch(
                 KEY,
                 () => provider.getDetail(ref, SHA),
                 SERVE,
-                { force },
+                { force, keepStopped },
                 undefined,
                 hooks,
             );
@@ -1357,6 +1357,31 @@ describe("failed-job overflow scan", () => {
         expect(scanPages(gh.log)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
         // An L1 hit serves the found jobs too.
         expect(failedIds(await get())).toEqual(["job 5", "job 1050", "job 1900"]);
+    });
+
+    // Codex review of #529, round 13.
+    it("#529: a stopped scan stays stopped past a read whose check runs lag behind the jobs", async () => {
+        const st = state({
+            runs: [FAILED_RUN],
+            jobsByRun: new Map([[String(runFixture.id), failedRunJobs()]]),
+            fail: (url) => (isJobsPage(url, 12) ? new HttpError(500, "HTTP 500", {}) : undefined),
+        });
+        const gh = fakeGitHub(st);
+        const { get, last } = scanning(gh);
+        await get();
+        await vi.waitFor(() => expect(last()?.runs[0].failedScan?.state).toBe("stopped"));
+        const stopped = last().runs[0].failedScan;
+        st.jobCheckRuns = false;
+        const lagging = await get(true, true);
+        expect(lagging.complete, "setup: GitHub's answer is incomplete").toBe(false);
+        expect(lagging.runs[0].failedScan, "the scan still shows its own error").toEqual(stopped);
+        expect(failedIds(lagging), "and the job it found").toEqual(["job 1050"]);
+        st.jobCheckRuns = true;
+        const whole = await get(true, true);
+        expect(whole.runs[0].failedScan, "the scan stays stopped").toEqual(stopped);
+        expect(scanPages(gh.log), "no page is read without a click").toEqual([11, 12]);
+        await get(true);
+        await vi.waitFor(() => expect(scanPages(gh.log), "a click reads on").toEqual([11, 12, 12]));
     });
 
     it("failed jobs past 1 000 survive a cooldown pause and a failed page, and resume from the saved cursor", async () => {

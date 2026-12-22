@@ -1132,6 +1132,93 @@ describe("CommitCiDetailService", () => {
             });
         });
 
+        // Codex review of #529, round 13: GitHub names no cursor for a run caught mid-change.
+        it.each([
+            { answer: "names the same attempt", attempt: 1, carried: true },
+            { answer: "names a new attempt", attempt: 2, carried: false },
+            { answer: "comes after a cancel", attempt: 1, cancel: true, carried: false },
+            { answer: "has no jobs left to read", attempt: 1, whole: true, carried: false },
+        ])(
+            "#529: a stopped scan past a read without its cursor that $answer",
+            async ({ attempt, cancel, whole, carried }) => {
+                let stamp = "before";
+                const details = new CommitCiDetailService({
+                    fences: {
+                        isFenced: () => false,
+                        fenceFor: () => undefined,
+                        resolve: async () => false,
+                        onDidEnd: () => ({ dispose: () => undefined }),
+                        sequence: () => 0,
+                        stampOf: () => stamp,
+                        stamps: () => true,
+                    },
+                });
+                const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({
+                    error: "500",
+                }));
+                const read = async (fetched: CiDetailFetch) => {
+                    const reply = await details.getOrFetch(
+                        KEY,
+                        async () => fetched,
+                        SERVE,
+                        { hash: "abc1234", force: true, keepStopped: true },
+                        undefined,
+                        { continueScan, isCurrent: () => true },
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+                    return reply.runs[0].failedScan;
+                };
+                await read(capped());
+                if (cancel) stamp = "after";
+                const caught = whole
+                    ? undefined
+                    : { state: "stopped" as const, found: 0, error: "Remote data changed." };
+                const shown = await read(
+                    detail({ complete: false, runs: [run({ attempt, failedScan: caught })] }),
+                );
+                expect(shown).toEqual(
+                    carried ? { state: "stopped", found: 0, error: "500" } : caught,
+                );
+                expect(continueScan, "that read starts no scan").toHaveBeenCalledTimes(1);
+                const { scanCursors, ...next } = capped();
+                await read({
+                    ...next,
+                    runs: [run({ attempt })],
+                    scanCursors: [{ ...scanCursors![0], runAttempt: attempt }],
+                });
+                expect(continueScan).toHaveBeenCalledTimes(carried ? 1 : 2);
+            },
+        );
+
+        it("#529: a Refresh that joins an ordinary fetch leaves a newer stopped scan of the same run stopped", async () => {
+            const details = new CommitCiDetailService();
+            const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({ error: "500" }));
+            const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+            const ask = (fetchDetail: () => Promise<CiDetailFetch>, options = {}) =>
+                details.getOrFetch(KEY, fetchDetail, SERVE, options, undefined, {
+                    continueScan,
+                    isCurrent: () => true,
+                });
+            await ask(async () => capped());
+            await settle();
+            const first = deferred<CiDetailFetch>();
+            const refreshed = ask(() => first.promise, { force: true });
+            await settle();
+            await details.invalidate(KEY);
+            await ask(async () => capped());
+            await settle();
+            expect(continueScan, "setup: the new scan stopped too").toHaveBeenCalledTimes(2);
+            const second = deferred<CiDetailFetch>();
+            const joined = ask(() => second.promise, { force: true, keepStopped: true });
+            await settle();
+            first.resolve(capped());
+            await settle();
+            second.resolve(capped());
+            await Promise.all([refreshed, joined]);
+            await settle();
+            expect(continueScan, "the new scan was not the one clicked").toHaveBeenCalledTimes(2);
+        });
+
         it("#529: a scan stopped before another window's cancel starts over after a failed fetch", async () => {
             let now = 0;
             let stamp = "before";

@@ -1315,6 +1315,26 @@ function stoppedScans(entry: DetailEntry | undefined): Map<string, ScanState> {
 }
 
 /**
+ * The cursors of stopped scans whose run GitHub caught mid-change: it shows such a run without a
+ * cursor, which must not make the next whole read start the scan again without a click (#529).
+ */
+function heldCursors(
+    data: CommitCiDetailData,
+    previous: DetailEntry | undefined,
+    stamp: string | undefined,
+): CiFailedScanCursor[] {
+    if (previous?.stamp !== stamp) return [];
+    return [...stoppedScans(previous).values()]
+        .map((scan) => scan.cursor)
+        .filter((cursor) =>
+            data.runs.some(
+                (run) =>
+                    run.id === cursor.runId && run.failedScan && run.attempt === cursor.runAttempt,
+            ),
+        );
+}
+
+/**
  * One scan per cursor. A scan of the same run id and attempt in the previous entry is carried
  * as the same object, keeping its found jobs and saved cursor; any other run starts afresh.
  * Never across a stamp change: a page the old scan requested shows the commit as it was
@@ -1329,9 +1349,10 @@ function carryScans(
     retry: ReadonlyMap<string, ScanState> | undefined,
 ): Map<string, ScanState> | undefined {
     if (data.outcome === "unavailable" && previous?.stamp === stamp) return stoppedScans(previous);
-    if (!cursors?.length) return undefined;
+    const all = [...(cursors ?? []), ...heldCursors(data, previous, stamp)];
+    if (all.length === 0) return undefined;
     const scans = new Map<string, ScanState>();
-    for (const cursor of cursors) {
+    for (const cursor of all) {
         if (!data.runs.some((run) => run.id === cursor.runId)) continue;
         const carried = previous?.stamp === stamp ? previous?.scans?.get(cursor.runId) : undefined;
         if (
