@@ -4780,6 +4780,23 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     });
 
     it.each([
+        { first: "a ranked", then: "an unranked", ranked: true },
+        { first: "an unranked", then: "a ranked", ranked: false },
+    ])(
+        "#529: an error page $first reader asked for is read again by $then one",
+        async ({ ranked }) => {
+            if (ranked) void c.view().ask(false);
+            else await c.viewerRead({});
+            await flush();
+            if (ranked) await c.viewerRead({});
+            else void c.view().ask(false);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the newer reader reads the error page again").toBe(2);
+        },
+    );
+
+    it.each([
         { action: "rerunFailed", evidence: "runAttempt", was: "failure", next: { attempt: 2 } },
         { action: "cancel", evidence: "cancelled", was: "running", next: { state: "cancelled" } },
     ] as const)(
