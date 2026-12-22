@@ -5975,6 +5975,39 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         ]);
     });
 
+    it("#531 gap 1: a failed read keeps scans cut off when their last view closed, and the next good read runs them", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        await failErrorPage();
+        await landRun2();
+        const before = urls();
+        await advance(31_000);
+        c.failRefresh(true);
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        expect(
+            [states(b.last()), b.last()?.refreshError],
+            "gap 1: B sees the kept tree, not running, with the error",
+        ).toEqual([["stopped", "stopped"], "forge unreachable"]);
+        await advance(10 * 60_000);
+        expect(urls(), "gap 1: no page is asked for while the provider fails").toEqual(before);
+        c.failRefresh(false);
+        void b.ask(false);
+        await flush();
+        expect(urls(), "gap 1: each cut-off page is asked for once more").toEqual([
+            ...before,
+            "page-11",
+            "page-21",
+        ]);
+        expect(states(b.last()), "gap 1: B sees both scans run again").toEqual([
+            "running",
+            "running",
+        ]);
+    });
+
     /** #531 gap 2: A's Refresh shows both scans running, then its annotations read is out. */
     const refreshWithAnnotationsOut = async () => {
         let reject!: (error: Error) => void;
@@ -6011,6 +6044,45 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await flush();
         await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
         expect(states(a.last()), "gap 2: A's re-check shows both scans ended").toEqual([
+            "done",
+            "done",
+        ]);
+    });
+
+    it("#531 gap 2: a view whose request threw with no scan running re-checks once a later post shows one", async () => {
+        const { a, fail } = await refreshWithAnnotationsOut();
+        await failErrorPage();
+        await landRun2();
+        const timers = vi.getTimerCount();
+        await fail();
+        expect(states(a.last()), "setup: no scan runs when A's request throws").toEqual([
+            "stopped",
+            "done",
+        ]);
+        expect(vi.getTimerCount(), "setup: so no re-check waits").toBe(timers);
+        c.useAnnotations(undefined);
+        // B's Refresh joins B's ordinary read, so every view is told the stopped scan runs again.
+        await advance(31_000);
+        const landFetch = c.holdNextDetail();
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        void b.ask(true);
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(states(a.last()), "setup: a late post shows A run 1's scan running").toEqual([
+            "running",
+            "done",
+        ]);
+        c.pages.at(-1)!.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "setup: the last page reaches B only").toEqual([
+            "running",
+            "done",
+        ]);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(states(a.last()), "gap 2: A's re-check shows the scan ended").toEqual([
             "done",
             "done",
         ]);
