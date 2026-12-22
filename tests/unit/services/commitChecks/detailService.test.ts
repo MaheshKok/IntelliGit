@@ -823,7 +823,6 @@ describe("CommitCiDetailService", () => {
                 isCurrent: () => true,
                 viewer,
                 order,
-                force,
             });
             const viewer = {};
             const continueScan = vi.fn(() => page.promise);
@@ -860,23 +859,6 @@ describe("CommitCiDetailService", () => {
             expect(continueScan, "its page is not read again").toHaveBeenCalledTimes(1);
         });
 
-        it("#529: a Refresh that reads the detail again is no new click, so its error page is read once", async () => {
-            const { service: details } = service();
-            const page = deferred<CiFailedScanPage>();
-            const continueScan = vi.fn(() => page.promise);
-            const refresh = { isCurrent: () => true, viewer: {}, order: 1, force: true };
-            const read = () =>
-                details.getOrFetch(KEY, async () => capped(), SERVE, { force: true }, undefined, {
-                    ...refresh,
-                    continueScan,
-                });
-            await read();
-            await read();
-            page.resolve({ error: "HTTP 500" });
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            expect(continueScan, "one Refresh reads the error page once").toHaveBeenCalledTimes(1);
-        });
-
         it("#529: a Refresh whose fetch is asked again after another window's clear reads its error page again once", async () => {
             const state = memento();
             const { service: details } = service(state);
@@ -893,7 +875,6 @@ describe("CommitCiDetailService", () => {
                     isCurrent: () => true,
                     viewer,
                     order,
-                    force,
                 });
             const failPage = async () => {
                 pages.at(-1)!.resolve({ error: "HTTP 500" });
@@ -933,7 +914,6 @@ describe("CommitCiDetailService", () => {
                     isCurrent: () => true,
                     viewer,
                     order,
-                    force,
                 });
                 await new Promise((resolve) => setTimeout(resolve, 0));
                 return read;

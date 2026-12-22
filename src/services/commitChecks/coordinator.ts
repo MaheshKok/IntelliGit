@@ -132,6 +132,18 @@ function recheckServed(
     return { marked: copy, outdated };
 }
 
+/**
+ * The options of a second read, asked because `first` was outdated. A Refresh whose first read
+ * landed has already retried the scans it found stopped, so its second is no click (#529).
+ */
+function rereadOptions(
+    options: LiveFetchOptions,
+    first: CommitCiDetail | undefined,
+): LiveFetchOptions {
+    const landed = first && first.outcome !== "unavailable" && first.refreshError === undefined;
+    return landed ? { ...options, keepStopped: true } : options;
+}
+
 /** Where a commit's served account is recorded: one view's coordinator follows repository switches. */
 function servedKey(match: ProviderMatch, hash: string): string {
     return `${match.provider.keyFor(match.ref)}@${hash}`;
@@ -723,6 +735,7 @@ export class CommitChecksCoordinator {
         // Set when a re-run or cancel in any window outdated the detail while the merge rule
         // was read: the first time it is read again, the second time it is sent marked.
         let outdated = false;
+        let first: CommitCiDetail | undefined;
         // Checks the served detail again after withAccount's last account read, which awaits.
         let lastServed: ServedReply | undefined;
         // The account callback found the caller stale: its own isCurrent may turn true again.
@@ -788,7 +801,6 @@ export class CommitChecksCoordinator {
                     isCurrent: live,
                     viewer: options.viewer,
                     order: options.order,
-                    force: options.force,
                     onUpdate:
                         onScanUpdate &&
                         ((update) => {
@@ -841,6 +853,7 @@ export class CommitChecksCoordinator {
                     ),
                     required,
                 ]);
+                first = detail;
                 const stillServable = () => this.detailService.isStillServable(detail);
                 const current = stillServable();
                 outdated = !current && !retried;
@@ -862,7 +875,8 @@ export class CommitChecksCoordinator {
         });
         ({ marked, outdated } = recheckServed(marked, outdated, retried, lastServed));
         if (outdated && live()) {
-            return this.readDetail(hash, options, ctx, onScanUpdate, true, asOf);
+            const again = rereadOptions(options, first);
+            return this.readDetail(hash, again, ctx, onScanUpdate, true, asOf);
         }
         // Joined another caller's fetch that stopped: a caller still live starts its own.
         if (marked === null && live()) {

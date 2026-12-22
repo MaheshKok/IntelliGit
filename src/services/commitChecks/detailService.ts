@@ -49,6 +49,8 @@ interface ScanState {
     pausedUntil?: number;
     /** Another attempt's data was seen: the detail stays incomplete and the scan is never resumed. */
     remoteChanged?: true;
+    /** A Refresh was clicked while the page now out was read: its error is read again (#529). */
+    refreshed?: true;
 }
 
 /** How the detail service reads overflow-scan pages for a key and tells the view that watches. */
@@ -65,8 +67,6 @@ export interface CiFailedScanHooks {
     readonly viewer?: object;
     /** When the view's request began: its older request landing late replaces none (#527). */
     readonly order?: number;
-    /** Set for the user's Refresh, which reads an error page again (#529). */
-    readonly force?: boolean;
 }
 
 /** A requester of a key: its scan hooks and where its detail is shown. */
@@ -215,8 +215,7 @@ export class CommitCiDetailService {
     private readonly inflight = new Map<string, Promise<ServedDetailData>>();
     // Each view's newest requester per key, newest last, so a scan page reaches a view still
     // open on it however many others asked since (#526). A requester joining drops the stale ones
-    // and its own view's older ones, save that view's last Refresh, which a page being read when it
-    // was clicked still answers to (#529): at most two per open view, plus the newest if unnamed.
+    // and its own view's older one: at most one per open view, plus the newest if it names none.
     private readonly scanHooks = new Map<string, ScanRequester[]>();
     // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
     // later page of the key reaches them too, even after a newer requester takes the hooks.
@@ -308,12 +307,13 @@ export class CommitCiDetailService {
             const kept = requesters.filter(
                 (each) =>
                     each.hooks.viewer !== undefined &&
-                    (each.hooks.viewer !== scan.viewer || (each.hooks.force && !scan.force)) &&
+                    each.hooks.viewer !== scan.viewer &&
                     each.hooks.isCurrent(),
             );
             this.scanHooks.set(key, [...kept, { hooks: scan, serve }]);
         }
-        let data = await this.getData(key, fetchDetail, serve, options, confirm);
+        const retry = this.noteRefresh(key, options);
+        let data = await this.getData(key, fetchDetail, serve, options, confirm, retry);
         if (scan && data.refreshError !== undefined) {
             // A page may have landed since the failed reply was built, before these hooks were
             // listed: a reply of the entry still cached is rebuilt from it in this same step.
@@ -383,7 +383,7 @@ export class CommitCiDetailService {
         serve: CiDetailServeContext,
         options: FetchOptionsAtRuntime,
         confirm: (() => Promise<void>) | undefined,
-        retry = this.scansToRetry(key, options),
+        retry: ReadonlyMap<string, ScanState> | undefined,
     ): Promise<ServedDetailData> {
         const cached = this.cache.get(key);
         // An entry still confirming its save is joined below, never served before it passes.
@@ -906,13 +906,18 @@ export class CommitCiDetailService {
         }
     }
 
-    /** The scans a Refresh finds stopped; its click has a running one's page read again instead. */
-    private scansToRetry(
+    /**
+     * The scans a Refresh finds stopped, to read again once its fetch lands. One still reading a
+     * page is marked instead, so that page is read again if it fails. Undefined for other reads.
+     */
+    private noteRefresh(
         key: string,
         options: CommitChecksFetchOptions,
     ): Map<string, ScanState> | undefined {
-        const refresh = options.force && !options.keepStopped;
-        return refresh ? stoppedScans(this.cache.get(key)) : undefined;
+        if (!options.force || options.keepStopped) return undefined;
+        const entry = this.cache.get(key);
+        for (const scan of entry?.scans?.values() ?? []) scan.refreshed = true;
+        return stoppedScans(entry);
     }
 
     /**
@@ -955,7 +960,7 @@ export class CommitCiDetailService {
                 const generation = this.captureGeneration(key);
                 const live = this.isScanLive(key, scan, generation);
                 const reader = this.watcher(key);
-                const refresh = this.newestRefresh(key);
+                delete scan.refreshed;
                 if (!reader || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
@@ -985,8 +990,7 @@ export class CommitCiDetailService {
                 // A page read through hooks that no longer watch (a newer request joined, or the
                 // reader's view closed) is read again from the same cursor by the view that watches
                 // now, not shown as a failure (#521). It keeps the budget the page froze.
-                const refreshed = this.newestRefresh(key) > refresh;
-                if (readsAgain(page, reader.hooks, next.hooks, refreshed)) {
+                if (readsAgain(page, reader.hooks, next.hooks, scan.refreshed)) {
                     freezeBudget(scan, page);
                     continue;
                 }
@@ -1036,12 +1040,6 @@ export class CommitCiDetailService {
             if (requesters[i].hooks.isCurrent()) return requesters[i];
         }
         return undefined;
-    }
-
-    /** When the key's newest listed Refresh began; 0 with none. */
-    private newestRefresh(key: string): number {
-        const requesters = this.scanHooks.get(key) ?? [];
-        return Math.max(0, ...requesters.map(({ hooks }) => (hooks.force && hooks.order) || 0));
     }
 
     /**
@@ -1255,7 +1253,7 @@ function readsAgain(
     page: CiFailedScanPage,
     reader: CiFailedScanHooks,
     watcher: CiFailedScanHooks,
-    refreshed: boolean,
+    refreshed: true | undefined,
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
     if (refreshed) return true;

@@ -245,6 +245,14 @@ function setup() {
                 { action, runId: "1" },
                 generations.capture("/repo"),
             ),
+        // Another window clears the stored details, which outdates every answer fetched so far.
+        clearElsewhere: () =>
+            vi
+                .spyOn(
+                    detailService as unknown as { storeGeneration(): string | undefined },
+                    "storeGeneration",
+                )
+                .mockReturnValue("cleared"),
         // This window's own sign-in change.
         signInHere: () => generations.bumpAuth(),
         holdNextReads: (count: number) => (holdReads = count),
@@ -5402,18 +5410,72 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
-    it("#529 bound: a view is listed at most twice, for its last Refresh and its newest request", async () => {
+    it("#529: a Refresh whose answer is outdated on its way reads the error page again once", async () => {
         const a = c.view();
-        for (let i = 0; i < 5; i++) {
-            void a.ask(true);
-            await flush();
-            void a.ask(false);
-            await flush();
-        }
-        expect(c.requesterCounts(), "one Refresh and one plain request are kept").toEqual([2]);
+        void a.ask(false);
+        await flush();
+        c.holdNextReads(1);
         void a.ask(true);
         await flush();
-        expect(c.requesterCounts(), "a newer Refresh replaces both").toEqual([1]);
+        expect(c.held.length, "setup: the Refresh waits on its merge rule").toBe(1);
+        await failErrorPage();
+        expect(errorPageReads(), "setup: the click reads the error page again").toBe(2);
+        c.clearElsewhere();
+        const fetches = detailReads();
+        c.held[0]!();
+        await flush();
+        expect(detailReads(), "setup: the Refresh reads the detail again").toBe(fetches + 1);
+        await failErrorPage();
+        expect(errorPageReads(), "its second read is no second click").toBe(2);
+    });
+
+    it.each([
+        { shown: "the detail", earlier: false },
+        { shown: "an earlier failed read", earlier: true },
+    ])(
+        "#529: a Refresh over $shown that failed and is outdated on its way retries the stopped scan when it reads again",
+        async ({ earlier }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            await failErrorPage();
+            if (earlier) {
+                await pastExpiry(() => c.failRefresh(true));
+                expect(a.last()?.outcome, "setup: the earlier read failed").toBe("unavailable");
+            }
+            c.holdNextReads(1);
+            c.failRefresh(true);
+            void a.ask(true);
+            await flush();
+            expect(c.held.length, "setup: the failed Refresh waits on its merge rule").toBe(1);
+            c.failRefresh(false);
+            c.clearElsewhere();
+            const fetches = detailReads();
+            c.held[0]!();
+            await flush();
+            expect(detailReads(), "setup: the Refresh reads the detail again").toBe(fetches + 1);
+            expect(errorPageReads(), "the click is not lost").toBe(2);
+        },
+    );
+
+    // Codex review of #529, round 12: the HEAD refresh command names no view and no rank.
+    it("#529: a HEAD refresh clicked while an error page is read is not lost when a view opens before the page ends", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        await landRun2();
+        await c.refreshFor(() => true);
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        expect(errorPageReads(), "the click reads the error page again").toBe(2);
+        await failErrorPage();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(
+            { reads: errorPageReads(), states: states(b.last()) },
+            "once: its failure is every view's answer",
+        ).toEqual({ reads: 2, states: ["stopped", "done"] });
     });
 
     it.each([
