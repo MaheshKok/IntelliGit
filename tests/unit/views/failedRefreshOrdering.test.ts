@@ -233,6 +233,8 @@ function setup() {
         resetProviders: () => coordinator.clearProviderResolution(),
         // This window's own invalidate of the commit, so a read in flight reads it again.
         invalidate: () => coordinator.invalidate(HASH),
+        // The HEAD monitor drops the detail before each read while HEAD is not known settled.
+        invalidateDetail: () => coordinator.invalidateDetail(HASH),
         // The clear a sign-out or a CI settings change makes.
         clearCaches: () => detailService.clear(),
         /** The user's re-run or cancel of run 1, through the real action. */
@@ -5041,6 +5043,34 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await rerun;
     });
 
+    // Codex review of #529, round 8.
+    it("#529 case A: the HEAD monitor's reads leave the scan stopped when they drop the detail first", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        const reads = [];
+        for (let poll = 0; poll < 3; poll += 1) {
+            await c.invalidateDetail();
+            await c.timedRead();
+            await flush();
+            reads.push(errorPageReads());
+            await failErrorPage();
+            await landRun2();
+        }
+        expect(reads, "case A: no poll reads the error page again").toEqual([1, 1, 1]);
+        await c.invalidateDetail();
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "the user's Refresh still does").toBe(2);
+        await failErrorPage();
+        await c.invalidate();
+        void a.ask(false);
+        await flush();
+        expect(errorPageReads(), "a re-run's invalidation still starts over").toBe(3);
+    });
+
     it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
         const a = c.view();
         void a.ask(false);
@@ -5234,6 +5264,47 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await flush();
         expect(urls(), "the failed page is read once").toEqual(["page-11", "page-21", "page-12"]);
     });
+
+    // Fable review of #529: on main B's own fetch started the scan again, so B ended done too.
+    it.each([
+        { reply: "before", late: false },
+        { reply: "after", late: true },
+    ])(
+        "#529: a view whose fetch another view's Refresh joined follows the retried scan to its end, its reply landing $reply the retry",
+        async ({ late }) => {
+            const a = c.view();
+            const b = c.view();
+            void a.ask(false);
+            await flush();
+            await failErrorPage();
+            await landRun2();
+            await pastExpiry();
+            const landFetch = c.holdNextDetail();
+            // B's reply waits on the merge rule, so the post of the retried scan reaches B first.
+            if (late) c.holdNextReads(1);
+            void b.ask(false);
+            await flush();
+            expect(c.held.length, "setup: B's reply is held").toBe(late ? 1 : 0);
+            void a.ask(true);
+            await flush();
+            const posted = a.post.mock.calls.length;
+            landFetch(twoRuns());
+            await flush();
+            expect(errorPageReads(), "setup: A's Refresh retries the scan").toBe(2);
+            expect(a.post.mock.calls.length - posted, "A is posted its reply once").toBe(1);
+            c.held[0]?.();
+            await flush();
+            expect(states(b.last()), "B sees the scan running").toEqual(["running", "done"]);
+            c.pages.at(-1)!.land({ failed: [] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            expect({ a: states(a.last()), b: states(b.last()) }, "both views end done").toEqual({
+                a: ["done", "done"],
+                b: ["done", "done"],
+            });
+            expect(errorPageReads(), "one click reads the page once").toBe(2);
+        },
+    );
 
     it("#529 bound: a view is listed at most twice, for its last Refresh and its newest request", async () => {
         const a = c.view();

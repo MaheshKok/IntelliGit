@@ -951,6 +951,180 @@ describe("CommitCiDetailService", () => {
             expect(continueScan, "the new scan was not the one clicked").toHaveBeenCalledTimes(2);
         });
 
+        it("#529: a Refresh that joins an ordinary fetch is answered with the scan it retries running", async () => {
+            const details = new CommitCiDetailService();
+            const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({ error: "500" }));
+            const hooks = { continueScan, isCurrent: () => true };
+            const ask = (fetchDetail: () => Promise<CiDetailFetch>, force: boolean) =>
+                details.getOrFetch(KEY, fetchDetail, SERVE, { force }, undefined, hooks);
+            const unfinished = async () => ({ ...capped(), complete: false });
+            await ask(unfinished, false);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const held = deferred<CiDetailFetch>();
+            void details.getOrFetch(
+                KEY,
+                () => held.promise,
+                SERVE,
+                { force: true, keepStopped: true },
+                undefined,
+                hooks,
+            );
+            const refreshed = ask(unfinished, true);
+            held.resolve(await unfinished());
+            expect((await refreshed).runs[0].failedScan?.state).toBe("running");
+        });
+
+        it("#529: a page asked for before the HEAD monitor's drop posts nothing after it", async () => {
+            const details = new CommitCiDetailService();
+            const page = deferred<CiFailedScanPage>();
+            const onUpdate = vi.fn();
+            await details.getOrFetch(KEY, async () => capped(), SERVE, {}, undefined, {
+                continueScan: () => page.promise,
+                isCurrent: () => true,
+                onUpdate,
+            });
+            await details.invalidate(KEY, true);
+            page.resolve({ failed: [failed("job 1050")] });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(onUpdate, "the dropped entry reaches no view").not.toHaveBeenCalled();
+        });
+
+        describe("#529: the HEAD monitor's drop keeps only the stopped scans", () => {
+            /** A detail whose scan stopped on its error page, then dropped as the monitor does. */
+            const dropped = async () => {
+                const state = memento();
+                let stamp = "before";
+                const { persistent } = service(state);
+                const details = new CommitCiDetailService({
+                    persistentCache: persistent,
+                    maxEntries: 1,
+                    fences: {
+                        isFenced: () => false,
+                        fenceFor: () => undefined,
+                        resolve: async () => false,
+                        onDidEnd: () => ({ dispose: () => undefined }),
+                        sequence: () => 0,
+                        stampOf: () => stamp,
+                        stamps: () => true,
+                    },
+                });
+                const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({
+                    error: "500",
+                }));
+                const read = async (
+                    fetchDetail: () => Promise<CiDetailFetch>,
+                    options: { force?: boolean; keepStopped?: true } = {},
+                    key = KEY,
+                ) => {
+                    const reply = await details.getOrFetch(
+                        key,
+                        fetchDetail,
+                        SERVE,
+                        { hash: "abc1234", ...options },
+                        undefined,
+                        { continueScan, isCurrent: () => true },
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+                    return reply;
+                };
+                await read(async () => capped());
+                expect(continueScan, "setup: the scan stopped").toHaveBeenCalledTimes(1);
+                await details.invalidate(KEY, true);
+                const restamp = () => (stamp = "after");
+                return { details, persistent, state, continueScan, read, restamp };
+            };
+            const failure = async (): Promise<CiDetailFetch> =>
+                detail({ outcome: "unavailable", complete: false, runs: [], error: "down" });
+
+            it("never serves or saves it, and a failed forced read brings no old tree back", async () => {
+                const { details, persistent, state, continueScan, read } = await dropped();
+
+                expect(await details.getCached(KEY, SERVE), "nothing is served").toBeUndefined();
+                expect(await persistent.get(KEY), "nothing is saved").toBeUndefined();
+                expect(state.values.has(STORAGE_KEY)).toBe(false);
+
+                const reply = await read(failure, { force: true, keepStopped: true });
+                expect(reply, "the failure is shown, not the old tree").toMatchObject({
+                    outcome: "unavailable",
+                    error: "down",
+                    runs: [],
+                });
+                expect(reply.refreshError).toBeUndefined();
+
+                const next = await read(async () => capped(), { force: true, keepStopped: true });
+                expect(next.runs[0].failedScan?.state, "still stopped after that failure").toBe(
+                    "stopped",
+                );
+                expect(continueScan).toHaveBeenCalledTimes(1);
+            });
+
+            it("a plain read after it fetches again", async () => {
+                const { continueScan, read } = await dropped();
+                const fetchDetail = vi.fn(async () => capped());
+
+                expect((await read(fetchDetail)).runs[0].failedScan?.state).toBe("stopped");
+                expect(fetchDetail, "the leftover is no cache hit").toHaveBeenCalledTimes(1);
+                expect(continueScan).toHaveBeenCalledTimes(1);
+            });
+
+            it("a read after it never joins the fetch from before it", async () => {
+                const { details, read } = await dropped();
+                const before = deferred<CiDetailFetch>();
+                const success = async () => detail({ outcome: "success" });
+                const older = read(vi.fn(success).mockReturnValueOnce(before.promise), {
+                    force: true,
+                    keepStopped: true,
+                });
+                await details.invalidate(KEY, true);
+                const fetchDetail = vi.fn(success);
+
+                const reply = read(fetchDetail, { force: true, keepStopped: true });
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(fetchDetail, "a new fetch starts").toHaveBeenCalledTimes(1);
+                expect((await reply).outcome).toBe("success");
+                before.resolve(detail({ outcome: "pending", complete: false }));
+                expect((await older).outcome, "the older answer is dropped").toBe("success");
+                expect((await details.getCached(KEY, SERVE))?.outcome).toBe("success");
+            });
+
+            it("a Refresh after it retries the stopped scan once", async () => {
+                const { continueScan, read } = await dropped();
+
+                await read(async () => capped(), { force: true });
+                expect(continueScan, "one click reads the page once").toHaveBeenCalledTimes(2);
+            });
+
+            it.each([
+                [
+                    "a re-run or cancel's own drop",
+                    ({ details }: Awaited<ReturnType<typeof dropped>>) => details.invalidate(KEY),
+                ],
+                ["clear()", ({ details }) => details.clear()],
+                ["another window's re-run", ({ restamp }) => restamp()],
+                ["an eviction", ({ read }) => read(async () => detail(), {}, `${KEY}2`)],
+            ] as [string, (c: Awaited<ReturnType<typeof dropped>>) => unknown][])(
+                "is not carried past %s",
+                async (_label, end) => {
+                    const c = await dropped();
+                    await end(c);
+
+                    await c.read(async () => capped());
+                    expect(c.continueScan, "the scan starts over").toHaveBeenCalledTimes(2);
+                },
+            );
+
+            it("is not carried to a changed run", async () => {
+                const { continueScan, read } = await dropped();
+                const rerun = capped();
+
+                await read(async () => ({
+                    ...rerun,
+                    scanCursors: [{ ...rerun.scanCursors![0]!, runAttempt: 2 }],
+                }));
+                expect(continueScan, "the scan starts over").toHaveBeenCalledTimes(2);
+            });
+        });
+
         it("#529: a scan stopped before another window's cancel starts over after a failed fetch", async () => {
             let now = 0;
             let stamp = "before";

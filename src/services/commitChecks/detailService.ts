@@ -601,11 +601,20 @@ export class CommitCiDetailService {
      * started before this call neither caches its result nor is joined by a later one.
      *
      * @param key - Detail cache key.
+     * @param keepStopped - The HEAD monitor's drop, no re-run or cancel: a scan stopped on an
+     *   error page stays stopped for the next fetch (#529).
      */
-    async invalidate(key: string): Promise<void> {
+    async invalidate(key: string, keepStopped = false): Promise<void> {
+        const dropped = this.cache.get(key);
         this.keyGenerations.set(key, (this.keyGenerations.get(key) ?? 0) + 1);
         this.retireFailedRefreshHooks(key);
         this.cache.delete(key);
+        const scans = keepStopped ? stoppedScans(dropped) : undefined;
+        if (dropped && scans?.size) {
+            // Left as a failed fetch leaves it, already expired: never served, only carried from.
+            const data = { ...dropped.data, outcome: "unavailable" as const };
+            this.cache.set(key, { ...dropped, data, fetchedAt: -Infinity, scans });
+        }
         this.inflight.delete(key);
         // An open view keeps its place: its older request may be the one that fetches next (#529).
         const open = (this.scanHooks.get(key) ?? []).filter((each) => each.hooks.isCurrent());
@@ -921,7 +930,13 @@ export class CommitCiDetailService {
         }
         for (const scan of retry.values()) retryScan(scan);
         this.startScans(key, entry);
-        return served(entry);
+        const reply = served(entry);
+        // The view whose fetch this was got its reply before the retry: every requester sees
+        // the scan running, so its own re-checks follow it. A view that gets both drops one.
+        for (const { hooks, serve } of this.scanHooks.get(key) ?? []) {
+            hooks.onUpdate?.(this.attachNow(reply, serve));
+        }
+        return reply;
     }
 
     /**
@@ -1031,7 +1046,7 @@ export class CommitCiDetailService {
      * A gate cooldown: the scan pauses, then resumes while it is still live. Judged under the
      * key's generation when the cooldown ends: another window's store clear meanwhile carries the
      * paused scan into the entry the next read fetches, which then owns it. invalidate() and
-     * clear() empty the cache, so no scan is carried past them.
+     * clear() drop it, so no paused scan is carried past them.
      */
     private pauseScan(
         key: string,

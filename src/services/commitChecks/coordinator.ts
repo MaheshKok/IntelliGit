@@ -1129,7 +1129,7 @@ export class CommitChecksCoordinator {
         const match = await this.resolveEnabledMatch();
         if (!match) return;
         const snapshotKey = this.snapshotKey(match, await this.readAccount(match), hash);
-        await this.detailService.invalidate(`${snapshotKey}#detail`);
+        await this.detailService.invalidate(`${snapshotKey}#detail`, true);
     }
 
     /**
