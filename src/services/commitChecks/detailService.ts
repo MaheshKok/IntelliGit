@@ -938,10 +938,16 @@ export class CommitCiDetailService {
         const again = [...stoppedScans(entry)].filter(([id, scan]) => retry.get(id) === scan);
         for (const [, scan] of again) retryScan(scan);
         this.startScans(key, entry);
+        const retried = data.runs.some(
+            (run) =>
+                run.failedScan?.state === "stopped" &&
+                entry.scans?.get(run.id)?.state !== "stopped",
+        );
+        // The fetch's own copy, so a view also posted it drops one of the two (#533); a page landed
+        // since comes in its own post. Only another joined Refresh's retry makes it out of date.
+        if (again.length === 0 && !retried) return data;
         const reply = served(entry);
-        // Under the fetch's number, so a view also posted that copy drops one of the two (#533).
-        // Another joined Refresh may have retried since: every requester is posted that copy too.
-        if (again.length === 0) return { ...reply, [SNAPSHOT]: data[SNAPSHOT] };
+        if (again.length === 0) return reply;
         // The view whose fetch this was got its reply before the retry: every requester sees
         // the scan running, so its own re-checks follow it. A view that gets both drops one.
         for (const { hooks, serve } of this.scanHooks.get(key) ?? []) {
