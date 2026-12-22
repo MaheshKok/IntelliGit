@@ -65,6 +65,8 @@ export interface CiFailedScanHooks {
     readonly viewer?: object;
     /** When the view's request began: its older request landing late replaces none (#527). */
     readonly order?: number;
+    /** Set for the user's Refresh, which reads an error page again (#529). */
+    readonly force?: boolean;
 }
 
 /** A requester of a key: its scan hooks and where its detail is shown. */
@@ -396,7 +398,12 @@ export class CommitCiDetailService {
             return served(cached);
         }
         const inflight = this.joinable(key, options);
-        if (inflight) return inflight;
+        if (inflight) {
+            // The fetch joined may be an ordinary one, which leaves a stopped scan stopped.
+            return options.force
+                ? inflight.then((data) => this.retryStoppedScans(key, data))
+                : inflight;
+        }
         if (!options.force && this.persistentCache) {
             const readGeneration = this.captureGeneration(key);
             const readFenceEnds = this.fenceEndCount;
@@ -483,7 +490,7 @@ export class CommitCiDetailService {
                         storeGeneration: generation[2],
                         readUnder: { key, generation },
                         stamp,
-                        scans: carryScans(data, scanCursors, previous, stamp),
+                        scans: carryScans(data, scanCursors, previous, stamp, options.force),
                         ...(confirm && { confirming: true as const }),
                     };
                     this.cache.set(key, entry);
@@ -891,6 +898,22 @@ export class CommitCiDetailService {
     }
 
     /**
+     * The reply of a fetch a Refresh joined, with its stopped scans started again. A failed fetch
+     * retries nothing, and a changed run's scan starts over on the next fetch instead.
+     */
+    private retryStoppedScans(key: string, data: ServedDetailData): ServedDetailData {
+        const entry = this.cache.get(key);
+        if (!entry || data[ENTRY] !== entry || data.refreshError !== undefined) return data;
+        const stopped = [...(entry.scans?.values() ?? [])].filter(
+            (scan) => scan.state === "stopped" && !scan.remoteChanged,
+        );
+        if (stopped.length === 0) return data;
+        stopped.forEach(retryScan);
+        this.startScans(key, entry);
+        return served(entry);
+    }
+
+    /**
      * Reads one failed-job page at a time while the scan's entry, run attempt and requester stay
      * current. A gate cooldown pauses until it ends; a changed run or attempt stops for good; any
      * other failure stops with found jobs and the cursor kept, so a refresh resumes from there.
@@ -1187,9 +1210,9 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
  * while it was read, or the reader's view stopped watching. The watcher changes only on such an
  * event, and a view that stopped watching never turns current again (an aborted signal stays
  * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
- * them. A replaced requester's page is read once more by the newer one, as before #521. A re-read
- * of the reader's own request, while the reader is still current, is no such event: a view's
- * ladder re-reads replace its hooks without any user action, so the error is its answer (#527).
+ * them. An error a view received while still current is every view's answer: ladder re-reads, polls
+ * and other views replace hooks without any user action (#527), so only a Refresh asked since reads
+ * the page again (#529). Hooks naming no view or rank read it once more, as before #521.
  */
 function readsAgain(
     page: CiFailedScanPage,
@@ -1197,11 +1220,13 @@ function readsAgain(
     watcher: CiFailedScanHooks,
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
+    const refreshed = watcher.force === true && watcher.order !== reader.order;
     if (
         reader.viewer !== undefined &&
-        reader.viewer === watcher.viewer &&
+        watcher.viewer !== undefined &&
         reader.order !== undefined &&
-        reader.order === watcher.order &&
+        watcher.order !== undefined &&
+        !refreshed &&
         reader.isCurrent()
     ) {
         return false;
@@ -1240,17 +1265,25 @@ function applyPage(
     return "fetched";
 }
 
+/** Marks a stopped scan to be read again from its saved cursor. */
+function retryScan(scan: ScanState): void {
+    scan.state = "running";
+    delete scan.error;
+}
+
 /**
  * One scan per cursor. A scan of the same run id and attempt in the previous entry is carried
  * as the same object, keeping its found jobs and saved cursor; any other run starts afresh.
  * Never across a stamp change: a page the old scan requested shows the commit as it was
- * before the re-run or cancel.
+ * before the re-run or cancel. A scan stopped on an error page stays stopped unless `retry`, the
+ * user's Refresh, asks for that page again (#529).
  */
 function carryScans(
     data: CommitCiDetailData,
     cursors: readonly CiFailedScanCursor[] | undefined,
     previous: DetailEntry | undefined,
     stamp: string | undefined,
+    retry = false,
 ): Map<string, ScanState> | undefined {
     if (!cursors?.length) return undefined;
     const scans = new Map<string, ScanState>();
@@ -1269,10 +1302,7 @@ function carryScans(
             // first read name an attempt, and a re-run past them changes none of those (#460).
             (data.provider !== "bitbucket-cloud" || cursor.runAttempt !== undefined)
         ) {
-            if (carried.state === "stopped") {
-                carried.state = "running";
-                delete carried.error;
-            }
+            if (retry && carried.state === "stopped") retryScan(carried);
             scans.set(cursor.runId, carried);
         } else {
             scans.set(cursor.runId, { cursor, found: [], state: "running", active: false });

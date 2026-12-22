@@ -788,6 +788,7 @@ export class CommitChecksCoordinator {
                     isCurrent: live,
                     viewer: options.viewer,
                     order: options.order,
+                    force: options.force,
                     onUpdate:
                         onScanUpdate &&
                         ((update) => {

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.64] - 2026-12-22
+
+### Fixed
+
+- When a GitHub error stops the failed-jobs search in a commit's CI details, the search now stays stopped until you press Refresh. Before, background re-checks and other open views kept requesting the same failing page, and the view could switch back to "running" on its own.
+- A CI details view no longer stays on "stopped" while a search is running when you press Refresh twice in a row after re-running or canceling a CI run.
+
 ## [0.43.63] - 2026-12-20
 
 ### Fixed

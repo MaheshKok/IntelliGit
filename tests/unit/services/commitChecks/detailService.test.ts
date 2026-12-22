@@ -812,6 +812,70 @@ describe("CommitCiDetailService", () => {
             ]);
             expect(posts.at(-1)?.complete).toBe(true);
         });
+
+        it("#529: a Refresh that joins a fetch being confirmed does not resume a scan whose run changed meanwhile", async () => {
+            let now = 0;
+            const { service: details } = service(memento(), () => now);
+            const fetchDetail = vi.fn(async () => ({ ...capped(), complete: false }));
+            const page = deferred<CiFailedScanPage>();
+            const hooks = (order: number, force: boolean): CiFailedScanHooks => ({
+                continueScan,
+                isCurrent: () => true,
+                viewer,
+                order,
+                force,
+            });
+            const viewer = {};
+            const continueScan = vi.fn(() => page.promise);
+            await details.getOrFetch(KEY, fetchDetail, SERVE, {}, undefined, hooks(1, false));
+            now += 31_000;
+            const confirmed = deferred<void>();
+            const confirm = vi.fn(() => confirmed.promise);
+            const ordinary = details.getOrFetch(
+                KEY,
+                fetchDetail,
+                SERVE,
+                {},
+                confirm,
+                hooks(2, false),
+            );
+            await vi.waitFor(() => expect(confirm, "setup: confirming").toHaveBeenCalled());
+            page.resolve({ runChanged: true, error: "changed" });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const refreshed = details.getOrFetch(
+                KEY,
+                fetchDetail,
+                SERVE,
+                { force: true },
+                confirm,
+                hooks(3, true),
+            );
+            confirmed.resolve();
+            await ordinary;
+            expect(
+                (await refreshed).runs[0].failedScan?.state,
+                "the changed run's scan stays stopped",
+            ).toBe("stopped");
+            expect(fetchDetail, "setup: the Refresh joined the fetch").toHaveBeenCalledTimes(2);
+            expect(continueScan, "its page is not read again").toHaveBeenCalledTimes(1);
+        });
+
+        it("#529: a Refresh that reads the detail again is no new click, so its error page is read once", async () => {
+            const { service: details } = service();
+            const page = deferred<CiFailedScanPage>();
+            const continueScan = vi.fn(() => page.promise);
+            const refresh = { isCurrent: () => true, viewer: {}, order: 1, force: true };
+            const read = () =>
+                details.getOrFetch(KEY, async () => capped(), SERVE, { force: true }, undefined, {
+                    ...refresh,
+                    continueScan,
+                });
+            await read();
+            await read();
+            page.resolve({ error: "HTTP 500" });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(continueScan, "one Refresh reads the error page once").toHaveBeenCalledTimes(1);
+        });
     });
 
     it("a persisted complete detail survives a restart", async () => {
