@@ -4855,6 +4855,53 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    // Codex review of #529, round 5: a page that landed before a re-run, whose post still waits on
+    // the merge rule when the re-run drops the commit.
+    it.each([
+        { when: "before", late: false },
+        { when: "after", late: true },
+    ])(
+        "#529 case B: a page landed before a re-run and posted $when the new scans end never replaces them",
+        async ({ late }) => {
+            const job = (id: string) => ({ id, logicalId: id, name: id, checkName: id });
+            Object.assign(c.provider, {
+                capabilities: { ...c.provider.capabilities, rerunFailed: true },
+                actionEvidence: () => "runAttempt",
+                runAction: (_ref: unknown, _request: unknown, send: () => Promise<void>) => send(),
+            });
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            c.pages[0]!.land({ failed: [job("old")] });
+            await flush();
+            expect(c.held.length, "setup: the old page's post waits").toBe(1);
+            expect(await c.act("rerunFailed"), "setup: the re-run was sent").toEqual({
+                outcome: "ok",
+            });
+            await flush();
+            const postOld = async () => {
+                const delivered = c.delivered.length;
+                c.held[0]!();
+                await flush();
+                expect(c.delivered.length - delivered, "setup: the old page is handed over").toBe(
+                    1,
+                );
+            };
+            if (!late) await postOld();
+            const asked = c.pages.slice(2);
+            expect(asked.length, "setup: both scans started again").toBe(2);
+            for (const page of asked) page.land({ failed: [job(`new ${page.runId}`)] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            if (late) await postOld();
+            expect(
+                { states: states(a.last()), jobs: jobIds(a.last()) },
+                "case B: A ends on the new scans' jobs only",
+            ).toEqual({ states: ["done", "done"], jobs: ["new 1", "new 2"] });
+        },
+    );
+
     it("#529 case B: an invalidation drops the hooks of closed views, so the list cannot grow", async () => {
         void c.view().ask(false);
         await flush();
