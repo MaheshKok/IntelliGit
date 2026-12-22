@@ -469,7 +469,7 @@ export class CommitCiDetailService {
                     if (
                         data.outcome === "unavailable" &&
                         previous &&
-                        this.keepsOnFailedRefresh(previous, options.force) &&
+                        this.keepsOnFailedRefresh(previous, data, options.force) &&
                         previous.data.outcome !== "unavailable"
                     ) {
                         // A failed refresh must not blank the tree: keep the earlier entry as is.
@@ -730,11 +730,16 @@ export class CommitCiDetailService {
 
     /**
      * A held answer past the pending time may be the old one: a failed refresh drops it. A failed
-     * read that is no refresh keeps the entry only while it has a scan some view may watch (#531).
+     * read that is no refresh keeps the entry only while it has a scan some view may watch (#531),
+     * and not when it asks for a sign-in, which the Checks tab offers only in place of the tree.
      */
-    private keepsOnFailedRefresh(entry: DetailEntry, forced: boolean | undefined): boolean {
+    private keepsOnFailedRefresh(
+        entry: DetailEntry,
+        failed: CommitCiDetailData,
+        forced: boolean | undefined,
+    ): boolean {
         return (
-            (forced === true || hasOpenScan(entry)) &&
+            (forced === true || (failed.signInHost === undefined && hasOpenScan(entry))) &&
             this.isServable(entry) &&
             (!isHeldStamp(entry.stamp) || this.isFresh(entry))
         );
@@ -1253,7 +1258,8 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
  * them. An error a view received while still current is every view's answer: ladder re-reads, polls
  * and other views replace hooks without any user action (#527), so only a Refresh asked since reads
  * the page again (#529), whoever watches by then. Hooks naming no rank, which only a view does,
- * read it once more, as before #521.
+ * read it once more, as before #521, unless they take no updates: a log or action read shows no
+ * scan, so its turn as reader or watcher is no reason to ask again (#531).
  */
 function readsAgain(
     page: CiFailedScanPage,
@@ -1263,9 +1269,8 @@ function readsAgain(
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
     if (refreshed) return true;
-    if (reader.order !== undefined && watcher.order !== undefined && reader.isCurrent()) {
-        return false;
-    }
+    const unranked = [reader, watcher].some((each) => each.order === undefined && each.onUpdate);
+    if (!unranked && reader.isCurrent()) return false;
     return reader !== watcher;
 }
 

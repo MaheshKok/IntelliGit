@@ -5804,6 +5804,72 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         expect(errorPageReads(), "the user's Refresh still reads the error page again").toBe(2);
     });
 
+    it.each([
+        { log: "is answered from the cache", fails: false },
+        { log: "fails", fails: true },
+    ])(
+        "#531 gap 1: an error page is not read again because a log read that $log came between",
+        async ({ fails }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            if (fails) {
+                for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 3)) await advance(delay);
+                await advance(13_000);
+            }
+            c.failRefresh(fails);
+            // As the log handler reads: no view, no rank, no updates.
+            await c.readNoticing(
+                () => true,
+                () => {},
+            );
+            c.failRefresh(false);
+            expect(detailReads(), "setup: whether the log's read asked the provider").toBe(
+                fails ? 2 : 1,
+            );
+            // Run 2's next page is asked while the log's read is the newest, run 1's was A's.
+            c.pages[1]!.land({
+                failed: [],
+                next: { runId: "2", runAttempt: 1, runName: "CI 2", url: "page-22" },
+            });
+            await flush();
+            await failErrorPage();
+            await advance(7_000);
+            expect(states(a.last()), "setup: A re-checked and watches run 2's page").toEqual([
+                "stopped",
+                "running",
+            ]);
+            c.pages.at(-1)!.fail(new Error("HTTP 500"));
+            await flush();
+            await advance(10 * 60_000);
+            expect(
+                { states: states(a.last()), urls: urls() },
+                "gap 1: both error pages were read once, without a click",
+            ).toEqual({ states: ["stopped", "stopped"], urls: ["page-11", "page-21", "page-22"] });
+        },
+    );
+
+    it("#531 gap 1: a background read that asks for a sign-in replaces the tree, so the view can offer it", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await pastExpiry(() =>
+            vi.mocked(c.provider.getDetail!).mockResolvedValue({
+                ...twoRuns(),
+                outcome: "unavailable",
+                runs: [],
+                scanCursors: undefined,
+                error: "Sign in to GitHub",
+                signInHost: "github.com",
+            } as never),
+        );
+        expect(detailReads(), "setup: A's re-check asked the provider").toBe(2);
+        expect(
+            [a.last()?.outcome, a.last()?.signInHost, a.last()?.refreshError],
+            "gap 1: the Checks tab shows its sign-in button only for an unavailable detail",
+        ).toEqual(["unavailable", "github.com", undefined]);
+    });
+
     it("#531 gap 1: re-checks over a scan paused by a rate limit send nothing until the cooldown ends", async () => {
         const url = "https://api.github.com/repos/octo/app/commits";
         const forge = vi.fn(async () => ({ statusCode: 200, headers: {}, body: {} }));
