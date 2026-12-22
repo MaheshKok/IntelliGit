@@ -5424,12 +5424,25 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             await landNewest("1");
             expect(a.post, "nothing is posted while the save waits").not.toHaveBeenCalled();
             if (!passes) c.signInElsewhere("admin");
+            // Both updates wait on the merge rule, so B's own reply is posted first.
+            else c.holdNextReads(2);
             resume!();
             await flush();
-            expect(
-                a.post.mock.calls.map(([message]) => states(message.detail)),
-                "A is told once the save passed, else not at all",
-            ).toEqual(passes ? [["done", "done"]] : []);
+            for (const release of c.held) release();
+            await flush();
+            const ends = (view: View) =>
+                view.post.mock.calls
+                    .map(([message]) => states(message.detail))
+                    .filter((shown) => shown?.[0] === "done");
+            expect(ends(a), "A is told once the save passed, else not at all").toEqual(
+                passes ? [["done", "done"]] : [],
+            );
+            if (passes) {
+                expect(c.held.length, "setup: the updates to A and B waited").toBe(2);
+                expect(ends(b), "B's reply and its update are one post").toEqual([
+                    ["done", "done"],
+                ]);
+            }
         },
     );
 
@@ -5987,7 +6000,7 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     it("#531 gap 1: the pages after another view's failed background read still reach the watching view", async () => {
         const { a } = await failedBackgroundRead();
         await landLastPages();
-        // B asked last, so the pages go to B, and A learns of them from its rung at 38 s.
+        // B asked last, so A is told once the last scan ends (#533). Its rung at 38 s reads no page.
         await advance(7_000);
         expect(
             { states: states(a.last()), urls: urls() },
@@ -6330,15 +6343,16 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     it("#531 gap 2: a view whose request throws after it showed a running scan still re-checks and sees it end", async () => {
         const { a, fail } = await refreshWithAnnotationsOut();
         await fail();
-        // B asks last, so the scans' pages reach B only and A learns their end from its re-check.
+        // B asks last and run 2's scan stays open, so run 1's end is posted to B only (#533) and A
+        // learns it from its re-check.
         void c.view().ask(false);
         await flush();
-        for (const page of c.pages) page.land({ failed: [] });
-        await flush();
+        await landNewest("1");
+        expect(states(a.last()), "setup: the page reaches B only").toEqual(["running", "running"]);
         await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
-        expect(states(a.last()), "gap 2: A's re-check shows both scans ended").toEqual([
+        expect(states(a.last()), "gap 2: A's re-check shows run 1's scan ended").toEqual([
             "done",
-            "done",
+            "running",
         ]);
     });
 
