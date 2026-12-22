@@ -5162,6 +5162,27 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    it("#529: a view that closes after its Refresh is no new click for the view still reading", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(true);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        c.loops[0]!.dispose();
+        // B's re-check drops the closed view's Refresh from the list.
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(c.requesterCounts(), "setup: only B is listed").toEqual([1]);
+        c.pages.at(-1)!.fail(new Error("HTTP 500"));
+        await flush();
+        expect(urls(), "the failed page is read once").toEqual(["page-11", "page-21", "page-12"]);
+    });
+
     it("#529 bound: a view is listed at most twice, for its last Refresh and its newest request", async () => {
         const a = c.view();
         for (let i = 0; i < 5; i++) {
