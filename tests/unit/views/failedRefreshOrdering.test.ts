@@ -4901,8 +4901,9 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                 const delivered = c.delivered.length;
                 c.held[0]!();
                 await flush();
-                expect(c.delivered.length - delivered, "setup: the old page is handed over").toBe(
-                    1,
+                // After the new scans' end reached A (#533), the older post is dropped on its way.
+                expect(c.delivered.length - delivered, "setup: the old page's post").toBe(
+                    late ? 0 : 1,
                 );
             };
             if (!late) await postOld();
@@ -5432,12 +5433,18 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
-    it.each(["a re-run", "a cancel", "a clear", "an invalidate"])(
-        "#533: %s between the last page and its posts leaves no view on the old data as current",
-        async (action) => {
+    it.each(["rerunFailed", "cancel", "sign-in"] as const)(
+        "#533: a %s between the last page and its posts leaves no view on the old end as current",
+        async (change) => {
+            vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+                const detail = twoRuns();
+                // Only a run still going can be cancelled.
+                if (change === "cancel") Object.assign(detail.runs[0]!, { state: "running" });
+                return detail;
+            });
             Object.assign(c.provider, {
                 capabilities: { ...c.provider.capabilities, rerunFailed: true, cancel: true },
-                actionEvidence: () => "runAttempt",
+                actionEvidence: () => (change === "cancel" ? "cancelled" : "runAttempt"),
                 runAction: (_ref: unknown, _request: unknown, send: () => Promise<void>) => send(),
             });
             const a = c.view();
@@ -5446,11 +5453,13 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             c.holdNextReads(2);
             await landNewest("1");
             expect(c.held.length, "setup: the posts to A and B wait").toBe(2);
-            if (action === "a clear") c.clearCaches();
-            else if (action === "an invalidate") await c.invalidate();
-            else {
-                const sent = await c.act(action === "a cancel" ? "cancel" : "rerunFailed");
-                expect(sent, "setup: the action was sent").toEqual({ outcome: "ok" });
+            if (change === "sign-in") {
+                c.signInHere();
+                c.clearCaches();
+            } else {
+                expect(await c.act(change), "setup: the action was sent").toEqual({
+                    outcome: "ok",
+                });
             }
             for (const release of c.held) release();
             await flush();
@@ -5459,10 +5468,28 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                     .map(([message]) => message.detail as CommitCiDetail)
                     .filter((detail) => states(detail)?.[0] === "done")
                     .filter((detail) => !detail.mayBeOld && !detail.actionFence),
-                "A is not shown the outdated end as current",
+                "A is not shown the old end as current",
             ).toEqual([]);
         },
     );
+
+    // The monitor drops the detail to read it afresh, not because the commit changed: the end is
+    // still the newest known, and no later post would bring it.
+    it("#533: a monitor drop between the last page and its posts still tells both views of the end", async () => {
+        const a = c.view();
+        await rest(a);
+        const b = c.view();
+        await refreshBy(b);
+        c.holdNextReads(2);
+        await landNewest("1");
+        await c.invalidateDetail();
+        for (const release of c.held) release();
+        await flush();
+        expect([a, b].map((view) => states(view.last()))).toEqual([
+            ["done", "done"],
+            ["done", "done"],
+        ]);
+    });
 
     it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
         const a = c.view();
@@ -6318,16 +6345,17 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     it("#531 gap 2: a view whose request threw with no scan running re-checks once a later post shows one", async () => {
         const { a, fail } = await refreshWithAnnotationsOut();
         await failErrorPage();
-        await landRun2();
+        c.pages.find((page) => page.url === "page-21")!.fail(new Error("HTTP 500"));
+        await flush();
         const timers = vi.getTimerCount();
         await fail();
         expect(states(a.last()), "setup: no scan runs when A's request throws").toEqual([
             "stopped",
-            "done",
+            "stopped",
         ]);
         expect(vi.getTimerCount(), "setup: so no re-check waits").toBe(timers);
         c.useAnnotations(undefined);
-        // B's Refresh joins B's ordinary read, so every view is told the stopped scan runs again.
+        // B's Refresh joins B's ordinary read, so every view is told the stopped scans run again.
         await advance(31_000);
         const landFetch = c.holdNextDetail();
         const b = c.view();
@@ -6337,22 +6365,20 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await flush();
         landFetch(twoRuns());
         await flush();
-        expect(states(a.last()), "setup: a late post shows A run 1's scan running").toEqual([
+        expect(states(a.last()), "setup: a late post shows A both scans running").toEqual([
             "running",
-            "done",
+            "running",
         ]);
-        c.pages.at(-1)!.land({ failed: [] });
-        await flush();
-        expect([states(a.last()), states(b.last())], "setup: the last page reaches B only").toEqual(
-            [
-                ["running", "done"],
-                ["done", "done"],
-            ],
-        );
+        // Run 2's scan stays open, so run 1's end is posted to B only (#533).
+        await landNewest("1");
+        expect([states(a.last()), states(b.last())], "setup: the page reaches B only").toEqual([
+            ["running", "running"],
+            ["done", "running"],
+        ]);
         await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
         expect(states(a.last()), "gap 2: A's re-check shows the scan ended").toEqual([
             "done",
-            "done",
+            "running",
         ]);
     });
 
