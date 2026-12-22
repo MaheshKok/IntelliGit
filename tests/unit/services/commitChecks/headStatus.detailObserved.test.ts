@@ -281,6 +281,26 @@ describe("HEAD monitor: only a Refresh retries a stopped failed-job scan (#529)"
         vi.useRealTimers();
     });
 
+    it("the timer's read of a settled HEAD still waiting on a re-run keeps it stopped", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const { status, deps } = monitor(memento().state, () => detailOf(false));
+        deps.isFenced = () => true;
+        deps.invalidateDetail = vi.fn(async () => undefined);
+        await status.onRepositoryChanged();
+        await settle();
+        const before = vi.mocked(deps.detail).mock.calls.length;
+
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        await settle();
+
+        expect(vi.mocked(deps.detail).mock.calls.length).toBeGreaterThan(before);
+        expect(deps.invalidateDetail, "setup: read as settled").not.toHaveBeenCalled();
+        expect(vi.mocked(deps.detail).mock.calls.at(-1)![1]).toMatchObject({
+            force: true,
+            keepStopped: true,
+        });
+    });
+
     it.each([
         ["a failed", FAILED_SNAPSHOT],
         [

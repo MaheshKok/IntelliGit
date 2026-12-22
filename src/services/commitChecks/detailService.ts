@@ -1294,19 +1294,24 @@ function applyPage(
     return "fetched";
 }
 
-/** Marks a stopped scan to be read again from its saved cursor. */
+/** Stopped on an error page, which a Refresh reads again; a changed run's scan is not. */
+function isRetryable(scan: ScanState): boolean {
+    return scan.state === "stopped" && !scan.remoteChanged;
+}
+
+/**
+ * Marks a stopped scan to be read again from its saved cursor. One a newer Refresh already read
+ * again since this one found it stopped is left as it is.
+ */
 function retryScan(scan: ScanState): void {
+    if (!isRetryable(scan)) return;
     scan.state = "running";
     delete scan.error;
 }
 
-/** An entry's scans stopped on an error page, by run id; a changed run's scan is not one. */
+/** An entry's scans a Refresh would read again, by run id. */
 function stoppedScans(entry: DetailEntry | undefined): Map<string, ScanState> {
-    return new Map(
-        [...(entry?.scans ?? [])].filter(
-            ([, scan]) => scan.state === "stopped" && !scan.remoteChanged,
-        ),
-    );
+    return new Map([...(entry?.scans ?? [])].filter(([, scan]) => isRetryable(scan)));
 }
 
 /**

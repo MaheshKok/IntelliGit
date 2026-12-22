@@ -951,6 +951,33 @@ describe("CommitCiDetailService", () => {
             expect(continueScan, "the new scan was not the one clicked").toHaveBeenCalledTimes(2);
         });
 
+        // Fable review of #529: the first Refresh still holds the scan it found stopped.
+        it("#529: a Refresh whose fetch the HEAD monitor dropped does not restart the scan a newer Refresh finished", async () => {
+            const { service: details } = service(memento());
+            const continueScan = vi
+                .fn(async (): Promise<CiFailedScanPage> => ({ failed: [] }))
+                .mockResolvedValueOnce({ error: "500" });
+            const ask = (fetchDetail: () => Promise<CiDetailFetch>, force: boolean) =>
+                details.getOrFetch(KEY, fetchDetail, SERVE, { force }, undefined, {
+                    continueScan,
+                    isCurrent: () => true,
+                });
+            const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+            await ask(async () => capped(), false);
+            await settle();
+            const held = deferred<CiDetailFetch>();
+            const older = ask(vi.fn(async () => capped()).mockReturnValueOnce(held.promise), true);
+            await settle();
+            await details.invalidate(KEY, true);
+            await ask(async () => capped(), true);
+            await settle();
+            expect(continueScan, "setup: the newer Refresh finished it").toHaveBeenCalledTimes(2);
+            held.resolve(capped());
+            expect((await older).runs[0].failedScan?.state, "a done scan stays done").toBe("done");
+            await settle();
+            expect(continueScan, "and is not read again").toHaveBeenCalledTimes(2);
+        });
+
         it("#529: a Refresh that joins an ordinary fetch is answered with the scan it retries running", async () => {
             const details = new CommitCiDetailService();
             const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({ error: "500" }));
