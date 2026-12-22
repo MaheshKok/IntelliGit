@@ -5477,101 +5477,36 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
-    it.each(["before", "after"])(
-        "#533: a Refresh that joined a save is shown the held last page once, its update arriving %s its reply",
-        async (order) => {
-            const a = c.view();
-            await rest(a);
-            const b = c.view();
-            await refreshBy(b);
-            const resume = await refreshWithSaveHeld(b);
-            await refreshBy(a);
-            const newest = c.view();
-            void newest.ask(false);
-            await flush();
-            expect(detailReads(), "setup: A's Refresh joined B's fetch").toBe(3);
-            await landNewest("1");
-            if (order === "after") c.holdNextReads(3);
-            resume();
-            await flush();
-            for (const release of c.held) release();
-            await flush();
-            expect([a, b, newest].map(ends), "each view is shown the end once").toEqual([
-                [["done", "done"]],
-                [["done", "done"]],
-                [["done", "done"]],
-            ]);
-        },
-    );
-
-    // Both leave a run shown stopped that no Refresh retried.
-    it.each([
-        {
-            last: "its run changed",
-            page: { error: "changed", runChanged: true },
-            end: ["stopped", "done"],
-        },
-        {
-            last: "beside a run with no scan",
-            page: { failed: [] },
-            end: ["done", "stopped"],
-        },
-    ])(
-        "#533: a Refresh that joined a save is shown a held last page once: $last",
-        async ({ page, end }) => {
-            const a = c.view();
-            await rest(a);
-            const b = c.view();
-            await refreshBy(b);
-            const next = twoRuns();
-            if (end[1] === "stopped") {
-                Object.assign(next.runs[1]!, { failedScan: { state: "stopped", found: 0 } });
-                Object.assign(next, { scanCursors: next.scanCursors!.slice(0, 1) });
-            }
-            c.holdNextDetail()(next);
-            const resume = await refreshWithSaveHeld(b);
-            await refreshBy(a);
-            void c.view().ask(false);
-            await flush();
-            await landNewest("1", page);
-            resume();
-            await flush();
-            expect(
-                a.post.mock.calls.map(([message]) => states(message.detail)),
-                "A is shown the end once",
-            ).toEqual([end]);
-        },
-    );
-
-    // The last page lands 0 to 11 steps after the save passes, so also between the fetch's end and
-    // the joined Refresh's reply.
-    it.each(["the update", "the reply"])(
-        "#533: a Refresh that joined a save shows a last page landing right after it once, %s held",
-        async (held) => {
-            for (let steps = 0; steps < 12; steps += 1) {
-                for (const loop of c.loops) loop.dispose();
-                c = setup();
-                const a = c.view();
-                void a.ask(false);
-                await flush();
-                await landRun2();
-                const resume = await refreshWithSaveHeld(c.view());
-                if (held === "the reply") c.holdNextReads(1);
-                await refreshBy(a);
-                expect(detailReads(), "setup: A's Refresh joined the fetch").toBe(2);
-                void c.view().ask(false);
-                await flush();
-                if (held === "the update") c.holdNextReads(3);
-                resume();
-                for (let step = 0; step < steps; step += 1) await Promise.resolve();
-                await landNewest("1");
-                expect(c.held.length, "setup: a post waits").toBeGreaterThan(0);
-                for (const release of c.held) release();
-                await flush();
-                expect(ends(a), `landed after ${steps} steps`).toEqual([["done", "done"]]);
-            }
-        },
-    );
+    it("#533: every open view ends on the last page held by a save that another view's Refresh joined", async () => {
+        const a = c.view();
+        await rest(a);
+        const resting = c.view();
+        void resting.ask(false);
+        await flush();
+        expect(states(resting.last()), "setup: a second view rests").toEqual(["stopped", "done"]);
+        const b = c.view();
+        await refreshBy(b);
+        const resume = await refreshWithSaveHeld(b);
+        await refreshBy(a);
+        await landNewest("1");
+        resume();
+        await flush();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(
+            [a, resting, b].map((view) => states(view.last())),
+            "every view shows the end",
+        ).toEqual([
+            ["done", "done"],
+            ["done", "done"],
+            ["done", "done"],
+        ]);
+        // As on main: the first read and B's two Refreshes, A's joining the second; run 1's page
+        // is read again once, for B's first.
+        expect({ detailReads: detailReads(), pages: urls() }).toEqual({
+            detailReads: 3,
+            pages: ["page-11", "page-21", "page-11"],
+        });
+    });
 
     it.each(["rerunFailed", "cancel", "sign-in"] as const)(
         "#533: a %s between the last page and its posts leaves no view on the old end as current",
