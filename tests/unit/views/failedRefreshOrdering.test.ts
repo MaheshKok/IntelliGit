@@ -5403,6 +5403,27 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         ).toEqual([0, 1, 1]);
     });
 
+    /** `view`'s Refresh fetches a newer entry, whose save waits until the returned call. */
+    const refreshWithSaveHeld = async (view: View) => {
+        let resume: (() => void) | undefined;
+        const provider = c.provider as unknown as { accountKey: () => Promise<string> };
+        const accountKey = provider.accountKey;
+        provider.accountKey = async () => {
+            if (!resume && new Error().stack?.includes("confirmSaved")) {
+                await new Promise<void>((done) => (resume = done));
+            }
+            return accountKey();
+        };
+        await refreshBy(view);
+        expect(resume, "setup: the newer entry's save waits").toBeDefined();
+        return resume!;
+    };
+    /** The posts that showed `view` run 1's scan at its end. */
+    const ends = (view: View) =>
+        view.post.mock.calls
+            .map(([message]) => states(message.detail))
+            .filter((shown) => shown?.[0] === "done");
+
     it.each([true, false])(
         "#533: a last page that lands during a save reaches a resting view only if the save passes (%s)",
         async (passes) => {
@@ -5410,30 +5431,16 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             await rest(a);
             const b = c.view();
             await refreshBy(b);
-            let resume: (() => void) | undefined;
-            const provider = c.provider as unknown as { accountKey: () => Promise<string> };
-            const accountKey = provider.accountKey;
-            provider.accountKey = async () => {
-                if (!resume && new Error().stack?.includes("confirmSaved")) {
-                    await new Promise<void>((done) => (resume = done));
-                }
-                return accountKey();
-            };
-            await refreshBy(b);
-            expect(resume, "setup: the newer entry's save waits").toBeDefined();
+            const resume = await refreshWithSaveHeld(b);
             await landNewest("1");
             expect(a.post, "nothing is posted while the save waits").not.toHaveBeenCalled();
             if (!passes) c.signInElsewhere("admin");
             // Both updates wait on the merge rule, so B's own reply is posted first.
             else c.holdNextReads(2);
-            resume!();
+            resume();
             await flush();
             for (const release of c.held) release();
             await flush();
-            const ends = (view: View) =>
-                view.post.mock.calls
-                    .map(([message]) => states(message.detail))
-                    .filter((shown) => shown?.[0] === "done");
             expect(ends(a), "A is told once the save passed, else not at all").toEqual(
                 passes ? [["done", "done"]] : [],
             );
@@ -5443,6 +5450,33 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                     ["done", "done"],
                 ]);
             }
+        },
+    );
+
+    it.each(["before", "after"])(
+        "#533: a Refresh that joined a save is shown the held last page once, its update arriving %s its reply",
+        async (order) => {
+            const a = c.view();
+            await rest(a);
+            const b = c.view();
+            await refreshBy(b);
+            const resume = await refreshWithSaveHeld(b);
+            await refreshBy(a);
+            const newest = c.view();
+            void newest.ask(false);
+            await flush();
+            expect(detailReads(), "setup: A's Refresh joined B's fetch").toBe(3);
+            await landNewest("1");
+            if (order === "after") c.holdNextReads(3);
+            resume();
+            await flush();
+            for (const release of c.held) release();
+            await flush();
+            expect([a, b, newest].map(ends), "each view is shown the end once").toEqual([
+                [["done", "done"]],
+                [["done", "done"]],
+                [["done", "done"]],
+            ]);
         },
     );
 
