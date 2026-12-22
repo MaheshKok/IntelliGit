@@ -5198,6 +5198,32 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         expect(states(a.last()), "A sees both scans end").toEqual(["done", "done"]);
     });
 
+    // `drop`: the HEAD monitor drops the detail before B's Refresh, as it does before each timed read.
+    it.each([false, true])(
+        "#533: a view resting on a stopped scan sees another view's Refresh finish it (monitor drop: %s)",
+        async (drop) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            await failErrorPage();
+            await landRun2();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            expect(states(a.last()), "setup: A rests").toEqual(["stopped", "done"]);
+            if (drop) await c.invalidateDetail();
+            const b = c.view();
+            void b.ask(true);
+            await flush();
+            for (const page of c.pages) page.land({ failed: [] });
+            await flush();
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+            expect(states(b.last()), "setup: B sees both scans end").toEqual(["done", "done"]);
+            expect(states(a.last()), "A sees the scan end without asking").toEqual([
+                "done",
+                "done",
+            ]);
+        },
+    );
+
     it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
         const a = c.view();
         void a.ask(false);
