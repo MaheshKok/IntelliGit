@@ -388,9 +388,9 @@ export async function answerCommitCiDetailRequest(
                 ),
             postEmpty,
         );
-    // The scan pages reach only one requester of a commit's detail, and a stop can be lost on its
-    // way (#519), so while a scan runs its progress is also re-read and re-posted under the same
-    // request id until the scan ends. A newer request or a hidden tab stops the loop, its pending
+    // Until a commit's last scan ends its pages reach only one requester (#533), and a stop can be
+    // lost on its way (#519), so while a scan runs its progress is also re-read and re-posted under
+    // the same request id until it ends. A newer request or a hidden tab stops the loop, its pending
     // wait included, and the loop ends on a shown error, not on a rejected read. A view whose
     // Refresh failed keeps the error shown and re-checks only while a scan runs: the loop's reads
     // are never forced, so a failed Refresh is never retried on its own, and its error stays shown

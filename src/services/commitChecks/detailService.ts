@@ -939,7 +939,9 @@ export class CommitCiDetailService {
         for (const [, scan] of again) retryScan(scan);
         this.startScans(key, entry);
         const reply = served(entry);
-        if (again.length === 0) return reply;
+        // Under the fetch's number, so a view also posted that copy drops one of the two (#533).
+        // Another joined Refresh may have retried since: every requester is posted that copy too.
+        if (again.length === 0) return { ...reply, [SNAPSHOT]: data[SNAPSHOT] };
         // The view whose fetch this was got its reply before the retry: every requester sees
         // the scan running, so its own re-checks follow it. A view that gets both drops one.
         for (const { hooks, serve } of this.scanHooks.get(key) ?? []) {
@@ -1079,7 +1081,7 @@ export class CommitCiDetailService {
         );
     }
 
-    /** Posts a scan page's entry to the listed hooks of failed Refreshes and the newest requester. */
+    /** Posts a scan page's entry to the listed hooks of failed Refreshes and to the requesters. */
     private publishScanPage(
         key: string,
         entry: DetailEntry,
