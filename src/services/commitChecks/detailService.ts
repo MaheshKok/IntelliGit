@@ -215,7 +215,8 @@ export class CommitCiDetailService {
     private readonly inflight = new Map<string, Promise<ServedDetailData>>();
     // Each view's newest requester per key, newest last, so a scan page reaches a view still
     // open on it however many others asked since (#526). A requester joining drops the stale ones
-    // and its own view's older one: at most one per open view, plus the newest if it names none.
+    // and its own view's older ones, save that view's last Refresh, which a page being read when it
+    // was clicked still answers to (#529): at most two per open view, plus the newest if unnamed.
     private readonly scanHooks = new Map<string, ScanRequester[]>();
     // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
     // later page of the key reaches them too, even after a newer requester takes the hooks.
@@ -307,7 +308,7 @@ export class CommitCiDetailService {
             const kept = requesters.filter(
                 (each) =>
                     each.hooks.viewer !== undefined &&
-                    each.hooks.viewer !== scan.viewer &&
+                    (each.hooks.viewer !== scan.viewer || (each.hooks.force && !scan.force)) &&
                     each.hooks.isCurrent(),
             );
             this.scanHooks.set(key, [...kept, { hooks: scan, serve }]);
@@ -382,6 +383,7 @@ export class CommitCiDetailService {
         serve: CiDetailServeContext,
         options: FetchOptionsAtRuntime,
         confirm: (() => Promise<void>) | undefined,
+        retry = this.scansToRetry(key, options),
     ): Promise<ServedDetailData> {
         const cached = this.cache.get(key);
         // An entry still confirming its save is joined below, never served before it passes.
@@ -400,9 +402,7 @@ export class CommitCiDetailService {
         const inflight = this.joinable(key, options);
         if (inflight) {
             // The fetch joined may be an ordinary one, which leaves a stopped scan stopped.
-            return options.force
-                ? inflight.then((data) => this.retryStoppedScans(key, data))
-                : inflight;
+            return retry ? inflight.then((data) => this.retryScans(key, data, retry)) : inflight;
         }
         if (!options.force && this.persistentCache) {
             const readGeneration = this.captureGeneration(key);
@@ -490,7 +490,7 @@ export class CommitCiDetailService {
                         storeGeneration: generation[2],
                         readUnder: { key, generation },
                         stamp,
-                        scans: carryScans(data, scanCursors, previous, stamp, options.force),
+                        scans: carryScans(data, scanCursors, previous, stamp, retry),
                         ...(confirm && { confirming: true as const }),
                     };
                     this.cache.set(key, entry);
@@ -548,7 +548,7 @@ export class CommitCiDetailService {
                 // Another window's clear() leaves this request in the map; a retry must not join it.
                 if (this.inflight.get(key) === request) this.inflight.delete(key);
                 // invalidate() or clear() superseded this result: its callers get the newer one.
-                return this.getData(key, fetchDetail, serve, options, confirm);
+                return this.getData(key, fetchDetail, serve, options, confirm, retry);
             })
             .finally(() => {
                 if (this.inflight.get(key) === request) this.inflight.delete(key);
@@ -897,18 +897,28 @@ export class CommitCiDetailService {
         }
     }
 
+    /** The scans a Refresh finds stopped; its click has a running one's page read again instead. */
+    private scansToRetry(
+        key: string,
+        options: CommitChecksFetchOptions,
+    ): Map<string, ScanState> | undefined {
+        return options.force ? stoppedScans(this.cache.get(key)) : undefined;
+    }
+
     /**
-     * The reply of a fetch a Refresh joined, with its stopped scans started again. A failed fetch
-     * retries nothing, and a changed run's scan starts over on the next fetch instead.
+     * The reply of a fetch a Refresh joined, with the scans it found stopped started again. A
+     * failed fetch retries nothing, and a changed run's scan starts over on the next fetch instead.
      */
-    private retryStoppedScans(key: string, data: ServedDetailData): ServedDetailData {
-        const entry = this.cache.get(key);
-        if (!entry || data[ENTRY] !== entry || data.refreshError !== undefined) return data;
-        const stopped = [...(entry.scans?.values() ?? [])].filter(
-            (scan) => scan.state === "stopped" && !scan.remoteChanged,
-        );
-        if (stopped.length === 0) return data;
-        stopped.forEach(retryScan);
+    private retryScans(
+        key: string,
+        data: ServedDetailData,
+        retry: ReadonlyMap<string, ScanState>,
+    ): ServedDetailData {
+        const entry = data[ENTRY];
+        if (!entry || data.outcome === "unavailable" || data.refreshError !== undefined) {
+            return data;
+        }
+        for (const scan of retry.values()) retryScan(scan);
         this.startScans(key, entry);
         return served(entry);
     }
@@ -927,6 +937,7 @@ export class CommitCiDetailService {
                 const generation = this.captureGeneration(key);
                 const live = this.isScanLive(key, scan, generation);
                 const reader = this.watcher(key);
+                const refresh = this.newestRefresh(key);
                 if (!reader || !live) {
                     // Nothing reads the next page until another view asks, and failed Refreshes
                     // never re-read: the listed views must not wait for it.
@@ -956,7 +967,8 @@ export class CommitCiDetailService {
                 // A page read through hooks that no longer watch (a newer request joined, or the
                 // reader's view closed) is read again from the same cursor by the view that watches
                 // now, not shown as a failure (#521). It keeps the budget the page froze.
-                if (readsAgain(page, reader.hooks, next.hooks)) {
+                const refreshed = this.newestRefresh(key) > refresh;
+                if (readsAgain(page, reader.hooks, next.hooks, refreshed)) {
                     freezeBudget(scan, page);
                     continue;
                 }
@@ -1006,6 +1018,12 @@ export class CommitCiDetailService {
             if (requesters[i].hooks.isCurrent()) return requesters[i];
         }
         return undefined;
+    }
+
+    /** When the key's newest listed Refresh began; 0 with none. */
+    private newestRefresh(key: string): number {
+        const requesters = this.scanHooks.get(key) ?? [];
+        return Math.max(0, ...requesters.map(({ hooks }) => (hooks.force && hooks.order) || 0));
     }
 
     /**
@@ -1212,21 +1230,22 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
  * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
  * them. An error a view received while still current is every view's answer: ladder re-reads, polls
  * and other views replace hooks without any user action (#527), so only a Refresh asked since reads
- * the page again (#529). Hooks naming no view or rank read it once more, as before #521.
+ * the page again (#529), whoever watches by then. Hooks naming no view or rank read it once
+ * more, as before #521.
  */
 function readsAgain(
     page: CiFailedScanPage,
     reader: CiFailedScanHooks,
     watcher: CiFailedScanHooks,
+    refreshed: boolean,
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
-    const refreshed = watcher.force === true && watcher.order !== reader.order;
+    if (refreshed) return true;
     if (
         reader.viewer !== undefined &&
         watcher.viewer !== undefined &&
         reader.order !== undefined &&
         watcher.order !== undefined &&
-        !refreshed &&
         reader.isCurrent()
     ) {
         return false;
@@ -1271,20 +1290,30 @@ function retryScan(scan: ScanState): void {
     delete scan.error;
 }
 
+/** An entry's scans stopped on an error page, by run id; a changed run's scan is not one. */
+function stoppedScans(entry: DetailEntry | undefined): Map<string, ScanState> {
+    return new Map(
+        [...(entry?.scans ?? [])].filter(
+            ([, scan]) => scan.state === "stopped" && !scan.remoteChanged,
+        ),
+    );
+}
+
 /**
  * One scan per cursor. A scan of the same run id and attempt in the previous entry is carried
  * as the same object, keeping its found jobs and saved cursor; any other run starts afresh.
  * Never across a stamp change: a page the old scan requested shows the commit as it was
- * before the re-run or cancel. A scan stopped on an error page stays stopped unless `retry`, the
- * user's Refresh, asks for that page again (#529).
+ * before the re-run or cancel. A scan stopped on an error page stays stopped, also past a failed
+ * fetch, unless it is in `retry`: the ones a user's Refresh asks to read again (#529).
  */
 function carryScans(
     data: CommitCiDetailData,
     cursors: readonly CiFailedScanCursor[] | undefined,
     previous: DetailEntry | undefined,
     stamp: string | undefined,
-    retry = false,
+    retry: ReadonlyMap<string, ScanState> | undefined,
 ): Map<string, ScanState> | undefined {
+    if (data.outcome === "unavailable" && previous?.stamp === stamp) return stoppedScans(previous);
     if (!cursors?.length) return undefined;
     const scans = new Map<string, ScanState>();
     for (const cursor of cursors) {
@@ -1302,7 +1331,7 @@ function carryScans(
             // first read name an attempt, and a re-run past them changes none of those (#460).
             (data.provider !== "bitbucket-cloud" || cursor.runAttempt !== undefined)
         ) {
-            if (retry && carried.state === "stopped") retryScan(carried);
+            if (retry?.get(cursor.runId) === carried) retryScan(carried);
             scans.set(cursor.runId, carried);
         } else {
             scans.set(cursor.runId, { cursor, found: [], state: "running", active: false });

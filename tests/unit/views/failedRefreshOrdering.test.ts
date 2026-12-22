@@ -4690,6 +4690,7 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     });
 
     const urls = () => c.pages.map((page) => page.url);
+    type Asker = Pick<ReturnType<typeof c.view>, "ask">;
     const errorPageReads = () => urls().filter((url) => url === "page-11").length;
     const jobIds = (detail: CommitCiDetail | undefined) =>
         detail?.runs.flatMap((run) => run.jobs.map((job) => job.id));
@@ -5066,6 +5067,147 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             { reads: errorPageReads(), states: states(b.last()) },
             "case C: an error on the Refresh's own read stops the scan",
         ).toEqual({ reads: 2, states: ["stopped", "running"] });
+    });
+
+    // Codex review of #529, round 1: what may ask between a Refresh and the end of the page that
+    // was being read when it was clicked.
+    it.each([
+        {
+            who: "the Refresh's own re-check",
+            ask: () => advance(PENDING_CHECK_RETRY_DELAYS_MS[0]),
+        },
+        { who: "the view's next poll", ask: (a: Asker) => a.ask(false) },
+        { who: "another view", ask: (_a: Asker, b: Asker) => b.ask(false) },
+    ])(
+        "#529: a Refresh clicked while an error page is read is not lost when $who asks before the page ends",
+        async ({ ask }) => {
+            const a = c.view();
+            const b = c.view();
+            void a.ask(false);
+            await flush();
+            void a.ask(true);
+            await flush();
+            void ask(a, b);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the Refresh reads the error page again").toBe(2);
+            void ask(a, b);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the same Refresh does not read it a third time").toBe(2);
+        },
+    );
+
+    it("#529 bound: a view is listed at most twice, for its last Refresh and its newest request", async () => {
+        const a = c.view();
+        for (let i = 0; i < 5; i++) {
+            void a.ask(true);
+            await flush();
+            void a.ask(false);
+            await flush();
+        }
+        expect(c.requesterCounts(), "one Refresh and one plain request are kept").toEqual([2]);
+        void a.ask(true);
+        await flush();
+        expect(c.requesterCounts(), "a newer Refresh replaces both").toEqual([1]);
+    });
+
+    it.each([
+        { fetch: "its own fetch", joins: false },
+        { fetch: "an ordinary fetch it joined", joins: true },
+    ])(
+        "#529: a Refresh whose retry fails before $fetch lands reads the error page once",
+        async ({ joins }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            let landFetch!: (detail: CommitCiDetailData) => void;
+            if (joins) await pastExpiry(() => (landFetch = c.holdNextDetail()));
+            else landFetch = c.holdNextDetail();
+            void a.ask(true);
+            await flush();
+            expect(detailReads(), "setup: one fetch is out").toBe(2);
+            await failErrorPage();
+            expect(errorPageReads(), "setup: the Refresh reads the error page again").toBe(2);
+            await failErrorPage();
+            landFetch(twoRuns());
+            await flush();
+            expect(
+                { reads: errorPageReads(), states: states(a.last()), fetches: detailReads() },
+                "one Refresh reads the error page again once",
+            ).toEqual({ reads: 2, states: ["stopped", "running"], fetches: 2 });
+        },
+    );
+
+    it("#529: a stopped scan stays stopped after an ordinary fetch that a Refresh joined fails, until the next Refresh", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        await advance(31_000);
+        let failFetch!: (error: Error) => void;
+        vi.mocked(c.provider.getDetail!).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (failFetch = reject)),
+        );
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        void a.ask(true);
+        await flush();
+        failFetch(new Error("forge unreachable"));
+        await flush();
+        expect(detailReads(), "setup: the Refresh joined the failed fetch").toBe(2);
+        await advance(16 * 60_000);
+        void b.ask(false);
+        await flush();
+        expect(detailReads(), "setup: the commit was fetched again").toBe(3);
+        expect(
+            { reads: errorPageReads(), states: states(b.last()) },
+            "the scan stays stopped without a click",
+        ).toEqual({ reads: 1, states: ["stopped", "running"] });
+        void b.ask(true);
+        await flush();
+        expect(errorPageReads(), "the next Refresh reads the error page again").toBe(2);
+    });
+
+    it("#529: every Refresh that joins one ordinary fetch shows the retried scan, and a done scan stays done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        await advance(31_000);
+        const landFetch = c.holdNextDetail();
+        void a.ask(false);
+        await flush();
+        const b = c.view();
+        void b.ask(true);
+        await flush();
+        void a.ask(true);
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: both Refreshes joined the ordinary fetch").toBe(2);
+        expect(
+            [states(a.last()), states(b.last())],
+            "both Refreshes show run 1's scan running and run 2's done",
+        ).toEqual([
+            ["running", "done"],
+            ["running", "done"],
+        ]);
+        expect(urls(), "only the error page is read again").toEqual([
+            "page-11",
+            "page-21",
+            "page-11",
+        ]);
+        c.pages.at(-1)!.land({ failed: [] });
+        await flush();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect([states(a.last()), states(b.last())], "both see the scan end").toEqual([
+            ["done", "done"],
+            ["done", "done"],
+        ]);
     });
 });
 

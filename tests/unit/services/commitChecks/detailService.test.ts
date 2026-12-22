@@ -876,6 +876,84 @@ describe("CommitCiDetailService", () => {
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(continueScan, "one Refresh reads the error page once").toHaveBeenCalledTimes(1);
         });
+
+        it("#529: a Refresh whose fetch is asked again after another window's clear reads its error page again once", async () => {
+            const state = memento();
+            const { service: details } = service(state);
+            const pages: ReturnType<typeof deferred<CiFailedScanPage>>[] = [];
+            const continueScan = vi.fn(() => pages[pages.push(deferred()) - 1]!.promise);
+            const viewer = {};
+            const ask = (
+                order: number,
+                force: boolean,
+                fetchDetail: () => Promise<CiDetailFetch>,
+            ) =>
+                details.getOrFetch(KEY, fetchDetail, SERVE, { force }, undefined, {
+                    continueScan,
+                    isCurrent: () => true,
+                    viewer,
+                    order,
+                    force,
+                });
+            const failPage = async () => {
+                pages.at(-1)!.resolve({ error: "HTTP 500" });
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            };
+            await ask(1, false, async () => capped());
+            const held = deferred<CiDetailFetch>();
+            const fetchDetail = vi.fn(async () => capped()).mockReturnValueOnce(held.promise);
+            const refreshed = ask(2, true, fetchDetail);
+            await failPage();
+            expect(continueScan, "setup: the Refresh reads the page again").toHaveBeenCalledTimes(
+                2,
+            );
+            await failPage();
+            const other = service(state).service;
+            other.clear();
+            await other.whenClearSettled();
+            held.resolve(capped());
+            expect((await refreshed).runs[0].failedScan?.state, "the scan stays stopped").toBe(
+                "stopped",
+            );
+            expect(fetchDetail, "setup: the detail was fetched again").toHaveBeenCalledTimes(2);
+            expect(continueScan, "one click reads it again once").toHaveBeenCalledTimes(2);
+        });
+
+        it("#529: a scan stopped before another window's cancel starts over after a failed fetch", async () => {
+            let now = 0;
+            let stamp = "before";
+            const details = new CommitCiDetailService({
+                now: () => now,
+                fences: {
+                    isFenced: () => false,
+                    fenceFor: () => undefined,
+                    resolve: async () => false,
+                    onDidEnd: () => ({ dispose: () => undefined }),
+                    sequence: () => 0,
+                    stampOf: () => stamp,
+                    stamps: () => true,
+                },
+            });
+            const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({ error: "500" }));
+            const read = async (fetched: CiDetailFetch) => {
+                await details.getOrFetch(
+                    KEY,
+                    async () => fetched,
+                    SERVE,
+                    { hash: "abc1234" },
+                    undefined,
+                    { continueScan, isCurrent: () => true, viewer: {}, order: 1 },
+                );
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                now += 16 * 60_000;
+            };
+            await read({ ...capped(), complete: false });
+            expect(continueScan, "setup: the scan stopped on its page").toHaveBeenCalledTimes(1);
+            stamp = "after";
+            await read(detail({ outcome: "unavailable", complete: false, runs: [] }));
+            await read({ ...capped(), complete: false });
+            expect(continueScan, "the canceled run gets a new scan").toHaveBeenCalledTimes(2);
+        });
     });
 
     it("a persisted complete detail survives a restart", async () => {
