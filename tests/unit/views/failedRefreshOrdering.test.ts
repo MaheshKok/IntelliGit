@@ -5139,6 +5139,10 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await flush();
         await failErrorPage();
         await landRun2();
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "setup: run 1's scan stopped on its error page",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
         const landFetch = c.holdNextDetail();
         void a.ask(true);
         await flush();
@@ -5161,7 +5165,11 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         void a.ask(false);
         await flush();
         const fenceEnd = deferred<boolean>();
-        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({ targetId: "9" } as never);
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({
+            targetId: "9",
+            action: "rerunFailed",
+            notSeen: false,
+        });
         vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
         // The older Refresh parks at its fence end, and the newer one fails while the scans run.
         const older = a.ask(true);

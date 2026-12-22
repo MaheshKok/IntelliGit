@@ -1010,7 +1010,11 @@ describe("CommitCiDetailService", () => {
                 (reply) => reply.runs[0].failedScan?.state,
             );
             expect(ownFetch, "setup: both Refreshes joined").not.toHaveBeenCalled();
-            expect(shown.slice(1), "both see the scan running").toEqual(["running", "running"]);
+            expect(shown, "the ordinary fetch retries nothing, both Refreshes do").toEqual([
+                "stopped",
+                "running",
+                "running",
+            ]);
             expect(continueScan, "the page is read again once").toHaveBeenCalledTimes(2);
         });
 
