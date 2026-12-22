@@ -1257,9 +1257,9 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
  * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
  * them. An error a view received while still current is every view's answer: ladder re-reads, polls
  * and other views replace hooks without any user action (#527), so only a Refresh asked since reads
- * the page again (#529), whoever watches by then. Hooks naming no rank, which only a view does,
- * read it once more, as before #521, unless they take no updates: a log or action read shows no
- * scan, so its turn as reader or watcher is no reason to ask again (#531).
+ * the page again (#529), whoever watches by then. Hooks that take updates but name no rank read
+ * it once more, as before #521. A log or action read names no rank either, but takes no updates:
+ * it shows no scan, so its turn as reader or watcher is no reason to ask again (#531).
  */
 function readsAgain(
     page: CiFailedScanPage,
