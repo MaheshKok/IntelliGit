@@ -5388,6 +5388,30 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    it("#533: a resting view is told when the newest view is itself told through its failed Refresh", async () => {
+        const a = c.view();
+        await rest(a);
+        const b = c.view();
+        await refreshBy(b);
+        c.failRefresh(true);
+        await refreshBy(b);
+        c.failRefresh(false);
+        expect(c.listedCounts(), "setup: B's failed Refresh is listed").toEqual([1]);
+        b.post.mockClear();
+        await landNewest("1");
+        expect(
+            [a, b].map((view) => [
+                view.post.mock.calls.length,
+                states(view.last()),
+                view.last()?.refreshError,
+            ]),
+            "each view gets the last page once, and only B shows B's error",
+        ).toEqual([
+            [1, ["done", "done"], undefined],
+            [1, ["done", "done"], "forge unreachable"],
+        ]);
+    });
+
     it("#533: a closed view is not told that another view's search ended", async () => {
         const a = c.view();
         await rest(a);
@@ -5477,6 +5501,36 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                 [["done", "done"]],
                 [["done", "done"]],
             ]);
+        },
+    );
+
+    // The last page lands 0 to 11 steps after the save passes, so also between the fetch's end and
+    // the joined Refresh's reply.
+    it.each(["the update", "the reply"])(
+        "#533: a Refresh that joined a save shows a last page landing right after it once, %s held",
+        async (held) => {
+            for (let steps = 0; steps < 12; steps += 1) {
+                for (const loop of c.loops) loop.dispose();
+                c = setup();
+                const a = c.view();
+                void a.ask(false);
+                await flush();
+                await landRun2();
+                const resume = await refreshWithSaveHeld(c.view());
+                if (held === "the reply") c.holdNextReads(1);
+                await refreshBy(a);
+                expect(detailReads(), "setup: A's Refresh joined the fetch").toBe(2);
+                void c.view().ask(false);
+                await flush();
+                if (held === "the update") c.holdNextReads(3);
+                resume();
+                for (let step = 0; step < steps; step += 1) await Promise.resolve();
+                await landNewest("1");
+                expect(c.held.length, "setup: a post waits").toBeGreaterThan(0);
+                for (const release of c.held) release();
+                await flush();
+                expect(ends(a), `landed after ${steps} steps`).toEqual([["done", "done"]]);
+            }
         },
     );
 
