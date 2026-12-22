@@ -928,9 +928,11 @@ export class CommitCiDetailService {
         if (!entry || data.outcome === "unavailable" || data.refreshError !== undefined) {
             return data;
         }
-        for (const scan of retry.values()) retryScan(scan);
+        const again = [...stoppedScans(entry)].filter(([id, scan]) => retry.get(id) === scan);
+        for (const [, scan] of again) retryScan(scan);
         this.startScans(key, entry);
         const reply = served(entry);
+        if (again.length === 0) return reply;
         // The view whose fetch this was got its reply before the retry: every requester sees
         // the scan running, so its own re-checks follow it. A view that gets both drops one.
         for (const { hooks, serve } of this.scanHooks.get(key) ?? []) {

@@ -5360,6 +5360,48 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    // Codex review of #529, round 11.
+    it.each([
+        { what: "has no scan", first: [], next: [] },
+        { what: "starts a changed run's scan over", first: [1], next: [2] },
+    ])(
+        "#529: a joined Refresh that restarts no stopped scan posts nothing to a view with a failed Refresh ($what)",
+        async ({ first, next }) => {
+            /** Run 1 with a scan of the given attempt, or with none. */
+            const fetched = ([runAttempt]: number[]) => {
+                const { scanCursors, ...detail } = twoRuns() as CommitCiDetailData & {
+                    scanCursors: object[];
+                };
+                return {
+                    ...detail,
+                    ...(runAttempt && { scanCursors: [{ ...scanCursors[0]!, runAttempt }] }),
+                } as CommitCiDetailData;
+            };
+            const a = c.view();
+            const b = c.view();
+            c.holdNextDetail()(fetched(first));
+            void a.ask(false);
+            await flush();
+            if (first.length > 0) await failErrorPage();
+            c.failRefresh(true);
+            void a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup: A shows its failed Refresh").toBeDefined();
+            const posts = a.post.mock.calls.length;
+            await pastExpiry();
+            const landFetch = c.holdNextDetail();
+            void b.ask(false);
+            await flush();
+            void b.ask(true);
+            await flush();
+            landFetch(fetched(next));
+            await flush();
+            expect(a.post.mock.calls.length - posts, "A is posted nothing").toBe(0);
+            expect(a.last()?.refreshError, "A keeps its error").toBeDefined();
+        },
+    );
+
     it("#529 bound: a view is listed at most twice, for its last Refresh and its newest request", async () => {
         const a = c.view();
         for (let i = 0; i < 5; i++) {
