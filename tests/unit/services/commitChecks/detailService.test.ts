@@ -981,6 +981,39 @@ describe("CommitCiDetailService", () => {
             expect((await refreshed).runs[0].failedScan?.state).toBe("running");
         });
 
+        // A view drops the older of two copies, so only the reply itself shows this.
+        it("#529: every Refresh that joins one ordinary fetch is answered with the retried scan running", async () => {
+            const details = new CommitCiDetailService();
+            const continueScan = vi
+                .fn(() => new Promise<CiFailedScanPage>(() => {}))
+                .mockResolvedValueOnce({ error: "500" });
+            const ask = (fetchDetail: () => Promise<CiDetailFetch>, force: boolean) =>
+                details.getOrFetch(
+                    KEY,
+                    fetchDetail,
+                    SERVE,
+                    { force: true, ...(!force && { keepStopped: true as const }) },
+                    undefined,
+                    { continueScan, isCurrent: () => true, viewer: {}, order: 1 },
+                );
+            await ask(async () => capped(), false);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const held = deferred<CiDetailFetch>();
+            const ownFetch = vi.fn(async () => capped());
+            const replies = [
+                ask(() => held.promise, false),
+                ask(ownFetch, true),
+                ask(ownFetch, true),
+            ];
+            held.resolve(capped());
+            const shown = (await Promise.all(replies)).map(
+                (reply) => reply.runs[0].failedScan?.state,
+            );
+            expect(ownFetch, "setup: both Refreshes joined").not.toHaveBeenCalled();
+            expect(shown.slice(1), "both see the scan running").toEqual(["running", "running"]);
+            expect(continueScan, "the page is read again once").toHaveBeenCalledTimes(2);
+        });
+
         it("#529: a page asked for before the HEAD monitor's drop posts nothing after it", async () => {
             const details = new CommitCiDetailService();
             const page = deferred<CiFailedScanPage>();

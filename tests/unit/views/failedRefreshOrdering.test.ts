@@ -5133,6 +5133,63 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         expect(errorPageReads(), "a re-run's invalidation still starts over").toBe(3);
     });
 
+    it("#529: a Refresh whose fetch the HEAD monitor drops still reads the error page again, once", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        const landFetch = c.holdNextDetail();
+        void a.ask(true);
+        await flush();
+        await c.invalidateDetail();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: the dropped fetch was asked again").toBe(3);
+        expect(errorPageReads(), "the click is not lost").toBe(2);
+        await failErrorPage();
+        await landRun2();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "one click reads it again once",
+        ).toEqual({ reads: 2, states: ["stopped", "done"] });
+    });
+
+    it("#529: a view whose newer Refresh failed still sees the scans end after the HEAD monitor's drop", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        const fenceEnd = deferred<boolean>();
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({ targetId: "9" } as never);
+        vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
+        // The older Refresh parks at its fence end, and the newer one fails while the scans run.
+        const older = a.ask(true);
+        await flush();
+        c.failRefresh(true);
+        await a.ask(true);
+        c.failRefresh(false);
+        await c.invalidateDetail();
+        await flush();
+        expect(states(a.last()), "setup: the drop shows A its scans stopped").toEqual([
+            "stopped",
+            "stopped",
+        ]);
+        const before = c.pages.length;
+        fenceEnd.resolve(false);
+        await older;
+        await flush();
+        const restarted = c.pages.slice(before);
+        expect(
+            restarted.map((page) => page.url),
+            "setup: the older Refresh's fetch started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        for (const page of restarted) page.land({ failed: [] });
+        await flush();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(states(a.last()), "A sees both scans end").toEqual(["done", "done"]);
+    });
+
     it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
         const a = c.view();
         void a.ask(false);
