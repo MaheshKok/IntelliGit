@@ -528,6 +528,38 @@ describe("CommitCiDetailService", () => {
             fences.dispose();
         });
 
+        it("#533: two clones share a scan, and each view is told its end with its own repoKey and fence", async () => {
+            const fences = new CiActionFenceStore(memento());
+            await fences.begin({ ...rerunFence, repoKey: "/other" });
+            const details = new CommitCiDetailService({ fences });
+            const page = deferred<CiFailedScanPage>();
+            const fetchDetail = vi.fn(async () => capped());
+            const posts: CommitCiDetail[][] = [[], []];
+            for (const [index, repoKey] of ["/repo", "/other"].entries()) {
+                await details.getOrFetch(KEY, fetchDetail, { ...SERVE, repoKey }, {}, undefined, {
+                    continueScan: () => page.promise,
+                    isCurrent: () => true,
+                    onUpdate: (served) => posts[index].push(served),
+                    viewer: {},
+                    order: index,
+                });
+            }
+            expect(fetchDetail, "setup: both clones read one entry").toHaveBeenCalledOnce();
+            page.resolve({ failed: [] });
+            await vi.waitFor(() => expect(posts[1]).toHaveLength(1));
+            expect(
+                posts.map((sent) =>
+                    sent.map((post) => [
+                        post.runs[0].failedScan?.state,
+                        post.repoKey,
+                        post.actionFence?.targetId,
+                    ]),
+                ),
+                "each view gets the end for its own repository",
+            ).toEqual([[["done", "/repo", undefined]], [["done", "/other", "1"]]]);
+            fences.dispose();
+        });
+
         it("a fenced commit keeps the pending TTL even once its scan completes the detail", async () => {
             let now = 0;
             const fences = new CiActionFenceStore(memento(), { now: () => now });

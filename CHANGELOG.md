@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- When the same commit's CI details are open in two places and the failed-jobs search has stopped, pressing Refresh in one of them now updates the other one too. Before, the other view kept showing "stopped" after the search had finished. It updates once every search for that commit has ended, and no page of jobs is requested again for it.
+- When the same commit's CI details are open in two places and the failed-jobs search has stopped, pressing Refresh in one of them now updates the other one too. Before, the other view kept showing "stopped" after the search had finished. It updates once every search for that commit has ended.
 
 ## [0.43.65] - 2026-12-22
 
