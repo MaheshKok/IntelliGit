@@ -282,7 +282,8 @@ export async function answerCommitCiDetailRequest(
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
         // A late post (a doorbell or fence re-read, a scan page) can show a scan running after the
-        // ladder ended; only a re-read can show its end, which may reach another requester (#519).
+        // ladder ended. Its end may be posted to another requester only (#519), unless it was the
+        // commit's last scan (#533), so re-reads follow it.
         if (answered) ladder();
     };
     // A scan update's account-changed error (#504) is never shown: a reply built before the scan
@@ -388,10 +389,11 @@ export async function answerCommitCiDetailRequest(
                 ),
             postEmpty,
         );
-    // The scan pages reach only one requester of a commit's detail, and a stop can be lost on its
-    // way (#519), so while a scan runs its progress is also re-read and re-posted under the same
-    // request id until the scan ends. A newer request or a hidden tab stops the loop, its pending
-    // wait included, and the loop ends on a shown error, not on a rejected read. A view whose
+    // Until a commit's last scan ends its pages reach only the newest requester and the failed
+    // Refreshes (#533), and a stop can be lost on its way (#519), so while a scan runs its progress
+    // is also re-read and re-posted under the same request id until it ends. A newer request or a
+    // hidden tab stops the loop, its pending wait included, and the loop ends on a shown error, not
+    // on a rejected read. A view whose
     // Refresh failed keeps the error shown and re-checks only while a scan runs: the loop's reads
     // are never forced, so a failed Refresh is never retried on its own, and its error stays shown
     // over every copy of the same entry until newer data or the next request. Not awaited by the

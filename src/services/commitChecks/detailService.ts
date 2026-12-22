@@ -524,22 +524,12 @@ export class CommitCiDetailService {
                         // A scan that finds its run changed must start a new fetch, not join this one.
                         if (this.inflight.get(key) === request) this.inflight.delete(key);
                         this.startScans(key, entry);
-                        // The newest open requester outside the failed-Refresh list missed the
-                        // held pages; a finished scan sends it none later. Read before the
-                        // fan-out, which may drop the list.
-                        const newest = held ? this.newestOpen(key) : undefined;
-                        const missed =
-                            newest && !this.failedRefreshHooks.get(key)?.includes(newest.hooks)
-                                ? newest
-                                : undefined;
+                        // Read before the fan-out, which may drop the list.
+                        const listed = this.failedRefreshHooks.get(key) ?? [];
                         const reply = this.fanOutFetched(key, entry, data, serve);
+                        // The held pages reached no view, and a finished scan sends none later.
                         // The reply's snapshot, so a view that also gets the reply drops one.
-                        missed?.hooks.onUpdate?.(
-                            this.attachNow(
-                                { ...served(entry), [SNAPSHOT]: reply[SNAPSHOT] },
-                                missed.serve,
-                            ),
-                        );
+                        if (held) this.tellRequesters(key, entry, reply[SNAPSHOT], listed);
                         return reply;
                     }
                 }
@@ -1089,7 +1079,7 @@ export class CommitCiDetailService {
         );
     }
 
-    /** Posts a scan page's entry to the listed hooks of failed Refreshes and the newest requester. */
+    /** Posts a scan page's entry to the listed hooks of failed Refreshes and to the requesters. */
     private publishScanPage(
         key: string,
         entry: DetailEntry,
@@ -1103,20 +1093,37 @@ export class CommitCiDetailService {
             return;
         }
         // Read before the update, which may drop the list.
-        const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
+        const listed = this.failedRefreshHooks.get(key) ?? [];
         // Built before the optional call: a newest read without onUpdate (an action read)
         // would otherwise skip the listed hooks and their cleanup.
         const copy = failedRefreshCopy(entry);
         const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
-        if (listed) {
-            hooks.onUpdate?.(update);
-            return;
+        if (listed.includes(hooks)) hooks.onUpdate?.(update);
+        this.tellRequesters(key, entry, copy[SNAPSHOT], listed);
+    }
+
+    /**
+     * Posts the entry to the newest open requester. Once no scan of it is running or paused, every
+     * other open one gets it too: a view resting on a stopped scan never re-reads, so only a post
+     * can tell it how another view's Refresh ended (#533). Not sooner, since a view shown a
+     * running scan starts its own re-checks.
+     * `listed` were sent the failed-Refresh copy. The plain copy shares its `snapshot`, so a view
+     * that also holds a listed hook keeps the copy it was posted first and drops this one.
+     */
+    private tellRequesters(
+        key: string,
+        entry: DetailEntry,
+        snapshot: number | undefined,
+        listed: readonly CiFailedScanHooks[],
+    ): void {
+        const newest = this.newestOpen(key);
+        const plain = { ...served(entry), [SNAPSHOT]: snapshot };
+        for (const each of this.scanHooks.get(key) ?? []) {
+            if (each !== newest && (hasOpenScan(entry) || !each.hooks.isCurrent())) continue;
+            if (!listed.includes(each.hooks)) {
+                each.hooks.onUpdate?.(this.attachNow(plain, each.serve));
+            }
         }
-        // Only a failed-Refresh requester is shown the failed-Refresh copy. The plain one shares
-        // its snapshot, so a view that also holds a listed hook keeps the copy it was posted
-        // first and drops this one.
-        const plain = { ...served(entry), [SNAPSHOT]: copy[SNAPSHOT] };
-        hooks.onUpdate?.(this.attachNow(plain, serve));
     }
 
     /**
