@@ -410,11 +410,14 @@ describe("answerCommitCiDetailRequest", () => {
             const serve = { repoKey: "/repo", capabilities: NO_CI_CAPABILITIES };
             const cursor = { runId: "1", runAttempt: 1, runName: "CI", url: "page-11" };
             const firstPage = deferred<void>();
+            const secondPage = deferred<object>();
             const replyHeld = deferred<void>();
+            const lastFetchHeld = deferred<void>();
             let fetches = 0;
             let pages = 0;
             const fetchDetail = async () => {
                 fetches += 1;
+                if (fetches === 4) await lastFetchHeld.promise;
                 if (fetches === 1) {
                     return {
                         ...scanned("running", 0),
@@ -448,8 +451,8 @@ describe("answerCommitCiDetailRequest", () => {
                         {
                             continueScan: async () => {
                                 pages += 1;
-                                // One page that leaves the scan running, then none for the test.
-                                if (pages > 1) return new Promise(() => undefined);
+                                // One page that leaves the scan running, then one the test ends.
+                                if (pages > 1) return secondPage.promise;
                                 await firstPage.promise;
                                 return { failed: [], next: { ...cursor, url: "page-12" } };
                             },
@@ -501,6 +504,20 @@ describe("answerCommitCiDetailRequest", () => {
                 forcedFlags.filter(Boolean),
                 "the user's Refresh is the only forced read",
             ).toEqual([true]);
+            // While a scan runs, a re-check that fails keeps the tree and shows its error (#531).
+            const kept = post.mock.calls.at(-1)?.[0].detail;
+            expect(
+                [kept?.refreshError, kept?.error, kept?.runs[0].failedScan.state],
+                "the failed re-check's error is shown over the running scan",
+            ).toEqual(["HTTP 502", undefined, "running"]);
+            // The scan ends while the next re-check's read is out: no scan is left to keep.
+            await vi.advanceTimersByTimeAsync(30_000);
+            expect(fetches, "the re-checks go on while the scan runs").toBe(4);
+            secondPage.resolve({ failed: [] });
+            await vi.advanceTimersByTimeAsync(0);
+            lastFetchHeld.resolve();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(forcedFlags.filter(Boolean), "no re-check is forced").toEqual([true]);
             expect(
                 post.mock.calls.at(-1)?.[0].detail?.error,
                 "the re-check's failure is shown",

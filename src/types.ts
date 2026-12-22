@@ -367,8 +367,9 @@ export interface CommitCiDetail extends CommitCiDetailData {
      */
     mayBeOld?: true;
     /**
-     * Set when a forced refresh failed while an earlier detail was cached: the detail is
-     * that earlier one, and this is the refresh's error (empty when the provider gave none).
+     * Set when a forced refresh failed while an earlier detail was cached, or any read failed
+     * while that detail's failed-job scan was running or paused: the detail is that earlier one,
+     * and this is the read's error (empty when the provider gave none).
      */
     refreshError?: string;
     /** HEAD's CI annotations as the Problems panel holds them (never stored). */

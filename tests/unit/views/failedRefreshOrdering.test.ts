@@ -5505,7 +5505,12 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             await flush();
             await failErrorPage();
             if (earlier) {
-                await pastExpiry(() => c.failRefresh(true));
+                // Run 2's scan ends first: a failed read keeps the detail while one runs (#531).
+                await landRun2();
+                await advance(31_000);
+                c.failRefresh(true);
+                void a.ask(false);
+                await flush();
                 expect(a.last()?.outcome, "setup: the earlier read failed").toBe("unavailable");
             }
             c.holdNextReads(1);
@@ -5683,7 +5688,12 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
     it("#531 gap 1: the pages after another view's failed background read still reach the watching view", async () => {
         const { a } = await failedBackgroundRead();
         await landLastPages();
-        expect(states(a.last()), "gap 1: A sees both scans end").toEqual(["done", "done"]);
+        // B asked last, so the pages go to B, and A learns of them from its rung at 38 s.
+        await advance(7_000);
+        expect(
+            { states: states(a.last()), urls: urls() },
+            "gap 1: A sees both scans end, and no page is read twice",
+        ).toEqual({ states: ["done", "done"], urls: ["page-11", "page-21", "page-12"] });
     });
 
     it("#531 gap 1: the watching view's next re-check after another view's failed background read keeps the scan and its place", async () => {
@@ -5698,6 +5708,144 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             { states: states(a.last()), urls: urls() },
             "gap 1: A sees both scans end, and no page is read twice",
         ).toEqual({ states: ["done", "done"], urls: ["page-11", "page-21", "page-12"] });
+    });
+
+    it("#531 gap 1: a view whose own re-check fails keeps its tree and scan under the error, which the next good read clears", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await pastExpiry(() => c.failRefresh(true));
+        expect(detailReads(), "setup: A's re-check asked the provider, which failed").toBe(2);
+        expect(
+            [states(a.last()), a.last()?.refreshError, a.last()?.error],
+            "gap 1: A keeps both running scans and shows the error",
+        ).toEqual([["running", "running"], "forge unreachable", undefined]);
+        c.failRefresh(false);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[4]);
+        expect(detailReads(), "setup: A's next re-check asked the provider").toBe(3);
+        expect(
+            [states(a.last()), a.last()?.refreshError, urls()],
+            "gap 1: the good read clears the error and reads no page again",
+        ).toEqual([["running", "running"], undefined, ["page-11", "page-21"]]);
+    });
+
+    it("#531 gap 1 control: once no scan runs, a failed background read is stored and not asked again", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        expect(states(a.last()), "setup: one scan stopped, one done").toEqual(["stopped", "done"]);
+        await advance(31_000);
+        c.failRefresh(true);
+        const b = c.view();
+        for (let read = 0; read < 2; read += 1) {
+            await b.ask(false);
+            await flush();
+            expect(
+                [b.last()?.outcome, b.last()?.refreshError, detailReads()],
+                "control: the failure replaces the detail and is served from the cache",
+            ).toEqual(["unavailable", undefined, 2]);
+            await advance(10 * 60_000);
+        }
+    });
+
+    it.each([
+        { what: "another window's re-run or cancel", outdate: () => stampAs("later") },
+        { what: "another window's clear", outdate: () => c.clearElsewhere() },
+        { what: "an invalidation", outdate: () => c.invalidate() },
+        { what: "a sign-out or settings change", outdate: () => c.clearCaches() },
+        { what: "a re-run held since before it was read", held: true, outdate: () => {} },
+    ])(
+        "#531 gap 1: a failed background read keeps no running scan outdated by $what",
+        async ({ held, outdate }) => {
+            if (held) stampAs("held:1");
+            void c.view().ask(false);
+            await flush();
+            expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+            // To 31 s, between A's rungs at 18 and 38 s, as in failedBackgroundRead.
+            for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 3)) await advance(delay);
+            await advance(13_000);
+            const fetches = detailReads();
+            c.failRefresh(true);
+            await outdate();
+            const b = c.view();
+            void b.ask(false);
+            await flush();
+            expect(detailReads(), "setup: B's read asked the provider").toBe(fetches + 1);
+            expect(
+                [b.last()?.outcome, b.last()?.refreshError],
+                "gap 1: the outdated detail is not kept",
+            ).toEqual(["unavailable", undefined]);
+        },
+    );
+    const stampAs = (stamp: string) => vi.spyOn(c.fences, "stampOf").mockReturnValue(stamp);
+
+    it("#531 gap 1: a stopped scan beside a running one stays stopped through failed and good re-checks, until a click", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await pastExpiry(() => c.failRefresh(true));
+        expect(
+            [states(a.last()), a.last()?.refreshError],
+            "setup: A's re-check failed while run 2's scan ran",
+        ).toEqual([["stopped", "running"], "forge unreachable"]);
+        c.failRefresh(false);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[4]);
+        await landRun2();
+        await advance(10 * 60_000);
+        expect(
+            { states: states(a.last()), urls: urls() },
+            "gap 1: no page is read again without a click",
+        ).toEqual({ states: ["stopped", "done"], urls: ["page-11", "page-21"] });
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "the user's Refresh still reads the error page again").toBe(2);
+    });
+
+    it("#531 gap 1: re-checks over a scan paused by a rate limit send nothing until the cooldown ends", async () => {
+        const url = "https://api.github.com/repos/octo/app/commits";
+        const forge = vi.fn(async () => ({ statusCode: 200, headers: {}, body: {} }));
+        const registry = new CommitChecksRequestGateRegistry("cooling down");
+        const send = gatedFetchWithMeta(registry, "github", (() => forge) as never);
+        vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+            await send(url, tagCredential({}, "account-reader"));
+            return twoRuns();
+        });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(forge, "setup: the first read sent one request").toHaveBeenCalledTimes(1);
+        registry.observeResponse("github", {
+            url,
+            statusCode: 429,
+            headers: { "retry-after": "300" },
+        });
+        const pausedUntil = registry.cooldownEnd("github", url);
+        for (const page of c.pages) page.land({ pausedUntil });
+        await flush();
+        expect(states(a.last()), "setup: the cooldown paused both scans").toEqual([
+            "paused",
+            "paused",
+        ]);
+        // A's rungs up to 188 s; those past the entry's 30 s ask the provider, which is cooling.
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 7)) await advance(delay);
+        expect(
+            { asked: detailReads(), sent: forge.mock.calls.length },
+            "gap 1: the re-checks during the cooldown send no request",
+        ).toEqual({ asked: 5, sent: 1 });
+        expect(
+            [states(a.last()), a.last()?.refreshError],
+            "gap 1: A keeps its paused scans under the cooldown's message",
+        ).toEqual([["paused", "paused"], "cooling down"]);
+        await advance(pausedUntil - Date.now());
+        expect(urls(), "the scans go on when the cooldown ends").toEqual([
+            "page-11",
+            "page-21",
+            "page-11",
+            "page-21",
+        ]);
     });
 
     /** #531 gap 2: A's Refresh shows both scans running, then its annotations read is out. */
@@ -5739,6 +5887,24 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
             "done",
             "done",
         ]);
+    });
+
+    it("#531 gap 2 control: a request whose first read throws before anything is shown starts no re-check", async () => {
+        const reads = vi
+            .spyOn(CommitChecksCoordinator.prototype, "getDetail")
+            .mockRejectedValue(new Error("read failed"));
+        try {
+            const a = c.view();
+            const timers = vi.getTimerCount();
+            await expect(a.ask(false), "the error reaches the caller").rejects.toThrow(
+                "read failed",
+            );
+            expect(vi.getTimerCount(), "gap 2: no re-check waits").toBe(timers);
+            await advance(10 * 60_000);
+            expect(reads, "gap 2: nothing is read again").toHaveBeenCalledTimes(1);
+        } finally {
+            reads.mockRestore();
+        }
     });
 
     it("#531 gap 2 control: a request that throws after its view closed starts no re-check", async () => {

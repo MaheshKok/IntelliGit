@@ -430,48 +430,53 @@ export async function answerCommitCiDetailRequest(
         });
         stopped.addEventListener("abort", () => changed.dispose(), { once: true });
     }
-    await read((onScanUpdate, onDiscarded) =>
-        force === true && source.actions
-            ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded, {
-                  isCurrent: stillWatched,
-                  viewer: loops,
-                  order,
-              })
-            : source.getDetail(
-                  hash,
-                  {
-                      force: force === true,
-                      onDiscarded,
+    try {
+        await read((onScanUpdate, onDiscarded) =>
+            force === true && source.actions
+                ? source.actions.refresh(hash, ctx, onScanUpdate, onDiscarded, {
                       isCurrent: stillWatched,
                       viewer: loops,
                       order,
-                  },
-                  ctx,
-                  onScanUpdate,
-              ),
-    );
-    if (!isCurrent()) return;
-    if (force === true) {
-        // A failed Refresh whose reply was withheld shows an error without its refreshError.
-        const shownUnlessFailed = () =>
-            refreshFailed && detail?.error !== undefined ? undefined : detail;
-        await rereadAnnotations(
-            source.annotations,
-            { repoKey, hash, ctx },
-            shownUnlessFailed,
-            show,
+                  })
+                : source.getDetail(
+                      hash,
+                      {
+                          force: force === true,
+                          onDiscarded,
+                          isCurrent: stillWatched,
+                          viewer: loops,
+                          order,
+                      },
+                      ctx,
+                      onScanUpdate,
+                  ),
         );
         if (!isCurrent()) return;
+        if (force === true) {
+            // A failed Refresh whose reply was withheld shows an error without its refreshError.
+            const shownUnlessFailed = () =>
+                refreshFailed && detail?.error !== undefined ? undefined : detail;
+            await rereadAnnotations(
+                source.annotations,
+                { repoKey, hash, ctx },
+                shownUnlessFailed,
+                show,
+            );
+            if (!isCurrent()) return;
+        }
+        if (source.actions) {
+            repostOnFenceChange(source.actions.fences, stopped, repoKey, hash, {
+                shown: () => detail,
+                post: show,
+                refetch: () => reread(false),
+            });
+        }
+    } finally {
+        // Also when the request throws: the scan it may have shown still needs its re-checks
+        // (#531). A stopped request, or one that shows no scan, starts none.
+        answered = true;
+        ladder();
     }
-    if (source.actions) {
-        repostOnFenceChange(source.actions.fences, stopped, repoKey, hash, {
-            shown: () => detail,
-            post: show,
-            refetch: () => reread(false),
-        });
-    }
-    answered = true;
-    ladder();
 }
 
 /**

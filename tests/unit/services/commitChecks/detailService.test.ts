@@ -1555,6 +1555,39 @@ describe("CommitCiDetailService", () => {
         expect(failing).toHaveBeenCalledTimes(1);
     });
 
+    it("#531: an ordinary refetch that fails while a scan runs keeps the entry as it is, unsaved and still expired", async () => {
+        let now = 0;
+        const { service: details, persistent } = service(memento(), () => now);
+        const save = vi.spyOn(persistent, "set");
+        const scan: CiFailedScanHooks = {
+            continueScan: () => new Promise(() => {}),
+            isCurrent: () => true,
+        };
+        const read = (fetch: () => Promise<CiDetailFetch>) =>
+            details.getOrFetch(KEY, fetch, SERVE, {}, undefined, scan);
+        await read(async () => ({
+            ...detail({ complete: false }),
+            scanCursors: [{ runId: "1", runName: "ci", url: "page-11" }],
+        }));
+        const entry = details["cache"].get(KEY)!;
+        const saves = save.mock.calls.length;
+        now += 31_000;
+        const failing = vi.fn(async () =>
+            detail({ complete: false, outcome: "unavailable", runs: [], error: "HTTP 502" }),
+        );
+        const served = await read(failing);
+        expect(served, "the kept detail carries the error").toMatchObject({
+            outcome: "failure",
+            refreshError: "HTTP 502",
+            runs: [{ failedScan: { state: "running" } }],
+        });
+        expect(details["cache"].get(KEY), "the same entry stays cached").toBe(entry);
+        expect(entry.fetchedAt, "its age is not reset").toBe(0);
+        expect(save, "it is not saved again").toHaveBeenCalledTimes(saves);
+        await read(failing);
+        expect(failing, "it stays expired, so the next read asks again").toHaveBeenCalledTimes(2);
+    });
+
     it("a forced refresh that fails after an earlier failure serves the newer error", async () => {
         const { service: details } = service();
         const unavailable = (error: string) =>

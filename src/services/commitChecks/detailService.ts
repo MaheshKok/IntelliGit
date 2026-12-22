@@ -467,10 +467,9 @@ export class CommitCiDetailService {
                     fenceEnds = this.fenceEndCount;
                     const previous = this.cache.get(key);
                     if (
-                        options.force &&
                         data.outcome === "unavailable" &&
                         previous &&
-                        this.keepsOnFailedRefresh(previous) &&
+                        this.keepsOnFailedRefresh(previous, options.force) &&
                         previous.data.outcome !== "unavailable"
                     ) {
                         // A failed refresh must not blank the tree: keep the earlier entry as is.
@@ -729,9 +728,16 @@ export class CommitCiDetailService {
         );
     }
 
-    /** A held answer past the pending time may be the old one: a failed refresh drops it. */
-    private keepsOnFailedRefresh(entry: DetailEntry): boolean {
-        return this.isServable(entry) && (!isHeldStamp(entry.stamp) || this.isFresh(entry));
+    /**
+     * A held answer past the pending time may be the old one: a failed refresh drops it. A failed
+     * read that is no refresh keeps the entry only while it has a scan some view may watch (#531).
+     */
+    private keepsOnFailedRefresh(entry: DetailEntry, forced: boolean | undefined): boolean {
+        return (
+            (forced === true || hasOpenScan(entry)) &&
+            this.isServable(entry) &&
+            (!isHeldStamp(entry.stamp) || this.isFresh(entry))
+        );
     }
 
     private stampOf(hash: string | undefined): string | undefined {
@@ -1458,6 +1464,11 @@ function failedRefreshCopy(
 /** Whether an overflow scan in this state may still send pages. */
 function isScanning(state: CiFailedScan["state"] | undefined): boolean {
     return state === "running" || state === "paused";
+}
+
+/** Whether an entry holds a scan that has neither ended nor stopped. */
+function hasOpenScan(entry: DetailEntry): boolean {
+    return [...(entry.scans?.values() ?? [])].some((scan) => isScanning(scan.state));
 }
 
 /** Whether a served copy shows a scan that may still send pages. */
