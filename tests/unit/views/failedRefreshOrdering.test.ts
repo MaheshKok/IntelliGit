@@ -5504,6 +5504,45 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         },
     );
 
+    // Both leave a run shown stopped that no Refresh retried.
+    it.each([
+        {
+            last: "its run changed",
+            page: { error: "changed", runChanged: true },
+            end: ["stopped", "done"],
+        },
+        {
+            last: "beside a run with no scan",
+            page: { failed: [] },
+            end: ["done", "stopped"],
+        },
+    ])(
+        "#533: a Refresh that joined a save is shown a held last page once: $last",
+        async ({ page, end }) => {
+            const a = c.view();
+            await rest(a);
+            const b = c.view();
+            await refreshBy(b);
+            const next = twoRuns();
+            if (end[1] === "stopped") {
+                Object.assign(next.runs[1]!, { failedScan: { state: "stopped", found: 0 } });
+                Object.assign(next, { scanCursors: next.scanCursors!.slice(0, 1) });
+            }
+            c.holdNextDetail()(next);
+            const resume = await refreshWithSaveHeld(b);
+            await refreshBy(a);
+            void c.view().ask(false);
+            await flush();
+            await landNewest("1", page);
+            resume();
+            await flush();
+            expect(
+                a.post.mock.calls.map(([message]) => states(message.detail)),
+                "A is shown the end once",
+            ).toEqual([end]);
+        },
+    );
+
     // The last page lands 0 to 11 steps after the save passes, so also between the fetch's end and
     // the joined Refresh's reply.
     it.each(["the update", "the reply"])(
