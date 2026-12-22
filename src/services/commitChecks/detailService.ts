@@ -217,8 +217,8 @@ export class CommitCiDetailService {
     // open on it however many others asked since (#526). A requester joining drops the stale ones
     // and its own view's older one: at most one per open view, plus the newest if it names none.
     private readonly scanHooks = new Map<string, ScanRequester[]>();
-    // Requesters whose forced refresh failed while a scan ran; they stop re-reading, so every
-    // later page of the key reaches them too, even after a newer requester takes the hooks.
+    // Requesters whose read failed while a scan ran: every later page of the key reaches them
+    // too, even after a newer requester takes the hooks.
     private readonly failedRefreshHooks = new Map<string, CiFailedScanHooks[]>();
     // The copy the listed hooks last got, so a drop retires the scans they were shown, whatever
     // entry the cache holds by then; kept only while it shows a scan still running or paused.
@@ -281,7 +281,7 @@ export class CommitCiDetailService {
      *   sharing the fetch.
      * @param scan - Reads failed-job pages past the page bound for the cursors the fetch
      *   returns; the latest call's hooks receive every later scan page for the key, and so do
-     *   the hooks of a call whose forced refresh failed while a scan ran, until the scans end.
+     *   the hooks of a call whose read failed while a scan ran, until the scans end.
      */
     getOrFetch(
         key: string,
@@ -467,10 +467,9 @@ export class CommitCiDetailService {
                     fenceEnds = this.fenceEndCount;
                     const previous = this.cache.get(key);
                     if (
-                        options.force &&
                         data.outcome === "unavailable" &&
                         previous &&
-                        this.keepsOnFailedRefresh(previous) &&
+                        this.keepsOnFailedRefresh(previous, data, options.force) &&
                         previous.data.outcome !== "unavailable"
                     ) {
                         // A failed refresh must not blank the tree: keep the earlier entry as is.
@@ -729,9 +728,22 @@ export class CommitCiDetailService {
         );
     }
 
-    /** A held answer past the pending time may be the old one: a failed refresh drops it. */
-    private keepsOnFailedRefresh(entry: DetailEntry): boolean {
-        return this.isServable(entry) && (!isHeldStamp(entry.stamp) || this.isFresh(entry));
+    /**
+     * A held answer past the pending time may be the old one: a failed refresh drops it. A failed
+     * read that is no refresh keeps the entry only while it has a running or paused scan, watched
+     * or not (#531), and not when it asks for a sign-in, which the Checks tab offers only in place
+     * of the tree.
+     */
+    private keepsOnFailedRefresh(
+        entry: DetailEntry,
+        failed: CommitCiDetailData,
+        forced: boolean | undefined,
+    ): boolean {
+        return (
+            (forced === true || (failed.signInHost === undefined && hasOpenScan(entry))) &&
+            this.isServable(entry) &&
+            (!isHeldStamp(entry.stamp) || this.isFresh(entry))
+        );
     }
 
     private stampOf(hash: string | undefined): string | undefined {
@@ -1092,7 +1104,7 @@ export class CommitCiDetailService {
         }
         // Read before the update, which may drop the list.
         const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
-        // Built before the optional call: a newest read without onUpdate (a log or action read)
+        // Built before the optional call: a newest read without onUpdate (an action read)
         // would otherwise skip the listed hooks and their cleanup.
         const copy = failedRefreshCopy(entry);
         const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
@@ -1458,6 +1470,11 @@ function failedRefreshCopy(
 /** Whether an overflow scan in this state may still send pages. */
 function isScanning(state: CiFailedScan["state"] | undefined): boolean {
     return state === "running" || state === "paused";
+}
+
+/** Whether an entry holds a scan that has neither ended nor stopped. */
+function hasOpenScan(entry: DetailEntry): boolean {
+    return [...(entry.scans?.values() ?? [])].some((scan) => isScanning(scan.state));
 }
 
 /** Whether a served copy shows a scan that may still send pages. */

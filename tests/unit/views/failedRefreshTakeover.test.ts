@@ -384,6 +384,15 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         return a;
     }
 
+    /** Another window's store clear outdates the entry, so a failed read may replace it (#531). */
+    const outdate = (f: ReturnType<typeof fixture>) =>
+        vi
+            .spyOn(
+                f.service as unknown as { storeGeneration(): string | undefined },
+                "storeGeneration",
+            )
+            .mockReturnValue("cleared");
+
     beforeEach(() => vi.useFakeTimers());
     afterEach(async () => {
         for (const loop of loops.splice(0)) loop.dispose();
@@ -1102,6 +1111,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         const a = await openAndFail(f);
         expect(state(a), "setup: A is on a running scan").toBe("running");
         vi.setSystemTime(Date.now() + 5_000); // past the entry's TTL, so B reads the provider
+        outdate(f);
         const b = view(f.source);
         // A provider that is down gives no scan cursors.
         const { scanCursors: _none, ...down } = failed("HTTP 503");
@@ -1115,6 +1125,30 @@ describe("failed Refresh during a running scan: fix round 1", () => {
             [a.last()?.outcome, a.last()?.runs.length, a.last()?.refreshError],
             "A keeps its last data and its own Refresh error after B's failed read",
         ).toEqual(["failure", 1, "HTTP 502"]);
+    });
+
+    it("#531: another view's failed ordinary read leaves a failed Refresh's view its tree, its own error and its scan to the end", async () => {
+        const f = fixture({ ttlMs: 1000 });
+        const pending = deferred<object>();
+        f.page.mockReturnValueOnce(pending.promise);
+        const a = await openAndFail(f);
+        vi.setSystemTime(Date.now() + 5_000); // past the entry's TTL, so B reads the provider
+        const b = view(f.source);
+        f.fetch.mockResolvedValueOnce(down("HTTP 503") as never);
+        await b.ask();
+        await settle();
+        expect(b.last()?.refreshError, "setup: B's ordinary read failed").toBe("HTTP 503");
+        expect(
+            [a.last()?.runs.length, a.last()?.refreshError, state(a)],
+            "A keeps its tree, its own error and its running scan",
+        ).toEqual([1, "HTTP 502", "running"]);
+        pending.resolve(terminal);
+        await settle();
+        expect(
+            [a.last()?.runs.length, a.last()?.refreshError, state(a)],
+            "A sees the scan end, still with its own error",
+        ).toEqual([1, "HTTP 502", "done"]);
+        expect(f.page, "the page is read once").toHaveBeenCalledTimes(1);
     });
 
     // #463: the cache entry a failed-Refresh view was showing is replaced or dropped and its
@@ -1197,6 +1231,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         f.page.mockReturnValueOnce(pending.promise);
         const a = await openAndFail(f);
         vi.setSystemTime(Date.now() + 5_000);
+        outdate(f);
         const b = view(f.source);
         f.fetch.mockResolvedValueOnce(down("HTTP 503") as never);
         await b.ask();
@@ -1279,6 +1314,7 @@ describe("failed Refresh during a running scan: fix round 1", () => {
         f.page.mockReturnValueOnce(pending.promise);
         const a = await openAndFail(f);
         vi.setSystemTime(Date.now() + 5_000);
+        outdate(f);
         confirm.mockReturnValueOnce(confirmation.promise);
         f.fetch
             .mockResolvedValueOnce(down("HTTP 503") as never)

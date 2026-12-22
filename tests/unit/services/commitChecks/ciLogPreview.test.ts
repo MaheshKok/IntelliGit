@@ -527,6 +527,19 @@ describe("Checks tab log messages", () => {
         expect(download).not.toHaveBeenCalled();
     });
 
+    it("#531: a log opens from the tree a failed read kept, for the attempt that tree shows", async () => {
+        const { getDetail, target, replies, send } = setup();
+        getDetail.mockResolvedValue({ ...detail("failure"), refreshError: "HTTP 502" });
+
+        await send("previewCiLog", 1);
+
+        expect(target.mock.calls[0]?.slice(0, 2), "the job and attempt the view shows").toEqual([
+            HASH,
+            { runId: "5", jobId: "77", attempt: 1, failedStep: undefined },
+        ]);
+        expect(replies[0]).toMatchObject({ outcome: "ready", excerpt: LOG });
+    });
+
     it("a run or job id that is not in the commit's detail is refused without a request", async () => {
         // Two runs with two jobs each and no job id in both, so a lookup that ignores the id, or
         // finds the job in another run, finds a real job.

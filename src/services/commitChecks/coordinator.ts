@@ -144,6 +144,18 @@ function rereadOptions(
     return landed ? { ...options, keepStopped: true } : options;
 }
 
+/**
+ * How a read reads failed-job pages. Undefined for one that does not watch the scan: an ordinary
+ * read that takes no updates (a log's) shows no scan, so it neither reads the pages nor keeps the
+ * scan going once the last view closed (#531).
+ */
+function scanReader(
+    provider: CommitChecksProvider,
+    watches: boolean,
+): CommitChecksProvider["continueFailedScan"] {
+    return watches ? provider.continueFailedScan?.bind(provider) : undefined;
+}
+
 /** Where a commit's served account is recorded: one view's coordinator follows repository switches. */
 function servedKey(match: ProviderMatch, hash: string): string {
     return `${match.provider.keyFor(match.ref)}@${hash}`;
@@ -729,7 +741,7 @@ export class CommitChecksCoordinator {
                       provider.id,
                   );
         const serve = { repoKey: ctx.repoKey, capabilities: provider.capabilities };
-        const continueFailedScan = provider.continueFailedScan?.bind(provider);
+        const continueFailedScan = scanReader(provider, options.force || !!onScanUpdate);
         const unavailable = (error: string): CommitCiDetail =>
             attach(floorDetail(unavailableSnapshot(hash, error), provider.id), serve);
         // Set when a re-run or cancel in any window outdated the detail while the merge rule
