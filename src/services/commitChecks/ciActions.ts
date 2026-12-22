@@ -318,7 +318,7 @@ async function refetch(deps: CiActionDeps, hash: string, ctx: CiOperationContext
     await invalidateQuietly(deps, hash);
     await Promise.allSettled([
         deps.coordinator.getChecks(hash, { force: true }),
-        deps.coordinator.getDetail(hash, { force: true }, ctx),
+        deps.coordinator.getDetail(hash, { force: true, keepStopped: true }, ctx),
     ]);
 }
 

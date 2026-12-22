@@ -5043,6 +5043,60 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         await rerun;
     });
 
+    // Codex review of #529, round 10: the read after a re-run waits on the account while B's read
+    // fetches the new attempt, whose page fails.
+    it("#529 case A: the read a re-run makes after it is sent leaves a scan stopped meanwhile", async () => {
+        let sent = false;
+        let accountReads = 0;
+        const accountWait = deferred<void>();
+        const accountKey = c.provider.accountKey!;
+        Object.assign(c.provider, {
+            capabilities: { ...c.provider.capabilities, rerunFailed: true },
+            actionEvidence: () => "runAttempt",
+            runAction: async (_ref: unknown, _request: unknown, send: () => Promise<void>) => {
+                await send();
+                sent = true;
+            },
+            // The first read after the send is the invalidation's; the next two are the re-reads'.
+            accountKey: async (target: never) => {
+                if (sent && ++accountReads > 1 && accountReads <= 3) await accountWait.promise;
+                return accountKey(target);
+            },
+        });
+        vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+            const detail = twoRuns();
+            const attempt = sent ? 2 : 1;
+            Object.assign(detail.runs[0]!, { attempt });
+            Object.assign((detail as unknown as { scanCursors: object[] }).scanCursors[0]!, {
+                runAttempt: attempt,
+            });
+            return detail;
+        });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        const rerun = c.act("rerunFailed");
+        await flush();
+        expect(accountReads, "setup: the re-run's own reads wait").toBe(3);
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        const reads = errorPageReads();
+        const fetches = detailReads();
+        accountWait.resolve();
+        await rerun;
+        await flush();
+        expect(detailReads(), "setup: the re-run read the detail again").toBe(fetches + 1);
+        expect(errorPageReads(), "case A: that read is no Refresh").toBe(reads);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect({ reads: errorPageReads(), states: states(b.last()) }).toEqual({
+            reads,
+            states: ["stopped", "done"],
+        });
+    });
+
     // Codex review of #529, round 8.
     it("#529 case A: the HEAD monitor's reads leave the scan stopped when they drop the detail first", async () => {
         const a = c.view();
