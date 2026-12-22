@@ -303,6 +303,17 @@ describe("HEAD monitor: only a Refresh retries a stopped failed-job scan (#529)"
             const last = () => vi.mocked(deps.detail).mock.calls.at(-1)![1];
             await status.onRepositoryChanged();
             await settle();
+            // HEAD was seen running, so the first read after coming back to it is forced when it failed.
+            deps.headHash = async () => "b".repeat(40);
+            await status.onRepositoryChanged();
+            deps.headHash = async () => HASH;
+            await status.onRepositoryChanged();
+            await settle();
+            expect(vi.mocked(deps.detail).mock.calls.at(-1)![0]).toBe(HASH);
+            expect(last().force, "setup: forced once HEAD failed").toBe(
+                snapshot === FAILED_SNAPSHOT ? true : undefined,
+            );
+            expect(last().keepStopped, "coming back to HEAD is no click").toBe(true);
             const before = vi.mocked(deps.detail).mock.calls.length;
 
             await vi.advanceTimersByTimeAsync(10 * 60_000);

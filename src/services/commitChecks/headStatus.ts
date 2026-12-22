@@ -651,7 +651,7 @@ export class HeadSettleToast {
 /** Snapshot and detail fetch options; `force` skips the caches. */
 export interface HeadFetchOptions {
     force?: boolean;
-    /** Set by the timer's polls: a failed-job scan that stopped waits for a Refresh (#529). */
+    /** Set by every poll but the user's refresh: a stopped failed-job scan waits for it (#529). */
     keepStopped?: true;
     /** The poll's liveness check, run again before any provider request. */
     isCurrent?: () => boolean;
@@ -859,7 +859,7 @@ export class HeadCiStatus {
         this.lastUnknown = false;
         this.awaitingFocus = undefined;
         if (!head || !this.active()) return this.bar.hide();
-        await this.poll(this.run, {});
+        await this.poll(this.run, { keepStopped: true });
     }
 
     private schedule(run: number, delayMs: number): void {
