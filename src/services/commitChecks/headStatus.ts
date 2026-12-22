@@ -651,6 +651,8 @@ export class HeadSettleToast {
 /** Snapshot and detail fetch options; `force` skips the caches. */
 export interface HeadFetchOptions {
     force?: boolean;
+    /** Set by every poll but the user's refresh: a stopped failed-job scan waits for it (#529). */
+    keepStopped?: true;
     /** The poll's liveness check, run again before any provider request. */
     isCurrent?: () => boolean;
 }
@@ -857,14 +859,14 @@ export class HeadCiStatus {
         this.lastUnknown = false;
         this.awaitingFocus = undefined;
         if (!head || !this.active()) return this.bar.hide();
-        await this.poll(this.run, {});
+        await this.poll(this.run, { keepStopped: true });
     }
 
     private schedule(run: number, delayMs: number): void {
         this.clearTimer();
         this.timer = setTimeout(() => {
             this.timer = undefined;
-            void this.poll(run, { force: true });
+            void this.poll(run, { force: true, keepStopped: true });
         }, delayMs);
     }
 
@@ -1056,7 +1058,8 @@ export class HeadCiStatus {
             }
             // The user's Refresh forces the detail too, or a settled HEAD would keep its old jobs.
             const force = transition || pollOptions.force === true;
-            const options = { ...(force && { force: true }), isCurrent: current };
+            const { keepStopped } = pollOptions;
+            const options = { ...(force && { force: true }), keepStopped, isCurrent: current };
             detail = await this.deps.detail(hash, options, ctx);
         } catch (error) {
             // A failed read is a provider failure: shown, and only the user's refresh retries.

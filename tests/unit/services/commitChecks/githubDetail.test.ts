@@ -1324,12 +1324,12 @@ describe("failed-job overflow scan", () => {
             isCurrent: () => true,
             onUpdate: (detail) => posts.push(detail),
         };
-        const get = (force = false) =>
+        const get = (force = false, keepStopped?: true) =>
             service.getOrFetch(
                 KEY,
                 () => provider.getDetail(ref, SHA),
                 SERVE,
-                { force },
+                { force, keepStopped },
                 undefined,
                 hooks,
             );
@@ -1358,6 +1358,108 @@ describe("failed-job overflow scan", () => {
         // An L1 hit serves the found jobs too.
         expect(failedIds(await get())).toEqual(["job 5", "job 1050", "job 1900"]);
     });
+
+    // Codex review of #529, round 13.
+    it("#529: a stopped scan stays stopped past a read whose check runs lag behind the jobs", async () => {
+        const st = state({
+            runs: [FAILED_RUN],
+            jobsByRun: new Map([[String(runFixture.id), failedRunJobs()]]),
+            fail: (url) => (isJobsPage(url, 12) ? new HttpError(500, "HTTP 500", {}) : undefined),
+        });
+        const gh = fakeGitHub(st);
+        const { get, last } = scanning(gh);
+        await get();
+        await vi.waitFor(() => expect(last()?.runs[0].failedScan?.state).toBe("stopped"));
+        const stopped = last().runs[0].failedScan;
+        st.jobCheckRuns = false;
+        const lagging = await get(true, true);
+        expect(lagging.complete, "setup: GitHub's answer is incomplete").toBe(false);
+        expect(lagging.runs[0].failedScan, "the scan still shows its own error").toEqual(stopped);
+        expect(failedIds(lagging), "and the job it found").toEqual(["job 1050"]);
+        st.jobCheckRuns = true;
+        const whole = await get(true, true);
+        expect(whole.runs[0].failedScan, "the scan stays stopped").toEqual(stopped);
+        expect(scanPages(gh.log), "no page is read without a click").toEqual([11, 12]);
+        await get(true);
+        await vi.waitFor(() => expect(scanPages(gh.log), "a click reads on").toEqual([11, 12, 12]));
+    });
+
+    // The scan's own page checks decide what is shown, as GitHub's full answer cannot yet.
+    const attempt = (number: number) => [run({ conclusion: "failure", run_attempt: number })];
+    const changed = { state: "stopped", found: 1, error: expect.stringContaining("changed") };
+    it.each([
+        {
+            answer: "whose check runs lag behind the jobs",
+            arrange: (st: FakeGitHub) => {
+                st.jobCheckRuns = false;
+            },
+            pages: [11, 12, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+            scan: { state: "done", found: 3 },
+            failed: ["job 1050", "job 1150", "job 1900"],
+        },
+        {
+            answer: "that still lists the attempt before a re-run",
+            arrange: (st: FakeGitHub) => {
+                st.onRequest = (url) => {
+                    if (url.includes("/actions/runs?")) st.runs = attempt(1);
+                    else if (url.includes("/jobs?")) st.runs = attempt(2);
+                };
+            },
+            pages: [11, 12],
+            scan: changed,
+            failed: ["job 1050"],
+        },
+        {
+            answer: "whose run is re-run while the page is read",
+            arrange: (st: FakeGitHub) => {
+                st.jobCheckRuns = false;
+                st.onRequest = (url) => {
+                    if (isJobsPage(url, 12)) st.runs = attempt(2);
+                };
+            },
+            pages: [11, 12, 12],
+            scan: changed,
+            failed: ["job 1050"],
+        },
+        {
+            answer: "whose jobs are of a newer attempt than its run",
+            arrange: (st: FakeGitHub) => {
+                for (const jobs of st.jobsByRun.values()) {
+                    for (const each of jobs) each.run_attempt = 2;
+                }
+            },
+            pages: [11, 12, 12],
+            scan: changed,
+            failed: ["job 1050"],
+        },
+    ])(
+        "#529: a Refresh over an incomplete answer $answer reads on, one attempt's jobs only",
+        async ({ arrange, pages, scan, failed }) => {
+            const jobs = failedRunJobs();
+            // On the page the Refresh reads again, so a page that must be discarded has one to show.
+            jobs[1149] = job(1150, "failure");
+            const st = state({
+                runs: attempt(1),
+                jobsByRun: new Map([[String(runFixture.id), jobs]]),
+                fail: (url) =>
+                    isJobsPage(url, 12) ? new HttpError(500, "HTTP 500", {}) : undefined,
+            });
+            const gh = fakeGitHub(st);
+            const { get, last } = scanning(gh);
+            await get();
+            await vi.waitFor(() => expect(last()?.runs[0].failedScan?.state).toBe("stopped"));
+            st.fail = undefined;
+            arrange(st);
+            const reply = await get(true);
+            expect(reply.complete, "setup: GitHub's answer is incomplete").toBe(false);
+            expect(reply.runs[0].failedScan?.state, "the click starts the scan again").toBe(
+                "running",
+            );
+            await vi.waitFor(() => expect(last().runs[0].failedScan).toEqual(scan));
+            expect(failedIds(last())).toEqual(failed);
+            expect(scanPages(gh.log)).toEqual(pages);
+        },
+    );
 
     it("failed jobs past 1 000 survive a cooldown pause and a failed page, and resume from the saved cursor", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

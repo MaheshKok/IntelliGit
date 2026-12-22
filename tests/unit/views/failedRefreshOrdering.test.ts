@@ -29,7 +29,7 @@ import {
     ACTION_FENCE_NOT_SEEN_MS,
     CiActionFenceStore,
 } from "../../../src/services/commitChecks/ciActionFence";
-import { refreshCiDetail } from "../../../src/services/commitChecks/ciActions";
+import { refreshCiDetail, runCiAction } from "../../../src/services/commitChecks/ciActions";
 import { CiGenerations } from "../../../src/services/commitChecks/ciGenerations";
 import { CommitChecksCoordinator } from "../../../src/services/commitChecks/coordinator";
 import {
@@ -233,6 +233,26 @@ function setup() {
         resetProviders: () => coordinator.clearProviderResolution(),
         // This window's own invalidate of the commit, so a read in flight reads it again.
         invalidate: () => coordinator.invalidate(HASH),
+        // The HEAD monitor drops the detail before each read while HEAD is not known settled.
+        invalidateDetail: () => coordinator.invalidateDetail(HASH),
+        // The clear a sign-out or a CI settings change makes.
+        clearCaches: () => detailService.clear(),
+        /** The user's re-run or cancel of run 1, through the real action. */
+        act: (action: "rerunFailed" | "cancel") =>
+            runCiAction(
+                { coordinator, fences },
+                HASH,
+                { action, runId: "1" },
+                generations.capture("/repo"),
+            ),
+        // Another window clears the stored details, which outdates every answer fetched so far.
+        clearElsewhere: () =>
+            vi
+                .spyOn(
+                    detailService as unknown as { storeGeneration(): string | undefined },
+                    "storeGeneration",
+                )
+                .mockReturnValue("cleared"),
         // This window's own sign-in change.
         signInHere: () => generations.bumpAuth(),
         holdNextReads: (count: number) => (holdReads = count),
@@ -271,6 +291,13 @@ function setup() {
                 { force: false, isCurrent: () => true, viewer },
                 generations.capture("/repo"),
                 () => {},
+            ),
+        /** The HEAD monitor's timed read: forced, without a click on Refresh. */
+        timedRead: () =>
+            coordinator.getDetail(
+                HASH,
+                { force: true, keepStopped: true, isCurrent: () => true },
+                generations.capture("/repo"),
             ),
         /** A forced read outside any view, current while `isOpen` says so. */
         refreshFor: (isOpen: () => boolean) =>
@@ -4659,6 +4686,959 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
             urls().filter((url) => url === "page-11").length,
             "case 4 control: the unranked older read's error page is read again",
         ).toBe(2);
+    });
+});
+
+// #529: a scan that stopped on an error page, or that a fence end replaced, must reach the state
+// it really has in every open view, without reading the error page again and again.
+describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Refresh's hooks", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        // The detail service keeps the clock it was built with, so it is built on the fake one.
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        vi.useRealTimers();
+        setE2eControlChannelActive(false);
+    });
+
+    const urls = () => c.pages.map((page) => page.url);
+    type Asker = Pick<ReturnType<typeof c.view>, "ask">;
+    const errorPageReads = () => urls().filter((url) => url === "page-11").length;
+    const jobIds = (detail: CommitCiDetail | undefined) =>
+        detail?.runs.flatMap((run) => run.jobs.map((job) => job.id));
+    const advance = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await flush();
+    };
+    /** Fails the newest read of run 1's page; one that already ended keeps its answer. */
+    const failErrorPage = async () => {
+        c.pages
+            .filter((page) => page.url === "page-11")
+            .at(-1)!
+            .fail(new Error("HTTP 500"));
+        await flush();
+    };
+    const landRun2 = async () => {
+        for (const page of c.pages.filter((each) => each.url === "page-21")) {
+            page.land({ failed: [] });
+        }
+        await flush();
+    };
+
+    it("#529 case A: a stopped scan's error page is not read again when its entry expires between ladder rungs", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        await failErrorPage();
+        expect(
+            states(a.last()),
+            "setup: run 1's scan stopped, run 2's keeps the ladder on",
+        ).toEqual(["stopped", "running"]);
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) {
+            await advance(delay);
+            await failErrorPage();
+        }
+        expect(
+            vi.mocked(c.provider.getDetail!).mock.calls.length,
+            "setup: the entry expired, so a rung fetched the commit afresh",
+        ).toBeGreaterThan(1);
+        const reads = errorPageReads();
+        await landRun2();
+        expect(
+            { reads, states: states(a.last()) },
+            "case A: the error page is read once and its scan stays stopped",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
+    });
+
+    it("#529 case B: an older Refresh whose fence end returns true leaves the scan to the view's newer Refresh, which ends done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        const fenceEnd = deferred<boolean>();
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({ targetId: "9" } as never);
+        vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
+        // 1. The older Refresh parks at its fence end.
+        const older = a.ask(true);
+        await flush();
+        // 2. The newer Refresh fails while the scans run, so its hooks are listed.
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's newer Refresh failed").toBeDefined();
+        expect(c.listedCounts(), "setup: the newer Refresh's hooks are listed").toEqual([1]);
+        // 3. The fence end drops the commit; the older Refresh then fetches it and starts its scans.
+        const before = c.pages.length;
+        fenceEnd.resolve(true);
+        await older;
+        await flush();
+        const restarted = c.pages.slice(before);
+        expect(
+            restarted.map((page) => page.url),
+            "setup: the older Refresh's fetch started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        const delivered = c.delivered.length;
+        for (const page of c.pages.slice(0, before)) page.land({ failed: [] });
+        await flush();
+        expect(
+            c.delivered.slice(delivered).map(states),
+            "case B: no page asked before the drop reaches A's kept hooks",
+        ).toEqual([]);
+        for (const page of restarted) page.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "case B: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    it.each([
+        { first: "a ranked", then: "an unranked", ranked: true },
+        { first: "an unranked", then: "a ranked", ranked: false },
+    ])(
+        "#529: an error page $first reader asked for is read again by $then one",
+        async ({ ranked }) => {
+            if (ranked) void c.view().ask(false);
+            else await c.viewerRead({});
+            await flush();
+            if (ranked) await c.viewerRead({});
+            else void c.view().ask(false);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the newer reader reads the error page again").toBe(2);
+        },
+    );
+
+    it.each([
+        { action: "rerunFailed", evidence: "runAttempt", was: "failure", next: { attempt: 2 } },
+        { action: "cancel", evidence: "cancelled", was: "running", next: { state: "cancelled" } },
+    ] as const)(
+        "#529 case B: after a $action, no page asked before it reaches the open view, which sees the new scans end",
+        async ({ action, evidence, was, next }) => {
+            const job = (id: string) => ({
+                id,
+                logicalId: id,
+                name: id,
+                checkName: id,
+                state: "failure",
+                steps: [],
+            });
+            let acted = false;
+            vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+                const detail = twoRuns() as CommitCiDetailData & {
+                    scanCursors: { runAttempt: number }[];
+                };
+                Object.assign(detail.runs[0]!, { state: was }, acted && next);
+                if (acted && "attempt" in next) detail.scanCursors[0]!.runAttempt = next.attempt;
+                return detail;
+            });
+            Object.assign(c.provider, {
+                capabilities: { ...c.provider.capabilities, [action]: true },
+                actionEvidence: () => evidence,
+                runAction: async (_ref: unknown, _request: unknown, send: () => Promise<void>) => {
+                    await send();
+                    acted = true;
+                },
+            });
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+            expect(await c.act(action), "setup: the action was sent").toEqual({ outcome: "ok" });
+            await flush();
+            const asked = c.pages.slice(2);
+            expect(
+                asked.map((page) => page.url),
+                "setup: the read after the action started both scans again",
+            ).toEqual(["page-11", "page-21"]);
+            const delivered = c.delivered.length;
+            for (const page of c.pages.slice(0, 2)) page.land({ failed: [job("old")] });
+            await flush();
+            expect(
+                c.delivered.slice(delivered).map(states),
+                "case B: no page asked before the action reaches A",
+            ).toEqual([]);
+            for (const page of asked) page.land({ failed: [job(`new ${page.runId}`)] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            expect(
+                { states: states(a.last()), jobs: jobIds(a.last()) },
+                "case B: A sees the new scans end, with only their jobs",
+            ).toEqual({ states: ["done", "done"], jobs: ["new 1", "new 2"] });
+        },
+    );
+
+    // Codex review of #529, round 5: a page that landed before a re-run, whose post still waits on
+    // the merge rule when the re-run drops the commit.
+    it.each([
+        { when: "before", late: false },
+        { when: "after", late: true },
+    ])(
+        "#529 case B: a page landed before a re-run and posted $when the new scans end never replaces them",
+        async ({ late }) => {
+            const job = (id: string) => ({ id, logicalId: id, name: id, checkName: id });
+            Object.assign(c.provider, {
+                capabilities: { ...c.provider.capabilities, rerunFailed: true },
+                actionEvidence: () => "runAttempt",
+                runAction: (_ref: unknown, _request: unknown, send: () => Promise<void>) => send(),
+            });
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.holdNextReads(1);
+            c.pages[0]!.land({ failed: [job("old")] });
+            await flush();
+            expect(c.held.length, "setup: the old page's post waits").toBe(1);
+            expect(await c.act("rerunFailed"), "setup: the re-run was sent").toEqual({
+                outcome: "ok",
+            });
+            await flush();
+            const postOld = async () => {
+                const delivered = c.delivered.length;
+                c.held[0]!();
+                await flush();
+                expect(c.delivered.length - delivered, "setup: the old page is handed over").toBe(
+                    1,
+                );
+            };
+            if (!late) await postOld();
+            const asked = c.pages.slice(2);
+            expect(asked.length, "setup: both scans started again").toBe(2);
+            for (const page of asked) page.land({ failed: [job(`new ${page.runId}`)] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            if (late) await postOld();
+            expect(
+                { states: states(a.last()), jobs: jobIds(a.last()) },
+                "case B: A ends on the new scans' jobs only",
+            ).toEqual({ states: ["done", "done"], jobs: ["new 1", "new 2"] });
+        },
+    );
+
+    it("#529 case B: an invalidation drops the hooks of closed views, so the list cannot grow", async () => {
+        void c.view().ask(false);
+        await flush();
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "setup: both open views wait for pages").toEqual([2]);
+        c.loops[1]!.dispose();
+        await c.invalidate();
+        expect(c.requesterCounts(), "only the open view's hooks are kept").toEqual([1]);
+        c.loops[0]!.dispose();
+        await c.invalidate();
+        expect(c.requesterCounts(), "with no view open, the commit keeps no list").toEqual([]);
+    });
+
+    it("#529 case B: a sign-out or settings change still drops the hooks of open views too", async () => {
+        void c.view().ask(false);
+        await flush();
+        expect(c.requesterCounts(), "setup: the open view waits for pages").toEqual([1]);
+        c.clearCaches();
+        expect(c.requesterCounts(), "a clear keeps no hooks").toEqual([]);
+    });
+
+    it("#529 case C: two open views' staggered ladders do not keep reading an error page", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        // B's ladder runs one second behind A's, so each error lands after the other view asked.
+        await advance(1_000);
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        // Rungs before the entry's 30 s expiry, so no fresh fetch (case A) plays a part.
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 2)) {
+            await advance(delay - 1_000);
+            await failErrorPage();
+            await advance(1_000);
+            await failErrorPage();
+        }
+        const reads = errorPageReads();
+        await landRun2();
+        // The view that is not told of the last page learns it from its next rung.
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[2]);
+        expect(
+            vi.mocked(c.provider.getDetail!).mock.calls.length,
+            "setup: every rung read the cached entry",
+        ).toBe(1);
+        expect(reads, "case C: the error page is read once for both views").toBe(1);
+        expect(
+            [states(a.last()), states(b.last())],
+            "case C: both views show run 1's scan stopped and run 2's done",
+        ).toEqual([
+            ["stopped", "done"],
+            ["stopped", "done"],
+        ]);
+    });
+
+    it("#529 control: an explicit Refresh reads a stopped scan's error page again and sees it end", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        expect(states(a.last()), "setup: run 1's scan stopped").toEqual(["stopped", "running"]);
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "control: the Refresh reads the error page again").toBe(2);
+        c.pages
+            .filter((page) => page.url === "page-11")
+            .at(-1)!
+            .land({ failed: [] });
+        await landRun2();
+        expect(states(a.last()), "control: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    /** Advances A's ladder past the entry's 30 s expiry; `last` runs right before that rung. */
+    const pastExpiry = async (last: () => void = () => {}) => {
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 3)) await advance(delay);
+        last();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[3]);
+    };
+    const detailReads = () => vi.mocked(c.provider.getDetail!).mock.calls.length;
+
+    it("#529 case A: views opened after the entry expired show the scan stopped and read no error page", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        await advance(31_000);
+        const landFetch = c.holdNextDetail();
+        const later = [c.view(), c.view()];
+        for (const view of later) {
+            void view.ask(false);
+            await flush();
+        }
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: the second view joined the first one's fetch").toBe(2);
+        expect(
+            { reads: errorPageReads(), states: later.map((view) => states(view.last())) },
+            "case A: neither the fetch nor the view that joined it retries the scan",
+        ).toEqual({
+            reads: 1,
+            states: [
+                ["stopped", "done"],
+                ["stopped", "done"],
+            ],
+        });
+    });
+
+    // Fable review of #529: the HEAD monitor's timer and the CI actions force their reads too.
+    it("#529 case A: the read a re-run makes before it is sent leaves the scan stopped", async () => {
+        const send = deferred<void>();
+        Object.assign(c.provider, {
+            capabilities: { ...c.provider.capabilities, rerunFailed: true },
+            actionEvidence: () => "runAttempt",
+            runAction: () => send.promise,
+        });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        const reads = detailReads();
+        const rerun = c.act("rerunFailed");
+        await flush();
+        expect(detailReads(), "setup: the re-run read the detail first").toBe(reads + 1);
+        expect(errorPageReads(), "case A: that read is no Refresh").toBe(1);
+        send.resolve();
+        await rerun;
+    });
+
+    // Codex review of #529, round 10: the read after a re-run waits on the account while B's read
+    // fetches the new attempt, whose page fails.
+    it("#529 case A: the read a re-run makes after it is sent leaves a scan stopped meanwhile", async () => {
+        let sent = false;
+        let accountReads = 0;
+        const accountWait = deferred<void>();
+        const accountKey = c.provider.accountKey!;
+        Object.assign(c.provider, {
+            capabilities: { ...c.provider.capabilities, rerunFailed: true },
+            actionEvidence: () => "runAttempt",
+            runAction: async (_ref: unknown, _request: unknown, send: () => Promise<void>) => {
+                await send();
+                sent = true;
+            },
+            // The first read after the send is the invalidation's; the next two are the re-reads'.
+            accountKey: async (target: never) => {
+                if (sent && ++accountReads > 1 && accountReads <= 3) await accountWait.promise;
+                return accountKey(target);
+            },
+        });
+        vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+            const detail = twoRuns();
+            const attempt = sent ? 2 : 1;
+            Object.assign(detail.runs[0]!, { attempt });
+            Object.assign((detail as unknown as { scanCursors: object[] }).scanCursors[0]!, {
+                runAttempt: attempt,
+            });
+            return detail;
+        });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        const rerun = c.act("rerunFailed");
+        await flush();
+        expect(accountReads, "setup: the re-run's own reads wait").toBe(3);
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        const reads = errorPageReads();
+        const fetches = detailReads();
+        accountWait.resolve();
+        await rerun;
+        await flush();
+        expect(detailReads(), "setup: the re-run read the detail again").toBe(fetches + 1);
+        expect(errorPageReads(), "case A: that read is no Refresh").toBe(reads);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect({ reads: errorPageReads(), states: states(b.last()) }).toEqual({
+            reads,
+            states: ["stopped", "done"],
+        });
+    });
+
+    // Codex review of #529, round 8.
+    it("#529 case A: the HEAD monitor's reads leave the scan stopped when they drop the detail first", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        const reads = [];
+        for (let poll = 0; poll < 3; poll += 1) {
+            await c.invalidateDetail();
+            await c.timedRead();
+            await flush();
+            reads.push(errorPageReads());
+            await failErrorPage();
+            await landRun2();
+        }
+        expect(reads, "case A: no poll reads the error page again").toEqual([1, 1, 1]);
+        await c.invalidateDetail();
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "the user's Refresh still does").toBe(2);
+        await failErrorPage();
+        await c.invalidate();
+        void a.ask(false);
+        await flush();
+        expect(errorPageReads(), "a re-run's invalidation still starts over").toBe(3);
+    });
+
+    it("#529: a Refresh whose fetch the HEAD monitor drops still reads the error page again, once", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "setup: run 1's scan stopped on its error page",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
+        const landFetch = c.holdNextDetail();
+        void a.ask(true);
+        await flush();
+        await c.invalidateDetail();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: the dropped fetch was asked again").toBe(3);
+        expect(errorPageReads(), "the click is not lost").toBe(2);
+        await failErrorPage();
+        await landRun2();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "one click reads it again once",
+        ).toEqual({ reads: 2, states: ["stopped", "done"] });
+    });
+
+    it("#529: a view whose newer Refresh failed still sees the scans end after the HEAD monitor's drop", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        const fenceEnd = deferred<boolean>();
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({
+            targetId: "9",
+            action: "rerunFailed",
+            notSeen: false,
+        });
+        vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
+        // The older Refresh parks at its fence end, and the newer one fails while the scans run.
+        const older = a.ask(true);
+        await flush();
+        c.failRefresh(true);
+        await a.ask(true);
+        c.failRefresh(false);
+        await c.invalidateDetail();
+        await flush();
+        expect(states(a.last()), "setup: the drop shows A its scans stopped").toEqual([
+            "stopped",
+            "stopped",
+        ]);
+        const before = c.pages.length;
+        fenceEnd.resolve(false);
+        await older;
+        await flush();
+        const restarted = c.pages.slice(before);
+        expect(
+            restarted.map((page) => page.url),
+            "setup: the older Refresh's fetch started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        for (const page of restarted) page.land({ failed: [] });
+        await flush();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) await advance(delay);
+        expect(states(a.last()), "A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await c.timedRead();
+        const landFetch = c.holdNextDetail();
+        void c.timedRead();
+        void c.timedRead();
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: each timed read fetched, and the last joined one").toBe(3);
+        await landRun2();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "case A: no timed read reads the error page again",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "the user's Refresh still does").toBe(2);
+    });
+
+    it("#529 case A: a Refresh clicked while an ordinary fetch is out still retries the stopped scan", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        let landFetch!: (detail: CommitCiDetailData) => void;
+        await pastExpiry(() => (landFetch = c.holdNextDetail()));
+        expect(detailReads(), "setup: a rung's ordinary fetch is out").toBe(2);
+        void a.ask(true);
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: the Refresh joined that fetch").toBe(2);
+        expect(errorPageReads(), "case A: the Refresh reads the error page again").toBe(2);
+        expect(states(a.last()), "case A: the Refresh shows the scan running again").toEqual([
+            "running",
+            "running",
+        ]);
+        c.pages.at(-1)!.land({ failed: [] });
+        await landRun2();
+        expect(states(a.last()), "case A: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    it("#529 case A: after Refreshes that fail, the error stays shown and no automatic re-check retries the scan", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        // The second Refresh joins the first one's fetch, which fails for both.
+        let failFetch!: (error: Error) => void;
+        vi.mocked(c.provider.getDetail!).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (failFetch = reject)),
+        );
+        void a.ask(true);
+        await flush();
+        void a.ask(true);
+        await flush();
+        failFetch(new Error("forge unreachable"));
+        await flush();
+        expect(detailReads(), "setup: both Refreshes shared one fetch").toBe(2);
+        expect(states(a.last()), "case A: a Refresh that fails retries nothing").toEqual([
+            "stopped",
+            "running",
+        ]);
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(a.last()?.refreshError, "the failed Refresh's error stays shown").toBeDefined();
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(1, 4)) await advance(delay);
+        expect(detailReads(), "setup: a rung fetched the commit afresh").toBe(3);
+        await landRun2();
+        const before = detailReads();
+        await advance(10 * 60_000);
+        expect(
+            { reads: errorPageReads(), states: states(a.last()), more: detailReads() - before },
+            "case A: the scan stays stopped, and nothing is read once no scan runs",
+        ).toEqual({ reads: 1, states: ["stopped", "done"], more: 0 });
+    });
+
+    it.each([
+        { what: "a re-run", end: { error: "HTTP 500" }, attempt: 2 },
+        { what: "a run that changed", end: { runChanged: true, error: "changed" }, attempt: 1 },
+    ])(
+        "#529 case A: $what starts a new scan on the next fresh fetch, without a click",
+        async ({ end, attempt }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.pages[0]!.land(end);
+            await flush();
+            expect(states(a.last()), "setup: run 1's scan stopped").toEqual(["stopped", "running"]);
+            vi.mocked(c.provider.getDetail!).mockImplementation(async () => {
+                const detail = twoRuns() as CommitCiDetailData & {
+                    scanCursors: { runAttempt: number }[];
+                };
+                Object.assign(detail.runs[0]!, { attempt });
+                detail.scanCursors[0]!.runAttempt = attempt;
+                return detail;
+            });
+            await pastExpiry();
+            expect(errorPageReads(), "case A: the new scan reads its first page").toBe(2);
+            c.pages.at(-1)!.land({ failed: [] });
+            await landRun2();
+            expect(states(a.last()), "case A: A sees both scans end").toEqual(["done", "done"]);
+        },
+    );
+
+    it("#529 case C: an error page cut off by its own view closing is read again by the open view", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.loops[0]!.dispose();
+        await failErrorPage();
+        expect(errorPageReads(), "case C: the open view reads the closed view's page").toBe(2);
+        for (const page of c.pages) page.land({ failed: [] });
+        await flush();
+        expect(states(b.last()), "case C: the open view sees both scans end").toEqual([
+            "done",
+            "done",
+        ]);
+    });
+
+    it("#529 case C: another view's Refresh clicked while an error page is read reads it again", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        void b.ask(true);
+        await flush();
+        await failErrorPage();
+        expect(errorPageReads(), "case C: B's Refresh reads the error page again").toBe(2);
+        // The Refresh's own read is its answer: an error there stops the scan.
+        await failErrorPage();
+        expect(
+            { reads: errorPageReads(), states: states(b.last()) },
+            "case C: an error on the Refresh's own read stops the scan",
+        ).toEqual({ reads: 2, states: ["stopped", "running"] });
+    });
+
+    // Codex review of #529, round 1: what may ask between a Refresh and the end of the page that
+    // was being read when it was clicked.
+    it.each([
+        {
+            who: "the Refresh's own re-check",
+            ask: () => advance(PENDING_CHECK_RETRY_DELAYS_MS[0]),
+        },
+        { who: "the view's next poll", ask: (a: Asker) => a.ask(false) },
+        { who: "another view", ask: (_a: Asker, b: Asker) => b.ask(false) },
+    ])(
+        "#529: a Refresh clicked while an error page is read is not lost when $who asks before the page ends",
+        async ({ ask }) => {
+            const a = c.view();
+            const b = c.view();
+            void a.ask(false);
+            await flush();
+            void a.ask(true);
+            await flush();
+            void ask(a, b);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the Refresh reads the error page again").toBe(2);
+            void ask(a, b);
+            await flush();
+            await failErrorPage();
+            expect(errorPageReads(), "the same Refresh does not read it a third time").toBe(2);
+        },
+    );
+
+    it("#529: a view that closes after its Refresh is no new click for the view still reading", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(true);
+        await flush();
+        void b.ask(false);
+        await flush();
+        c.pages[0]!.land({
+            failed: [],
+            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+        });
+        await flush();
+        c.loops[0]!.dispose();
+        // B's re-check drops the closed view's Refresh from the list.
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(c.requesterCounts(), "setup: only B is listed").toEqual([1]);
+        c.pages.at(-1)!.fail(new Error("HTTP 500"));
+        await flush();
+        expect(urls(), "the failed page is read once").toEqual(["page-11", "page-21", "page-12"]);
+    });
+
+    // Fable review of #529: on main B's own fetch started the scan again, so B ended done too.
+    it.each([
+        { reply: "before", late: false },
+        { reply: "after", late: true },
+    ])(
+        "#529: a view whose fetch another view's Refresh joined follows the retried scan to its end, its reply landing $reply the retry",
+        async ({ late }) => {
+            const a = c.view();
+            const b = c.view();
+            void a.ask(false);
+            await flush();
+            await failErrorPage();
+            await landRun2();
+            await pastExpiry();
+            const landFetch = c.holdNextDetail();
+            // B's reply waits on the merge rule, so the post of the retried scan reaches B first.
+            if (late) c.holdNextReads(1);
+            void b.ask(false);
+            await flush();
+            expect(c.held.length, "setup: B's reply is held").toBe(late ? 1 : 0);
+            void a.ask(true);
+            await flush();
+            const posted = a.post.mock.calls.length;
+            landFetch(twoRuns());
+            await flush();
+            expect(errorPageReads(), "setup: A's Refresh retries the scan").toBe(2);
+            expect(a.post.mock.calls.length - posted, "A is posted its reply once").toBe(1);
+            c.held[0]?.();
+            await flush();
+            expect(states(b.last()), "B sees the scan running").toEqual(["running", "done"]);
+            c.pages.at(-1)!.land({ failed: [] });
+            await flush();
+            await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+            expect({ a: states(a.last()), b: states(b.last()) }, "both views end done").toEqual({
+                a: ["done", "done"],
+                b: ["done", "done"],
+            });
+            expect(errorPageReads(), "one click reads the page once").toBe(2);
+        },
+    );
+
+    // Codex review of #529, round 11.
+    it.each([
+        { what: "has no scan", first: [], next: [] },
+        { what: "starts a changed run's scan over", first: [1], next: [2] },
+    ])(
+        "#529: a joined Refresh that restarts no stopped scan posts nothing to a view with a failed Refresh ($what)",
+        async ({ first, next }) => {
+            /** Run 1 with a scan of the given attempt, or with none. */
+            const fetched = ([runAttempt]: number[]) => {
+                const { scanCursors, ...detail } = twoRuns() as CommitCiDetailData & {
+                    scanCursors: object[];
+                };
+                return {
+                    ...detail,
+                    ...(runAttempt && { scanCursors: [{ ...scanCursors[0]!, runAttempt }] }),
+                } as CommitCiDetailData;
+            };
+            const a = c.view();
+            const b = c.view();
+            c.holdNextDetail()(fetched(first));
+            void a.ask(false);
+            await flush();
+            if (first.length > 0) await failErrorPage();
+            c.failRefresh(true);
+            void a.ask(true);
+            await flush();
+            c.failRefresh(false);
+            expect(a.last()?.refreshError, "setup: A shows its failed Refresh").toBeDefined();
+            const posts = a.post.mock.calls.length;
+            await pastExpiry();
+            const landFetch = c.holdNextDetail();
+            void b.ask(false);
+            await flush();
+            void b.ask(true);
+            await flush();
+            landFetch(fetched(next));
+            await flush();
+            expect(a.post.mock.calls.length - posts, "A is posted nothing").toBe(0);
+            expect(a.last()?.refreshError, "A keeps its error").toBeDefined();
+        },
+    );
+
+    it("#529: a Refresh whose answer is outdated on its way reads the error page again once", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        c.holdNextReads(1);
+        void a.ask(true);
+        await flush();
+        expect(c.held.length, "setup: the Refresh waits on its merge rule").toBe(1);
+        await failErrorPage();
+        expect(errorPageReads(), "setup: the click reads the error page again").toBe(2);
+        c.clearElsewhere();
+        const fetches = detailReads();
+        c.held[0]!();
+        await flush();
+        expect(detailReads(), "setup: the Refresh reads the detail again").toBe(fetches + 1);
+        await failErrorPage();
+        expect(errorPageReads(), "its second read is no second click").toBe(2);
+    });
+
+    it.each([
+        { shown: "the detail", earlier: false },
+        { shown: "an earlier failed read", earlier: true },
+    ])(
+        "#529: a Refresh over $shown that failed and is outdated on its way retries the stopped scan when it reads again",
+        async ({ earlier }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            await failErrorPage();
+            if (earlier) {
+                await pastExpiry(() => c.failRefresh(true));
+                expect(a.last()?.outcome, "setup: the earlier read failed").toBe("unavailable");
+            }
+            c.holdNextReads(1);
+            c.failRefresh(true);
+            void a.ask(true);
+            await flush();
+            expect(c.held.length, "setup: the failed Refresh waits on its merge rule").toBe(1);
+            c.failRefresh(false);
+            c.clearElsewhere();
+            const fetches = detailReads();
+            c.held[0]!();
+            await flush();
+            expect(detailReads(), "setup: the Refresh reads the detail again").toBe(fetches + 1);
+            expect(errorPageReads(), "the click is not lost").toBe(2);
+        },
+    );
+
+    // Codex review of #529, round 12: the HEAD refresh command names no view and no rank.
+    it("#529: a HEAD refresh clicked while an error page is read is not lost when a view opens before the page ends", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        await landRun2();
+        await c.refreshFor(() => true);
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        expect(errorPageReads(), "the click reads the error page again").toBe(2);
+        await failErrorPage();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(
+            { reads: errorPageReads(), states: states(b.last()) },
+            "once: its failure is every view's answer",
+        ).toEqual({ reads: 2, states: ["stopped", "done"] });
+    });
+
+    it.each([
+        { fetch: "its own fetch", joins: false },
+        { fetch: "an ordinary fetch it joined", joins: true },
+    ])(
+        "#529: a Refresh whose retry fails before $fetch lands reads the error page once",
+        async ({ joins }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            let landFetch!: (detail: CommitCiDetailData) => void;
+            if (joins) await pastExpiry(() => (landFetch = c.holdNextDetail()));
+            else landFetch = c.holdNextDetail();
+            void a.ask(true);
+            await flush();
+            expect(detailReads(), "setup: one fetch is out").toBe(2);
+            await failErrorPage();
+            expect(errorPageReads(), "setup: the Refresh reads the error page again").toBe(2);
+            await failErrorPage();
+            landFetch(twoRuns());
+            await flush();
+            expect(
+                { reads: errorPageReads(), states: states(a.last()), fetches: detailReads() },
+                "one Refresh reads the error page again once",
+            ).toEqual({ reads: 2, states: ["stopped", "running"], fetches: 2 });
+        },
+    );
+
+    it("#529: a stopped scan stays stopped after an ordinary fetch that a Refresh joined fails, until the next Refresh", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        await advance(31_000);
+        let failFetch!: (error: Error) => void;
+        vi.mocked(c.provider.getDetail!).mockImplementationOnce(
+            () => new Promise((_resolve, reject) => (failFetch = reject)),
+        );
+        const b = c.view();
+        void b.ask(false);
+        await flush();
+        void a.ask(true);
+        await flush();
+        failFetch(new Error("forge unreachable"));
+        await flush();
+        expect(detailReads(), "setup: the Refresh joined the failed fetch").toBe(2);
+        await advance(16 * 60_000);
+        void b.ask(false);
+        await flush();
+        expect(detailReads(), "setup: the commit was fetched again").toBe(3);
+        expect(
+            { reads: errorPageReads(), states: states(b.last()) },
+            "the scan stays stopped without a click",
+        ).toEqual({ reads: 1, states: ["stopped", "running"] });
+        void b.ask(true);
+        await flush();
+        expect(errorPageReads(), "the next Refresh reads the error page again").toBe(2);
+    });
+
+    it("#529: every Refresh that joins one ordinary fetch shows the retried scan, and a done scan stays done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await landRun2();
+        await advance(31_000);
+        const landFetch = c.holdNextDetail();
+        void a.ask(false);
+        await flush();
+        const b = c.view();
+        void b.ask(true);
+        await flush();
+        void a.ask(true);
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: both Refreshes joined the ordinary fetch").toBe(2);
+        expect(
+            [states(a.last()), states(b.last())],
+            "both Refreshes show run 1's scan running and run 2's done",
+        ).toEqual([
+            ["running", "done"],
+            ["running", "done"],
+        ]);
+        expect(urls(), "only the error page is read again").toEqual([
+            "page-11",
+            "page-21",
+            "page-11",
+        ]);
+        c.pages.at(-1)!.land({ failed: [] });
+        await flush();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect([states(a.last()), states(b.last())], "both see the scan end").toEqual([
+            ["done", "done"],
+            ["done", "done"],
+        ]);
     });
 });
 
