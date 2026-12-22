@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A commit's CI details no longer disappear when a background check fails while the failed-jobs search is still running. You keep seeing the jobs found so far with the error above them, and the search goes on from where it was. Before, one failed check could replace the details with an error for up to 15 minutes and lose the search's place. If the check failed because you need to sign in again, you still see the Sign in button instead.
 - A CI details view no longer stays on "running" when something goes wrong right after you press Refresh. It now keeps checking until the search ends.
-- Opening a job's log while the failed-jobs search is running no longer makes the search request a failing page a second time.
+- Opening a job's log while the failed-jobs search is running no longer makes the search request a failing page a second time, or keeps it going after you close the last CI details view.
 
 ## [0.43.64] - 2026-12-22
 

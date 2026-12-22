@@ -5680,6 +5680,12 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         ]);
         return { a, b };
     };
+    /** Reads as the log handler does: naming no view and no rank, and taking no updates. */
+    const logRead = () =>
+        c.readNoticing(
+            () => true,
+            () => {},
+        );
     const landLastPages = async () => {
         for (const page of c.pages.slice(1)) page.land({ failed: [] });
         await flush();
@@ -5818,16 +5824,12 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                 await advance(13_000);
             }
             c.failRefresh(fails);
-            // As the log handler reads: no view, no rank, no updates.
-            await c.readNoticing(
-                () => true,
-                () => {},
-            );
+            await logRead();
             c.failRefresh(false);
             expect(detailReads(), "setup: whether the log's read asked the provider").toBe(
                 fails ? 2 : 1,
             );
-            // Run 2's next page is asked while the log's read is the newest, run 1's was A's.
+            // Run 1's page was asked before the log's read, run 2's next one is asked after it.
             c.pages[1]!.land({
                 failed: [],
                 next: { runId: "2", runAttempt: 1, runName: "CI 2", url: "page-22" },
@@ -5866,40 +5868,47 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         ]);
     });
 
-    it("#531 gap 1: a failed log read does not keep the scan going once the last view closed, so reopening resumes it", async () => {
-        const a = c.view();
-        void a.ask(false);
-        await flush();
-        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 3)) await advance(delay);
-        await advance(13_000);
-        c.failRefresh(true);
-        await c.readNoticing(
-            () => true,
-            () => {},
-        );
-        c.failRefresh(false);
-        await advance(7_000);
-        expect(detailReads(), "setup: the log's read failed, A's re-check succeeded").toBe(3);
-        await landRun2();
-        c.pages[0]!.land({
-            failed: [],
-            next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
-        });
-        await flush();
-        const asked = ["page-11", "page-21", "page-12"];
-        expect(urls(), "setup: run 1's scan is on its second page").toEqual(asked);
-        c.loops[0]!.dispose();
-        c.pages.at(-1)!.fail(new Error("aborted"));
-        await flush();
-        expect(urls(), "gap 1: no page is asked with every view closed").toEqual(asked);
-        const reopened = c.view();
-        void reopened.ask(false);
-        await flush();
-        expect(
-            { states: states(reopened.last()), urls: urls() },
-            "gap 1: the reopened view reads on from the page that was cut off",
-        ).toEqual({ states: ["running", "done"], urls: [...asked, "page-12"] });
-    });
+    it.each([
+        { log: "is answered from the cache", fails: false, rechecks: false },
+        { log: "fails", fails: true, rechecks: false },
+        { log: "fails before the view's good re-check", fails: true, rechecks: true },
+    ])(
+        "#531 gap 1: a log read that $log does not keep the scan going once the last view closed, so reopening resumes it",
+        async ({ fails, rechecks }) => {
+            const a = c.view();
+            void a.ask(false);
+            await flush();
+            c.pages[0]!.land({
+                failed: [],
+                next: { runId: "1", runAttempt: 1, runName: "CI 1", url: "page-12" },
+            });
+            await landRun2();
+            const asked = ["page-11", "page-21", "page-12"];
+            expect(urls(), "setup: run 1's scan is on its second page").toEqual(asked);
+            if (fails) {
+                for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 3)) await advance(delay);
+                await advance(13_000);
+            }
+            c.failRefresh(fails);
+            await logRead();
+            c.failRefresh(false);
+            if (rechecks) await advance(7_000);
+            expect(detailReads(), "setup: which reads asked the provider").toBe(
+                1 + Number(fails) + Number(rechecks),
+            );
+            c.loops[0]!.dispose();
+            c.pages.at(-1)!.fail(new Error("aborted"));
+            await flush();
+            expect(urls(), "gap 1: no page is asked with every view closed").toEqual(asked);
+            const reopened = c.view();
+            void reopened.ask(false);
+            await flush();
+            expect(
+                { states: states(reopened.last()), urls: urls() },
+                "gap 1: the reopened view reads on from the page that was cut off",
+            ).toEqual({ states: ["running", "done"], urls: [...asked, "page-12"] });
+        },
+    );
 
     it("#531 gap 1: a background read that asks for a sign-in replaces the tree, so the view can offer it", async () => {
         const a = c.view();

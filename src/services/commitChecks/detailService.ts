@@ -217,9 +217,8 @@ export class CommitCiDetailService {
     // open on it however many others asked since (#526). A requester joining drops the stale ones
     // and its own view's older one: at most one per open view, plus the newest if it names none.
     private readonly scanHooks = new Map<string, ScanRequester[]>();
-    // Requesters whose forced refresh, or ordinary read that takes updates, failed while a scan
-    // ran: every later page of the key reaches them too, even after a newer requester takes the
-    // hooks.
+    // Requesters whose read failed while a scan ran: every later page of the key reaches them
+    // too, even after a newer requester takes the hooks.
     private readonly failedRefreshHooks = new Map<string, CiFailedScanHooks[]>();
     // The copy the listed hooks last got, so a drop retires the scans they were shown, whatever
     // entry the cache holds by then; kept only while it shows a scan still running or paused.
@@ -282,8 +281,7 @@ export class CommitCiDetailService {
      *   sharing the fetch.
      * @param scan - Reads failed-job pages past the page bound for the cursors the fetch
      *   returns; the latest call's hooks receive every later scan page for the key, and so do
-     *   the hooks of a call whose read failed while a scan ran, until the scans end, except an
-     *   ordinary read's that take no updates.
+     *   the hooks of a call whose read failed while a scan ran, until the scans end.
      */
     getOrFetch(
         key: string,
@@ -328,13 +326,7 @@ export class CommitCiDetailService {
                     ...(data.signInHost !== undefined && { signInHost: data.signInHost }),
                 });
                 const listed = this.failedRefreshHooks.get(key) ?? [];
-                // An ordinary read that takes no updates (a log's) is not listed: it would keep the
-                // scan reading after the last view closed (#531).
-                if (
-                    (options.force === true || scan.onUpdate) &&
-                    showsScanning(data) &&
-                    !listed.some((each) => newerOfSameView(each, scan))
-                ) {
+                if (showsScanning(data) && !listed.some((each) => newerOfSameView(each, scan))) {
                     // A view's newer failed Refresh replaces its older one, which stays current.
                     const live = listed.filter(
                         (each) =>
@@ -1111,7 +1103,7 @@ export class CommitCiDetailService {
         }
         // Read before the update, which may drop the list.
         const listed = this.failedRefreshHooks.get(key)?.includes(hooks) === true;
-        // Built before the optional call: a newest read without onUpdate (a log or action read)
+        // Built before the optional call: a newest read without onUpdate (an action read)
         // would otherwise skip the listed hooks and their cleanup.
         const copy = failedRefreshCopy(entry);
         const update = this.updateFailedRefreshHooks(key, copy, serve, hooks);
@@ -1265,9 +1257,8 @@ function freezeBudget(scan: ScanState, page: CiFailedScanPage): void {
  * aborted, generations only rise), so each re-read answers one event and the loop is bounded by
  * them. An error a view received while still current is every view's answer: ladder re-reads, polls
  * and other views replace hooks without any user action (#527), so only a Refresh asked since reads
- * the page again (#529), whoever watches by then. Hooks that take updates but name no rank read
- * it once more, as before #521. A log or action read names no rank either, but takes no updates:
- * it shows no scan, so its turn as reader or watcher is no reason to ask again (#531).
+ * the page again (#529), whoever watches by then. Hooks naming no rank, which only a view does,
+ * read it once more, as before #521.
  */
 function readsAgain(
     page: CiFailedScanPage,
@@ -1277,8 +1268,9 @@ function readsAgain(
 ): boolean {
     if (!("error" in page) || "runChanged" in page) return false;
     if (refreshed) return true;
-    const unranked = [reader, watcher].some((each) => each.order === undefined && each.onUpdate);
-    if (!unranked && reader.isCurrent()) return false;
+    if (reader.order !== undefined && watcher.order !== undefined && reader.isCurrent()) {
+        return false;
+    }
     return reader !== watcher;
 }
 
