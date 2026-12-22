@@ -282,7 +282,8 @@ export async function answerCommitCiDetailRequest(
             detail && postedCopy(detail, source.annotations?.viewFor(repoKey, hash), shownCheck);
         post({ type: "commitCiDetail", requestId, repoKey, hash, detail: posted ?? null });
         // A late post (a doorbell or fence re-read, a scan page) can show a scan running after the
-        // ladder ended; only a re-read can show its end, which may reach another requester (#519).
+        // ladder ended. Its end may be posted to another requester only (#519), unless it was the
+        // commit's last scan (#533), so re-reads follow it.
         if (answered) ladder();
     };
     // A scan update's account-changed error (#504) is never shown: a reply built before the scan
