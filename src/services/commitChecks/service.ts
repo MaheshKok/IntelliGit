@@ -66,6 +66,8 @@ export interface CommitChecksServiceOptions {
 export interface CommitChecksFetchOptions {
     /** When true, bypasses fresh L1/L2 snapshots but retains in-flight de-duplication. */
     force?: boolean;
+    /** A forced read without a click on Refresh: a stopped failed-job scan stays stopped (#529). */
+    keepStopped?: true;
     /**
      * When true, a miss rejects before any fetch starts: nothing is put in the in-flight map for
      * a concurrent caller to join. Set by `getCached`, never by a caller that wants an answer.

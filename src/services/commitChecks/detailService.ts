@@ -902,7 +902,8 @@ export class CommitCiDetailService {
         key: string,
         options: CommitChecksFetchOptions,
     ): Map<string, ScanState> | undefined {
-        return options.force ? stoppedScans(this.cache.get(key)) : undefined;
+        const refresh = options.force && !options.keepStopped;
+        return refresh ? stoppedScans(this.cache.get(key)) : undefined;
     }
 
     /**

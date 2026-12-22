@@ -282,6 +282,13 @@ function setup() {
                 generations.capture("/repo"),
                 () => {},
             ),
+        /** The HEAD monitor's timed read: forced, without a click on Refresh. */
+        timedRead: () =>
+            coordinator.getDetail(
+                HASH,
+                { force: true, keepStopped: true, isCurrent: () => true },
+                generations.capture("/repo"),
+            ),
         /** A forced read outside any view, current while `isOpen` says so. */
         refreshFor: (isOpen: () => boolean) =>
             coordinator.getDetail(
@@ -5011,6 +5018,51 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
                 ["stopped", "done"],
             ],
         });
+    });
+
+    // Fable review of #529: the HEAD monitor's timer and the CI actions force their reads too.
+    it("#529 case A: the read a re-run makes before it is sent leaves the scan stopped", async () => {
+        const send = deferred<void>();
+        Object.assign(c.provider, {
+            capabilities: { ...c.provider.capabilities, rerunFailed: true },
+            actionEvidence: () => "runAttempt",
+            runAction: () => send.promise,
+        });
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        const reads = detailReads();
+        const rerun = c.act("rerunFailed");
+        await flush();
+        expect(detailReads(), "setup: the re-run read the detail first").toBe(reads + 1);
+        expect(errorPageReads(), "case A: that read is no Refresh").toBe(1);
+        send.resolve();
+        await rerun;
+    });
+
+    it("#529 case A: the HEAD monitor's timed reads leave the scan stopped", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        await c.timedRead();
+        const landFetch = c.holdNextDetail();
+        void c.timedRead();
+        void c.timedRead();
+        await flush();
+        landFetch(twoRuns());
+        await flush();
+        expect(detailReads(), "setup: each timed read fetched, and the last joined one").toBe(3);
+        await landRun2();
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
+        expect(
+            { reads: errorPageReads(), states: states(a.last()) },
+            "case A: no timed read reads the error page again",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "the user's Refresh still does").toBe(2);
     });
 
     it("#529 case A: a Refresh clicked while an ordinary fetch is out still retries the stopped scan", async () => {

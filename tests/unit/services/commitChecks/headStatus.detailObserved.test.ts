@@ -138,7 +138,7 @@ function monitor(state: ReturnType<typeof memento>["state"], detail: () => Commi
     };
     const status = new HeadCiStatus(deps);
     live.push(status);
-    return { status, show };
+    return { status, show, deps };
 }
 
 async function settle(): Promise<void> {
@@ -272,6 +272,54 @@ describe("HEAD monitor: a running job seen only in the job details (#447 gap 1)"
                 show,
                 "a commit never seen running gets no finished notification",
             ).not.toHaveBeenCalled();
+        },
+    );
+});
+
+describe("HEAD monitor: only a Refresh retries a stopped failed-job scan (#529)", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it.each([
+        ["a failed", FAILED_SNAPSHOT],
+        [
+            "an incomplete",
+            {
+                ...FAILED_SNAPSHOT,
+                state: "pending",
+                items: [{ ...FAILED_SNAPSHOT.items[0]!, state: "pending" }],
+            },
+        ],
+    ] as const)(
+        "the timer's read of %s HEAD keeps it stopped, the command's does not",
+        async (_label, snapshot) => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const { status, deps } = monitor(memento().state, () => ({
+                ...detailOf(true),
+                runsCoverage: PARTIAL,
+            }));
+            deps.snapshot = async () => snapshot as CommitChecksSnapshot;
+            const last = () => vi.mocked(deps.detail).mock.calls.at(-1)![1];
+            await status.onRepositoryChanged();
+            await settle();
+            const before = vi.mocked(deps.detail).mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            await settle();
+            expect(
+                vi.mocked(deps.detail).mock.calls.length,
+                "setup: the timer read",
+            ).toBeGreaterThan(before);
+            expect(last(), "the timer is no click").toMatchObject({
+                force: true,
+                keepStopped: true,
+            });
+
+            await status.refresh();
+            await settle();
+            expect(last().force).toBe(true);
+            expect(last().keepStopped, "the command is a click").toBeUndefined();
         },
     );
 });

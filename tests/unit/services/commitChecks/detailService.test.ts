@@ -919,6 +919,38 @@ describe("CommitCiDetailService", () => {
             expect(continueScan, "one click reads it again once").toHaveBeenCalledTimes(2);
         });
 
+        it("#529: a Refresh retries only the scan it found stopped, not a newer one of the same run", async () => {
+            const { service: details } = service(memento());
+            const continueScan = vi.fn(async (): Promise<CiFailedScanPage> => ({ error: "500" }));
+            const viewer = {};
+            const ask = async (
+                order: number,
+                force: boolean,
+                fetchDetail: () => Promise<CiDetailFetch>,
+            ) => {
+                const read = details.getOrFetch(KEY, fetchDetail, SERVE, { force }, undefined, {
+                    continueScan,
+                    isCurrent: () => true,
+                    viewer,
+                    order,
+                    force,
+                });
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                return read;
+            };
+            await ask(1, false, async () => capped());
+            const held = deferred<CiDetailFetch>();
+            const refreshed = ask(2, true, () => held.promise);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            details.invalidate(KEY);
+            await ask(3, false, async () => capped());
+            expect(continueScan, "setup: the new scan stopped too").toHaveBeenCalledTimes(2);
+            held.resolve(capped());
+            await refreshed;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(continueScan, "the new scan was not the one clicked").toHaveBeenCalledTimes(2);
+        });
+
         it("#529: a scan stopped before another window's cancel starts over after a failed fetch", async () => {
             let now = 0;
             let stamp = "before";
