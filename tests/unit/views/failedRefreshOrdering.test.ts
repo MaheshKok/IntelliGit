@@ -4662,6 +4662,160 @@ describe("#527: a Refresh carries the view's liveness and identity", () => {
     });
 });
 
+// #529: a scan that stopped on an error page, or that a fence end replaced, must reach the state
+// it really has in every open view, without reading the error page again and again.
+describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Refresh's hooks", () => {
+    let c: ReturnType<typeof setup>;
+    beforeEach(() => {
+        setE2eControlChannelActive(true);
+        // The detail service keeps the clock it was built with, so it is built on the fake one.
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        c = setup();
+    });
+    afterEach(() => {
+        for (const loop of c.loops) loop.dispose();
+        c.fences.dispose();
+        vi.useRealTimers();
+        setE2eControlChannelActive(false);
+    });
+
+    const urls = () => c.pages.map((page) => page.url);
+    const errorPageReads = () => urls().filter((url) => url === "page-11").length;
+    const advance = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await flush();
+    };
+    /** Fails the newest read of run 1's page; one that already ended keeps its answer. */
+    const failErrorPage = async () => {
+        c.pages
+            .filter((page) => page.url === "page-11")
+            .at(-1)!
+            .fail(new Error("HTTP 500"));
+        await flush();
+    };
+    const landRun2 = async () => {
+        for (const page of c.pages.filter((each) => each.url === "page-21")) {
+            page.land({ failed: [] });
+        }
+        await flush();
+    };
+
+    it("#529 case A: a stopped scan's error page is not read again when its entry expires between ladder rungs", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        await failErrorPage();
+        expect(
+            states(a.last()),
+            "setup: run 1's scan stopped, run 2's keeps the ladder on",
+        ).toEqual(["stopped", "running"]);
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS) {
+            await advance(delay);
+            await failErrorPage();
+        }
+        expect(
+            vi.mocked(c.provider.getDetail!).mock.calls.length,
+            "setup: the entry expired, so a rung fetched the commit afresh",
+        ).toBeGreaterThan(1);
+        const reads = errorPageReads();
+        await landRun2();
+        expect(
+            { reads, states: states(a.last()) },
+            "case A: the error page is read once and its scan stays stopped",
+        ).toEqual({ reads: 1, states: ["stopped", "done"] });
+    });
+
+    it("#529 case B: an older Refresh whose fence end returns true leaves the scan to the view's newer Refresh, which ends done", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        const fenceEnd = deferred<boolean>();
+        vi.spyOn(c.fences, "fenceFor").mockReturnValueOnce({ targetId: "9" } as never);
+        vi.spyOn(c.fences, "endByUserRefresh").mockImplementationOnce(() => fenceEnd.promise);
+        // 1. The older Refresh parks at its fence end.
+        const older = a.ask(true);
+        await flush();
+        // 2. The newer Refresh fails while the scans run, so its hooks are listed.
+        c.failRefresh(true);
+        await a.ask(true);
+        await flush();
+        c.failRefresh(false);
+        expect(a.last()?.refreshError, "setup: A's newer Refresh failed").toBeDefined();
+        expect(c.listedCounts(), "setup: the newer Refresh's hooks are listed").toEqual([1]);
+        // 3. The fence end drops the commit; the older Refresh then fetches it and starts its scans.
+        const before = c.pages.length;
+        fenceEnd.resolve(true);
+        await older;
+        await flush();
+        const restarted = c.pages.slice(before);
+        expect(
+            restarted.map((page) => page.url),
+            "setup: the older Refresh's fetch started both scans",
+        ).toEqual(["page-11", "page-21"]);
+        for (const page of restarted) page.land({ failed: [] });
+        await flush();
+        expect(states(a.last()), "case B: A sees both scans end").toEqual(["done", "done"]);
+    });
+
+    it("#529 case C: two open views' staggered ladders do not keep reading an error page", async () => {
+        const a = c.view();
+        const b = c.view();
+        void a.ask(false);
+        await flush();
+        expect(urls(), "setup: both scans wait on a page").toEqual(["page-11", "page-21"]);
+        // B's ladder runs one second behind A's, so each error lands after the other view asked.
+        await advance(1_000);
+        void b.ask(false);
+        await flush();
+        await failErrorPage();
+        // Rungs before the entry's 30 s expiry, so no fresh fetch (case A) plays a part.
+        for (const delay of PENDING_CHECK_RETRY_DELAYS_MS.slice(0, 2)) {
+            await advance(delay - 1_000);
+            await failErrorPage();
+            await advance(1_000);
+            await failErrorPage();
+        }
+        const reads = errorPageReads();
+        await landRun2();
+        // The view that is not told of the last page learns it from its next rung.
+        await advance(PENDING_CHECK_RETRY_DELAYS_MS[2]);
+        expect(
+            vi.mocked(c.provider.getDetail!).mock.calls.length,
+            "setup: every rung read the cached entry",
+        ).toBe(1);
+        expect(
+            reads,
+            "case C: the error page is read at most once per open view",
+        ).toBeLessThanOrEqual(2);
+        expect(
+            [states(a.last()), states(b.last())],
+            "case C: both views show run 1's scan stopped and run 2's done",
+        ).toEqual([
+            ["stopped", "done"],
+            ["stopped", "done"],
+        ]);
+    });
+
+    it("#529 control: an explicit Refresh reads a stopped scan's error page again and sees it end", async () => {
+        const a = c.view();
+        void a.ask(false);
+        await flush();
+        await failErrorPage();
+        expect(states(a.last()), "setup: run 1's scan stopped").toEqual(["stopped", "running"]);
+        void a.ask(true);
+        await flush();
+        expect(errorPageReads(), "control: the Refresh reads the error page again").toBe(2);
+        c.pages
+            .filter((page) => page.url === "page-11")
+            .at(-1)!
+            .land({ failed: [] });
+        await landRun2();
+        expect(states(a.last()), "control: A sees both scans end").toEqual(["done", "done"]);
+    });
+});
+
 // #519 (owner's decision, 20 Dec): a view whose Refresh failed keeps the error shown and
 // re-checks only while a scan runs.
 describe("#519: a failed-Refresh view re-checks only while a scan runs", () => {
