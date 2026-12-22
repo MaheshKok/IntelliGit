@@ -6077,10 +6077,12 @@ describe("#529: a stopped scan stays stopped, and a fence end keeps the newer Re
         ]);
         c.pages.at(-1)!.land({ failed: [] });
         await flush();
-        expect(states(a.last()), "setup: the last page reaches B only").toEqual([
-            "running",
-            "done",
-        ]);
+        expect([states(a.last()), states(b.last())], "setup: the last page reaches B only").toEqual(
+            [
+                ["running", "done"],
+                ["done", "done"],
+            ],
+        );
         await advance(PENDING_CHECK_RETRY_DELAYS_MS[0]);
         expect(states(a.last()), "gap 2: A's re-check shows the scan ended").toEqual([
             "done",
