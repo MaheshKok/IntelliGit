@@ -247,7 +247,6 @@ export function NativeCommitGraph({
                     });
                     break;
                 case "loadError":
-                    selectFirstOnNextLoadRef.current = false;
                     dispatch({ type: "loadError", clearCommits: !loadingMore.current });
                     loadingMore.current = false;
                     break;

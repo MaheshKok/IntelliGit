@@ -241,6 +241,7 @@ export function CommitList({
     const [selectedHashes, setSelectedHashes] = useSelectedHashes(selectedHash, findCiBreakScope);
     const selectionAnchorHashRef = useRef<string | null>(selectedHash);
     const requestedPrimaryHashRef = useRef<string | null>(null);
+    const anchorScopeRef = useRef(findCiBreakScope);
     const [scrollTop, setScrollTop] = useState(0);
     const [viewportHeight, setViewportHeight] = useState(0);
     const [viewportWidth, setViewportWidth] = useState(0);
@@ -320,14 +321,16 @@ export function CommitList({
     );
 
     useEffect(() => {
-        if (requestedPrimaryHashRef.current === selectedHash) {
+        const sameRepository = anchorScopeRef.current === findCiBreakScope;
+        anchorScopeRef.current = findCiBreakScope;
+        if (sameRepository && requestedPrimaryHashRef.current === selectedHash) {
             requestedPrimaryHashRef.current = null;
             return;
         }
         selectionAnchorHashRef.current = selectedHash;
         // react-doctor-disable-next-line react-doctor/no-derived-state -- Host owns the primary detail identity; local state separately owns multi-row membership and must reset only for external primary changes.
         setSelectedHashes(selectedHash ? new Set([selectedHash]) : new Set());
-    }, [selectedHash, setSelectedHashes]);
+    }, [selectedHash, findCiBreakScope, setSelectedHashes]);
 
     /** Publishes one primary detail identity without replacing local group membership. */
     const publishPrimaryHash = useCallback(

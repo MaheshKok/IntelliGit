@@ -236,6 +236,50 @@ describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
             );
         });
 
+        /** Selects in /A, shows /B, which has the same commits, and returns what Squash is sent for. */
+        async function squashAfterSwitch(inA: () => void, inB: () => void): Promise<unknown> {
+            await show(view);
+            showCommits({ repoKey: "/A" }, HASH, PARENT);
+            await flush();
+            act(() => row("its parent", COMMIT_ROW).click());
+            inA();
+            showCommits({ repoKey: "/B" }, HASH, PARENT);
+            await flush();
+            inB();
+            await flush();
+            postMessage.mockClear();
+            openMenu("a commit", COMMIT_ROW);
+            pick("Squash");
+            return postMessage.mock.calls.map(([m]) => m).find((m) => m.type === "commitAction")
+                ?.hash;
+        }
+
+        it("starts no Shift-click range at a commit of another repository", async () => {
+            const shiftClick = (): void =>
+                act(() => {
+                    row("a commit", COMMIT_ROW).dispatchEvent(
+                        new MouseEvent("click", { bubbles: true, shiftKey: true }),
+                    );
+                });
+            const squashed = await squashAfterSwitch(() => {
+                shiftClick();
+                // The second one asks for a commit that is already the selected one.
+                shiftClick();
+            }, shiftClick);
+            expect(squashed).toBe(HASH);
+        });
+
+        it("brings no selection of another repository back after a failed read", async () => {
+            const squashed = await squashAfterSwitch(
+                () => {
+                    receive({ type: "setSelectedBranch", branch: null });
+                    receive({ type: "loadError", message: "unreadable" });
+                },
+                () => select("a commit", COMMIT_ROW),
+            );
+            expect(squashed).toBe(HASH);
+        });
+
         it("names the page it was read with, and the menu keeps it", async () => {
             await show(view);
             showCommits({ append: true }, "b".repeat(40));

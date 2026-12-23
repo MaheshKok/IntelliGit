@@ -194,7 +194,6 @@ export function useCommitGraphMessages(params: {
                     if (data.repoKey === ciRepoKeyRef.current) showChecks(data.hash);
                     break;
                 case "loadError":
-                    selectFirstOnNextLoadRef.current = false;
                     dispatch({ type: "loadError", clearCommits: !loadingMore.current });
                     loadingMore.current = false;
                     console.error("[IntelliGit] Load error:", data.message);
