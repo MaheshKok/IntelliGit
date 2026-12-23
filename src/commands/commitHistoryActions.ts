@@ -296,7 +296,8 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
             if (now.head !== position.head || now.branch !== position.branch) return false;
             const args = ["--no-autostash", "--onto", `${ctx.validatedHash}^`, ctx.validatedHash];
             // Named, so that a branch checked out in a terminal right now is not rewritten instead.
-            const target = position.branch || position.head;
+            // `^0` is always the commit, never a branch named like its hash.
+            const target = position.branch || `${position.head}^0`;
             await run(["rebase", ...args, "--end-of-options", target]);
             return true;
         });
