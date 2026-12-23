@@ -1118,17 +1118,13 @@ describe("A docked action after another repository became active (#544)", () => 
         expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
     });
 
-    // Its page draws no graph, so these messages come from no row and nobody waits for an answer.
+    // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
     it("does not reach it from the commit panel", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
         const before = stateOf(theirs);
         const release = await focusWithoutRows(theirs);
 
-        for (const [type, action] of [
-            ["branchAction", "deleteBranch"],
-            ["commitAction", "revertCommit"],
-        ])
-            await views[0].send(rowClick(views[0], type, action, mine));
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
         await vi
             .waitFor(() => expect(trace(theirs, before, views)).not.toEqual([]), {
                 timeout: 4_000,

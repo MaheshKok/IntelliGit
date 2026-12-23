@@ -484,6 +484,9 @@ export function registerRepositoryViewEvents(
         sidebarGraph.onCommitAction(
             runCommitAction(sidebarGraph, (message) => sidebarGraph.showRebaseDialog(message)),
         ),
+        commitPanel.onCommitAction(
+            runCommitAction(commitPanel, (message) => commitPanel.showRebaseDialog(message)),
+        ),
         commitGraph.onRebaseDialogSubmit(handleRebaseDialogSubmit(commitGraph)),
         sidebarGraph.onRebaseDialogSubmit(handleRebaseDialogSubmit(sidebarGraph)),
         commitPanel.onRebaseDialogSubmit(handleRebaseDialogSubmit(commitPanel)),
