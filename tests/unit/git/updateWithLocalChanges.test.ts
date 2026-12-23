@@ -6,6 +6,7 @@ import {
     preparePullUpdate,
     pullUpdateWithinGate,
     type PullUpdateContext,
+    type PullUpdateSource,
 } from "../../../src/git/updateWithLocalChanges";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
@@ -17,6 +18,7 @@ describe("pull with local changes contract", () => {
     let stashName: string;
     let stashes: string;
     let applyCalls: number;
+    let upstreamHeaders: string;
     const owned = "a".repeat(40);
     const other = "b".repeat(40);
     let intercept: (args: string[]) => Promise<string | undefined>;
@@ -36,6 +38,7 @@ describe("pull with local changes contract", () => {
         stashName = "";
         stashes = "";
         applyCalls = 0;
+        upstreamHeaders = "# branch.upstream origin/main\0# branch.ab +0 -1\0";
         intercept = async () => undefined;
         run = vi.fn(async (args: string[]): Promise<string> => {
             const overridden = await intercept(args);
@@ -45,7 +48,7 @@ describe("pull with local changes contract", () => {
                 return expected.upstream;
             }
             if (args[0] === "status")
-                return `# branch.oid ${expected.head}\0# branch.head ${branch}\0# branch.upstream origin/main\0${dirty ? "1 .M N... 100644 100644 100644 a b local.txt\0" : ""}`;
+                return `# branch.oid ${expected.head}\0# branch.head ${branch}\0${upstreamHeaders}${dirty ? "1 .M N... 100644 100644 100644 a b local.txt\0" : ""}`;
             if (args[0] === "stash" && args[1] === "list") return stashes;
             if (args[0] === "stash" && args[1] === "push") {
                 stashName = args[4];
@@ -63,8 +66,17 @@ describe("pull with local changes contract", () => {
     afterEach(() => removeScratchDirectoriesSync(root));
 
     /** Runs the approved transaction and checks the permanent no-deletion boundary on every case. */
-    async function update(saveLocalChanges = true, strategy: "rebase" | "merge" = "rebase") {
-        const result = await pullUpdateWithinGate(run, { expected, saveLocalChanges, strategy });
+    async function update(
+        saveLocalChanges = true,
+        strategy: "rebase" | "merge" = "rebase",
+        source?: PullUpdateSource,
+    ) {
+        const result = await pullUpdateWithinGate(run, {
+            expected,
+            saveLocalChanges,
+            strategy,
+            ...(source ? { source } : {}),
+        });
         expect(
             run.mock.calls.some(
                 ([args]) => args[0] === "stash" && ["drop", "pop", "clear"].includes(args[1]),
@@ -292,5 +304,84 @@ describe("pull with local changes contract", () => {
         });
         expect(await update()).toEqual({ kind: "refused", reason: "active-operation" });
         expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
+    });
+
+    it.each([
+        ["rebase", ["pull", "--rebase", "--no-autostash", "origin", "refs/heads/release/1.2"]],
+        [
+            "merge",
+            [
+                "pull",
+                "--no-rebase",
+                "--no-autostash",
+                "--no-edit",
+                "--ff",
+                "origin",
+                "refs/heads/release/1.2",
+            ],
+        ],
+    ] as const)("a remote branch source pulls only that branch with %s", async (strategy, args) => {
+        const source = { kind: "remoteBranch", remote: "origin", branch: "release/1.2" } as const;
+        expect(await update(true, strategy, source)).toMatchObject({ kind: "complete" });
+        expect(run.mock.calls.filter(([call]) => call[0] === "pull")).toEqual([[[...args]]]);
+        expect(applyCalls, "local work is still restored exactly once").toBe(1);
+    });
+
+    it.each([
+        ["rebase", ["rebase", "--no-autostash"]],
+        ["merge", ["merge", "--no-autostash", "--no-edit", "--ff", "@{upstream}"]],
+    ] as const)(
+        "an already fetched upstream integrates with %s and never fetches again",
+        async (strategy, args) => {
+            expect(await update(true, strategy, { kind: "fetchedUpstream" })).toMatchObject({
+                kind: "complete",
+            });
+            expect(run).toHaveBeenCalledWith([...args]);
+            expect(run.mock.calls.some(([call]) => ["pull", "fetch"].includes(call[0]))).toBe(
+                false,
+            );
+        },
+    );
+
+    it("a remote branch source needs no upstream, while the plain Pull still refuses", async () => {
+        upstreamHeaders = "";
+        expected = { ...expected, upstream: "" };
+        expect(await preparePullUpdate(run)).toEqual({ kind: "refused", reason: "no-upstream" });
+        expect(await update(true, "rebase", { kind: "fetchedUpstream" })).toEqual({
+            kind: "refused",
+            reason: "no-upstream",
+        });
+        const source = { kind: "remoteBranch", remote: "origin", branch: "main" } as const;
+        expect(await preparePullUpdate(run, source)).toMatchObject({
+            kind: "ready",
+            context: { upstream: "" },
+        });
+        expect(await update(true, "merge", source)).toMatchObject({ kind: "complete" });
+    });
+
+    it("a gone upstream is refused by name without resolving it, unless another source is used", async () => {
+        upstreamHeaders = "# branch.upstream origin/deleted\0";
+        expected = { ...expected, upstream: "" };
+        expect(await preparePullUpdate(run)).toEqual({ kind: "refused", reason: "upstream-gone" });
+        expect(
+            run.mock.calls.some(([args]) => args.includes("@{upstream}")),
+            "a gone upstream cannot be resolved, so it must not be read",
+        ).toBe(false);
+        const source = { kind: "remoteBranch", remote: "origin", branch: "main" } as const;
+        expect(await update(true, "rebase", source)).toMatchObject({ kind: "complete" });
+    });
+
+    it("an invalid remote branch source fails before any mutation", async () => {
+        const result = await update(true, "rebase", {
+            kind: "remoteBranch",
+            remote: "origin",
+            branch: "--upload-pack=evil",
+        });
+        expect(result).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
     });
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import type { GitExecutor } from "./executor";
 import { WHOLE_INDEX_OPERATION_MARKERS } from "./wholeIndexOperationWatcher";
 
@@ -26,6 +27,7 @@ export type PullUpdateRefusal =
     | "detached"
     | "unborn"
     | "no-upstream"
+    | "upstream-gone"
     | "active-operation"
     | "unmerged"
     | "unsupported-submodule"
@@ -73,12 +75,30 @@ export type PullUpdateResult =
 /** Selects how incoming commits are integrated after local work has been saved. */
 export type PullUpdateStrategy = "rebase" | "merge";
 
+/**
+ * Where the incoming commits come from.
+ *
+ * - `upstream`: Pull fetches and integrates the current branch's upstream (plain `git pull`).
+ * - `remoteBranch`: Pull fetches only this remote branch and integrates it, so the current branch
+ *   needs no upstream of its own (Pull into … Using Rebase/Merge).
+ * - `fetchedUpstream`: integrates the upstream's remote-tracking ref without fetching again, for
+ *   callers that fetched it a moment ago (Checkout and Update on a diverged branch).
+ */
+export type PullUpdateSource =
+    | { kind: "upstream" }
+    | { kind: "remoteBranch"; remote: string; branch: string }
+    | { kind: "fetchedUpstream" };
+
+const UPSTREAM_SOURCE: PullUpdateSource = { kind: "upstream" };
+
 /** Consent permits saving Git-reported on-disk changes, excluding ignored files and editor buffers. */
 export interface PullUpdateOptions {
     expected: PullUpdateContext;
     saveLocalChanges: boolean;
     /** Captured before consent; Git configuration cannot override this integration choice. */
     strategy: PullUpdateStrategy;
+    /** Defaults to the current branch's upstream. */
+    source?: PullUpdateSource;
     onProgress?: (phase: "saving" | "pulling" | "restoring") => void;
 }
 
@@ -87,6 +107,8 @@ interface UpdateState extends PullUpdateContext {
     hasUnmergedPaths: boolean;
     unsupportedSubmodule: boolean;
     nestedRepository: boolean;
+    /** Tracking is configured, but Git has no remote-tracking ref for it (deleted on the remote). */
+    upstreamGone: boolean;
 }
 
 /** Distinguishes absent metadata from inaccessible metadata; inspection errors must stop mutation. */
@@ -144,13 +166,19 @@ async function readState(run: RunGit): Promise<UpdateState> {
     const markers = await Promise.all(
         WHOLE_INDEX_OPERATION_MARKERS.map((marker) => exists(path.join(gitDir.trim(), marker))),
     );
+    // Git prints `branch.ab` only when the configured upstream ref exists; resolving a gone upstream
+    // fails, and a source that does not use the upstream must still be able to read the state.
+    const upstreamConfigured = header("upstream") !== "";
+    const upstreamGone =
+        upstreamConfigured && !records.some((entry) => entry.startsWith("# branch.ab "));
     return {
         repositoryRoot,
         branch,
         head,
-        upstream: header("upstream")
-            ? (await run(["rev-parse", "--symbolic-full-name", "@{upstream}"])).trim()
-            : "",
+        upstream:
+            upstreamConfigured && !upstreamGone
+                ? (await run(["rev-parse", "--symbolic-full-name", "@{upstream}"])).trim()
+                : "",
         dirty: entries.length > 0,
         activeOperation: markers.some(Boolean),
         hasUnmergedPaths: entries.some((entry) => entry.startsWith("u ")),
@@ -162,16 +190,20 @@ async function readState(run: RunGit): Promise<UpdateState> {
             );
         }),
         nestedRepository,
+        upstreamGone,
     };
 }
 
 /** Refuses only unsupported states; ordinary dirty files instead require explicit consent. */
-function refusal(state: UpdateState): PullUpdateRefusal | undefined {
+function refusal(state: UpdateState, source: PullUpdateSource): PullUpdateRefusal | undefined {
     if (state.branch === "(detached)") return "detached";
     if (state.head === "(initial)") return "unborn";
     if (state.activeOperation) return "active-operation";
     if (state.hasUnmergedPaths) return "unmerged";
-    if (!state.upstream) return "no-upstream";
+    if (source.kind !== "remoteBranch") {
+        if (state.upstreamGone) return "upstream-gone";
+        if (!state.upstream) return "no-upstream";
+    }
     if (state.unsupportedSubmodule) return "unsupported-submodule";
     if (state.nestedRepository) return "nested-repository";
     return undefined;
@@ -192,16 +224,44 @@ function sameContext(
 }
 
 /** Performs no mutations and propagates read failures as explicit preflight outcomes. */
-export async function preparePullUpdate(run: RunGit): Promise<PullUpdatePreparation> {
+export async function preparePullUpdate(
+    run: RunGit,
+    source: PullUpdateSource = UPSTREAM_SOURCE,
+): Promise<PullUpdatePreparation> {
     try {
         const state = await readState(run);
-        const reason = refusal(state);
+        const reason = refusal(state, source);
         if (reason) return { kind: "refused", reason };
         const { repositoryRoot, branch, head, upstream, dirty } = state;
         return { kind: "ready", context: { repositoryRoot, branch, head, upstream, dirty } };
     } catch (error) {
         return { kind: "failed", phase: "preflight", error, localChanges: "untouched" };
     }
+}
+
+/**
+ * Builds the one integration command for a source. Every form disables Git's own autostash so the
+ * named backup stays the only copy of local work; `--ff` and `--no-edit` keep merge.ff and editor
+ * configuration from changing the selected merge into a refusal or a prompt.
+ */
+function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource): string[] {
+    if (source.kind === "fetchedUpstream") {
+        // No upstream argument, so rebase keeps its default fork-point handling against @{upstream}.
+        return strategy === "rebase"
+            ? ["rebase", "--no-autostash"]
+            : ["merge", "--no-autostash", "--no-edit", "--ff", "@{upstream}"];
+    }
+    const pull =
+        strategy === "rebase"
+            ? ["pull", "--rebase", "--no-autostash"]
+            : ["pull", "--no-rebase", "--no-autostash", "--no-edit", "--ff"];
+    if (source.kind === "upstream") return pull;
+    // A full ref name cannot resolve to a tag that shares the branch name.
+    return [
+        ...pull,
+        assertValidRemoteName(source.remote),
+        `refs/heads/${assertValidBranchName(source.branch, "remote branch name")}`,
+    ];
 }
 
 /** Lists full immutable stash identities; malformed or unreadable lists never mean an empty stack. */
@@ -285,17 +345,15 @@ export async function pullUpdateWithinGate(
     run: RunGit,
     options: PullUpdateOptions,
 ): Promise<PullUpdateResult> {
-    const pullArgs = {
-        rebase: ["pull", "--rebase", "--no-autostash"],
-        merge: ["pull", "--no-rebase", "--no-autostash", "--no-edit", "--ff"],
-    }[options.strategy];
+    const source = options.source ?? UPSTREAM_SOURCE;
     let phase: PullUpdateFailure["phase"] = "preflight";
     let backup: PullUpdateBackup | undefined;
     let backupName: string | undefined;
     let saveAttempted = false;
     try {
+        const pullArgs = integrationArgs(options.strategy, source);
         let state = await readState(run);
-        const reason = refusal(state);
+        const reason = refusal(state, source);
         if (reason) return { kind: "refused", reason };
         if (!sameContext(state, options.expected, true))
             return { kind: "refused", reason: "context-changed" };
@@ -332,7 +390,11 @@ export async function pullUpdateWithinGate(
                     "Cannot identify the new named backup; inspect the stash list before recovery.",
                 );
             state = await readState(run);
-            if (refusal(state) || state.dirty || !sameContext(state, options.expected, true)) {
+            if (
+                refusal(state, source) ||
+                state.dirty ||
+                !sameContext(state, options.expected, true)
+            ) {
                 throw new Error(
                     "Repository changed while saving local changes; inspect the retained backup and current files.",
                 );

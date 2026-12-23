@@ -379,6 +379,21 @@
                 "category": "%intelligit%"
             },
             {
+                "command": "intelligit.checkoutAndUpdate",
+                "title": "%command.checkoutAndUpdate%",
+                "category": "%intelligit%"
+            },
+            {
+                "command": "intelligit.pullIntoCurrentWithRebase",
+                "title": "%command.pullIntoCurrentUsingRebase%",
+                "category": "%intelligit%"
+            },
+            {
+                "command": "intelligit.pullIntoCurrentWithMerge",
+                "title": "%command.pullIntoCurrentUsingMerge%",
+                "category": "%intelligit%"
+            },
+            {
                 "command": "intelligit.rebaseCurrentOnto",
                 "title": "%command.rebaseCurrentOntoSelected%",
                 "category": "%intelligit%"

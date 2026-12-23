@@ -1,0 +1,204 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
+
+const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+};
+
+/** Runs fixture-only Git commands without user configuration or a network remote. */
+function git(root: string, ...args: string[]): string {
+    return execFileSync("git", args, {
+        cwd: root,
+        env: gitEnv,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+    }).trimEnd();
+}
+
+/** Commits one file in a fixture clone and returns the new commit. */
+function commit(root: string, file: string, content: string, message: string): string {
+    writeFileSync(path.join(root, file), content);
+    git(root, "add", "--", file);
+    git(root, "commit", "-m", message);
+    return git(root, "rev-parse", "HEAD");
+}
+
+describe("Checkout and Update's gated fast-forward and checkout using real Git", () => {
+    let parent: string;
+    let origin: string;
+    let author: string;
+    let local: string;
+    let ops: GitOps;
+    let oldTip: string;
+
+    beforeEach(() => {
+        parent = mkdtempSync(path.join(tmpdir(), "intelligit-checkout-update-"));
+        origin = path.join(parent, "origin.git");
+        author = path.join(parent, "author");
+        local = path.join(parent, "local");
+        git(parent, "init", "--bare", "--initial-branch=main", origin);
+        git(parent, "clone", origin, author);
+        for (const root of [author]) {
+            git(root, "config", "user.name", "Fixture");
+            git(root, "config", "user.email", "fixture@example.test");
+        }
+        commit(author, "base.txt", "base\n", "base");
+        git(author, "push", "-u", "origin", "main");
+        git(author, "checkout", "-b", "feature");
+        oldTip = commit(author, "feature.txt", "old feature\n", "feature");
+        git(author, "push", "-u", "origin", "feature");
+        git(parent, "clone", origin, local);
+        git(local, "config", "user.name", "Fixture");
+        git(local, "config", "user.email", "fixture@example.test");
+        git(local, "branch", "--track", "feature", "origin/feature");
+        ops = new GitOps(new GitExecutor(local, undefined, gitEnv));
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        removeScratchDirectoriesSync(parent);
+    });
+
+    /** Pushes a new commit to the remote feature branch and fetches it the way the command does. */
+    async function advanceRemote(content = "new feature\n"): Promise<string> {
+        const tip = commit(author, "feature.txt", content, "remote update");
+        git(author, "push", "origin", "feature");
+        const fetched = await ops.fetchRemoteBranch("origin", "feature");
+        expect(fetched).toBe(tip);
+        return fetched;
+    }
+
+    /** Counts HEAD reflog entries so a second checkout cannot hide behind the same final state. */
+    function headMoves(): number {
+        return git(local, "reflog", "--format=%H", "HEAD").split("\n").length;
+    }
+
+    it("fast-forwards a branch that is behind, then checks it out with one HEAD move", async () => {
+        const fetched = await advanceRemote();
+        const before = headMoves();
+        expect(await ops.fastForwardAndCheckout("feature", fetched)).toEqual({
+            kind: "checked-out",
+            relation: "fast-forward",
+        });
+        expect(git(local, "branch", "--show-current")).toBe("feature");
+        expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
+        expect(readFileSync(path.join(local, "feature.txt"), "utf8")).toBe("new feature\n");
+        expect(headMoves() - before, "the working tree must be switched exactly once").toBe(1);
+        expect(git(local, "reflog", "-1", "--format=%gs", "refs/heads/feature")).toBe(
+            "IntelliGit: fast-forward before checkout",
+        );
+    });
+
+    it("only checks out a branch that is already up to date", async () => {
+        const fetched = await ops.fetchRemoteBranch("origin", "feature");
+        expect(fetched).toBe(oldTip);
+        expect(await ops.fastForwardAndCheckout("feature", fetched)).toEqual({
+            kind: "checked-out",
+            relation: "equal",
+        });
+        expect(git(local, "rev-parse", "HEAD")).toBe(oldTip);
+    });
+
+    it("leaves a branch that is ahead unchanged", async () => {
+        git(local, "checkout", "feature");
+        const ahead = commit(local, "local.txt", "local\n", "local only");
+        git(local, "checkout", "main");
+        const fetched = await ops.fetchRemoteBranch("origin", "feature");
+        expect(await ops.fastForwardAndCheckout("feature", fetched)).toEqual({
+            kind: "checked-out",
+            relation: "ahead",
+        });
+        expect(git(local, "rev-parse", "HEAD")).toBe(ahead);
+    });
+
+    it("checks out a diverged branch unchanged and leaves integration to Pull", async () => {
+        git(local, "checkout", "feature");
+        const localTip = commit(local, "local.txt", "local\n", "local only");
+        git(local, "checkout", "main");
+        const fetched = await advanceRemote();
+        expect(await ops.fastForwardAndCheckout("feature", fetched)).toEqual({
+            kind: "diverged",
+        });
+        expect(git(local, "branch", "--show-current")).toBe("feature");
+        expect(git(local, "rev-parse", "HEAD")).toBe(localTip);
+        expect(git(local, "rev-parse", "refs/remotes/origin/feature")).toBe(fetched);
+    });
+
+    it.each(["another worktree", "this worktree"])(
+        "refuses a branch checked out in %s without moving it",
+        async (where) => {
+            if (where === "another worktree") {
+                git(local, "worktree", "add", path.join(parent, "linked"), "feature");
+            } else {
+                git(local, "checkout", "feature");
+            }
+            const fetched = await advanceRemote();
+            expect(await ops.fastForwardAndCheckout("feature", fetched)).toEqual({
+                kind: "refused",
+                reason: "checked-out",
+            });
+            expect(git(local, "rev-parse", "refs/heads/feature")).toBe(oldTip);
+        },
+    );
+
+    it("treats a branch that exists only as a folder of other branches as missing", async () => {
+        git(local, "branch", "release/1.2", "main");
+        const fetched = await advanceRemote();
+        expect(await ops.fastForwardAndCheckout("release", fetched)).toEqual({
+            kind: "refused",
+            reason: "missing",
+        });
+        expect(git(local, "branch", "--show-current")).toBe("main");
+    });
+
+    it("keeps the fast-forward but reports a checkout that local changes block", async () => {
+        const fetched = await advanceRemote();
+        writeFileSync(path.join(local, "feature.txt"), "untracked local bytes\n");
+        const result = await ops.fastForwardAndCheckout("feature", fetched);
+        expect(result).toMatchObject({ kind: "failed", phase: "checkout", fastForwarded: true });
+        expect(git(local, "rev-parse", "refs/heads/feature")).toBe(fetched);
+        expect(git(local, "branch", "--show-current")).toBe("main");
+        expect(readFileSync(path.join(local, "feature.txt"), "utf8")).toBe(
+            "untracked local bytes\n",
+        );
+    });
+
+    it("does not overwrite a branch another writer moved after it was read", async () => {
+        const fetched = await advanceRemote();
+        const concurrent = git(local, "rev-parse", "main");
+        const original = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+            this: GitExecutor,
+            args,
+            options,
+        ) {
+            if (args[0] === "update-ref")
+                git(local, "update-ref", "refs/heads/feature", concurrent);
+            return original.call(this, args, options);
+        });
+        const result = await ops.fastForwardAndCheckout("feature", fetched);
+        expect(result).toMatchObject({
+            kind: "failed",
+            phase: "fast-forward",
+            fastForwarded: false,
+        });
+        expect(git(local, "rev-parse", "refs/heads/feature")).toBe(concurrent);
+        expect(git(local, "branch", "--show-current")).toBe("main");
+    });
+
+    it("rejects a fetched tip that is not a full object id before reading anything", async () => {
+        await expect(ops.fastForwardAndCheckout("feature", "HEAD")).rejects.toThrow(
+            /Invalid fetched commit/,
+        );
+        await expect(ops.fastForwardAndCheckout("-x", oldTip)).rejects.toThrow(/Invalid branch/);
+    });
+});
