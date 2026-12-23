@@ -233,15 +233,21 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
     await performSquash(ctx, rangeHashes.length, squashMessage, expectedHead);
 }
 
-/** Prints the commit and the branch that are checked out; the branch is `HEAD` when there is none. */
-const READ_POSITION = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
+/** The commit and the branch that are checked out; the branch is empty when there is none. */
+async function readPosition(
+    run: CommitActionContext["executor"]["run"],
+): Promise<{ head: string; branch: string }> {
+    const head = (await run(["rev-parse", "HEAD"])).trim();
+    // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
+    return { head, branch: (await run(["branch", "--show-current"])).trim() };
+}
 
 /**
  * Removes an unpushed non-merge commit from the current branch history with rebase.
  *
  * The selected commit must be reachable from `HEAD` and cannot be the initial commit. A merge after it
  * is refused, because the rebase would leave the merge out. A confirmed drop rewrites branch history
- * with `git rebase --onto`, unless `HEAD` moved while the question was open; failures are surfaced
+ * with `git rebase --onto`, unless `HEAD` moved since the checks began; failures are surfaced
  * with recovery guidance and views refresh after the rebase attempt.
  */
 export async function dropCommit(ctx: CommitActionContext): Promise<void> {
@@ -259,6 +265,7 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         )
     )
         return;
+    const position = await readPosition((args) => ctx.executor.run(args));
     if (!(await ensureInCurrentBranchHistory(ctx))) return;
 
     const dropParents = await getCommitParentHashes(ctx.validatedHash, ctx.executor);
@@ -268,9 +275,7 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         );
         return;
     }
-    const position = await ctx.executor.run(READ_POSITION);
-    const [head] = position.split("\n");
-    const range = `${ctx.validatedHash}..${head}`;
+    const range = `${ctx.validatedHash}..${position.head}`;
     if (await ctx.executor.run(["rev-list", "--merges", "--max-count=1", range])) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Drop Commit is not available for ranges containing merge commits."),
@@ -286,7 +291,8 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     if (confirm !== dropLabel) return;
     try {
         const dropped = await ctx.executor.runWithinMutationGate(async (run) => {
-            if ((await run(READ_POSITION)) !== position) return false;
+            const now = await readPosition(run);
+            if (now.head !== position.head || now.branch !== position.branch) return false;
             const onto = `${ctx.validatedHash}^`;
             await run(["rebase", "--no-autostash", "--onto", onto, ctx.validatedHash]);
             return true;
