@@ -79,6 +79,7 @@
     "Delete this stashed change?": "Excluir esta alteração do Stash?",
     "Drop Commit is available only for unpushed commits.": "O comando Drop Commit está disponível apenas para commits não enviados (unpush).",
     "Drop Commit is not available for merge commits.": "O comando Drop Commit não está disponível para commits de merge.",
+    "Drop Commit is not available for ranges containing merge commits.": "O comando Drop Commit não está disponível para intervalos que contenham commits de merge.",
     "Edit commit message": "Editar mensagem de commit",
     "Edit Commit Message is available only for unpushed commits.": "A opção Editar mensagem de commit está disponível apenas para commits não enviados (unpush).",
     "Edit Commit Message is not available for merge commits.": "A opção Editar mensagem de commit não está disponível para commits de merge.",

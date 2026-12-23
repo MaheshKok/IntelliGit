@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.68] - 2026-12-23
+
+### Fixed
+
+- Drop Commit now really removes the commit from your branch, and you stay on that branch. Before, the message said the commit was dropped, but the branch still had it and you were no longer on any branch. If a merge came after the commit, Drop Commit now says that it cannot drop it. If the old behaviour happened to you, nothing was deleted: while you are still on no branch, `git switch -c <name>` keeps what you see on a new branch; if you have switched to a branch since, `git reflog` shows where it was.
+
 ## [0.43.67] - 2026-12-23
 
 ### Fixed

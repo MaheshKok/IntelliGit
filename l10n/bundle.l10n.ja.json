@@ -79,6 +79,7 @@
     "Delete this stashed change?": "このスタッシュを削除しますか？",
     "Drop Commit is available only for unpushed commits.": "コミットの破棄は、プッシュされていないコミットに対してのみ利用可能です。",
     "Drop Commit is not available for merge commits.": "マージコミットに対しては、コミットの削除は利用できません。",
+    "Drop Commit is not available for ranges containing merge commits.": "マージコミットを含む範囲では、コミットの削除は利用できません。",
     "Edit commit message": "コミットメッセージを編集する",
     "Edit Commit Message is available only for unpushed commits.": "コミットメッセージの編集は、プッシュされていないコミットに対してのみ利用可能です。",
     "Edit Commit Message is not available for merge commits.": "マージコミットでは、コミットメッセージの編集はできません。",

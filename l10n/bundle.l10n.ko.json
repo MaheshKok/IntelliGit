@@ -79,6 +79,7 @@
     "Delete this stashed change?": "이 스태시를 삭제할까요?",
     "Drop Commit is available only for unpushed commits.": "커밋 삭제 기능은 푸시되지 않은 커밋에만 사용할 수 있습니다.",
     "Drop Commit is not available for merge commits.": "병합 커밋에는 커밋 삭제 기능을 사용할 수 없습니다.",
+    "Drop Commit is not available for ranges containing merge commits.": "병합 커밋이 포함된 범위에는 커밋 삭제 기능을 사용할 수 없습니다.",
     "Edit commit message": "커밋 메시지 수정",
     "Edit Commit Message is available only for unpushed commits.": "커밋 메시지 편집 기능은 푸시되지 않은 커밋에 대해서만 사용할 수 있습니다.",
     "Edit Commit Message is not available for merge commits.": "병합 커밋의 경우 커밋 메시지 편집 기능을 사용할 수 없습니다.",

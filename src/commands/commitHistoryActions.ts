@@ -233,14 +233,27 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
     await performSquash(ctx, rangeHashes.length, squashMessage, expectedHead);
 }
 
+/** The commit and the exact name of the branch checked out; the name is empty when there is none. */
+async function readPosition(
+    run: CommitActionContext["executor"]["run"],
+): Promise<{ head: string; branch: string }> {
+    // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
+    const branch = (await run(["branch", "--show-current"])).replace(/\n$/, "");
+    // Read last, so that a commit made on the branch in between is noticed.
+    return { branch, head: (await run(["rev-parse", "HEAD"])).trim() };
+}
+
 /**
  * Removes an unpushed non-merge commit from the current branch history with rebase.
  *
- * The selected commit must be reachable from `HEAD` and cannot be the initial commit. A confirmed drop
- * rewrites branch history with `git rebase --onto`; failures are surfaced with recovery guidance and
- * views refresh after the rebase attempt.
+ * The selected commit must be reachable from `HEAD` and cannot be the initial commit. A merge after it
+ * is refused, because the rebase would leave the merge out. Every check uses the position noted first,
+ * so a branch switched meanwhile cannot mislead one. A confirmed drop rewrites that branch with
+ * `git rebase --onto`, unless `HEAD` moved; failures are surfaced with recovery guidance and views
+ * refresh after the rebase attempt.
  */
 export async function dropCommit(ctx: CommitActionContext): Promise<void> {
+    const position = await readPosition((args) => ctx.executor.run(args));
     if (
         !(await ensureUnpushed(
             ctx,
@@ -255,12 +268,19 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         )
     )
         return;
-    if (!(await ensureInCurrentBranchHistory(ctx))) return;
+    if (!(await ensureInCurrentBranchHistory(ctx, position.head))) return;
 
     const dropParents = await getCommitParentHashes(ctx.validatedHash, ctx.executor);
     if (dropParents.length === 0) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Cannot drop the initial commit of the repository."),
+        );
+        return;
+    }
+    const range = `${ctx.validatedHash}..${position.head}`;
+    if (await ctx.executor.run(["rev-list", "--merges", "--max-count=1", range])) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Drop Commit is not available for ranges containing merge commits."),
         );
         return;
     }
@@ -272,13 +292,22 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     );
     if (confirm !== dropLabel) return;
     try {
-        await ctx.executor.run([
-            "rebase",
-            "--onto",
-            `${ctx.validatedHash}^`,
-            ctx.validatedHash,
-            "HEAD",
-        ]);
+        const dropped = await ctx.executor.runWithinMutationGate(async (run) => {
+            const now = await readPosition(run);
+            if (now.head !== position.head || now.branch !== position.branch) return false;
+            const args = ["--no-autostash", "--onto", `${ctx.validatedHash}^`, ctx.validatedHash];
+            // Named, so that a branch checked out in a terminal right now is not rewritten instead.
+            // `^0` is always the commit, never a branch named like its hash.
+            const target = position.branch || `${position.head}^0`;
+            await run(["rebase", ...args, "--end-of-options", target]);
+            return true;
+        });
+        if (!dropped) {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("HEAD changed before the rebase started."),
+            );
+            return;
+        }
         showTimedInformationMessage(
             vscode.l10n.t("Dropped {short} from history.", { short: ctx.short }),
         );
@@ -515,14 +544,17 @@ async function rejectMergeCommit(ctx: CommitActionContext, message: string): Pro
 }
 
 /**
- * Verifies the selected commit is an ancestor of `HEAD` before rewriting current branch history.
+ * Verifies the selected commit is an ancestor of `head` before rewriting current branch history.
  *
  * The Git exit status is converted to a user-facing error rather than propagated, keeping menu
  * handlers no-op safe for stale or cross-branch commit graph selections.
  */
-async function ensureInCurrentBranchHistory(ctx: CommitActionContext): Promise<boolean> {
+async function ensureInCurrentBranchHistory(
+    ctx: CommitActionContext,
+    head = "HEAD",
+): Promise<boolean> {
     try {
-        await ctx.executor.run(["merge-base", "--is-ancestor", ctx.validatedHash, "HEAD"]);
+        await ctx.executor.run(["merge-base", "--is-ancestor", ctx.validatedHash, head]);
         return true;
     } catch {
         vscode.window.showErrorMessage(

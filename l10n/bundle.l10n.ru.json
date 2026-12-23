@@ -79,6 +79,7 @@
     "Delete this stashed change?": "Удалить это спрятанное изменение?",
     "Drop Commit is available only for unpushed commits.": "Функция Drop Commit доступна только для неотправленных коммитов.",
     "Drop Commit is not available for merge commits.": "Функция Drop Commit недоступна для коммитов слияния.",
+    "Drop Commit is not available for ranges containing merge commits.": "Функция Drop Commit недоступна для диапазонов, содержащих коммиты слияния.",
     "Edit commit message": "Редактировать сообщение коммита",
     "Edit Commit Message is available only for unpushed commits.": "Функция «Редактировать сообщение коммита» доступна только для неотправленных коммитов.",
     "Edit Commit Message is not available for merge commits.": "Функция редактирования сообщения коммита недоступна для коммитов слияния.",
