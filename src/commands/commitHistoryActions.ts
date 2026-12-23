@@ -272,13 +272,7 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     );
     if (confirm !== dropLabel) return;
     try {
-        await ctx.executor.run([
-            "rebase",
-            "--onto",
-            `${ctx.validatedHash}^`,
-            ctx.validatedHash,
-            "HEAD",
-        ]);
+        await ctx.executor.run(["rebase", "--onto", `${ctx.validatedHash}^`, ctx.validatedHash]);
         showTimedInformationMessage(
             vscode.l10n.t("Dropped {short} from history.", { short: ctx.short }),
         );
