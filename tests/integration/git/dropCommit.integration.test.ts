@@ -328,6 +328,35 @@ describe("Drop Commit (#550)", () => {
         },
     );
 
+    it("rewrites no branch when none is checked out and one is named like the commit", async () => {
+        const head = git("rev-parse", "main");
+        git("update-ref", `refs/heads/${head}`, "main");
+        git("switch", "-q", "--detach");
+
+        expect(await drop("main~1")).toMatch(/^Dropped \w{8} from history\.$/);
+
+        expect(git("rev-parse", `refs/heads/${head}`), "a branch was rewritten").toBe(head);
+        expect(subjects("HEAD")).toEqual(["four", "two", "one"]);
+        expect(branch()).toBe("");
+    });
+
+    it("compares the position while it holds the lock, not before waiting for it", async () => {
+        git("branch", "other");
+        const gate = {
+            resolveCommonDir: () => repo,
+            run: async (_root: string, _commonDir: string, operation: () => Promise<unknown>) => {
+                git("switch", "-q", "other");
+                return operation();
+            },
+        };
+
+        const told = await drop("main~1", new GitExecutor(repo, gate as never));
+
+        expect(told).toBe("HEAD changed before the rebase started.");
+        expect(subjects("main"), "a branch was rewritten").toHaveLength(4);
+        expect(subjects("other"), "a branch was rewritten").toHaveLength(4);
+    });
+
     it.each([false, true])("drops nothing and keeps unsaved work (autostash: %s)", async (on) => {
         git("config", "rebase.autoStash", String(on));
         writeFileSync(path.join(repo, "one.txt"), "unsaved\n");
