@@ -4,13 +4,18 @@
 // from the workspace. The tab then shows the next repository, and a click in the old menu must not
 // act on that one.
 
-import { act } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, Profiler, type ReactNode } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
 
 const HASH = "a".repeat(40);
 let postMessage: ReturnType<typeof vi.fn>;
+let unmount = (): void => undefined;
+/** Rows and menu entries on the page each time React changed it, before any effect ran. */
+let drawn: number[] = [];
+
+afterEach(() => act(() => unmount()));
 
 function receive(data: Record<string, unknown>): void {
     act(() => {
@@ -81,6 +86,23 @@ beforeEach(async () => {
         setState: vi.fn(),
     }));
     installWebviewI18n();
+    vi.doMock("react-dom/client", async (original) => {
+        const { createRoot } = await original<typeof import("react-dom/client")>();
+        const onRender = () => {
+            const shown = `.branch-row, ${COMMIT_ROW}, .intelligit-context-item`;
+            drawn.push(document.querySelectorAll(shown).length);
+        };
+        return {
+            createRoot: (container: HTMLElement) => {
+                const root = createRoot(container);
+                unmount = () => root.unmount();
+                return {
+                    render: (page: ReactNode) =>
+                        root.render(createElement(Profiler, { id: "tab", onRender }, page)),
+                };
+            },
+        };
+    });
     await act(async () => {
         await import("../../../src/webviews/react/UndockedApp");
     });
@@ -133,13 +155,6 @@ describe("Branches selected in one repository of the tab (#544)", () => {
     });
 });
 
-it("empties both lists of the tab with the switch, before the new rows arrive (#544)", () => {
-    const rows = () => document.querySelectorAll(`.branch-row, ${COMMIT_ROW}`).length;
-    expect(rows(), "control").toBeGreaterThan(0);
-    showRepositories("/B");
-    expect(rows()).toBe(0);
-});
-
 describe("An open menu of the tab (#544)", () => {
     it.each([
         ["branch", "develop", ".branch-row", "Rename"],
@@ -174,7 +189,10 @@ describe("An open menu of the tab (#544)", () => {
         postMessage.mockClear();
 
         open();
+        expect(drawn.at(-1), "control: rows and menu are there").toBeGreaterThan(0);
+        drawn = [];
         showRepositories("/B");
+        expect(drawn[0], "rows or menu of A in the step that shows B").toBe(0);
         await flush();
         pick();
 

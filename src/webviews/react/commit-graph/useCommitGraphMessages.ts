@@ -102,8 +102,9 @@ export function useCommitGraphMessages(params: {
                     );
                     const previousSelectedHash = selectedHashRef.current;
                     const firstCommitHash = data.commits[0]?.hash ?? null;
-                    // Only a branch change may move the selection on its own: a refresh keeps the
-                    // hash already selected, even when this page no longer lists it (#246).
+                    // Only a change of branch or repository may move the selection on its own: a
+                    // refresh keeps the hash already selected, even when this page no longer lists
+                    // it (#246).
                     const nextSelectedHash = forceFirstCommit
                         ? firstCommitHash
                         : (previousSelectedHash ??
