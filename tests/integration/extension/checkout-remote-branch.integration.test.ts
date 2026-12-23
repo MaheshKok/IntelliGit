@@ -1130,13 +1130,15 @@ describe("A docked action after another repository became active (#544)", () => 
                 .map((row) => row.repoKey),
             "the page or the theme was loaded again, and the rows lost their name",
         ).toEqual([named, named]);
-        const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
-            graph,
-            "branchAction",
-            "deleteBranch",
-            mine,
-        ) as Record<string, unknown>;
-        await expectRefused(graph, unnamed, "a row that names no repository");
+        for (const type of ["branchAction", "deleteBranches"]) {
+            const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
+                graph,
+                type,
+                "deleteBranch",
+                mine,
+            ) as Record<string, unknown>;
+            await expectRefused(graph, unnamed, `${type}: a row that names no repository`);
+        }
         await settle();
         release();
 

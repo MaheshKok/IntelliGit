@@ -19,7 +19,7 @@ function receive(data: Record<string, unknown>): void {
     });
 }
 
-function showBranches(repoKey: string): void {
+function showBranches(repoKey?: string): void {
     const branch = { hash: HASH, isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
     receive({
         type: "setBranches",
@@ -180,6 +180,16 @@ describe("A click in the docked graph names the repository of its row (#544)", (
         pick("Delete");
         const types = postMessage.mock.calls.map(([message]) => message.type);
         expect(types.filter((type) => /^(deleteBranches|branchAction)$/.test(type))).toEqual(sent);
+    });
+
+    it("two lists without a name in a row: the selection stays, and its click names nothing", async () => {
+        showBranches();
+        for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
+        showBranches();
+        openMenu("develop", BRANCH_ROW);
+        pick("Delete");
+        // The host refuses it: checkout-remote-branch.integration.test.ts, "names no repository".
+        expect(named("deleteBranches")).toEqual([undefined]);
     });
 
     it("commits and branches each name their own list", async () => {
