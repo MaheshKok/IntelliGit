@@ -1,7 +1,7 @@
 import { ChangelistStore } from "../changes/changelistStore";
 import { controlTargetHistoryWithConfirmation } from "../views/targetHistoryControl";
 import * as vscode from "vscode";
-import { GitExecutor } from "../git/executor";
+import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import type { Branch, GitWorktree } from "../types";
 import type {
@@ -326,37 +326,38 @@ export function registerRepositoryViewEvents(
             }
         };
 
-    const rebaseSubmissionHandler = createInteractiveRebaseSubmissionHandler({
-        executor,
-        pendingRebaseDialogRequests,
-        getRepoRoot,
-        hasWholeIndexOperationInProgress: () => gitOps.hasWholeIndexOperationInProgress(),
-    });
     const handleRebaseDialogSubmit =
         (originProvider: object) =>
         async ({ requestId, entries }: { requestId: string; entries: RebaseSubmissionEntry[] }) => {
+            // Bound before the first await: another repository can become active during any of them.
+            const repoRoot = getRepoRoot();
+            const scopedGitOps = gitOps.deriveFor(repoRoot);
+            const scopedExecutor = executor.deriveFor(repoRoot);
+            const hasWholeIndexOperationInProgress = () =>
+                scopedGitOps.hasWholeIndexOperationInProgress();
             try {
-                const result = await rebaseSubmissionHandler.submit(
-                    { requestId, entries },
-                    originProvider,
-                );
+                const result = await createInteractiveRebaseSubmissionHandler({
+                    executor: scopedExecutor,
+                    pendingRebaseDialogRequests,
+                    getRepoRoot: () => repoRoot,
+                    hasWholeIndexOperationInProgress,
+                }).submit({ requestId, entries }, originProvider);
                 if (result.status === "rejected") {
                     showInteractiveRebaseSubmissionRejection(result.reason);
                     return;
                 }
-                const directories = await gitOps.getGitDirectories();
+                const directories = await scopedGitOps.getGitDirectories();
                 const runResult = await runWithNotificationProgress(
                     vscode.l10n.t("Running interactive rebase..."),
                     async () =>
                         runInteractiveRebaseSubmission(
                             {
-                                executor,
+                                executor: scopedExecutor,
                                 mutationGate,
                                 storageRoot: context.globalStorageUri?.fsPath,
                                 gitDir: directories.gitDir,
                                 commonDir: directories.commonDir,
-                                hasWholeIndexOperationInProgress: () =>
-                                    gitOps.hasWholeIndexOperationInProgress(),
+                                hasWholeIndexOperationInProgress,
                                 helperScriptPath: context.asAbsolutePath(
                                     "dist/interactive-rebase-editor-helper.cjs",
                                 ),
@@ -371,7 +372,7 @@ export function registerRepositoryViewEvents(
                         forcePush: (manifest) =>
                             forcePushRebasedHead(
                                 {
-                                    executor,
+                                    executor: scopedExecutor,
                                     mutationGate,
                                     storageRoot: context.globalStorageUri?.fsPath ?? "",
                                     commonDir: directories.commonDir,
@@ -396,8 +397,8 @@ export function registerRepositoryViewEvents(
     const handleRebaseDialogCancel =
         (originProvider: object) =>
         ({ requestId }: { requestId: string }) => {
-            // An already-consumed request is a benign no-op, so its boolean result is intentionally ignored.
-            rebaseSubmissionHandler.cancel({ requestId }, originProvider);
+            // An already-consumed request is a benign no-op, so its result is intentionally ignored.
+            pendingRebaseDialogRequests.consume(requestId, originProvider);
         };
     const handleRebaseControl = async ({
         action,
@@ -408,12 +409,12 @@ export function registerRepositoryViewEvents(
     }): Promise<void> => {
         try {
             const repoRoot = repositoryRoot ?? getRepoRoot();
-            const scopedGitOps = repoRoot === getRepoRoot() ? gitOps : gitOps.deriveFor(repoRoot);
-            const scopedExecutor =
-                repoRoot === getRepoRoot() ? executor : new GitExecutor(repoRoot, mutationGate);
+            // Bound before the first await: another repository can become active during any of them.
+            const scopedGitOps = gitOps.deriveFor(repoRoot);
+            const scopedExecutor = executor.deriveFor(repoRoot);
             if (
                 await controlTargetHistoryWithConfirmation({
-                    gitOps: scopedGitOps.deriveFor(repoRoot),
+                    gitOps: scopedGitOps,
                     root: repoRoot,
                     changelists: ChangelistStore.forStorage(context.workspaceState),
                     action,
