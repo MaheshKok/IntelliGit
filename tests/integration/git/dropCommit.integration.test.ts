@@ -87,6 +87,23 @@ afterEach(async () => {
     await removeScratchDirectories(...scratch.splice(0));
 });
 
+/** An executor where something happens after the given read of the comparison under the lock. */
+function afterCompareRead(read: number, happen: () => void): GitExecutor {
+    const executor = new GitExecutor(repo);
+    const gate = executor.runWithinMutationGate.bind(executor);
+    let reads = 0;
+    vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
+        gate((run) =>
+            operation(async (args) => {
+                const answer = await run(args);
+                if (++reads === read) happen();
+                return answer;
+            }),
+        ),
+    );
+    return executor;
+}
+
 describe("Drop Commit (#550)", () => {
     it.each([
         ["an older commit", "main~1", ["four", "two", "one"]],
@@ -298,17 +315,8 @@ describe("Drop Commit (#550)", () => {
             commit("theirs");
             git("switch", "-q", "main");
             if (!start) git("switch", "-q", "--detach");
-            const executor = new GitExecutor(repo);
-            const gate = executor.runWithinMutationGate.bind(executor);
-            vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
-                gate((run) =>
-                    operation(async (args) => {
-                        const answer = await run(args);
-                        if (args.includes("--show-current")) git("switch", "-q", "other");
-                        return answer;
-                    }),
-                ),
-            );
+            // The second read of the comparison is its last step before the rebase.
+            const executor = afterCompareRead(2, () => git("switch", "-q", "other"));
 
             expect(await drop("main~1", executor)).toMatch(/^Dropped \w{8} from history\.$/);
 
@@ -343,6 +351,25 @@ describe("Drop Commit (#550)", () => {
         expect(git("rev-parse", `refs/heads/${head}`), "a branch was rewritten").toBe(head);
         expect(subjects("HEAD")).toEqual(["four", "two", "one"]);
         expect(branch()).toBe("");
+    });
+
+    it("drops nothing when another program commits while the position is compared", async () => {
+        const told = await drop(
+            "main~1",
+            afterCompareRead(1, () => commit("theirs")),
+        );
+
+        expect(told).toBe("HEAD changed before the rebase started.");
+        expect(subjects("main")).toEqual(["theirs", "four", "three", "two", "one"]);
+    });
+
+    it("refuses a commit that is on no branch, and changes nothing", async () => {
+        git("switch", "-q", "--detach");
+        commit("loose");
+
+        expect(await drop("HEAD")).toBe("Drop Commit is available only for unpushed commits.");
+
+        expect(subjects("HEAD")).toEqual(["loose", "four", "three", "two", "one"]);
     });
 
     it("compares the position while it holds the lock, not before waiting for it", async () => {

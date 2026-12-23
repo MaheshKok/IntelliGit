@@ -237,9 +237,10 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
 async function readPosition(
     run: CommitActionContext["executor"]["run"],
 ): Promise<{ head: string; branch: string }> {
-    const head = (await run(["rev-parse", "HEAD"])).trim();
     // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
-    return { head, branch: (await run(["branch", "--show-current"])).replace(/\n$/, "") };
+    const branch = (await run(["branch", "--show-current"])).replace(/\n$/, "");
+    // Read last, so that a commit made on the branch in between is noticed.
+    return { branch, head: (await run(["rev-parse", "HEAD"])).trim() };
 }
 
 /**
