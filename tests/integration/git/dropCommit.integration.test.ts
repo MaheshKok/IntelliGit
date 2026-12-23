@@ -141,6 +141,29 @@ describe("Drop Commit (#550)", () => {
         expect(question.asked, "asked although it cannot be done").toBe(0);
     });
 
+    it("refuses a later merge also when a branch without it is checked out only during the check", async () => {
+        git("branch", "other");
+        git("switch", "-q", "-c", "side", "main~1");
+        commit("side");
+        git("switch", "-q", "main");
+        git("merge", "-q", "--no-edit", "side");
+        const before = git("rev-parse", "main");
+        const executor = new GitExecutor(repo);
+        const run = executor.run.bind(executor);
+        vi.spyOn(executor, "run").mockImplementation((args, ...rest) => {
+            if (args.includes("--merges")) git("switch", "-q", "other");
+            return run(args, ...rest);
+        });
+        question.meanwhile = () => {
+            git("switch", "-q", "main");
+        };
+
+        const told = await drop("main~2", executor);
+
+        expect(git("rev-parse", "main"), "the merge is gone").toBe(before);
+        expect(told).toBe("Drop Commit is not available for ranges containing merge commits.");
+    });
+
     it("drops a commit made after a merge", async () => {
         git("switch", "-q", "-c", "side", "main~1");
         commit("side");
