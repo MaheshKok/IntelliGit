@@ -11,6 +11,8 @@ const host = vi.hoisted(() => ({
     posted: [] as (Record<string, unknown> & { type: string })[],
     receive: undefined as ((message: unknown) => unknown) | undefined,
     notices: [] as string[],
+    closeTab: undefined as (() => unknown) | undefined,
+    changeFolders: undefined as (() => unknown) | undefined,
     openEditor: undefined as ((editor: unknown) => unknown) | undefined,
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
 }));
@@ -59,6 +61,7 @@ vi.mock("vscode", () => {
         const disposed = new EventEmitter();
         const received = new EventEmitter();
         host.receive = (message) => received.fire(message);
+        host.closeTab = () => disposed.fire(undefined);
         return {
             title: "",
             visible: true,
@@ -110,6 +113,10 @@ vi.mock("vscode", () => {
         workspace: fill({
             get workspaceFolders() {
                 return host.folders;
+            },
+            onDidChangeWorkspaceFolders: (listener: never) => {
+                host.changeFolders = listener;
+                return disposable();
             },
             textDocuments: [],
             notebookDocuments: [],
@@ -308,11 +315,11 @@ const readBranches = GitOps.prototype.getBranches;
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
  * anything read before `release`. Git is asked only after `start`, as when all its process slots
- * are busy.
+ * are busy. With `all` later reads wait as well, so none of them can hide a wrong answer.
  */
 function holdNextBranchRead(
     repoRoot: string,
-    start: Promise<void> = Promise.resolve(),
+    { start = Promise.resolve(), all = false }: { start?: Promise<void>; all?: boolean } = {},
 ): { held: Promise<void>; release: () => void } {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -322,7 +329,7 @@ function holdNextBranchRead(
     vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
         const mine = waiting && (await this.getRepositoryRoot()) === repoRoot && waiting;
         if (mine) {
-            waiting = false;
+            waiting = all;
             await start;
         }
         const branches = await readBranches.call(this);
@@ -557,10 +564,9 @@ describe("The undocked tab's branch list (#480)", () => {
             await settle();
         };
         let switched = (): void => undefined;
-        const { held, release } = holdNextBranchRead(
-            first.mine,
-            new Promise((resolve) => (switched = resolve)),
-        );
+        const { held, release } = holdNextBranchRead(first.mine, {
+            start: new Promise((resolve) => (switched = resolve)),
+        });
         const refreshed = host.commands.get("intelligit.refresh")?.();
         await settle();
         await edit(second.mine);
@@ -568,13 +574,14 @@ describe("The undocked tab's branch list (#480)", () => {
         switched();
         await held;
         // The new read of the first repository must not be over, or its answer wins by its age.
-        const newer = back ? holdNextBranchRead(first.mine) : undefined;
+        const newer = back ? holdNextBranchRead(first.mine, { all: true }) : undefined;
         if (back) await edit(first.mine);
         await newer?.held;
         const before = shownLists().length;
         release();
-        await refreshed;
+        await settle();
         newer?.release();
+        await refreshed;
         await settle();
 
         for (const list of shownLists().slice(before))
@@ -606,6 +613,112 @@ describe("The undocked tab's branch list (#480)", () => {
         // Every list, because the next refresh would hide a step back.
         for (const list of shownLists().slice(before)) expect(list).toContain("newer");
         expect(await checkout("newer", mine)).toContain("Checked out newer");
+    });
+
+    it("keeps the newer list when the opening tab's own read ends last", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        await settle();
+        const { held, release } = holdNextBranchRead(mine);
+        const opened = openTab();
+        await held;
+        git(mine, "branch", "newer");
+        refsChanged(mine);
+        await untilShown("newer");
+        const before = shownLists().length;
+        release();
+        await opened;
+        await settle();
+
+        for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+        expect(shown()).toContain("newer");
+    });
+
+    it("ignores a refresh that began before the tab was closed and opened again", async () => {
+        const { mine } = repositories();
+        git(mine, "branch", "retired");
+        await start(mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(mine);
+        refsChanged(mine);
+        await refresh.held;
+        host.closeTab?.();
+        host.posted.length = 0;
+        git(mine, "branch", "-m", "retired", "renamed");
+        const load = holdNextBranchRead(mine);
+        const opened = openTab();
+        await load.held;
+        refresh.release();
+        await settle();
+        load.release();
+        await opened;
+        await untilShown("renamed");
+
+        for (const list of shownLists()) expect(list).not.toContain("retired");
+    });
+
+    it("ignores a refresh after a checkout that read the repository selected meanwhile", async () => {
+        const first = repositories("only-in-first");
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        const select = (repositoryRoot: string) =>
+            host.receive?.({ type: "selectRepository", repositoryRoot });
+        await select(second.mine);
+        await untilShown(`origin/${BRANCH}`);
+        await settle();
+        const lookup = holdNextBranchRead(second.mine);
+        const clicked = checkout(`origin/${BRANCH}`, second.mine);
+        await lookup.held;
+        let switched = (): void => undefined;
+        const refresh = holdNextBranchRead(second.mine, {
+            start: new Promise((resolve) => (switched = resolve)),
+        });
+        lookup.release();
+        expect(await clicked).toContain(`Checked out ${BRANCH}`);
+        await settle();
+        await select(first.mine);
+        await untilShown("origin/only-in-first");
+        switched();
+        await refresh.held;
+        const load = holdNextBranchRead(second.mine);
+        await select(second.mine);
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await untilShown(`origin/${BRANCH}`);
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain("origin/only-in-first");
+    });
+
+    it("never shows the list of a repository removed from the workspace", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const load = holdNextBranchRead(first.mine);
+        host.folders = host.folders.slice(0, 1);
+        await host.changeFolders?.();
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await settle();
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        expect(shown()).toEqual(["main", "origin/main"]);
     });
 
     it("shows the newer list when the load of a selected repository ends last", async () => {

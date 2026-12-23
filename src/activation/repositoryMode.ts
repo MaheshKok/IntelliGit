@@ -411,9 +411,19 @@ export async function activateRepositoryMode(
     let undockedWorktrees: GitWorktree[] = [];
     /** Numbers the reads for the tab in starting order. */
     let undockedReadSeq = 0;
-    /** The repository of the two lists above, and the newest read stored for each repository. */
-    let undockedListsRoot = "";
-    const undockedStoredReads = new Map<string, number>();
+    /** The newest read in the two lists above; reads with a lower number come too late. */
+    let undockedStoredRead = 0;
+    /** Whether the two lists above belong to the tab's repository. */
+    let undockedListsLoaded = false;
+    /**
+     * Gives the tab a repository. Reads that began earlier no longer count: they may hold an older
+     * state or, with a shared Git runner, another repository.
+     */
+    const setUndockedRepositoryRoot = (root: string): void => {
+        undockedSelectedRepositoryRoot = root;
+        undockedStoredRead = ++undockedReadSeq;
+        undockedListsLoaded = false;
+    };
     let undockedSelectionWrite = Promise.resolve();
     let undockedRuntime:
         | {
@@ -540,9 +550,7 @@ export async function activateRepositoryMode(
         if (
             !repositories.some((repository) => repository.root === undockedSelectedRepositoryRoot)
         ) {
-            undockedSelectedRepositoryRoot = resolveUndockedRepository(
-                activeRoot ?? undefined,
-            ).root;
+            setUndockedRepositoryRoot(resolveUndockedRepository(activeRoot ?? undefined).root);
             void context.workspaceState?.update(
                 UNDOCKED_SELECTED_REPOSITORY_KEY,
                 undockedSelectedRepositoryRoot,
@@ -670,8 +678,8 @@ export async function activateRepositoryMode(
     /**
      * Stores undocked branch data only while the requesting panel and selected root still match.
      *
-     * An answer that started before one already stored for that root is dropped. Returns whether
-     * the stored lists are the captured root's.
+     * An answer that started before the stored one is dropped. Returns whether the stored lists
+     * are the captured root's.
      */
     const commitUndockedRepositoryData = (
         panel: UndockedViewProvider,
@@ -681,10 +689,9 @@ export async function activateRepositoryMode(
     ): boolean => {
         if (undocked !== panel || getUndockedSelectedRepositoryRoot() !== capturedRoot)
             return false;
-        if (read < (undockedStoredReads.get(capturedRoot) ?? 0))
-            return undockedListsRoot === capturedRoot;
-        undockedStoredReads.set(capturedRoot, read);
-        undockedListsRoot = capturedRoot;
+        if (read < undockedStoredRead) return undockedListsLoaded;
+        undockedStoredRead = read;
+        undockedListsLoaded = true;
         undockedBranches = data.branches;
         undockedWorktrees = data.worktrees;
         return true;
@@ -1028,7 +1035,7 @@ export async function activateRepositoryMode(
         if (undocked) return undocked;
 
         const initialUndockedRepository = resolveUndockedRepository(undockedSelectedRepositoryRoot);
-        undockedSelectedRepositoryRoot = initialUndockedRepository.root;
+        setUndockedRepositoryRoot(initialUndockedRepository.root);
         const undockedExecutor = new GitExecutor(initialUndockedRepository.root, mutationGate);
         const undockedGitOps = new GitOps(undockedExecutor);
         const undockedWorktreeService = new WorktreeService(
@@ -1086,7 +1093,7 @@ export async function activateRepositoryMode(
                             undockedSelectedRepositoryRoot,
                         );
                     }
-                    undockedSelectedRepositoryRoot = root;
+                    setUndockedRepositoryRoot(root);
                     undockedSelectionWrite = undockedSelectionWrite
                         .catch(() => undefined)
                         .then(async () => {

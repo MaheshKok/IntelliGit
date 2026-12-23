@@ -203,8 +203,8 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Only the name is passed on: the command looks the branch up in Git before anything
-     * else and reports one that is missing.
+     * Only the name is passed on: the command looks the branch up in Git before it acts
+     * and reports one that is missing.
      */
     const forwardBranchAction = ({
         action,
