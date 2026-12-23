@@ -26,6 +26,8 @@ import { NATIVE_ORANGE_CSS } from "./shared/tokens";
 interface Props {
     branches: Branch[];
     worktrees?: GitWorktree[];
+    /** The repository the rows come from; branches selected in another one are forgotten. */
+    repositoryRoot?: string;
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
     onBranchAction: (action: BranchAction, branchName: string) => void;
@@ -74,6 +76,8 @@ interface BranchColumnState {
     contextMenu: BranchContextMenuState | null;
     worktreeContextMenu: WorktreeContextMenuState | null;
     selectedBranchNames: Set<string>;
+    /** The repository `selectedBranchNames` were selected in. */
+    repositoryRoot: string | undefined;
 }
 
 type BranchColumnAction =
@@ -82,6 +86,7 @@ type BranchColumnAction =
     | { type: "toggleFolder"; key: string }
     | { type: "toggleSelectedBranch"; name: string }
     | { type: "clearSelectedBranches" }
+    | { type: "showRepository"; repositoryRoot: string | undefined }
     | { type: "openBranchContextMenu"; menu: BranchContextMenuState }
     | { type: "openWorktreeContextMenu"; menu: WorktreeContextMenuState }
     | { type: "closeContextMenu" };
@@ -106,6 +111,7 @@ function createInitialBranchColumnState(): BranchColumnState {
         contextMenu: null,
         worktreeContextMenu: null,
         selectedBranchNames: new Set(),
+        repositoryRoot: undefined,
     };
 }
 
@@ -133,6 +139,12 @@ function branchColumnReducer(
             };
         case "clearSelectedBranches":
             return { ...state, selectedBranchNames: new Set() };
+        case "showRepository":
+            return {
+                ...state,
+                repositoryRoot: action.repositoryRoot,
+                selectedBranchNames: new Set(),
+            };
         case "openBranchContextMenu":
             return { ...state, contextMenu: action.menu, worktreeContextMenu: null };
         case "openWorktreeContextMenu":
@@ -198,6 +210,7 @@ function computeAnchorPosition(
 export function BranchColumn({
     branches,
     worktrees = DEFAULT_WORKTREES,
+    repositoryRoot,
     selectedBranch,
     onSelectBranch,
     onBranchAction,
@@ -212,6 +225,9 @@ export function BranchColumn({
         undefined,
         createInitialBranchColumnState,
     );
+    // While rendering, not in an effect: these rows are never drawn with the old selection.
+    if (state.repositoryRoot !== repositoryRoot)
+        dispatch({ type: "showRepository", repositoryRoot });
     const {
         branchFilter,
         expandedSections,

@@ -23,6 +23,25 @@ function showRepositories(...roots: string[]): void {
     receive({ type: "repositories", repositories, selectedRepositoryRoot: roots[0] });
 }
 
+const COMMITS = {
+    type: "loadCommits",
+    commits: [
+        {
+            hash: HASH,
+            shortHash: HASH.slice(0, 7),
+            message: "commit of A",
+            author: "T",
+            email: "t@example.com",
+            date: "2026-12-23T12:00:00.000Z",
+            parentHashes: [],
+            refs: [],
+        },
+    ],
+    append: false,
+    hasMore: false,
+    unpushedHashes: [],
+};
+
 function rowWith(text: string, selector: string): HTMLElement {
     const row = [...document.querySelectorAll<HTMLElement>(selector)].find((element) =>
         element.textContent?.includes(text),
@@ -65,37 +84,51 @@ beforeEach(async () => {
     });
     await flush();
     showRepositories("/A", "/B");
+    showBranches();
+    receive(COMMITS);
+    await flush();
+});
+
+function showBranches(): void {
     const branch = { isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
     receive({
         type: "setBranches",
         branches: [
             { ...branch, name: "main", hash: HASH, isCurrent: true },
             { ...branch, name: "develop", hash: HASH },
+            { ...branch, name: "feature", hash: HASH },
         ],
         worktrees: [
             { path: "/A", branch: "main", head: HASH, isMain: true, isCurrent: true },
             { path: "/A-tree", branch: "treed", head: HASH, isMain: false, isCurrent: false },
         ],
     });
-    receive({
-        type: "loadCommits",
-        commits: [
-            {
-                hash: HASH,
-                shortHash: HASH.slice(0, 7),
-                message: "commit of A",
-                author: "T",
-                email: "t@example.com",
-                date: "2026-12-23T12:00:00.000Z",
-                parentHashes: [],
-                refs: [],
-            },
-        ],
-        append: false,
-        hasMore: false,
-        unpushedHashes: [],
+}
+
+describe("Branches selected in one repository of the tab (#544)", () => {
+    it.each([
+        ["/A", ["deleteBranches"]],
+        ["/B", ["branchAction"]],
+    ])("are deleted together only there: rows of %s", async (root, sent) => {
+        for (const name of ["develop", "feature"])
+            act(() => {
+                rowWith(name, ".branch-row").dispatchEvent(
+                    new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+                );
+            });
+        showRepositories(root);
+        showBranches();
+        await flush();
+        postMessage.mockClear();
+        act(() => {
+            rowWith("develop", ".branch-row").dispatchEvent(
+                new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+            );
+        });
+        act(() => rowWith("Delete", ".intelligit-context-item").click());
+        const types = postMessage.mock.calls.map(([message]) => (message as { type: string }).type);
+        expect(types.filter((type) => /^(deleteBranches|branchAction)$/.test(type))).toEqual(sent);
     });
-    await flush();
 });
 
 describe("A menu of the tab whose repository is removed (#544)", () => {

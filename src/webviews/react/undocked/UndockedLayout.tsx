@@ -326,6 +326,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                     <BranchColumn
                                         branches={branches}
                                         worktrees={worktrees}
+                                        repositoryRoot={repositoryRoot}
                                         selectedBranch={selectedBranch}
                                         onSelectBranch={handleSelectBranch}
                                         onBranchAction={handleBranchAction}

@@ -575,6 +575,7 @@ export function CommitGraphPanel({
                         <BranchColumn
                             branches={branches}
                             worktrees={worktrees}
+                            repositoryRoot={branchesRepoKey}
                             selectedBranch={selectedBranch}
                             onSelectBranch={handleSelectBranch}
                             onBranchAction={handleBranchAction}

@@ -10,6 +10,7 @@ import { flush } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
 
 const HASH = "a".repeat(40);
+const PARENT = "c".repeat(40);
 const postMessage = vi.fn();
 
 function receive(data: Record<string, unknown>): void {
@@ -36,26 +37,25 @@ function showBranches(repoKey: string): void {
 
 function showCommits(
     page: { repoKey?: string; append?: boolean; hasMore?: boolean },
-    hash = HASH,
+    ...hashes: string[]
 ): void {
+    if (hashes.length === 0) hashes.push(HASH);
     receive({
         type: "loadCommits",
         append: false,
         hasMore: false,
-        unpushedHashes: [],
+        unpushedHashes: hashes,
         ...page,
-        commits: [
-            {
-                hash,
-                shortHash: hash.slice(0, 7),
-                message: "a commit",
-                author: "T",
-                email: "t@example.com",
-                date: "2026-12-23T12:00:00.000Z",
-                parentHashes: [],
-                refs: [],
-            },
-        ],
+        commits: hashes.map((hash, index) => ({
+            hash,
+            shortHash: hash.slice(0, 7),
+            message: index === 0 ? "a commit" : "its parent",
+            author: "T",
+            email: "t@example.com",
+            date: "2026-12-23T12:00:00.000Z",
+            parentHashes: hashes.slice(index + 1, index + 2),
+            refs: [],
+        })),
     });
 }
 
@@ -77,6 +77,15 @@ function openMenu(text: string, selector: string): void {
 
 function pick(item: string): void {
     act(() => row(item, ".intelligit-context-item").click());
+}
+
+/** Adds the row to the selection. */
+function select(text: string, selector: string): void {
+    act(() => {
+        row(text, selector).dispatchEvent(
+            new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+        );
+    });
 }
 
 /** The repositories named by the clicks of this type since the last call. */
@@ -152,17 +161,25 @@ describe("A click in the docked graph names the repository of its row (#544)", (
     });
 
     it("deleteBranches: the list the selection was made in", async () => {
-        for (const name of ["develop", "feature"])
-            act(() => {
-                row(name, BRANCH_ROW).dispatchEvent(
-                    new MouseEvent("click", { bubbles: true, ctrlKey: true }),
-                );
-            });
+        for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
         openMenu("develop", BRANCH_ROW);
         showBranches("/B");
         await flush();
         pick("Delete");
         expect(named("deleteBranches")).toEqual(["/A"]);
+    });
+
+    it.each([
+        ["/A", ["deleteBranches"]],
+        ["/B", ["branchAction"]],
+    ])("deletes the branches selected in /A only there: rows of %s", async (repoKey, sent) => {
+        for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
+        showBranches(repoKey);
+        await flush();
+        openMenu("develop", BRANCH_ROW);
+        pick("Delete");
+        const types = postMessage.mock.calls.map(([message]) => message.type);
+        expect(types.filter((type) => /^(deleteBranches|branchAction)$/.test(type))).toEqual(sent);
     });
 
     it("commits and branches each name their own list", async () => {
@@ -198,6 +215,25 @@ describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
             showCommits({ repoKey: "/A", hasMore: true });
             await flush();
             expect(await requests(), "after a new page").toBe(1);
+        });
+
+        it.each([
+            ["/A", "both commits", PARENT],
+            ["/B", "only the commit clicked on", HASH],
+        ])("squashes with a page of %s %s", async (repoKey, _, hash) => {
+            await show(view);
+            showCommits({ repoKey: "/A" }, HASH, PARENT);
+            await flush();
+            act(() => row("its parent", COMMIT_ROW).click());
+            select("a commit", COMMIT_ROW);
+            showCommits({ repoKey }, HASH, PARENT);
+            await flush();
+            postMessage.mockClear();
+            openMenu("a commit", COMMIT_ROW);
+            pick("Squash");
+            expect(postMessage).toHaveBeenCalledWith(
+                expect.objectContaining({ action: "squashCommits", hash }),
+            );
         });
 
         it("names the page it was read with, and the menu keeps it", async () => {

@@ -1012,7 +1012,9 @@ function rowClick(
     repo: string,
     branch = TARGETS[action] ?? "develop",
 ): object {
-    const rows = newest(view, type === "commitAction" ? "loadCommits" : "setBranches");
+    const list = type === "commitAction" ? "loadCommits" : "setBranches";
+    // A page of more commits carries no name: it belongs to the list it is added to.
+    const rows = view.rows.findLast((row) => row.type === list && !row.append);
     const click = { type, action, repositoryRoot: rows?.repoKey };
     if (type === "deleteBranches") return { ...click, branches: [{ name: branch }] };
     if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
@@ -1061,7 +1063,7 @@ describe("A docked action after another repository became active (#544)", () => 
 
     const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
 
-    /** Sends the click and expects the refusal, and nothing else, before the answer. */
+    /** Sends the click and expects the refusal once. */
     const expectRefused = async (
         view: ReturnType<typeof dock>,
         click: object,
