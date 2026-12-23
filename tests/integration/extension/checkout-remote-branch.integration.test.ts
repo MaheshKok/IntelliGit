@@ -187,6 +187,7 @@ import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
 import { activate } from "../../../src/extension";
 import { GitOps } from "../../../src/git/operations";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
+import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
 import { BRANCH_ACTION_VALUES } from "../../../src/webviews/protocol/commitGraphTypes";
 
 const BRANCH = "game-store-epic-13-real-time-inventory";
@@ -327,7 +328,9 @@ function holdNextBranchRead(
     const held = new Promise<void>((resolve) => (caught = resolve));
     let waiting = true;
     vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
-        const mine = waiting && (await this.getRepositoryRoot()) === repoRoot && waiting;
+        const root = waiting ? await this.getRepositoryRoot() : "";
+        // Git prints `C:/...` on Windows, where Node says `C:\...`.
+        const mine = waiting && areSameRepositoryRoot(root, repoRoot);
         if (mine) {
             waiting = all;
             await start;
