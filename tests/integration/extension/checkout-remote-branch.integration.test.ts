@@ -20,6 +20,7 @@ const host = vi.hoisted(() => ({
     closeTab: undefined as (() => unknown) | undefined,
     changeFolders: undefined as (() => unknown) | undefined,
     openEditor: undefined as ((editor: unknown) => unknown) | undefined,
+    changeTheme: undefined as (() => void) | undefined,
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
 }));
 
@@ -68,6 +69,8 @@ vi.mock("vscode", () => {
             return modal && host.agree ? buttons[0] : undefined;
         };
     const settings = new Map<string, unknown>();
+    const theme = new EventEmitter();
+    host.changeTheme = () => theme.fire({ kind: 1 });
     const panel = () => {
         const disposed = new EventEmitter();
         const received = new EventEmitter();
@@ -98,6 +101,7 @@ vi.mock("vscode", () => {
             visibleTextEditors: [],
             tabGroups: fill({ all: [], close: async () => true }),
             createWebviewPanel: panel,
+            onDidChangeActiveColorTheme: theme.event,
             showErrorMessage: notice("error"),
             showWarningMessage: notice("warning"),
             showInformationMessage: notice("info"),
@@ -341,6 +345,7 @@ function checkout(branchName: string, repositoryRoot: string): Promise<string> {
 }
 
 const readBranches = GitOps.prototype.getBranches;
+const readLog = GitOps.prototype.getLog;
 
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
@@ -1095,6 +1100,7 @@ describe("A docked action after another repository became active (#544)", () => 
                 );
         }
         const rows = graph.rows.length;
+        const named = newest(graph, "setBranches")?.repoKey;
         await graph.send({ type: "loadMore" });
         await graph.send({ type: "ready" });
         await vi.waitFor(() =>
@@ -1105,6 +1111,23 @@ describe("A docked action after another repository became active (#544)", () => 
             rowClick(graph, "branchAction", "deleteBranch", mine),
             "the same rows, sent once more",
         );
+        const resent = graph.rows.length;
+        host.changeTheme?.();
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(resent).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows after a theme change",
+        );
+        expect(
+            graph.rows
+                .slice(rows)
+                .filter((row) => row.type === "setBranches")
+                .map((row) => row.repoKey),
+            "the page or the theme was loaded again, and the rows lost their name",
+        ).toEqual([named, named]);
         const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
             graph,
             "branchAction",
@@ -1190,6 +1213,101 @@ describe("A docked action after another repository became active (#544)", () => 
         await expectRefused(view, old, "a row of the slow start");
         await settle();
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
+
+    it("keeps the rows of a repository that was left and opened again usable", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await focus(view, theirs);
+        await focus(view, mine);
+        const before = stateOf(theirs);
+
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the fresh rows were refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: 8_000 },
+        );
+
+        // This read may have seen either repository, although the first one is active again.
+        await settle();
+        const rows = view.rows.length;
+        release();
+        await refreshed;
+        await vi.waitFor(() =>
+            expect(view.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            view,
+            rowClick(view, "branchAction", "deleteBranch", mine, "feature"),
+            "a row read across two changes",
+        );
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
+
+    it.each([
+        ["another repository became active", false],
+        ["another repository was active in between", true],
+    ])("adds no commits that were asked for before %s", async (_, back) => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        let asked = false;
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        // Git gets its turn only after the change, so it reads whatever is active then.
+        vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
+            this: GitOps,
+            ...args: Parameters<GitOps["getLog"]>
+        ) {
+            if (args[3]) {
+                asked = true;
+                await answered;
+            }
+            return readLog.apply(this, args);
+        });
+        const more = view.send({ type: "loadMore" });
+        await vi.waitFor(() => expect(asked).toBe(true));
+        const release = await focusWithoutRows(theirs);
+        if (back) await focus(view, mine);
+        const rows = view.rows.length;
+        answer();
+        await more;
+        await settle();
+
+        expect(view.rows.slice(rows).filter((row) => row.append)).toEqual([]);
+        release();
+    });
+
+    it("loads more again after the other repository could not be read", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { Uri } = await import("vscode");
+        const read = vi
+            .spyOn(GitOps.prototype, "getBranches")
+            .mockRejectedValueOnce(new Error("unreadable"));
+        host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        await settle();
+        const rows = view.rows.length;
+        await view.send({ type: "loadMore" });
+        expect(view.rows.slice(rows), "commits of the other one were added").toEqual([]);
+
+        host.openEditor?.({ document: { uri: Uri.file(path.join(mine, "file.txt")) } });
+        // A page that replaces the list also ends the wait of the view for more commits.
+        await vi.waitFor(
+            () =>
+                expect(view.rows.slice(rows).filter((row) => row.type === "loadCommits")).toEqual([
+                    expect.objectContaining({ append: false }),
+                ]),
+            { timeout: 10_000 },
+        );
+        await view.send({ type: "loadMore" });
+        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
     });
 
     it("control: works after the same repository was selected again during a refresh", async () => {

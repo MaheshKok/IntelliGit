@@ -34,7 +34,10 @@ function showBranches(repoKey: string): void {
     });
 }
 
-function showCommits(page: { repoKey?: string; append?: boolean }, hash = HASH): void {
+function showCommits(
+    page: { repoKey?: string; append?: boolean; hasMore?: boolean },
+    hash = HASH,
+): void {
     receive({
         type: "loadCommits",
         append: false,
@@ -174,6 +177,29 @@ describe("A click in the docked graph names the repository of its row (#544)", (
 describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
     "A commit row in %s (#544)",
     (view) => {
+        // The host ignores a request for more commits while another repository is active.
+        it("asks for more commits again after an unanswered request", async () => {
+            await show(view);
+            showCommits({ repoKey: "/A", hasMore: true });
+            await flush();
+            const requests = async () => {
+                postMessage.mockClear();
+                let element: HTMLElement | null = row("a commit", COMMIT_ROW);
+                act(() => {
+                    for (; element; element = element.parentElement)
+                        element.dispatchEvent(new Event("scroll"));
+                });
+                await flush();
+                return postMessage.mock.calls.filter(([m]) => m.type === "loadMore").length;
+            };
+            expect(await requests(), "scrolling to the end").toBe(1);
+            expect(await requests(), "the first request is not answered yet").toBe(0);
+
+            showCommits({ repoKey: "/A", hasMore: true });
+            await flush();
+            expect(await requests(), "after a new page").toBe(1);
+        });
+
         it("names the page it was read with, and the menu keeps it", async () => {
             await show(view);
             showCommits({ append: true }, "b".repeat(40));
