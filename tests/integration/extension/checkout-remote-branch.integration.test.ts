@@ -248,7 +248,9 @@ function repositories(...branches: string[]): { mine: string; theirs: string } {
     scratch.push(base);
     host.scratch = base;
     git(base, "init", "-q", "--bare", "-b", "main", "origin.git");
-    git(base, "clone", "-q", "origin.git", "theirs");
+    // The extension's own commits need a name too, and a CI machine has none.
+    const clone = ["clone", "-q", "-c", "user.name=T", "-c", "user.email=t@example.com"];
+    git(base, ...clone, "origin.git", "theirs");
     const theirs = path.join(base, "theirs");
     writeFileSync(path.join(theirs, "file.txt"), "one\n");
     git(theirs, "checkout", "-q", "-B", "main");
@@ -256,7 +258,7 @@ function repositories(...branches: string[]): { mine: string; theirs: string } {
     git(theirs, "commit", "-qm", "first");
     git(theirs, "push", "-q", "-u", "origin", "main");
     for (const branch of branches) pushBranch(theirs, branch);
-    git(base, "clone", "-q", "origin.git", "mine");
+    git(base, ...clone, "origin.git", "mine");
     return { theirs, mine: path.join(base, "mine") };
 }
 
@@ -1004,6 +1006,20 @@ const TARGETS: Record<string, string> = {
     interactiveRebaseFromHere: "main~1",
 };
 
+/** Waits for the rows with the branch `only-here`; rows of a later refresh may follow at once. */
+async function slowRows(
+    view: ReturnType<typeof dock>,
+): Promise<Record<string, unknown> | undefined> {
+    const find = () =>
+        view.rows.findLast(
+            (row) => row.type === "setBranches" && JSON.stringify(row).includes("only-here"),
+        );
+    await vi.waitFor(() => expect(find(), "the slow rows did not arrive").toBeDefined(), {
+        timeout: 10_000,
+    });
+    return find();
+}
+
 /** The click on a row of `repo`, named after the repository the view's rows came with. */
 function rowClick(
     view: ReturnType<typeof dock>,
@@ -1177,13 +1193,13 @@ describe("A docked action after another repository became active (#544)", () => 
         await held;
         await focus(view, theirs);
         release();
-        await vi.waitFor(
-            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("only-here"),
-            { timeout: 10_000 },
-        );
+        const { repoKey } = (await slowRows(view)) ?? {};
         const before = stateOf(theirs);
 
-        const old = rowClick(view, "branchAction", "deleteBranch", mine);
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
         await expectRefused(view, old, "a row of the slow refresh");
         await settle();
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
@@ -1207,13 +1223,14 @@ describe("A docked action after another repository became active (#544)", () => 
         await focus(view, theirs);
         release();
         await started;
-        await vi.waitFor(() =>
-            expect(JSON.stringify(newest(view, "setBranches"))).toContain("only-here"),
-        );
+        const { repoKey } = (await slowRows(view)) ?? {};
         const before = stateOf(theirs);
         host.agree = true;
 
-        const old = rowClick(view, "branchAction", "deleteBranch", mine);
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
         await expectRefused(view, old, "a row of the slow start");
         await settle();
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
