@@ -144,6 +144,15 @@
     "commit.menu.newTag": "新标签…",
     "commit.scope.branch": "分支：{branch}",
     "commit.scope.allBranches": "分支：所有分支",
+    "commit.compare.label": "在 {selected} 中但不在 {current} 中的提交",
+    "commit.compare.count": {
+        "other": "{count} 个提交"
+    },
+    "commit.compare.counting": "正在计数…",
+    "commit.compare.overLimit": "未计数：差异超过 {limit} 个提交",
+    "commit.compare.unavailable": "无法计数",
+    "commit.compare.swap": "交换分支",
+    "commit.compare.close": "关闭比较",
     "commit.loadingMore": "加载中……",
     "commit.tooltip.branchesList": "分支：{refs}",
     "commit.tooltip.tagsList": "标签：{refs}",

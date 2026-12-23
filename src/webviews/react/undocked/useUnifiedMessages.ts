@@ -59,7 +59,8 @@ type GraphInboundMessage = Extract<
             | "setCommitChecks"
             | "setViewVisibility"
             | "showRebaseDialog"
-            | "loadError";
+            | "loadError"
+            | "setCompare";
     }
 >;
 
@@ -92,6 +93,7 @@ function isGraphMessage(data: UnifiedInbound): data is GraphInboundMessage {
         "setViewVisibility",
         "showRebaseDialog",
         "loadError",
+        "setCompare",
     ].includes(data.type);
 }
 
@@ -220,6 +222,9 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             return;
         case "showRebaseDialog":
             context.onShowRebaseDialog(data);
+            return;
+        case "setCompare":
+            context.graphDispatch({ type: "setCompare", compare: data.compare });
             return;
         case "loadError":
             context.graphDispatch({

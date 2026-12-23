@@ -58,6 +58,8 @@ export interface UndockedActions {
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleSwapCompare: () => void;
+    handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -132,6 +134,18 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         graphDispatch({ type: "selectBranch", branch: name });
         loadingMore.current = false;
         vscode.postMessage({ type: "filterBranch", branch: name });
+        // react-doctor-disable-next-line react-doctor/exhaustive-deps
+    }, []);
+
+    const handleSwapCompare = useCallback(() => {
+        loadingMore.current = false;
+        vscode.postMessage({ type: "swapCompare" });
+        // react-doctor-disable-next-line react-doctor/exhaustive-deps
+    }, []);
+
+    const handleCloseCompare = useCallback(() => {
+        loadingMore.current = false;
+        vscode.postMessage({ type: "closeCompare" });
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
 
@@ -350,6 +364,8 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleSwapCompare,
+        handleCloseCompare,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,

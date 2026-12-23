@@ -181,6 +181,55 @@ describe("useCommitGraphMessages", () => {
         }
     });
 
+    it.each([
+        [true, "aa11"],
+        [false, "bb22"],
+    ])(
+        "moves the selection to the first row only when a comparison reloads (reloads=%s)",
+        async (reloads, expected) => {
+            const host = document.createElement("div");
+            document.body.appendChild(host);
+            const root = createRoot(host);
+            const dispatch = vi.fn();
+            const postMessage = vi.fn();
+            const compare = {
+                selected: "feature",
+                selectedIsRemote: false,
+                current: "main",
+                direction: "selected",
+                count: { kind: "counting" },
+                boundary: [],
+            };
+            try {
+                await act(async () => {
+                    root.render(
+                        <Harness
+                            dispatch={dispatch}
+                            postMessage={postMessage}
+                            selectedHash="bb22"
+                        />,
+                    );
+                });
+                post({ type: "setCompare", compare, reloads });
+                expect(dispatch).toHaveBeenCalledWith({ type: "setCompare", compare });
+                post({
+                    type: "loadCommits",
+                    append: false,
+                    hasMore: false,
+                    commits: [makeCommit("aa11", "first"), makeCommit("bb22", "selected")],
+                });
+                expect(dispatch).toHaveBeenCalledWith(
+                    expect.objectContaining({ type: "loadCommits", selectedHash: expected }),
+                );
+            } finally {
+                await act(async () => {
+                    root.unmount();
+                });
+                host.remove();
+            }
+        },
+    );
+
     it("reposts the first commit after a branch change when the hash is unchanged", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);

@@ -146,6 +146,17 @@
     "commit.menu.newTag": "Nouvelle étiquette…",
     "commit.scope.branch": "Branche : {branch}",
     "commit.scope.allBranches": "Branche : toutes les branches",
+    "commit.compare.label": "Commits de {selected} absents de {current}",
+    "commit.compare.count": {
+        "one": "{count} commit",
+        "many": "{count} commits",
+        "other": "{count} commits"
+    },
+    "commit.compare.counting": "Décompte…",
+    "commit.compare.overLimit": "Non compté : plus de {limit} commits diffèrent",
+    "commit.compare.unavailable": "Nombre indisponible",
+    "commit.compare.swap": "Inverser les branches",
+    "commit.compare.close": "Fermer la comparaison",
     "commit.loadingMore": "Chargement en cours…",
     "commit.tooltip.branchesList": "Branches : {refs}",
     "commit.tooltip.tagsList": "Étiquettes : {refs}",

@@ -146,6 +146,12 @@ export function useCommitGraphMessages(params: {
                 case "setFilterText":
                     dispatch({ type: "setFilterText", text: data.text });
                     break;
+                case "setCompare":
+                    // Opening, swapping or closing a comparison replaces the rows, like a
+                    // branch change; a count update alone keeps the selection.
+                    if (data.reloads) selectFirstOnNextLoadRef.current = true;
+                    dispatch({ type: "setCompare", compare: data.compare });
+                    break;
                 case "setCommitDetail":
                     // Every commit list receives the detail another list selected; ring that row.
                     selectedHashRef.current = data.detail.hash;

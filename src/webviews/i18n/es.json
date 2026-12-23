@@ -146,6 +146,17 @@
     "commit.menu.newTag": "Nueva etiqueta…",
     "commit.scope.branch": "Rama: {branch}",
     "commit.scope.allBranches": "Rama: todas las ramas",
+    "commit.compare.label": "Commits en {selected} que no están en {current}",
+    "commit.compare.count": {
+        "one": "{count} commit",
+        "many": "{count} commits",
+        "other": "{count} commits"
+    },
+    "commit.compare.counting": "Contando…",
+    "commit.compare.overLimit": "Sin contar: difieren más de {limit} commits",
+    "commit.compare.unavailable": "Recuento no disponible",
+    "commit.compare.swap": "Intercambiar ramas",
+    "commit.compare.close": "Cerrar comparación",
     "commit.loadingMore": "Cargando más…",
     "commit.tooltip.branchesList": "Ramas: {refs}",
     "commit.tooltip.tagsList": "Etiquetas: {refs}",

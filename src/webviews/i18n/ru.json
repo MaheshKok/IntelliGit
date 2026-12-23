@@ -147,6 +147,18 @@
     "commit.menu.newTag": "Новый тег…",
     "commit.scope.branch": "Ветка: {branch}",
     "commit.scope.allBranches": "Ветка: все ветки",
+    "commit.compare.label": "Коммиты в {selected}, которых нет в {current}",
+    "commit.compare.count": {
+        "one": "{count} коммит",
+        "few": "{count} коммита",
+        "many": "{count} коммитов",
+        "other": "{count} коммита"
+    },
+    "commit.compare.counting": "Подсчёт…",
+    "commit.compare.overLimit": "Не подсчитано: различаются более {limit} коммитов",
+    "commit.compare.unavailable": "Количество недоступно",
+    "commit.compare.swap": "Поменять ветки местами",
+    "commit.compare.close": "Закрыть сравнение",
     "commit.loadingMore": "Загрузка дополнительных данных…",
     "commit.tooltip.branchesList": "Ветви: {refs}",
     "commit.tooltip.tagsList": "Теги: {refs}",

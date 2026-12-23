@@ -294,6 +294,16 @@
     "commit.menu.findCiBreak": "Find where CI broke",
     "commit.scope.branch": "Branch: {branch}",
     "commit.scope.allBranches": "Branch: All branches",
+    "commit.compare.label": "Commits in {selected} not in {current}",
+    "commit.compare.count": {
+        "one": "{count} commit",
+        "other": "{count} commits"
+    },
+    "commit.compare.counting": "Counting…",
+    "commit.compare.overLimit": "Not counted: over {limit} commits differ",
+    "commit.compare.unavailable": "Count unavailable",
+    "commit.compare.swap": "Swap Branches",
+    "commit.compare.close": "Close Comparison",
     "commit.loadingMore": "Loading more…",
     "commit.tooltip.branchesList": "Branches: {refs}",
     "commit.tooltip.tagsList": "Tags: {refs}",

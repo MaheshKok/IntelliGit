@@ -145,6 +145,16 @@
     "commit.menu.newTag": "Neuer Tag…",
     "commit.scope.branch": "Branch: {branch}",
     "commit.scope.allBranches": "Branch: Alle Branches",
+    "commit.compare.label": "Commits in {selected}, die nicht in {current} sind",
+    "commit.compare.count": {
+        "one": "{count} Commit",
+        "other": "{count} Commits"
+    },
+    "commit.compare.counting": "Wird gezählt…",
+    "commit.compare.overLimit": "Nicht gezählt: über {limit} Commits unterscheiden sich",
+    "commit.compare.unavailable": "Anzahl nicht verfügbar",
+    "commit.compare.swap": "Branches tauschen",
+    "commit.compare.close": "Vergleich schließen",
     "commit.loadingMore": "Weitere Informationen werden geladen…",
     "commit.tooltip.branchesList": "Branches: {refs}",
     "commit.tooltip.tagsList": "Tags: {refs}",

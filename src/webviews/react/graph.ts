@@ -18,7 +18,31 @@ export interface GraphRow {
     color: string;
     numColumns: number;
     passThroughLanes: Array<{ column: number; color: string }>;
-    connectionsDown: Array<{ fromCol: number; toCol: number; color: string }>;
+    connectionsDown: GraphConnection[];
+}
+
+/**
+ * One edge from a commit toward a parent. A `stub` edge leads to a parent the list never shows,
+ * such as where a compared branch's own history stops: it is drawn short and holds no lane.
+ */
+interface GraphConnection {
+    fromCol: number;
+    toCol: number;
+    color: string;
+    stub?: true;
+}
+
+/**
+ * A short edge toward a parent the list never shows: a first parent's stub points straight
+ * down, a merge parent's leans toward the next column. It holds no lane.
+ */
+function stubConnection(column: number, parentIndex: number, colors: string[]): GraphConnection {
+    return {
+        fromCol: column,
+        toCol: parentIndex === 0 ? column : column + 1,
+        color: colors[column % colors.length],
+        stub: true,
+    };
 }
 
 /**
@@ -31,6 +55,7 @@ export interface GraphRow {
 export function computeGraph(
     commits: Array<{ hash: string; parentHashes: string[] }>,
     palette: string[] = GRAPH_LANE_COLORS,
+    stubParents?: ReadonlySet<string>,
 ): GraphRow[] {
     const COLORS = palette.length > 0 ? palette : GRAPH_LANE_COLORS;
     const lanes: (string | null)[] = [];
@@ -58,7 +83,8 @@ export function computeGraph(
 
         lanes[col] = null;
 
-        const connectionsDown: Array<{ fromCol: number; toCol: number; color: string }> = [];
+        const connectionsDown: GraphConnection[] = [];
+        let stubWidth = 0;
 
         for (let p = 0; p < commit.parentHashes.length; p++) {
             const ph = commit.parentHashes[p];
@@ -66,7 +92,11 @@ export function computeGraph(
             // react-doctor-disable-next-line react-doctor/js-set-map-lookups
             const pCol = lanes.indexOf(ph);
 
-            if (pCol >= 0) {
+            if (pCol < 0 && stubParents?.has(ph)) {
+                const stub = stubConnection(col, p, COLORS);
+                stubWidth = Math.max(stubWidth, stub.toCol + 1);
+                connectionsDown.push(stub);
+            } else if (pCol >= 0) {
                 connectionsDown.push({
                     fromCol: col,
                     toCol: pCol,
@@ -95,7 +125,7 @@ export function computeGraph(
         rows.push({
             column: col,
             color: COLORS[col % COLORS.length],
-            numColumns: Math.max(lanes.length, col + 1),
+            numColumns: Math.max(lanes.length, col + 1, stubWidth),
             passThroughLanes,
             connectionsDown,
         });
