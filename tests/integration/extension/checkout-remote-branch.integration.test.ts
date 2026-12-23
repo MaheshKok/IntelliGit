@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const host = vi.hoisted(() => ({
@@ -51,8 +51,6 @@ vi.mock("vscode", () => {
         toString: () => `${scheme}://${fsPath}`,
     });
     const notice = (level: string) => async (message: string) => {
-        // An extension of an earlier test, still reading its deleted repository.
-        if (/^Git log error: spawn .* ENOENT$/.test(message)) return undefined;
         host.notices.push(`${level}: ${message}`);
     };
     const settings = new Map<string, unknown>();
@@ -93,6 +91,7 @@ vi.mock("vscode", () => {
                 host.notices.push(`pick: ${options?.placeHolder}`);
                 return items[0];
             },
+            showInputBox: async () => void host.notices.push("input"),
             withProgress: async (_options: unknown, task: (...args: unknown[]) => unknown) =>
                 task(
                     { report: () => undefined },
@@ -172,6 +171,7 @@ vi.mock("vscode", () => {
     };
 });
 
+import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
 import { activate } from "../../../src/extension";
 import { GitOps } from "../../../src/git/operations";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
@@ -221,10 +221,10 @@ function pushBranch(theirs: string, branch: string): void {
     git(theirs, "push", "-q", "origin", branch);
 }
 
-/** Starts the real extension on `folders`. */
+/** Starts the real extension on `folders`, with the first one as the active repository. */
 async function start(...folders: string[]): Promise<void> {
-    const memento = () => {
-        const values = new Map<string, unknown>();
+    const memento = (...entries: [string, unknown][]) => {
+        const values = new Map(entries);
         return {
             get: (key: string, fallback?: unknown) =>
                 values.has(key) ? values.get(key) : fallback,
@@ -251,7 +251,7 @@ async function start(...folders: string[]): Promise<void> {
         storageUri: vscode.Uri.file(storage),
         logUri: vscode.Uri.file(storage),
         globalState: memento(),
-        workspaceState: memento(),
+        workspaceState: memento([SELECTED_REPOSITORY_KEY, folders[0]]),
         secrets: { get: async () => undefined, onDidChange: () => ({ dispose: () => undefined }) },
         asAbsolutePath: (value: string) => path.join(process.cwd(), value),
     } as never);
@@ -336,8 +336,10 @@ afterEach(async () => {
     host.commands.clear();
     host.views.clear();
     host.posted.length = 0;
-    await removeScratchDirectories(...scratch.splice(0));
 });
+
+// Not after each test: its extension may still read them and would tell the next test of errors.
+afterAll(() => removeScratchDirectories(...scratch));
 
 describe("Checkout on a remote branch in the undocked tab (#480)", () => {
     it("checks out a branch that was there when the tab opened", async () => {
@@ -426,6 +428,19 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
     });
 
+    it("runs another action on a branch whose checkout still runs", async () => {
+        const { mine } = repositories(BRANCH);
+        await start(mine);
+        const item = { branch: { name: `origin/${BRANCH}` }, repositoryRoot: mine };
+
+        await Promise.all([
+            host.commands.get("intelligit.checkout")?.(item),
+            host.commands.get("intelligit.newBranchFrom")?.(item),
+        ]);
+
+        expect(host.notices).toContain("input");
+    });
+
     it("runs checkouts of another branch and another repository beside a running one", async () => {
         const first = repositories(BRANCH);
         const second = repositories(BRANCH);
@@ -470,6 +485,28 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
         expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
     });
+
+    it.each(["file.txt", "origin/file.txt"])(
+        "keeps unsaved work in file.txt when its branch %s is deleted during the checkout",
+        async (branchName) => {
+            const { mine } = repositories("file.txt");
+            git(mine, "branch", "--no-track", "file.txt", "main");
+            // Else Git makes the branch anew from the remote one.
+            git(mine, "config", "checkout.guess", "false");
+            writeFileSync(path.join(mine, "file.txt"), "my work\n");
+            await start(mine);
+            await openTab();
+            await settle();
+            const { held, release } = holdNextBranchRead(mine);
+            const told = checkout(branchName, mine);
+            await held;
+            git(mine, "branch", "-D", "file.txt");
+            release();
+
+            expect(await told).toMatch(/^error: Checkout failed: /);
+            expect(readFileSync(path.join(mine, "file.txt"), "utf8")).toBe("my work\n");
+        },
+    );
 
     it("offers to open a worktree that was added while the tab was open", async () => {
         const { mine } = repositories();
@@ -588,10 +625,43 @@ describe("The undocked tab's branch list after switching back and forth (#480)",
         await settle();
         load.release();
         await selected;
+        await untilShown(`origin/${BRANCH}`);
 
-        expect(shown()).toContain(`origin/${BRANCH}`);
         for (const list of shownLists().slice(before))
             expect(list).not.toContain("origin/only-in-second");
+    });
+});
+
+describe("The undocked tab's branch list after leaving and coming back (#480)", () => {
+    it("ignores a refresh older than the list shown before leaving", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        git(first.mine, "branch", "retired");
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        git(first.mine, "branch", "-m", "retired", "renamed");
+        refsChanged(first.mine);
+        await untilShown("renamed");
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const load = holdNextBranchRead(first.mine);
+        const selected = host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await selected;
+        await untilShown("renamed");
+
+        for (const list of shownLists().slice(before)) {
+            expect(list).not.toContain("retired");
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        }
     });
 });
 

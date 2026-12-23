@@ -169,7 +169,7 @@ export type CommitGraphOutbound =
           type: "branchAction";
           /** Validated against `BRANCH_ACTION_VALUES` before command dispatch. */
           action: BranchAction;
-          /** Git branch action name from the latest branch list; host ignores missing branches. */
+          /** Branch name from the shown list; the host looks it up in Git and reports a missing one. */
           branchName: string;
       }
     | {

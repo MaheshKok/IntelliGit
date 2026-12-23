@@ -12,9 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Checkout, and every other action in a branch's right-click menu, now works in the IntelliGit tab for a branch that appeared while the tab was open, for example after a fetch. Before, nothing happened and no message was shown. If the branch is gone by the time you click, you now get a message, in the tab and in the docked graph.
-- Opening, locking, moving or deleting a worktree that appeared while the IntelliGit tab was open now works too, and you get a message if the worktree is gone.
+- Opening, locking, moving or deleting a worktree that appeared while the IntelliGit tab was open now works too. Before, nothing happened and no message was shown.
 - With several repositories open, the IntelliGit tab no longer shows another repository's branches after that repository was fetched.
 - Clicking Checkout again while the same checkout is still running no longer ends in a "Checkout failed" message.
+- Unsaved changes are no longer lost when you check out a branch or a commit that was deleted a moment before and a file has exactly the same name. You now get a message and the file stays as it is. This covers Checkout, Checkout and Rebase, the branch list in the file menu and checking out a commit.
 
 ## [0.43.66] - 2026-12-22
 

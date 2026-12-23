@@ -371,7 +371,8 @@ export async function checkoutBranch(
         assertValidBranchName(branch.name);
         const openWorktreeResult = getOpenWorktreeCheckoutResult(branch);
         if (openWorktreeResult) return openWorktreeResult;
-        await executor.run(["checkout", branch.name]);
+        // With "--" the name is never a file: a branch deleted just now must not restore one.
+        await executor.run(["checkout", branch.name, "--"]);
         return { kind: "checkedOut", branch: branch.name };
     }
 
@@ -383,7 +384,7 @@ export async function checkoutBranch(
         assertValidBranchName(existingLocal.name);
         const openWorktreeResult = getOpenWorktreeCheckoutResult(existingLocal);
         if (openWorktreeResult) return openWorktreeResult;
-        await executor.run(["checkout", existingLocal.name]);
+        await executor.run(["checkout", existingLocal.name, "--"]);
         return { kind: "checkedOut", branch: existingLocal.name };
     }
 
