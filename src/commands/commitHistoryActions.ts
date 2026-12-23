@@ -252,6 +252,7 @@ async function readPosition(
  * refresh after the rebase attempt.
  */
 export async function dropCommit(ctx: CommitActionContext): Promise<void> {
+    const position = await readPosition((args) => ctx.executor.run(args));
     if (
         !(await ensureUnpushed(
             ctx,
@@ -266,7 +267,6 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         )
     )
         return;
-    const position = await readPosition((args) => ctx.executor.run(args));
     if (!(await ensureInCurrentBranchHistory(ctx, position.head))) return;
 
     const dropParents = await getCommitParentHashes(ctx.validatedHash, ctx.executor);
@@ -296,8 +296,8 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
             if (now.head !== position.head || now.branch !== position.branch) return false;
             const args = ["--no-autostash", "--onto", `${ctx.validatedHash}^`, ctx.validatedHash];
             // Named, so that a branch checked out in a terminal right now is not rewritten instead.
-            if (position.branch) args.push("--end-of-options", position.branch);
-            await run(["rebase", ...args]);
+            const target = position.branch || position.head;
+            await run(["rebase", ...args, "--end-of-options", target]);
             return true;
         });
         if (!dropped) {
