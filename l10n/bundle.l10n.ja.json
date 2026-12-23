@@ -1009,5 +1009,14 @@
     "Re-run failed": "失敗したジョブを再実行",
     "Your sign-in cannot re-run this CI run.": "現在のサインインでは、この CI 実行を再実行できません。",
     "CI unavailable": "CI は利用できません",
-    "GitHub returned a page of checks that could not be read.": "GitHub から読み取れないチェックのページが返されました。"
+    "GitHub returned a page of checks that could not be read.": "GitHub から読み取れないチェックのページが返されました。",
+    "There is no current commit to compare with.": "比較する現在のコミットがありません。",
+    "Write Commit-Graph": "commit-graph を書き込む",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "これらのブランチの比較に {seconds} 秒かかりました。commit-graph ファイルがあると Git は履歴を約 10 倍速く読み込めますが、このリポジトリにはありません。",
+    "Writing commit-graph...": "commit-graph を書き込んでいます...",
+    "Wrote the commit-graph file.": "commit-graph ファイルを書き込みました。",
+    "Writing the commit-graph failed: {message}": "commit-graph の書き込みに失敗しました: {message}",
+    "Comparison closed: {branch} no longer exists.": "比較を閉じました: {branch} はもう存在しません。",
+    "Cannot compare {branch}: it is not in the branch list.": "{branch} を比較できません: ブランチ一覧にありません。",
+    "Cannot compare the current branch with itself.": "現在のブランチを自身と比較することはできません。"
 }

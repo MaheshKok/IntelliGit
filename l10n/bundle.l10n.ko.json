@@ -1009,5 +1009,14 @@
     "Re-run failed": "실패한 작업 다시 실행",
     "Your sign-in cannot re-run this CI run.": "현재 로그인으로는 이 CI 실행을 다시 실행할 수 없습니다.",
     "CI unavailable": "CI 사용할 수 없음",
-    "GitHub returned a page of checks that could not be read.": "GitHub에서 읽을 수 없는 검사 페이지를 반환했습니다."
+    "GitHub returned a page of checks that could not be read.": "GitHub에서 읽을 수 없는 검사 페이지를 반환했습니다.",
+    "There is no current commit to compare with.": "비교할 현재 커밋이 없습니다.",
+    "Write Commit-Graph": "commit-graph 쓰기",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "이 브랜치들을 비교하는 데 {seconds}초가 걸렸습니다. commit-graph 파일이 있으면 Git이 기록을 약 10배 빠르게 읽지만, 이 리포지토리에는 없습니다.",
+    "Writing commit-graph...": "commit-graph를 쓰는 중...",
+    "Wrote the commit-graph file.": "commit-graph 파일을 썼습니다.",
+    "Writing the commit-graph failed: {message}": "commit-graph 쓰기 실패: {message}",
+    "Comparison closed: {branch} no longer exists.": "비교를 닫았습니다: {branch}이(가) 더 이상 없습니다.",
+    "Cannot compare {branch}: it is not in the branch list.": "{branch}을(를) 비교할 수 없습니다: 브랜치 목록에 없습니다.",
+    "Cannot compare the current branch with itself.": "현재 브랜치를 자기 자신과 비교할 수 없습니다."
 }

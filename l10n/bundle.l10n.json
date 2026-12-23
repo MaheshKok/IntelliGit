@@ -1009,5 +1009,14 @@
     "Open Checks": "Open Checks",
     "Open log": "Open log",
     "Re-run failed": "Re-run failed",
-    "Your sign-in cannot re-run this CI run.": "Your sign-in cannot re-run this CI run."
+    "Your sign-in cannot re-run this CI run.": "Your sign-in cannot re-run this CI run.",
+    "There is no current commit to compare with.": "There is no current commit to compare with.",
+    "Write Commit-Graph": "Write Commit-Graph",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.",
+    "Writing commit-graph...": "Writing commit-graph...",
+    "Wrote the commit-graph file.": "Wrote the commit-graph file.",
+    "Writing the commit-graph failed: {message}": "Writing the commit-graph failed: {message}",
+    "Comparison closed: {branch} no longer exists.": "Comparison closed: {branch} no longer exists.",
+    "Cannot compare {branch}: it is not in the branch list.": "Cannot compare {branch}: it is not in the branch list.",
+    "Cannot compare the current branch with itself.": "Cannot compare the current branch with itself."
 }

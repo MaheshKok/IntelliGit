@@ -1009,5 +1009,14 @@
     "Re-run failed": "Перезапустить неудачные",
     "Your sign-in cannot re-run this CI run.": "Ваш вход не позволяет перезапустить этот запуск CI.",
     "CI unavailable": "CI недоступна",
-    "GitHub returned a page of checks that could not be read.": "GitHub вернул страницу проверок, которую не удалось прочитать."
+    "GitHub returned a page of checks that could not be read.": "GitHub вернул страницу проверок, которую не удалось прочитать.",
+    "There is no current commit to compare with.": "Нет текущего коммита для сравнения.",
+    "Write Commit-Graph": "Записать commit-graph",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "Сравнение этих веток заняло {seconds} с. С файлом commit-graph Git читает историю примерно в 10 раз быстрее, а в этом репозитории его нет.",
+    "Writing commit-graph...": "Запись commit-graph...",
+    "Wrote the commit-graph file.": "Файл commit-graph записан.",
+    "Writing the commit-graph failed: {message}": "Не удалось записать commit-graph: {message}",
+    "Comparison closed: {branch} no longer exists.": "Сравнение закрыто: {branch} больше не существует.",
+    "Cannot compare {branch}: it is not in the branch list.": "Невозможно сравнить {branch}: её нет в списке веток.",
+    "Cannot compare the current branch with itself.": "Нельзя сравнить текущую ветку с ней самой."
 }

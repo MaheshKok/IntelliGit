@@ -41,6 +41,7 @@ import type {
     PreviewCiLogMessage,
     RequestCommitCiDetailMessage,
 } from "./commitCiMessages";
+import type { CommitCompareInbound, CommitCompareOutbound } from "./commitCompare";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
 // `src/git/**` directly, which the webview architecture rule forbids. The protocol layer is the
@@ -292,7 +293,8 @@ export type CommitGraphOutbound =
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
     | OpenCommitInChecksMessage
-    | FindCiBreakInChecksMessage;
+    | FindCiBreakInChecksMessage
+    | CommitCompareOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
 export type ReviewPromptDecision = "rated" | "declined" | "later";
@@ -479,4 +481,5 @@ export type CommitGraphInbound =
     | ChangedSinceGreenMessage
     | CiBisectProgressMessage
     | CiBisectResultMessage
-    | OpenChecksTabMessage;
+    | OpenChecksTabMessage
+    | CommitCompareInbound;

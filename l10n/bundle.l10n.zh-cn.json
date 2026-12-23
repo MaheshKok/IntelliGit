@@ -1009,5 +1009,14 @@
     "Re-run failed": "重新运行失败的作业",
     "Your sign-in cannot re-run this CI run.": "您的登录无法重新运行此 CI 运行。",
     "CI unavailable": "CI 不可用",
-    "GitHub returned a page of checks that could not be read.": "GitHub 返回了一页无法读取的检查。"
+    "GitHub returned a page of checks that could not be read.": "GitHub 返回了一页无法读取的检查。",
+    "There is no current commit to compare with.": "没有可供比较的当前提交。",
+    "Write Commit-Graph": "写入 commit-graph",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "比较这两个分支用了 {seconds} 秒。有 commit-graph 文件时 Git 读取历史约快 10 倍，而这个仓库还没有。",
+    "Writing commit-graph...": "正在写入 commit-graph...",
+    "Wrote the commit-graph file.": "已写入 commit-graph 文件。",
+    "Writing the commit-graph failed: {message}": "写入 commit-graph 失败：{message}",
+    "Comparison closed: {branch} no longer exists.": "已关闭比较：{branch} 已不存在。",
+    "Cannot compare {branch}: it is not in the branch list.": "无法比较 {branch}：它不在分支列表中。",
+    "Cannot compare the current branch with itself.": "无法将当前分支与自身比较。"
 }
