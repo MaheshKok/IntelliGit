@@ -79,6 +79,7 @@
     "Delete this stashed change?": "Supprimer cette modification remisée ?",
     "Drop Commit is available only for unpushed commits.": "L'option « Drop Commit » est disponible uniquement pour les commits non poussés.",
     "Drop Commit is not available for merge commits.": "L'option « Supprimer le commit » n'est pas disponible pour les commits de fusion.",
+    "Drop Commit is not available for ranges containing merge commits.": "L'option « Supprimer le commit » n'est pas disponible pour les plages contenant des commits de fusion.",
     "Edit commit message": "Modifier le message de commit",
     "Edit Commit Message is available only for unpushed commits.": "L'option « Modifier le message de commit » est disponible uniquement pour les commits non poussés.",
     "Edit Commit Message is not available for merge commits.": "L'option « Modifier le message de commit » n'est pas disponible pour les commits de fusion.",

@@ -79,6 +79,7 @@
     "Delete this stashed change?": "Usunąć ten wpis ze schowka?",
     "Drop Commit is available only for unpushed commits.": "Funkcja Drop Commit jest dostępna tylko w przypadku niezatwierdzonych zmian.",
     "Drop Commit is not available for merge commits.": "Opcja Drop Commit nie jest dostępna w przypadku zatwierdzeń scaleniowych.",
+    "Drop Commit is not available for ranges containing merge commits.": "Opcja Drop Commit nie jest dostępna w przypadku zakresów zawierających zatwierdzenia scalenia.",
     "Edit commit message": "Edytuj wiadomość zatwierdzenia",
     "Edit Commit Message is available only for unpushed commits.": "Opcja Edytuj komunikat zatwierdzenia jest dostępna tylko w przypadku niezatwierdzonych zatwierdzeń.",
     "Edit Commit Message is not available for merge commits.": "Opcja Edytuj komunikat zatwierdzenia nie jest dostępna w przypadku zatwierdzeń scalenia.",

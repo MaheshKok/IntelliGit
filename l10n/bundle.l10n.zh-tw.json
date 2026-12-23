@@ -79,6 +79,7 @@
     "Delete this stashed change?": "刪除此儲藏的變更？",
     "Drop Commit is available only for unpushed commits.": "「丟棄提交」僅適用於未推送的提交。",
     "Drop Commit is not available for merge commits.": "「丟棄提交」不適用於合併提交。",
+    "Drop Commit is not available for ranges containing merge commits.": "「丟棄提交」不適用於包含合併提交的範圍。",
     "Edit commit message": "編輯提交訊息",
     "Edit Commit Message is available only for unpushed commits.": "編輯提交訊息功能僅適用於尚未推播的提交。",
     "Edit Commit Message is not available for merge commits.": "合併提交不支援編輯提交訊息。",

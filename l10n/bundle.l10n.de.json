@@ -79,6 +79,7 @@
     "Delete this stashed change?": "Diesen Stash-Eintrag löschen?",
     "Drop Commit is available only for unpushed commits.": "Commit verwerfen ist nur für nicht gepushte Commits verfügbar.",
     "Drop Commit is not available for merge commits.": "Commit verwerfen ist für Merge-Commits nicht verfügbar.",
+    "Drop Commit is not available for ranges containing merge commits.": "Commit verwerfen ist für Bereiche, die Merge-Commits enthalten, nicht verfügbar.",
     "Edit commit message": "Commit-Nachricht bearbeiten",
     "Edit Commit Message is available only for unpushed commits.": "Commit-Nachricht bearbeiten ist nur für nicht gepushte Commits verfügbar.",
     "Edit Commit Message is not available for merge commits.": "Die Option „Commit-Nachricht bearbeiten“ ist für Merge-Commits nicht verfügbar.",
