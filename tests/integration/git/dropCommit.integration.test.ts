@@ -1,0 +1,125 @@
+// Drop Commit against real Git (#550): the branch itself loses the commit and stays checked out.
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const messages = vi.hoisted(() => [] as string[]);
+
+vi.mock("vscode", () => ({
+    l10n: {
+        t: (message: string, args: Record<string, string> = {}) =>
+            message.replace(/\{(\w+)\}/g, (_, key: string) => args[key]),
+    },
+    window: {
+        showWarningMessage: async (_question: string, _options: object, yes: string) => yes,
+        showErrorMessage: (message: string) => void messages.push(message),
+    },
+}));
+vi.mock("../../../src/utils/notifications", () => ({
+    showTimedInformationMessage: (message: string) => void messages.push(message),
+}));
+
+import type { CommitActionContext } from "../../../src/commands/commitActionContext";
+import { dropCommit } from "../../../src/commands/commitHistoryActions";
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { ABSENT_GIT_CONFIG_GLOBAL } from "../../helpers/gitConfigIsolation";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+const scratch: string[] = [];
+let repo: string;
+
+function git(...args: string[]): string {
+    return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trimEnd();
+}
+
+function commit(name: string, file = `${name}.txt`): void {
+    writeFileSync(path.join(repo, file), `${name}\n`);
+    git("add", ".");
+    git("commit", "-qm", name);
+}
+
+const subjects = (ref: string): string[] => git("log", "--format=%s", ref).split("\n");
+const branch = (): string => git("branch", "--show-current");
+
+async function drop(revision: string): Promise<string> {
+    const validatedHash = git("rev-parse", revision);
+    const executor = new GitExecutor(repo);
+    await dropCommit({
+        validatedHash,
+        short: validatedHash.slice(0, 8),
+        executor,
+        gitOps: new GitOps(executor),
+        refreshAll: async () => undefined,
+    } as CommitActionContext);
+    return messages.join("\n");
+}
+
+beforeEach(() => {
+    vi.stubEnv("GIT_CONFIG_GLOBAL", ABSENT_GIT_CONFIG_GLOBAL);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    messages.length = 0;
+    repo = mkdtempSync(path.join(tmpdir(), "ig-550-"));
+    scratch.push(repo);
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "T");
+    git("config", "user.email", "t@example.com");
+    for (const name of ["one", "two", "three", "four"]) commit(name);
+});
+
+afterEach(async () => {
+    vi.unstubAllEnvs();
+    await removeScratchDirectories(...scratch.splice(0));
+});
+
+describe("Drop Commit (#550)", () => {
+    it.each([
+        ["an older commit", "main~1", ["four", "two", "one"]],
+        ["the newest commit", "main", ["three", "two", "one"]],
+    ])("removes %s from the branch, which stays checked out", async (_, revision, left) => {
+        expect(await drop(revision)).toMatch(/^Dropped \w{8} from history\.$/);
+        expect(subjects("main"), "the branch still has the commit").toEqual(left);
+        expect(branch(), "HEAD left the branch").toBe("main");
+        expect(git("status", "--porcelain")).toBe("");
+    });
+
+    it("says so on a conflict, and aborting brings everything back", async () => {
+        commit("three again", "three.txt");
+        const before = git("rev-parse", "main");
+
+        const told = await drop("main~2");
+
+        expect(told).toContain("Failed to drop commit:");
+        expect(told).toContain("Run 'git rebase --abort' to recover.");
+        expect(told).not.toContain("Dropped");
+        git("rebase", "--abort");
+        expect(branch(), "HEAD left the branch").toBe("main");
+        expect(git("rev-parse", "HEAD")).toBe(before);
+        expect(git("status", "--porcelain")).toBe("");
+    });
+
+    it("moves only HEAD when no branch is checked out", async () => {
+        git("checkout", "-q", "--detach");
+
+        expect(await drop("HEAD~1")).toMatch(/^Dropped \w{8} from history\.$/);
+
+        expect(branch()).toBe("");
+        expect(subjects("HEAD")).toEqual(["four", "two", "one"]);
+        expect(subjects("main")).toEqual(["four", "three", "two", "one"]);
+    });
+
+    it("drops nothing and keeps unsaved work", async () => {
+        writeFileSync(path.join(repo, "one.txt"), "unsaved\n");
+
+        const told = await drop("main~1");
+
+        expect(told).toContain("Failed to drop commit:");
+        expect(told).not.toContain("Dropped");
+        expect(subjects("main")).toEqual(["four", "three", "two", "one"]);
+        expect(branch(), "HEAD left the branch").toBe("main");
+        expect(readFileSync(path.join(repo, "one.txt"), "utf8")).toBe("unsaved\n");
+    });
+});
