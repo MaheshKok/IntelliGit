@@ -470,7 +470,6 @@ export function registerRepositoryViewEvents(
         commitPanel.onBranchFilterChanged(clearCommitDetail),
         commitGraph.onBranchAction(forwardBranchAction),
         sidebarGraph.onBranchAction(forwardBranchAction),
-        commitPanel.onBranchAction(forwardBranchAction),
         commitGraph.onDeleteBranches?.(forwardDeleteBranches) ??
             new vscode.Disposable(() => undefined),
         sidebarGraph.onDeleteBranches?.(forwardDeleteBranches) ??

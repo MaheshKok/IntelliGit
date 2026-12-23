@@ -3855,6 +3855,39 @@ describe("view providers integration", () => {
         provider.dispose();
     });
 
+    it("UndockedViewProvider rejects a branch row whose repository was the last one and is gone (#544)", async () => {
+        const { UndockedViewProvider } = await import("../../../src/views/UndockedViewProvider");
+        const provider = createTestUndockedViewProvider(
+            UndockedViewProvider,
+            { fsPath: "/ext", path: "/ext" } as never,
+            makeGitOpsMock() as never,
+            { fsPath: "/repo", path: "/repo" } as never,
+            makeCredentialStore() as never,
+        );
+        const action = vi.fn();
+        provider.onBranchAction(action);
+        const host = provider as unknown as { handleMessage(message: unknown): Promise<void> };
+        const click = () =>
+            host.handleMessage({
+                type: "branchAction",
+                repositoryRoot: "/repo",
+                action: "mergeIntoCurrent",
+                branchName: "topic",
+            });
+        provider.setRepositories([{ root: "/repo", label: "A" }], "/repo");
+        await click();
+        expect(
+            action,
+            "control: it is accepted while the repository is there",
+        ).toHaveBeenCalledOnce();
+
+        provider.setRepositories([]);
+
+        await expect(click()).rejects.toThrow("repository is no longer available");
+        expect(action).toHaveBeenCalledOnce();
+        provider.dispose();
+    });
+
     it("UndockedViewProvider handles graph and commit-panel message protocols", async () => {
         const { UndockedViewProvider } = await import("../../../src/views/UndockedViewProvider");
         const gitOps = makeGitOpsMock();

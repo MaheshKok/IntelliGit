@@ -149,7 +149,7 @@ export class RefreshService implements vscode.Disposable {
                 this.deps.onBranchesUpdated(branches);
                 this.deps.onWorktreesUpdated?.(worktrees);
                 for (const graph of commitGraphs) {
-                    graph.setBranches(branches, worktrees);
+                    graph.setBranches(branches, worktrees, this.repoRoot);
                 }
                 this.deps.commitPanel.setBranches(branches);
                 showInUndocked?.({ branches, worktrees });
