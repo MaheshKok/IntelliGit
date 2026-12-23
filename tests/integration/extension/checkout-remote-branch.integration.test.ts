@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -21,6 +21,8 @@ const host = vi.hoisted(() => ({
     notices: [] as string[],
     /** Answers every question: the first button or choice, and a new name for each text. */
     agree: false,
+    /** Answers a notice that is not modal; without it, such a notice is closed. */
+    reply: undefined as ((message: string, buttons: string[]) => Promise<string>) | undefined,
     /** Folder of the running test's repositories. */
     scratch: "",
     /** VS Code's own commands, and the clipboard, as `name argument`. */
@@ -76,7 +78,8 @@ vi.mock("vscode", () => {
             const modal = options?.modal;
             const text = [message, options?.detail].filter(Boolean).join("\n");
             host.notices.push(`${modal ? "question" : level}: ${text}`);
-            return modal && host.agree ? buttons[0] : undefined;
+            if (modal) return host.agree ? buttons[0] : undefined;
+            return buttons.length > 0 ? host.reply?.(message, buttons) : undefined;
         };
     const settings = new Map<string, unknown>();
     const theme = new EventEmitter();
@@ -1050,6 +1053,74 @@ async function loadsMore(view: ReturnType<typeof dock>): Promise<void> {
     );
 }
 
+const isPaused = (repo: string): boolean => existsSync(path.join(repo, ".git", "rebase-merge"));
+
+/** Leaves `repo` in a rebase that stopped at a conflict, already solved if `solved`. */
+function pauseRebase(repo: string, solved: boolean): void {
+    const file = path.join(repo, "clash.txt");
+    for (const name of ["left", "right"]) {
+        git(repo, "checkout", "-q", "-b", name, "main");
+        writeFileSync(file, `${name}\n`);
+        git(repo, "add", ".");
+        git(repo, "commit", "-qm", name);
+    }
+    expect(() => git(repo, "rebase", "left"), "control: no conflict").toThrow();
+    if (solved) {
+        writeFileSync(file, "both\n");
+        git(repo, "add", ".");
+    }
+}
+
+/** Starts a write in `repo` from the view; it keeps its lock on the repository until `release`. */
+async function holdWrite(view: ReturnType<typeof dock>, repo: string): Promise<() => void> {
+    const started = path.join(host.scratch, "started");
+    const go = path.join(host.scratch, "go");
+    git(repo, "branch", "extra");
+    // Git runs this before it changes a branch, on every platform with its own `sh`.
+    const posix = (file: string) => `"${file.replaceAll("\\", "/")}"`;
+    const hook = [
+        "#!/bin/sh",
+        "grep -q refs/heads/extra || exit 0",
+        `: > ${posix(started)}`,
+        `while [ ! -e ${posix(go)} ]; do sleep 0.1; done`,
+    ];
+    writeFileSync(
+        path.join(repo, ".git", "hooks", "reference-transaction"),
+        `${hook.join("\n")}\n`,
+        { mode: 0o755 },
+    );
+    void view.send(rowClick(view, "branchAction", "deleteBranch", repo, "extra"));
+    await vi.waitFor(() => expect(existsSync(started), "the write did not start").toBe(true), {
+        timeout: 10_000,
+    });
+    return () => writeFileSync(go, "");
+}
+
+/** Opens the rebase dialog for the last two commits; returns the answer that drops the newest. */
+async function dropNewest(view: ReturnType<typeof dock>, repo: string): Promise<object> {
+    const newestHash = git(repo, "rev-parse", "main");
+    void view.send(rowClick(view, "commitAction", "interactiveRebaseFromHere", repo));
+    await vi.waitFor(
+        () => expect(newest(view, "showRebaseDialog"), "no rebase dialog").toBeDefined(),
+        { timeout: 10_000 },
+    );
+    const { requestId, commits } = newest(view, "showRebaseDialog") as {
+        requestId: string;
+        commits: { hash: string }[];
+    };
+    return {
+        type: "startInteractiveRebase",
+        requestId,
+        entries: commits.map(({ hash }) => ({
+            hash,
+            action: hash === newestHash ? "drop" : "pick",
+        })),
+    };
+}
+
+const subjects = (repo: string): string[] =>
+    git(repo, "log", "--format=%s", "main").split("\n").slice(0, 2);
+
 /** The click on a row of `repo`, named after the repository the view's rows came with. */
 function rowClick(
     view: ReturnType<typeof dock>,
@@ -1091,6 +1162,7 @@ function trace(
 describe("A docked action after another repository became active (#544)", () => {
     afterEach(() => {
         host.agree = false;
+        host.reply = undefined;
         host.ran.length = 0;
     });
 
@@ -1397,6 +1469,77 @@ describe("A docked action after another repository became active (#544)", () => 
             { timeout: LONGEST_WAIT_MS },
         );
         expect(stateOf(theirs).refs, "the other one was selected").toContain("refs/heads/develop ");
+    });
+
+    it.each(["abort", "continue"])(
+        "%s of a rebase stays in its repository while another one becomes active (#560)",
+        async (action) => {
+            const { mine, theirs, views } = await viewsOnMine(
+                "intelligit.commitGraph",
+                "intelligit.commitPanel",
+            );
+            const [graph, panel] = views;
+            // The write comes first: the view starts none in a repository that is in a rebase.
+            const release = await holdWrite(graph, mine);
+            for (const repo of [mine, theirs]) pauseRebase(repo, action === "continue");
+
+            void panel.send({ type: `${action}Rebase`, repositoryRoot: mine });
+            await focus(graph, theirs);
+            release();
+            await vi.waitFor(
+                () => expect(isPaused(mine) && isPaused(theirs), "nothing happened").toBe(false),
+                { timeout: 10_000 },
+            );
+
+            expect(isPaused(theirs), "it ran in the other repository").toBe(true);
+            expect(isPaused(mine), "it did not run in its own repository").toBe(false);
+        },
+    );
+
+    it("an interactive rebase stays in its repository while another one becomes active (#560)", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const answer = await dropNewest(view, mine);
+        const release = await holdWrite(view, mine);
+
+        void view.send(answer);
+        await focus(view, theirs);
+        release();
+        await vi.waitFor(
+            () =>
+                expect([subjects(mine), subjects(theirs)], "nothing happened").not.toEqual([
+                    ["third", "second"],
+                    ["third", "second"],
+                ]),
+            { timeout: 10_000 },
+        );
+
+        expect(subjects(theirs), "it ran in the other repository").toEqual(["third", "second"]);
+        expect(subjects(mine), "it did not run in its own repository").toEqual(["second", "first"]);
+    });
+
+    it("the force push offered after a rebase works when another repository is active (#560)", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "push", "-q", "origin", "main");
+        const answer = await dropNewest(view, mine);
+        const before = stateOf(theirs);
+        host.reply = async (_message, [forcePush]) => {
+            await focus(view, theirs);
+            return forcePush;
+        };
+
+        void view.send(answer);
+        await vi.waitFor(
+            () => expect(host.notices.join("\n")).toMatch(/Force push|push manually/),
+            { timeout: 10_000 },
+        );
+
+        expect(host.notices.at(-1)).toBe("info: Force push completed.");
+        expect(git(mine, "ls-remote", "origin", "refs/heads/main")).toContain(
+            git(mine, "rev-parse", "main"),
+        );
+        expect(stateOf(theirs)).toEqual(before);
     });
 
     it("control: works while its repository stays active", async () => {
