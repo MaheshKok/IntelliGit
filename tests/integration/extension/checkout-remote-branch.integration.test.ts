@@ -302,17 +302,20 @@ const readBranches = GitOps.prototype.getBranches;
 
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
- * anything read before `release`.
+ * anything read before `release`. `skip` lets that many reads pass first.
  */
-function holdNextBranchRead(repoRoot: string): { held: Promise<void>; release: () => void } {
+function holdNextBranchRead(
+    repoRoot: string,
+    skip = 0,
+): { held: Promise<void>; release: () => void } {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
     let caught = (): void => undefined;
     const held = new Promise<void>((resolve) => (caught = resolve));
-    let waiting = true;
+    let waiting = skip + 1;
     vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
-        const mine = waiting && (await this.getRepositoryRoot()) === repoRoot && waiting;
-        if (mine) waiting = false;
+        const mine =
+            waiting > 0 && (await this.getRepositoryRoot()) === repoRoot && --waiting === 0;
         const branches = await readBranches.call(this);
         if (mine) {
             caught();
@@ -336,6 +339,7 @@ afterEach(async () => {
     host.commands.clear();
     host.views.clear();
     host.posted.length = 0;
+    host.notices.length = 0;
 });
 
 // Not after each test: its extension may still read them and would tell the next test of errors.
@@ -412,20 +416,87 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(git(mine, "branch", "--show-current")).toBe("main");
     });
 
-    it("starts one checkout when Checkout is clicked again while the first runs", async () => {
+    it.each([
+        ["the same branch: Git runs once", BRANCH, 1],
+        ["another branch: it is checked out next", "other", 2],
+    ])("takes a second click while Git works, %s", async (_name, second, gitRuns) => {
+        const { mine } = repositories(BRANCH, "other");
+        const log = path.join(path.dirname(mine), "checkouts.log");
+        writeFileSync(log, "");
+        // Git runs this at the end of a checkout and waits for it.
+        writeFileSync(
+            path.join(mine, ".git", "hooks", "post-checkout"),
+            "#!/bin/sh\necho run >> ../checkouts.log\nsleep 1\n",
+            { mode: 0o755 },
+        );
+        const runs = () => readFileSync(log, "utf8").split("\n").length - 1;
+        await start(mine);
+        await openTab();
+        const run = (name: string) =>
+            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot: mine });
+
+        const first = run(`origin/${BRANCH}`);
+        await vi.waitFor(() => expect(runs()).toBe(1), { timeout: 10_000 });
+        await Promise.all([first, run(`origin/${second}`)]);
+
+        expect(runs()).toBe(gitRuns);
+        expect(git(mine, "branch", "--show-current")).toBe(second);
+        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([]);
+        expect(host.notices.join()).toContain(`Checked out ${second}`);
+    });
+
+    it("goes back to a branch while Git still works on its first checkout", async () => {
         const { mine } = repositories(BRANCH);
         await start(mine);
         await openTab();
-
-        const told = await Promise.all([
-            checkout(`origin/${BRANCH}`, mine),
-            checkout(`origin/${BRANCH}`, mine),
-        ]);
         await settle();
+        const { held, release } = holdNextBranchRead(mine);
+        const first = checkout(`origin/${BRANCH}`, mine);
+        await held;
+        expect(await checkout("main", mine)).toContain("Checked out main");
 
-        expect(told[0]).toContain(`Checked out ${BRANCH}`);
-        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([]);
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
         expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        release();
+        await first;
+    });
+
+    it("goes back to a branch left in a terminal while the lists still refresh", async () => {
+        const { mine } = repositories(BRANCH);
+        await start(mine);
+        await openTab();
+        await settle();
+        const { held, release } = holdNextBranchRead(mine, 1);
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        await held;
+        git(mine, "checkout", "-q", "main");
+
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        release();
+    });
+
+    it("starts one checkout for two clicks also when an older checkout ends between them", async () => {
+        const { mine } = repositories(BRANCH, "other");
+        await start(mine);
+        await openTab();
+        await settle();
+        const run = (name: string) =>
+            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot: mine });
+        const refresh = holdNextBranchRead(mine, 1);
+        const older = run(`origin/${BRANCH}`);
+        await refresh.held;
+        const newer = holdNextBranchRead(mine);
+        const clicks = [run("origin/other")];
+        await newer.held;
+        refresh.release();
+        await older;
+        clicks.push(run("origin/other"));
+        newer.release();
+        await Promise.all(clicks);
+
+        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([]);
+        expect(git(mine, "branch", "--show-current")).toBe("other");
     });
 
     it("runs another action on a branch whose checkout still runs", async () => {

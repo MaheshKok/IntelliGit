@@ -675,8 +675,9 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
         refreshConflictUi: () => deps.refreshService().refreshConflictUi(),
     });
 
-    // A second click on a checkout that still runs joins it; a second one could only fail.
-    const runningCheckouts = new Map<string, Promise<void>>();
+    // A second click on the latest checkout joins it while Git works. Older ones are not joined:
+    // they no longer say where the user wants to end.
+    const latestCheckouts = new Map<string, { name?: string; done: Promise<void> }>();
     for (const cmd of branchCommands) {
         deps.context.subscriptions.push(
             vscode.commands.registerCommand(cmd.id, async (item: unknown) => {
@@ -701,17 +702,22 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                 }
                 if (hasExplicitRoot) {
                     const root = explicitRoot as string;
-                    const run = () => runScopedBranchCommand(deps, cmd.id, root, item);
-                    if (cmd.id !== "intelligit.checkout") return run();
-                    const key = JSON.stringify([
-                        root,
-                        (item as { branch?: { name?: string } }).branch?.name,
-                    ]);
-                    const checkout =
-                        runningCheckouts.get(key) ??
-                        run().finally(() => runningCheckouts.delete(key));
-                    runningCheckouts.set(key, checkout);
-                    return checkout;
+                    if (cmd.id !== "intelligit.checkout")
+                        return runScopedBranchCommand(deps, cmd.id, root, item);
+                    const name = (item as { branch?: { name?: string } }).branch?.name;
+                    const latest = latestCheckouts.get(root);
+                    if (latest && latest.name === name) return latest.done;
+                    const forget = (): void => {
+                        if (latestCheckouts.get(root) === checkout) latestCheckouts.delete(root);
+                    };
+                    const checkout = {
+                        name,
+                        done: runScopedBranchCommand(deps, cmd.id, root, item, forget).finally(
+                            forget,
+                        ),
+                    };
+                    latestCheckouts.set(root, checkout);
+                    return checkout.done;
                 }
                 const repoRoot = captureRepositoryRoot(deps);
                 const executor = deps.executor.deriveFor(repoRoot);
@@ -776,6 +782,7 @@ async function runScopedBranchCommand(
     commandId: string,
     repositoryRoot: string,
     item: object,
+    onGitDone?: () => void,
 ): Promise<void> {
     const executor = deps.executor.deriveFor(repositoryRoot);
     const gitOps = deps.gitOps.deriveFor(repositoryRoot);
@@ -826,6 +833,7 @@ async function runScopedBranchCommand(
                 : {}),
         };
         const refresh = async (): Promise<void> => {
+            onGitDone?.();
             if (deps.refreshRepository) await deps.refreshRepository(repositoryRoot);
             else if (areSameRepositoryRoot(repositoryRoot, deps.getRepoRoot()))
                 await deps.refreshActiveRepository();
