@@ -296,6 +296,27 @@ async function assertBulkBranchesMerged(
     return results.filter((name): name is string => name !== null);
 }
 
+/**
+ * The most branches one question can name. The native macOS window does not scroll: 20 names of 70
+ * characters make it 774 points high, which just fits a screen of 800.
+ */
+const MAX_BULK_DELETE_BRANCHES = 20;
+
+/** Asks once before a bulk deletion, with the name of every branch it would delete. */
+async function confirmBulkBranchDelete(branches: Branch[]): Promise<boolean> {
+    const names = branches.map((branch) => branch.name);
+    const deleteLabel = vscode.l10n.t("Delete");
+    const single = names.length === 1;
+    const confirmed = await vscode.window.showWarningMessage(
+        single
+            ? vscode.l10n.t("Delete branch {branch}?", { branch: names[0] })
+            : vscode.l10n.t("Delete these branches?"),
+        { modal: true, detail: single ? undefined : names.join("\n") },
+        deleteLabel,
+    );
+    return confirmed === deleteLabel;
+}
+
 /** Deletes either a local branch ref or its remote-tracking target without mixing the two paths. */
 async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<void> {
     if (branch.isRemote) {
@@ -980,6 +1001,17 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         );
                         return;
                     }
+
+                    if (branches.length > MAX_BULK_DELETE_BRANCHES) {
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t(
+                                "Delete Branches supports at most {count} branches at once.",
+                                { count: MAX_BULK_DELETE_BRANCHES },
+                            ),
+                        );
+                        return;
+                    }
+                    if (!(await confirmBulkBranchDelete(branches))) return;
 
                     const deleted: string[] = [];
                     for (const branch of branches) {
