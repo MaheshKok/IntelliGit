@@ -40,6 +40,8 @@ export interface RefreshServiceDeps {
     onBranchesUpdated: (branches: Branch[]) => void;
     onWorktreesUpdated?: (worktrees: GitWorktree[]) => void;
     getUndocked?: () => UndockedViewProvider | undefined;
+    /** Called before reading Git; the returned function shows the answer unless the tab moved on. */
+    beginUndockedRead?: () => (data: { branches: Branch[]; worktrees: GitWorktree[] }) => void;
 }
 
 /**
@@ -129,6 +131,7 @@ export class RefreshService implements vscode.Disposable {
         if (this.fullTimer) clearTimeout(this.fullTimer);
         this.fullTimer = setTimeout(() => {
             void (async () => {
+                const showInUndocked = this.deps.beginUndockedRead?.();
                 const rawBranches = await this.deps.gitOps.getBranches();
                 let worktrees: GitWorktree[] = [];
                 try {
@@ -136,6 +139,8 @@ export class RefreshService implements vscode.Disposable {
                 } catch (err) {
                     console.error("[IntelliGit] Worktrees refresh failed:", err);
                 }
+                // Replaced while reading: the shared Git runner now points at another repository.
+                if (this.disposed) return;
                 const branches = this.deps.worktrees?.decorateBranches(rawBranches) ?? rawBranches;
                 const commitGraphs = [
                     this.deps.commitGraph,
@@ -147,8 +152,7 @@ export class RefreshService implements vscode.Disposable {
                     graph.setBranches(branches, worktrees);
                 }
                 this.deps.commitPanel.setBranches(branches);
-                const undocked = this.deps.getUndocked?.();
-                undocked?.setBranches(branches, worktrees);
+                showInUndocked?.({ branches, worktrees });
                 await Promise.all([
                     ...commitGraphs.map((graph) => graph.refresh()),
                     this.refreshCommitPanels(),

@@ -675,6 +675,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
         refreshConflictUi: () => deps.refreshService().refreshConflictUi(),
     });
 
+    // A second click on a checkout that still runs joins it; a second one could only fail.
+    const runningCheckouts = new Map<string, Promise<void>>();
     for (const cmd of branchCommands) {
         deps.context.subscriptions.push(
             vscode.commands.registerCommand(cmd.id, async (item: unknown) => {
@@ -697,8 +699,20 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         ),
                     );
                 }
-                if (hasExplicitRoot)
-                    return runScopedBranchCommand(deps, cmd.id, explicitRoot as string, item);
+                if (hasExplicitRoot) {
+                    const root = explicitRoot as string;
+                    const run = () => runScopedBranchCommand(deps, cmd.id, root, item);
+                    if (cmd.id !== "intelligit.checkout") return run();
+                    const key = JSON.stringify([
+                        root,
+                        (item as { branch?: { name?: string } }).branch?.name,
+                    ]);
+                    const checkout =
+                        runningCheckouts.get(key) ??
+                        run().finally(() => runningCheckouts.delete(key));
+                    runningCheckouts.set(key, checkout);
+                    return checkout;
+                }
                 const repoRoot = captureRepositoryRoot(deps);
                 const executor = deps.executor.deriveFor(repoRoot);
                 const operationGitOps = deps.gitOps.deriveFor(repoRoot);

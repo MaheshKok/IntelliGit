@@ -296,12 +296,13 @@ function checkout(branchName: string, repositoryRoot: string): Promise<string> {
     return click({ type: "branchAction", action: "checkout", branchName, repositoryRoot });
 }
 
+const readBranches = GitOps.prototype.getBranches;
+
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
  * anything read before `release`.
  */
 function holdNextBranchRead(repoRoot: string): { held: Promise<void>; release: () => void } {
-    const read = GitOps.prototype.getBranches;
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
     let caught = (): void => undefined;
@@ -310,7 +311,7 @@ function holdNextBranchRead(repoRoot: string): { held: Promise<void>; release: (
     vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
         const mine = waiting && (await this.getRepositoryRoot()) === repoRoot && waiting;
         if (mine) waiting = false;
-        const branches = await read.call(this);
+        const branches = await readBranches.call(this);
         if (mine) {
             caught();
             await released;
@@ -540,6 +541,33 @@ describe("The undocked tab's branch list (#480)", () => {
         await settle();
 
         for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+    });
+});
+
+describe("The undocked tab's branch list after switching back and forth (#480)", () => {
+    it("never shows the other repository's branches", async () => {
+        const first = repositories(BRANCH);
+        const second = repositories("only-in-second");
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown("origin/only-in-second");
+        const load = holdNextBranchRead(first.mine);
+        const selected = host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await selected;
+
+        expect(shown()).toContain(`origin/${BRANCH}`);
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain("origin/only-in-second");
     });
 });
 

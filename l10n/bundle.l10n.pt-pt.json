@@ -881,6 +881,7 @@
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "As alterações selecionadas não foram adicionadas ao índice, mas não foi possível restaurar os metadados da seleção. Reveja a seleção antes de tentar novamente.",
     "The requested repository is no longer available. Select it again before running branch actions.": "O repositório pedido já não está disponível. Selecione-o novamente antes das ações de ramo.",
     "The selected branch is no longer available. Refresh the repository and try again.": "O ramo selecionado já não está disponível. Atualize o repositório e tente novamente.",
+    "The selected worktree is no longer available. Refresh the repository and try again.": "O worktree selecionado já não está disponível. Atualize o repositório e tente novamente.",
     "Branch action failed: {message}": "Falha na ação de ramo: {message}",
     "IntelliGit must run on the remote workspace host. Install or enable it there and remove any remote.extensionKind UI override before running Git commands.": "IntelliGit tem de executar no anfitrião do espaço de trabalho remoto. Instale-o ou ative-o nesse anfitrião e remova qualquer configuração de anfitrião de interface em remote.extensionKind antes dos comandos Git.",
     "Changelist description": "Descrição da lista de alterações",

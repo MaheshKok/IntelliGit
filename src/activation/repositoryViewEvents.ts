@@ -203,8 +203,8 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Branch names from webviews are matched against current branch state before
-     * dispatch so command handlers receive the same context shape as tree actions.
+     * Only the name is passed on: the command looks the branch up in Git before anything
+     * else and reports one that is missing.
      */
     const forwardBranchAction = ({
         action,
@@ -213,10 +213,11 @@ export function registerRepositoryViewEvents(
         action: BranchAction;
         branchName: string;
     }): void => {
-        const branch = getCurrentBranches().find((b) => b.name === branchName);
-        if (!branch) return;
         void vscode.commands
-            .executeCommand(`intelligit.${action}`, { branch, repositoryRoot: getRepoRoot() })
+            .executeCommand(`intelligit.${action}`, {
+                branch: { name: branchName },
+                repositoryRoot: getRepoRoot(),
+            })
             .then(undefined, (error) => {
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Branch action failed: {message}", {
