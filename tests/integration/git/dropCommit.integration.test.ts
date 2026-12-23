@@ -225,6 +225,22 @@ describe("Drop Commit (#550)", () => {
         expect(told).toBe("HEAD changed before the rebase started.");
     });
 
+    it("changes nothing when another branch is checked out during the first check", async () => {
+        git("branch", "other");
+        const executor = new GitExecutor(repo);
+        const run = executor.run.bind(executor);
+        vi.spyOn(executor, "run").mockImplementation(async (args, ...rest) => {
+            const answer = await run(args, ...rest);
+            if (args.includes("--remotes")) git("switch", "-q", "other");
+            return answer;
+        });
+
+        const told = await drop("main~1", executor);
+
+        expect(subjects("other"), "a branch was rewritten").toHaveLength(4);
+        expect(told).toBe("HEAD changed before the rebase started.");
+    });
+
     it("refuses the commit of a branch that was checked out only during the checks", async () => {
         git("switch", "-q", "-c", "other", "main~2");
         commit("theirs");
@@ -247,28 +263,33 @@ describe("Drop Commit (#550)", () => {
         expect(told).toMatch(/^Commit \w{8} is not in the current branch history\.$/);
     });
 
-    it("drops the commit from its own branch when another one is checked out at the last moment", async () => {
-        git("switch", "-q", "-c", "other", "main~3");
-        commit("theirs");
-        git("switch", "-q", "main");
-        const executor = new GitExecutor(repo);
-        const gate = executor.runWithinMutationGate.bind(executor);
-        vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
-            gate((run) =>
-                operation(async (args) => {
-                    const answer = await run(args);
-                    if (args.includes("--show-current")) git("switch", "-q", "other");
-                    return answer;
-                }),
-            ),
-        );
+    it.each(["main", ""])(
+        "drops the commit where it was chosen (branch '%s') when another branch is checked out at the last moment",
+        async (start) => {
+            git("switch", "-q", "-c", "other", "main~3");
+            commit("theirs");
+            git("switch", "-q", "main");
+            if (!start) git("switch", "-q", "--detach");
+            const executor = new GitExecutor(repo);
+            const gate = executor.runWithinMutationGate.bind(executor);
+            vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
+                gate((run) =>
+                    operation(async (args) => {
+                        const answer = await run(args);
+                        if (args.includes("--show-current")) git("switch", "-q", "other");
+                        return answer;
+                    }),
+                ),
+            );
 
-        expect(await drop("main~1", executor)).toMatch(/^Dropped \w{8} from history\.$/);
+            expect(await drop("main~1", executor)).toMatch(/^Dropped \w{8} from history\.$/);
 
-        expect(subjects("other"), "the other branch was rewritten").toEqual(["theirs", "one"]);
-        expect(subjects("main")).toEqual(["four", "two", "one"]);
-        expect(branch()).toBe("main");
-    });
+            expect(subjects("other"), "the other branch was rewritten").toEqual(["theirs", "one"]);
+            expect(subjects("HEAD")).toEqual(["four", "two", "one"]);
+            expect(branch()).toBe(start);
+            if (!start) expect(subjects("main"), "a branch was rewritten").toHaveLength(4);
+        },
+    );
 
     it.each(["-x", "\u00a0topic", "HEAD"])(
         "drops a commit from a branch named '%s'",
