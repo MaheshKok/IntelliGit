@@ -718,6 +718,17 @@ export async function activateRepositoryMode(
     };
 
     /**
+     * Shows the current branches in the docked views. After a switch since `readSeq` the shared Git
+     * runner may have read either repository: such rows carry no name, so a click on them is refused.
+     */
+    const showCurrentBranches = (readSeq: number): void => {
+        const root = readSeq === repositorySwitchSeq ? repoRoot : undefined;
+        commitGraph.setBranches(currentBranches, currentWorktrees, root);
+        sidebarGraph.setBranches(currentBranches, currentWorktrees, root);
+        commitPanel.setBranches(currentBranches);
+    };
+
+    /**
      * Refreshes branch-dependent providers while preserving current commit selection.
      *
      * Repository switches clear selection before calling this. Failures propagate to
@@ -742,12 +753,7 @@ export async function activateRepositoryMode(
         currentWorktrees = refreshedWorktrees;
         currentBranches = worktreeService.decorateBranches(branches);
         const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
-        // After a switch the shared Git runner may have read either repository: rows without a name
-        // are shown, but a click on them is refused.
-        const branchesRoot = switchSeq === repositorySwitchSeq ? repoRoot : undefined;
-        commitGraph.setBranches(currentBranches, currentWorktrees, branchesRoot);
-        sidebarGraph.setBranches(currentBranches, currentWorktrees, branchesRoot);
-        commitPanel.setBranches(currentBranches);
+        showCurrentBranches(switchSeq);
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {
             if (!shouldContinue()) return false;
@@ -1733,15 +1739,14 @@ export async function activateRepositoryMode(
         refreshAfterMutation: () => getRefreshService().refreshCommitPanels(),
     });
 
+    const initialReadSeq = repositorySwitchSeq;
     try {
         currentWorktrees = await worktreeService.refresh();
     } catch (err) {
         console.error("Initial worktrees refresh failed:", err);
     }
     currentBranches = worktreeService.decorateBranches(await gitOps.getBranches());
-    commitGraph.setBranches(currentBranches, currentWorktrees);
-    sidebarGraph.setBranches(currentBranches, currentWorktrees);
-    commitPanel.setBranches(currentBranches);
+    showCurrentBranches(initialReadSeq);
     void headChecks?.onRepositoryChanged();
 
     commitPanel.refreshSilent().catch((err) => {

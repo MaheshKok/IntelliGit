@@ -1041,6 +1041,19 @@ describe("A docked action after another repository became active (#544)", () => 
         host.ran.length = 0;
     });
 
+    /** Gives a file of `repo` the focus and waits until the view has the rows of `repo`. */
+    const focus = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
+        const { Uri } = await import("vscode");
+        host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+        await vi.waitFor(
+            () =>
+                expect(
+                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), repo),
+                ).toBe(true),
+            { timeout: 10_000 },
+        );
+    };
+
     const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
 
     /** Sends the click and expects the refusal, and nothing else, before the answer. */
@@ -1061,6 +1074,9 @@ describe("A docked action after another repository became active (#544)", () => 
         const release = await focusWithoutRows(theirs);
 
         const [graph] = views;
+        for (const view of views)
+            for (const type of ["setBranches", "loadCommits"])
+                expect(newest(view, type)?.repoKey, `${type} names no repository`).toBeTruthy();
         for (const [index, view] of views.entries()) {
             const kinds = [
                 ["deleteBranches", "deleteBranches"],
@@ -1131,15 +1147,7 @@ describe("A docked action after another repository became active (#544)", () => 
         const { held, release } = holdNextBranchRead(mine);
         void host.commands.get("intelligit.refresh")?.();
         await held;
-        const { Uri } = await import("vscode");
-        host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
-        await vi.waitFor(
-            () =>
-                expect(
-                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), theirs),
-                ).toBe(true),
-            { timeout: 10_000 },
-        );
+        await focus(view, theirs);
         release();
         await vi.waitFor(
             () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("only-here"),
@@ -1160,9 +1168,33 @@ describe("A docked action after another repository became active (#544)", () => 
         );
     });
 
+    it("does not reach it from the rows of a slow start", async () => {
+        const { mine, theirs } = twins();
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        const started = start(mine, theirs);
+        await held;
+        const view = dock("intelligit.commitGraph");
+        await view.send({ type: "ready" });
+        await focus(view, theirs);
+        release();
+        await started;
+        await vi.waitFor(() =>
+            expect(JSON.stringify(newest(view, "setBranches"))).toContain("only-here"),
+        );
+        const before = stateOf(theirs);
+        host.agree = true;
+
+        const old = rowClick(view, "branchAction", "deleteBranch", mine);
+        await expectRefused(view, old, "a row of the slow start");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
+
     it("control: works while its repository stays active", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
+        git(mine, "branch", "extra");
         const before = stateOf(theirs);
         const works = async (click: object, name: string, done: () => boolean): Promise<void> => {
             await view.send(click);
@@ -1173,6 +1205,11 @@ describe("A docked action after another repository became active (#544)", () => 
         };
         const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
 
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "extra"),
+            "branchAction on the first rows",
+            () => !has("extra"),
+        );
         // The rows a file watcher refresh brings must name their repository too.
         git(mine, "branch", "watched");
         refsChanged(mine);
