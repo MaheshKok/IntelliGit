@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+
+// #544: in the IntelliGit tab a menu can stay open while the folder of its repository is removed
+// from the workspace. The tab then shows the next repository, and a click in the old menu must not
+// act on that one.
+
+import { act } from "react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { flush } from "../../helpers/reactDomTestUtils";
+import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
+
+const HASH = "a".repeat(40);
+let postMessage: ReturnType<typeof vi.fn>;
+
+function receive(data: Record<string, unknown>): void {
+    act(() => {
+        window.dispatchEvent(new MessageEvent("message", { data }));
+    });
+}
+
+function showRepository(selectedRepositoryRoot: string): void {
+    const repositories = ["/A", "/B"].map((root) => ({ root, label: root }));
+    receive({ type: "repositories", repositories, selectedRepositoryRoot });
+}
+
+function rowWith(text: string, selector: string): HTMLElement {
+    const row = [...document.querySelectorAll<HTMLElement>(selector)].find((element) =>
+        element.textContent?.includes(text),
+    );
+    if (!row) throw new Error(`No row "${text}"`);
+    return row;
+}
+
+beforeAll(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+        "ResizeObserver",
+        class {
+            observe = vi.fn();
+            unobserve = vi.fn();
+            disconnect = vi.fn();
+        },
+    );
+    vi.stubGlobal("matchMedia", () => ({
+        matches: false,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+    }));
+});
+
+beforeEach(async () => {
+    vi.resetModules();
+    document.body.innerHTML = '<div id="root"></div>';
+    postMessage = vi.fn();
+    vi.stubGlobal("acquireVsCodeApi", () => ({
+        postMessage,
+        getState: () => ({}),
+        setState: vi.fn(),
+    }));
+    installWebviewI18n();
+    await act(async () => {
+        await import("../../../src/webviews/react/UndockedApp");
+    });
+    await flush();
+    showRepository("/A");
+    const branch = { isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
+    receive({
+        type: "setBranches",
+        branches: [
+            { ...branch, name: "main", hash: HASH, isCurrent: true },
+            { ...branch, name: "develop", hash: HASH },
+        ],
+        worktrees: [
+            { path: "/A", branch: "main", head: HASH, isMain: true, isCurrent: true },
+            { path: "/A-tree", branch: "treed", head: HASH, isMain: false, isCurrent: false },
+        ],
+    });
+    receive({
+        type: "loadCommits",
+        commits: [
+            {
+                hash: HASH,
+                shortHash: HASH.slice(0, 7),
+                message: "commit of A",
+                author: "T",
+                email: "t@example.com",
+                date: "2026-12-23T12:00:00.000Z",
+                parentHashes: [],
+                refs: [],
+            },
+        ],
+        append: false,
+        hasMore: false,
+        unpushedHashes: [],
+    });
+    await flush();
+});
+
+describe("A menu of the tab whose repository is removed (#544)", () => {
+    it.each([
+        ["branch", "develop", ".branch-row", "Rename"],
+        ["worktree", "A-tree", ".branch-row", "Lock"],
+        ["commit", "commit of A", "div[style*='cursor: pointer']", "Copy Revision Number"],
+    ])("the %s menu does not act on the next repository", async (kind, text, selector, item) => {
+        const actions = () =>
+            postMessage.mock.calls
+                .map(([message]) => message as { type: string; repositoryRoot?: string })
+                .filter(({ type }) => type === `${kind}Action`);
+        const open = () =>
+            act(() => {
+                rowWith(text, selector).dispatchEvent(
+                    new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+                );
+            });
+        const pick = () =>
+            act(() => {
+                document
+                    .querySelectorAll<HTMLElement>(".intelligit-context-item")
+                    .forEach((element) => element.textContent?.includes(item) && element.click());
+            });
+        open();
+        pick();
+        expect(actions(), "control: the menu acts on the repository it shows").toEqual([
+            expect.objectContaining({ repositoryRoot: "/A" }),
+        ]);
+        postMessage.mockClear();
+
+        open();
+        showRepository("/B");
+        await flush();
+        pick();
+
+        expect(
+            actions().filter(({ repositoryRoot }) => repositoryRoot === "/B"),
+            "a menu opened on a row of A acted on B",
+        ).toEqual([]);
+    });
+});
