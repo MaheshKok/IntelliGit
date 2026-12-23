@@ -52,9 +52,11 @@ function commit(name: string, file = `${name}.txt`): void {
 const subjects = (ref: string): string[] => git("log", "--format=%s", ref).split("\n");
 const branch = (): string => git("branch", "--show-current");
 
-async function drop(revision: string): Promise<string> {
+async function drop(
+    revision: string,
+    executor: GitExecutor = new GitExecutor(repo),
+): Promise<string> {
     const validatedHash = git("rev-parse", revision);
-    const executor = new GitExecutor(repo);
     await dropCommit({
         validatedHash,
         short: validatedHash.slice(0, 8),
@@ -165,20 +167,52 @@ describe("Drop Commit (#550)", () => {
                 git("switch", "-q", "-c", "twin");
             },
         ],
+        [
+            "another branch with the same commits is checked out and a tag is named HEAD",
+            () => {
+                git("switch", "-q", "twin");
+            },
+            () => {
+                git("branch", "twin");
+                git("update-ref", "refs/tags/HEAD", "main~3");
+            },
+        ],
         ["the branch gets a commit", () => commit("meanwhile")],
-    ])("changes nothing when %s while the question is open", async (_, meanwhile) => {
-        git("branch", "other", "main~1");
-        let after = "";
-        const state = (): string =>
-            git("for-each-ref", "--format=%(refname) %(objectname)") + branch();
-        question.meanwhile = () => {
-            meanwhile();
-            after = state();
-        };
+    ])(
+        "changes nothing when %s while the question is open",
+        async (_, meanwhile, prepare = () => undefined) => {
+            git("branch", "other", "main~1");
+            prepare();
+            let after = "";
+            const state = (): string =>
+                git("for-each-ref", "--format=%(refname) %(objectname)") + branch();
+            question.meanwhile = () => {
+                meanwhile();
+                after = state();
+            };
 
-        const told = await drop("main~2");
+            const told = await drop("main~2");
 
-        expect(state(), "a branch was rewritten").toBe(after);
+            expect(state(), "a branch was rewritten").toBe(after);
+            expect(told).toBe("HEAD changed before the rebase started.");
+        },
+    );
+
+    it("changes nothing when another branch is checked out during the checks", async () => {
+        git("switch", "-q", "-c", "other", "main~3");
+        commit("theirs");
+        git("switch", "-q", "main");
+        const executor = new GitExecutor(repo);
+        const run = executor.run.bind(executor);
+        vi.spyOn(executor, "run").mockImplementation(async (args, ...rest) => {
+            const answer = await run(args, ...rest);
+            if (args.includes("--is-ancestor")) git("switch", "-q", "other");
+            return answer;
+        });
+
+        const told = await drop("main~1", executor);
+
+        expect(subjects("other"), "a branch was rewritten").toEqual(["theirs", "one"]);
         expect(told).toBe("HEAD changed before the rebase started.");
     });
 
