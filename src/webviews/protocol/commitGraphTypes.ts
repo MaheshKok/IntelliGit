@@ -424,7 +424,7 @@ export type CommitGraphInbound =
           folderIconsByName?: ThemeFolderIconMap;
           /** Webview-safe font-face payloads needed to render glyph-based file icons. */
           iconFonts?: ThemeIconFont[];
-          /** Repository the Checks tab asks about; absent hides the Checks tab. */
+          /** Repository of the commit, also for the Checks tab; absent hides that tab. */
           ciRepoKey?: string;
       }
     | {

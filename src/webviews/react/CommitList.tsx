@@ -87,10 +87,7 @@ interface Props {
     onOpenCommitInChecks?: (hash: string) => void;
     /** Starts "Find where CI broke" over the selected rows; the row menu offers it only when set. */
     onFindCiBreak?: (commits: CiLoadedCommit[], scope?: string) => void;
-    /**
-     * Names where the rows came from; a menu keeps the value it opened with and hands it to
-     * `onFindCiBreak`, and commits selected in another repository are forgotten.
-     */
+    /** Names where the rows came from; a menu keeps the value it opened with and hands it to `onFindCiBreak`. */
     findCiBreakScope?: string;
     showSearch?: boolean;
     showAuthorDate?: boolean;
@@ -125,8 +122,6 @@ type CommitContextMenu = {
     /** The selected rows and the scope as the menu opened; a page that replaces the list cannot change them. */
     ciRange: CiLoadedCommit[];
     ciScope: string | undefined;
-    /** The handler as the menu opened: it names the repository of the row it opened on. */
-    onCommitAction: Props["onCommitAction"];
 };
 
 /** Returns the selected displayed row nearest to a removed primary row. */
@@ -181,22 +176,6 @@ function isSquashSelectionEligible(
     });
 }
 
-/** The selected rows; those selected in another repository (`scope`) are forgotten. */
-function useSelectedHashes(
-    selectedHash: string | null,
-    scope: string | undefined,
-): [ReadonlySet<string>, (hashes: ReadonlySet<string>) => void] {
-    const primary = (): ReadonlySet<string> => new Set(selectedHash ? [selectedHash] : []);
-    const [selectedHashes, setSelectedHashes] = useState(primary);
-    const [selectionScope, setSelectionScope] = useState(scope);
-    // While rendering, not in an effect: new rows are never drawn with the old selection.
-    if (selectionScope !== scope) {
-        setSelectionScope(scope);
-        setSelectedHashes(primary());
-    }
-    return [selectedHashes, setSelectedHashes];
-}
-
 /**
  * Renders a virtualized commit list with an aligned canvas lane graph, optional
  * search chrome, branch-scope context actions, and incremental load-more support.
@@ -238,10 +217,11 @@ export function CommitList({
     const viewportRef = useRef<HTMLDivElement | null>(null);
     const viewportResizeObserverRef = useRef<ResizeObserver | null>(null);
     const [contextMenu, setContextMenu] = useState<CommitContextMenu | null>(null);
-    const [selectedHashes, setSelectedHashes] = useSelectedHashes(selectedHash, findCiBreakScope);
+    const [selectedHashes, setSelectedHashes] = useState<ReadonlySet<string>>(() =>
+        selectedHash ? new Set([selectedHash]) : new Set(),
+    );
     const selectionAnchorHashRef = useRef<string | null>(selectedHash);
     const requestedPrimaryHashRef = useRef<string | null>(null);
-    const anchorScopeRef = useRef(findCiBreakScope);
     const [scrollTop, setScrollTop] = useState(0);
     const [viewportHeight, setViewportHeight] = useState(0);
     const [viewportWidth, setViewportWidth] = useState(0);
@@ -321,16 +301,14 @@ export function CommitList({
     );
 
     useEffect(() => {
-        const sameRepository = anchorScopeRef.current === findCiBreakScope;
-        anchorScopeRef.current = findCiBreakScope;
-        if (sameRepository && requestedPrimaryHashRef.current === selectedHash) {
+        if (requestedPrimaryHashRef.current === selectedHash) {
             requestedPrimaryHashRef.current = null;
             return;
         }
         selectionAnchorHashRef.current = selectedHash;
         // react-doctor-disable-next-line react-doctor/no-derived-state -- Host owns the primary detail identity; local state separately owns multi-row membership and must reset only for external primary changes.
         setSelectedHashes(selectedHash ? new Set([selectedHash]) : new Set());
-    }, [selectedHash, findCiBreakScope, setSelectedHashes]);
+    }, [selectedHash]);
 
     /** Publishes one primary detail identity without replacing local group membership. */
     const publishPrimaryHash = useCallback(
@@ -381,7 +359,7 @@ export function CommitList({
             setSelectedHashes(new Set([hash]));
             publishPrimaryHash(hash);
         },
-        [commits, publishPrimaryHash, selectedHash, selectedHashes, setSelectedHashes],
+        [commits, publishPrimaryHash, selectedHash, selectedHashes],
     );
 
     /** Opens a group menu for selected rows and collapses unselected-row context clicks. */
@@ -404,17 +382,9 @@ export function CommitList({
                     .filter((row) => menuSelectedHashes.has(row.hash))
                     .map((row) => ({ hash: row.hash, parents: row.parentHashes })),
                 ciScope: findCiBreakScope,
-                onCommitAction,
             });
         },
-        [
-            commits,
-            findCiBreakScope,
-            onCommitAction,
-            publishPrimaryHash,
-            selectedHashes,
-            setSelectedHashes,
-        ],
+        [commits, findCiBreakScope, publishPrimaryHash, selectedHashes],
     );
 
     const closeContextMenu = useCallback(() => setContextMenu(null), []);
@@ -445,14 +415,14 @@ export function CommitList({
                 return;
             }
             if (!isCommitAction(action)) return;
-            contextMenu.onCommitAction(
+            onCommitAction(
                 action,
                 action === "squashCommits" && squashTargetHash
                     ? squashTargetHash
                     : contextMenu.commit.hash,
             );
         },
-        [contextMenu, onFindCiBreak, squashTargetHash],
+        [contextMenu, onCommitAction, onFindCiBreak, squashTargetHash],
     );
 
     const handleScroll = useCallback(

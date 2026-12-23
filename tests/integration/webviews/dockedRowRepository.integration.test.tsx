@@ -4,8 +4,8 @@
 // repository. A click sends the name of the row it was made on, also from a menu that was open while
 // the rows were replaced; the host refuses it when another repository is active by then.
 
-import { act, createElement } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, Profiler } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
 
@@ -119,6 +119,27 @@ beforeAll(() => {
     }));
 });
 
+let unmount = (): void => undefined;
+/** What was marked as selected each time React changed the page, before any effect ran. */
+let drawn: string[][] = [];
+
+afterEach(() => act(() => unmount()));
+
+function marked(): string[] {
+    const rows = document.querySelectorAll('.branch-row.selected, [aria-pressed="true"]');
+    // The row of the current branch is always marked.
+    return [...rows].map((row) => row.textContent ?? "").filter((text) => text !== "HEAD (main)");
+}
+
+function menuIsOpen(): boolean {
+    return document.querySelector(".intelligit-context-item") !== null;
+}
+
+/** The scrolled element around a row. */
+function scroller(text: string, selector: string): HTMLElement {
+    return row(text, selector).closest<HTMLElement>('[style*="overflow: auto"]')!;
+}
+
 async function show(view: "CommitGraphPanel" | "NativeCommitGraph"): Promise<void> {
     vi.resetModules();
     document.body.innerHTML = '<div id="root"></div>';
@@ -130,9 +151,15 @@ async function show(view: "CommitGraphPanel" | "NativeCommitGraph"): Promise<voi
         view === "CommitGraphPanel"
             ? (await import("../../../src/webviews/react/CommitGraphPanel")).CommitGraphPanel
             : (await import("../../../src/webviews/react/NativeCommitGraph")).NativeCommitGraph;
+    const root = createRoot(document.getElementById("root") as HTMLElement);
+    unmount = () => root.unmount();
     act(() => {
-        createRoot(document.getElementById("root") as HTMLElement).render(
-            createElement(Graph, { vscode: vscode as never }),
+        root.render(
+            createElement(
+                Profiler,
+                { id: "graph", onRender: () => void drawn.push(marked()) },
+                createElement(Graph, { vscode: vscode as never }),
+            ),
         );
     });
     await flush();
@@ -148,12 +175,17 @@ describe("A click in the docked graph names the repository of its row (#544)", (
     it.each([
         ["branchAction", "develop", "Rename"],
         ["worktreeAction", "tree", "Lock"],
-    ])("%s: the list it was read with, and the menu keeps it", async (type, text, item) => {
+    ])("%s: the list it was read with; a switch closes the menu", async (type, text, item) => {
         openMenu(text, BRANCH_ROW);
-        showBranches("/B");
+        showBranches("/A");
         await flush();
         pick(item);
         expect(named(type), "a menu opened on a row of A").toEqual(["/A"]);
+
+        openMenu(text, BRANCH_ROW);
+        showBranches("/B");
+        await flush();
+        expect(menuIsOpen(), "the menu of A is still open").toBe(false);
 
         openMenu(text, BRANCH_ROW);
         pick(item);
@@ -163,10 +195,31 @@ describe("A click in the docked graph names the repository of its row (#544)", (
     it("deleteBranches: the list the selection was made in", async () => {
         for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
         openMenu("develop", BRANCH_ROW);
-        showBranches("/B");
-        await flush();
         pick("Delete");
         expect(named("deleteBranches")).toEqual(["/A"]);
+    });
+
+    it("keeps selection, scroll position and menu over a refresh of the same repository", async () => {
+        for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
+        scroller("develop", BRANCH_ROW).scrollTop = 40;
+        openMenu("develop", BRANCH_ROW);
+        const before = marked();
+        showBranches("/A");
+        receive({ type: "setFilterText", text: "commit" });
+        showCommits({ repoKey: "/A" });
+        await flush();
+        expect(marked()).toEqual(before);
+        expect(scroller("develop", BRANCH_ROW).scrollTop).toBe(40);
+        expect(menuIsOpen()).toBe(true);
+    });
+
+    it("never draws the branches of another repository as selected", async () => {
+        for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);
+        expect(marked().join(), "control: both are marked").toMatch(/develop.*feature/);
+        drawn = [];
+        showBranches("/B");
+        await flush();
+        expect(drawn[0], "in the step that drew the rows of B").toEqual(["a commit"]);
     });
 
     it.each([
@@ -290,15 +343,112 @@ describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
             expect(squashed).toBe(HASH);
         });
 
-        it("names the page it was read with, and the menu keeps it", async () => {
+        /** The detail of a commit selected in another list. */
+        const selectElsewhere = (hash: string, ciRepoKey: string): void =>
+            receive({
+                type: "setCommitDetail",
+                ciRepoKey,
+                detail: {
+                    hash,
+                    shortHash: hash.slice(0, 7),
+                    message: "m",
+                    body: "",
+                    author: "T",
+                    email: "t@example.com",
+                    date: "2026-12-23T12:00:00.000Z",
+                    parentHashes: [],
+                    refs: [],
+                    files: [],
+                },
+            });
+
+        it.each(["/A", "/B"])(
+            "keeps a commit selected elsewhere after a failed read of %s",
+            async (repoKey) => {
+                await show(view);
+                showCommits({ repoKey: "/A" }, HASH, PARENT);
+                receive({ type: "setSelectedBranch", branch: null });
+                receive({ type: "loadError", message: "unreadable" });
+                selectElsewhere(PARENT, repoKey);
+                await flush();
+                postMessage.mockClear();
+                showCommits({ repoKey }, HASH, PARENT);
+                await flush();
+                expect(postMessage).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ type: "selectCommit" }),
+                );
+            },
+        );
+
+        it("a click on the selected commit is forgotten in another repository", async () => {
+            const squashed = await squashAfterSwitch(
+                () => {
+                    act(() => row("a commit", COMMIT_ROW).click());
+                    act(() => row("a commit", COMMIT_ROW).click());
+                },
+                () => {
+                    selectElsewhere(PARENT, "/B");
+                    selectElsewhere(HASH, "/B");
+                    select("a commit", COMMIT_ROW);
+                },
+            );
+            expect(squashed).toBe(HASH);
+        });
+
+        it("keeps selection, scroll position and menu within the same repository", async () => {
+            await show(view);
+            showCommits({ repoKey: "/A", hasMore: true }, HASH, PARENT);
+            await flush();
+            act(() => row("its parent", COMMIT_ROW).click());
+            select("a commit", COMMIT_ROW);
+            scroller("a commit", COMMIT_ROW).scrollTop = 1;
+            openMenu("a commit", COMMIT_ROW);
+            const before = marked();
+            expect(before.join(), "control: both are marked").toMatch(/a commit.*its parent/);
+            const steps: [string, () => void][] = [
+                ["refresh", () => showCommits({ repoKey: "/A", hasMore: true }, HASH, PARENT)],
+                ["Load More", () => showCommits({ append: true }, "b".repeat(40))],
+                [
+                    "filter",
+                    () => {
+                        receive({ type: "setFilterText", text: "commit" });
+                        showCommits({ repoKey: "/A" }, HASH, PARENT);
+                    },
+                ],
+            ];
+            for (const [name, step] of steps) {
+                step();
+                await flush();
+                expect(marked(), name).toEqual(before);
+                expect(scroller("a commit", COMMIT_ROW).scrollTop, name).toBe(1);
+                expect(menuIsOpen(), name).toBe(true);
+            }
+        });
+
+        it("never draws two commits of another repository as selected", async () => {
+            await show(view);
+            showCommits({ repoKey: "/A" }, HASH, PARENT);
+            await flush();
+            act(() => row("its parent", COMMIT_ROW).click());
+            select("a commit", COMMIT_ROW);
+            drawn = [];
+            showCommits({ repoKey: "/B" }, HASH, PARENT);
+            await flush();
+            expect(drawn[0], "in the step that drew the rows of B").toHaveLength(1);
+        });
+
+        it("names the page it was read with; a switch closes the menu", async () => {
             await show(view);
             showCommits({ append: true }, "b".repeat(40));
             await flush();
             openMenu("a commit", COMMIT_ROW);
-            showCommits({ repoKey: "/B" });
-            await flush();
             pick("Copy Revision Number");
             expect(named("commitAction"), "a menu opened on a row of A").toEqual(["/A"]);
+
+            openMenu("a commit", COMMIT_ROW);
+            showCommits({ repoKey: "/B" });
+            await flush();
+            expect(menuIsOpen(), "the menu of A is still open").toBe(false);
 
             openMenu("a commit", COMMIT_ROW);
             pick("Copy Revision Number");

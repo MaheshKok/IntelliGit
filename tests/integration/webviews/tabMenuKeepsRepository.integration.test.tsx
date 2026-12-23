@@ -42,6 +42,8 @@ const COMMITS = {
     unpushedHashes: [],
 };
 
+const COMMIT_ROW = "div[style*='cursor: pointer']";
+
 function rowWith(text: string, selector: string): HTMLElement {
     const row = [...document.querySelectorAll<HTMLElement>(selector)].find((element) =>
         element.textContent?.includes(text),
@@ -131,12 +133,19 @@ describe("Branches selected in one repository of the tab (#544)", () => {
     });
 });
 
-describe("A menu of the tab whose repository is removed (#544)", () => {
+it("empties both lists of the tab with the switch, before the new rows arrive (#544)", () => {
+    const rows = () => document.querySelectorAll(`.branch-row, ${COMMIT_ROW}`).length;
+    expect(rows(), "control").toBeGreaterThan(0);
+    showRepositories("/B");
+    expect(rows()).toBe(0);
+});
+
+describe("An open menu of the tab (#544)", () => {
     it.each([
         ["branch", "develop", ".branch-row", "Rename"],
         ["worktree", "A-tree", ".branch-row", "Lock"],
-        ["commit", "commit of A", "div[style*='cursor: pointer']", "Copy Revision Number"],
-    ])("the %s menu does not act on the next repository", async (kind, text, selector, item) => {
+        ["commit", "commit of A", COMMIT_ROW, "Copy Revision Number"],
+    ])("the %s menu survives a refresh, not a switch", async (kind, text, selector, item) => {
         const actions = () =>
             postMessage.mock.calls
                 .map(([message]) => message as { type: string; repositoryRoot?: string })
@@ -154,8 +163,12 @@ describe("A menu of the tab whose repository is removed (#544)", () => {
                     .forEach((element) => element.textContent?.includes(item) && element.click());
             });
         open();
+        showRepositories("/A", "/B");
+        showBranches();
+        receive({ ...COMMITS, commits: [...COMMITS.commits] });
+        await flush();
         pick();
-        expect(actions(), "control: the menu acts on the repository it shows").toEqual([
+        expect(actions(), "the menu acts on the repository it shows").toEqual([
             expect.objectContaining({ repositoryRoot: "/A" }),
         ]);
         postMessage.mockClear();
@@ -165,8 +178,6 @@ describe("A menu of the tab whose repository is removed (#544)", () => {
         await flush();
         pick();
 
-        expect(actions(), "a menu opened on a row of A no longer names A").toEqual([
-            expect.objectContaining({ repositoryRoot: "/A" }),
-        ]);
+        expect(actions(), "a menu opened on a row of A acts after the switch").toEqual([]);
     });
 });

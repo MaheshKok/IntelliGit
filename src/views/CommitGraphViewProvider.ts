@@ -1387,7 +1387,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 folderExpandedIcon: folderIcons.folderExpandedIcon,
                 folderIconsByName: this.folderIconsByName,
                 iconFonts,
-                ciRepoKey: this.options.ciRepoKey?.(),
+                ciRepoKey: this.rowsRepoKey(),
             };
             const serialized = serializeWebviewPayload(payload);
             if (isRedundantPost(serialized, this.lastPostedPayload)) return;

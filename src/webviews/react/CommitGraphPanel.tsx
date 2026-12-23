@@ -572,10 +572,11 @@ export function CommitGraphPanel({
                             overflow: "hidden",
                         }}
                     >
+                        {/* Keyed: nothing selected or opened in one repository outlives its rows. */}
                         <BranchColumn
+                            key={branchesRepoKey}
                             branches={branches}
                             worktrees={worktrees}
-                            repositoryRoot={branchesRepoKey}
                             selectedBranch={selectedBranch}
                             onSelectBranch={handleSelectBranch}
                             onBranchAction={handleBranchAction}
@@ -616,6 +617,7 @@ export function CommitGraphPanel({
                     }}
                 >
                     <CommitList
+                        key={pageRepoKey}
                         commits={commits}
                         selectedHash={selectedHash}
                         filterText={filterText}

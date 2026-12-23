@@ -1229,6 +1229,16 @@ describe("CommitGraphViewProvider Checks tab history after a webview reload", ()
         expect(relayed, "shared SHAs must not authorize an A click in B").toEqual([rows]);
     });
 
+    it("a commit selected elsewhere names its repository to the compact graph (#544)", async () => {
+        const { provider, posted } = await compactRelayHarness({ current: "/A" });
+        provider.setCommitDetail({ hash: "d".repeat(40), files: [] } as never);
+        await vi.waitFor(() =>
+            expect(posted).toContainEqual(
+                expect.objectContaining({ type: "setCommitDetail", ciRepoKey: "/A" }),
+            ),
+        );
+    });
+
     it("a compact click that names no repository, or another one, is not relayed", async () => {
         const { provider, posted, receiveMessage, relayed } = await compactRelayHarness({
             current: "/A",

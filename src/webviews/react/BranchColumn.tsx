@@ -26,8 +26,6 @@ import { NATIVE_ORANGE_CSS } from "./shared/tokens";
 interface Props {
     branches: Branch[];
     worktrees?: GitWorktree[];
-    /** The repository the rows come from; branches selected in another one are forgotten. */
-    repositoryRoot?: string;
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
     onBranchAction: (action: BranchAction, branchName: string) => void;
@@ -56,17 +54,12 @@ interface BranchContextMenuState {
     y: number;
     branch: Branch;
     branches?: Branch[];
-    /** The handlers as the menu opened: they name the repository of the row it opened on. */
-    onBranchAction: Props["onBranchAction"];
-    onDeleteBranches: Props["onDeleteBranches"];
 }
 
 interface WorktreeContextMenuState {
     x: number;
     y: number;
     worktree: GitWorktree;
-    /** As the menu opened, see `BranchContextMenuState`. */
-    onWorktreeAction: Props["onWorktreeAction"];
 }
 
 interface BranchColumnState {
@@ -76,8 +69,6 @@ interface BranchColumnState {
     contextMenu: BranchContextMenuState | null;
     worktreeContextMenu: WorktreeContextMenuState | null;
     selectedBranchNames: Set<string>;
-    /** The repository `selectedBranchNames` were selected in. */
-    repositoryRoot: string | undefined;
 }
 
 type BranchColumnAction =
@@ -86,7 +77,6 @@ type BranchColumnAction =
     | { type: "toggleFolder"; key: string }
     | { type: "toggleSelectedBranch"; name: string }
     | { type: "clearSelectedBranches" }
-    | { type: "showRepository"; repositoryRoot: string | undefined }
     | { type: "openBranchContextMenu"; menu: BranchContextMenuState }
     | { type: "openWorktreeContextMenu"; menu: WorktreeContextMenuState }
     | { type: "closeContextMenu" };
@@ -111,7 +101,6 @@ function createInitialBranchColumnState(): BranchColumnState {
         contextMenu: null,
         worktreeContextMenu: null,
         selectedBranchNames: new Set(),
-        repositoryRoot: undefined,
     };
 }
 
@@ -139,12 +128,6 @@ function branchColumnReducer(
             };
         case "clearSelectedBranches":
             return { ...state, selectedBranchNames: new Set() };
-        case "showRepository":
-            return {
-                ...state,
-                repositoryRoot: action.repositoryRoot,
-                selectedBranchNames: new Set(),
-            };
         case "openBranchContextMenu":
             return { ...state, contextMenu: action.menu, worktreeContextMenu: null };
         case "openWorktreeContextMenu":
@@ -210,7 +193,6 @@ function computeAnchorPosition(
 export function BranchColumn({
     branches,
     worktrees = DEFAULT_WORKTREES,
-    repositoryRoot,
     selectedBranch,
     onSelectBranch,
     onBranchAction,
@@ -225,9 +207,6 @@ export function BranchColumn({
         undefined,
         createInitialBranchColumnState,
     );
-    // While rendering, not in an effect: these rows are never drawn with the old selection.
-    if (state.repositoryRoot !== repositoryRoot)
-        dispatch({ type: "showRepository", repositoryRoot });
     const {
         branchFilter,
         expandedSections,
@@ -314,12 +293,10 @@ export function BranchColumn({
                     y: anchorY,
                     branch,
                     branches: getBulkBranches(branch),
-                    onBranchAction,
-                    onDeleteBranches,
                 },
             });
         },
-        [getBulkBranches, onBranchAction, onDeleteBranches],
+        [getBulkBranches],
     );
 
     const openBranchContextMenuFromRow = useCallback(
@@ -333,12 +310,10 @@ export function BranchColumn({
                     y: anchorY,
                     branch,
                     branches: getBulkBranches(branch),
-                    onBranchAction,
-                    onDeleteBranches,
                 },
             });
         },
-        [getBulkBranches, onBranchAction, onDeleteBranches],
+        [getBulkBranches],
     );
 
     const handleWorktreeContextMenu = useCallback(
@@ -349,10 +324,10 @@ export function BranchColumn({
             const { anchorX, anchorY } = computeAnchorPosition(row, event.clientX + 2);
             dispatch({
                 type: "openWorktreeContextMenu",
-                menu: { x: anchorX, y: anchorY, worktree, onWorktreeAction },
+                menu: { x: anchorX, y: anchorY, worktree },
             });
         },
-        [onWorktreeAction],
+        [],
     );
 
     const openWorktreeContextMenuFromRow = useCallback(
@@ -361,31 +336,31 @@ export function BranchColumn({
             const { anchorX, anchorY } = computeAnchorPosition(row, rowRect.left + 22);
             dispatch({
                 type: "openWorktreeContextMenu",
-                menu: { x: anchorX, y: anchorY, worktree, onWorktreeAction },
+                menu: { x: anchorX, y: anchorY, worktree },
             });
         },
-        [onWorktreeAction],
+        [],
     );
 
     const handleContextMenuAction = useCallback(
         (action: string) => {
             if (!contextMenu) return;
             if (action === "deleteBranches" && contextMenu.branches) {
-                contextMenu.onDeleteBranches?.(contextMenu.branches);
+                onDeleteBranches?.(contextMenu.branches);
                 return;
             }
             if (!isBranchAction(action)) return;
-            contextMenu.onBranchAction(action, contextMenu.branch.name);
+            onBranchAction(action, contextMenu.branch.name);
         },
-        [contextMenu],
+        [contextMenu, onBranchAction, onDeleteBranches],
     );
 
     const handleWorktreeContextMenuAction = useCallback(
         (action: string) => {
             if (!worktreeContextMenu || !isWorktreeAction(action)) return;
-            worktreeContextMenu.onWorktreeAction?.(action, worktreeContextMenu.worktree.path);
+            onWorktreeAction?.(action, worktreeContextMenu.worktree.path);
         },
-        [worktreeContextMenu],
+        [onWorktreeAction, worktreeContextMenu],
     );
 
     const closeContextMenu = useCallback(() => {
