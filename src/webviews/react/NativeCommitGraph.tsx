@@ -303,9 +303,9 @@ export function NativeCommitGraph({
 
     const handleCommitAction = useCallback(
         (action: CommitAction, hash: string) => {
-            vscode.postMessage({ type: "commitAction", action, hash });
+            vscode.postMessage({ type: "commitAction", action, hash, repositoryRoot: repoKey });
         },
-        [vscode],
+        [vscode, repoKey],
     );
     const handleRequestCommitChecks = useCallback(
         (hashes: string[], force = false) => {

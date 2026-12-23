@@ -54,12 +54,17 @@ interface BranchContextMenuState {
     y: number;
     branch: Branch;
     branches?: Branch[];
+    /** The handlers as the menu opened: they name the repository of the row it opened on. */
+    onBranchAction: Props["onBranchAction"];
+    onDeleteBranches: Props["onDeleteBranches"];
 }
 
 interface WorktreeContextMenuState {
     x: number;
     y: number;
     worktree: GitWorktree;
+    /** As the menu opened, see `BranchContextMenuState`. */
+    onWorktreeAction: Props["onWorktreeAction"];
 }
 
 interface BranchColumnState {
@@ -293,10 +298,12 @@ export function BranchColumn({
                     y: anchorY,
                     branch,
                     branches: getBulkBranches(branch),
+                    onBranchAction,
+                    onDeleteBranches,
                 },
             });
         },
-        [getBulkBranches],
+        [getBulkBranches, onBranchAction, onDeleteBranches],
     );
 
     const openBranchContextMenuFromRow = useCallback(
@@ -310,10 +317,12 @@ export function BranchColumn({
                     y: anchorY,
                     branch,
                     branches: getBulkBranches(branch),
+                    onBranchAction,
+                    onDeleteBranches,
                 },
             });
         },
-        [getBulkBranches],
+        [getBulkBranches, onBranchAction, onDeleteBranches],
     );
 
     const handleWorktreeContextMenu = useCallback(
@@ -324,10 +333,10 @@ export function BranchColumn({
             const { anchorX, anchorY } = computeAnchorPosition(row, event.clientX + 2);
             dispatch({
                 type: "openWorktreeContextMenu",
-                menu: { x: anchorX, y: anchorY, worktree },
+                menu: { x: anchorX, y: anchorY, worktree, onWorktreeAction },
             });
         },
-        [],
+        [onWorktreeAction],
     );
 
     const openWorktreeContextMenuFromRow = useCallback(
@@ -336,31 +345,31 @@ export function BranchColumn({
             const { anchorX, anchorY } = computeAnchorPosition(row, rowRect.left + 22);
             dispatch({
                 type: "openWorktreeContextMenu",
-                menu: { x: anchorX, y: anchorY, worktree },
+                menu: { x: anchorX, y: anchorY, worktree, onWorktreeAction },
             });
         },
-        [],
+        [onWorktreeAction],
     );
 
     const handleContextMenuAction = useCallback(
         (action: string) => {
             if (!contextMenu) return;
             if (action === "deleteBranches" && contextMenu.branches) {
-                onDeleteBranches?.(contextMenu.branches);
+                contextMenu.onDeleteBranches?.(contextMenu.branches);
                 return;
             }
             if (!isBranchAction(action)) return;
-            onBranchAction(action, contextMenu.branch.name);
+            contextMenu.onBranchAction(action, contextMenu.branch.name);
         },
-        [contextMenu, onBranchAction, onDeleteBranches],
+        [contextMenu],
     );
 
     const handleWorktreeContextMenuAction = useCallback(
         (action: string) => {
             if (!worktreeContextMenu || !isWorktreeAction(action)) return;
-            onWorktreeAction?.(action, worktreeContextMenu.worktree.path);
+            worktreeContextMenu.onWorktreeAction?.(action, worktreeContextMenu.worktree.path);
         },
-        [onWorktreeAction, worktreeContextMenu],
+        [worktreeContextMenu],
     );
 
     const closeContextMenu = useCallback(() => {

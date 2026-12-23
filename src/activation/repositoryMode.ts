@@ -742,8 +742,11 @@ export async function activateRepositoryMode(
         currentWorktrees = refreshedWorktrees;
         currentBranches = worktreeService.decorateBranches(branches);
         const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
-        commitGraph.setBranches(currentBranches, currentWorktrees);
-        sidebarGraph.setBranches(currentBranches, currentWorktrees);
+        // After a switch the shared Git runner may have read either repository: rows without a name
+        // are shown, but a click on them is refused.
+        const branchesRoot = switchSeq === repositorySwitchSeq ? repoRoot : undefined;
+        commitGraph.setBranches(currentBranches, currentWorktrees, branchesRoot);
+        sidebarGraph.setBranches(currentBranches, currentWorktrees, branchesRoot);
         commitPanel.setBranches(currentBranches);
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {

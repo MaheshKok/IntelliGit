@@ -131,6 +131,7 @@ export function useCommitGraphMessages(params: {
                         type: "setBranches",
                         branches: data.branches,
                         worktrees: data.worktrees,
+                        repoKey: data.repoKey,
                         folderIcon: data.folderIcon,
                         folderExpandedIcon: data.folderExpandedIcon,
                         folderIconsByName: data.folderIconsByName,

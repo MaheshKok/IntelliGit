@@ -470,7 +470,6 @@ export function registerRepositoryViewEvents(
         commitPanel.onBranchFilterChanged(clearCommitDetail),
         commitGraph.onBranchAction(forwardBranchAction),
         sidebarGraph.onBranchAction(forwardBranchAction),
-        commitPanel.onBranchAction(forwardBranchAction),
         commitGraph.onDeleteBranches?.(forwardDeleteBranches) ??
             new vscode.Disposable(() => undefined),
         sidebarGraph.onDeleteBranches?.(forwardDeleteBranches) ??
@@ -484,9 +483,6 @@ export function registerRepositoryViewEvents(
         ),
         sidebarGraph.onCommitAction(
             runCommitAction(sidebarGraph, (message) => sidebarGraph.showRebaseDialog(message)),
-        ),
-        commitPanel.onCommitAction(
-            runCommitAction(commitPanel, (message) => commitPanel.showRebaseDialog(message)),
         ),
         commitGraph.onRebaseDialogSubmit(handleRebaseDialogSubmit(commitGraph)),
         sidebarGraph.onRebaseDialogSubmit(handleRebaseDialogSubmit(sidebarGraph)),

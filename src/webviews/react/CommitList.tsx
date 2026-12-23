@@ -122,6 +122,8 @@ type CommitContextMenu = {
     /** The selected rows and the scope as the menu opened; a page that replaces the list cannot change them. */
     ciRange: CiLoadedCommit[];
     ciScope: string | undefined;
+    /** The handler as the menu opened: it names the repository of the row it opened on. */
+    onCommitAction: Props["onCommitAction"];
 };
 
 /** Returns the selected displayed row nearest to a removed primary row. */
@@ -382,9 +384,10 @@ export function CommitList({
                     .filter((row) => menuSelectedHashes.has(row.hash))
                     .map((row) => ({ hash: row.hash, parents: row.parentHashes })),
                 ciScope: findCiBreakScope,
+                onCommitAction,
             });
         },
-        [commits, findCiBreakScope, publishPrimaryHash, selectedHashes],
+        [commits, findCiBreakScope, onCommitAction, publishPrimaryHash, selectedHashes],
     );
 
     const closeContextMenu = useCallback(() => setContextMenu(null), []);
@@ -415,14 +418,14 @@ export function CommitList({
                 return;
             }
             if (!isCommitAction(action)) return;
-            onCommitAction(
+            contextMenu.onCommitAction(
                 action,
                 action === "squashCommits" && squashTargetHash
                     ? squashTargetHash
                     : contextMenu.commit.hash,
             );
         },
-        [contextMenu, onCommitAction, onFindCiBreak, squashTargetHash],
+        [contextMenu, onFindCiBreak, squashTargetHash],
     );
 
     const handleScroll = useCallback(

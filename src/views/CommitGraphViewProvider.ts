@@ -65,6 +65,7 @@ import {
     type CommitCiDetailSource,
 } from "./ciDetailHandler";
 import { answerCiLogMessage } from "./ciLogHandler";
+import { assertRowRepository } from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
 import { answerCiActionMessage, ciActionAccess, type CiActionOptions } from "./ciActionHandler";
@@ -116,6 +117,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
+    /** The repository `branches` and `worktrees` were read from; absent when that is not certain. */
+    private branchesRepoKey: string | undefined;
     private selectedCommitDetail: CommitDetail | null = null;
     private commitDetailLoading = false;
     private readonly commitChecks: CommitChecksCoordinator;
@@ -512,18 +515,21 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         if (!isBranchAction(this.assertString(msg.action, "action"))) {
                             throw new Error("Invalid branch action received from webview.");
                         }
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onBranchAction.fire({
                             action: msg.action,
                             branchName: this.assertString(msg.branchName, "branchName"),
                         });
                         break;
                     case "deleteBranches":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onDeleteBranches.fire(this.assertBranchSelection(msg));
                         break;
                     case "worktreeAction":
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
                             throw new Error("Invalid worktree action received from webview.");
                         }
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onWorktreeAction.fire({
                             action: msg.action,
                             path: this.assertString(msg.path, "path"),
@@ -533,6 +539,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         if (!isCommitAction(this.assertString(msg.action, "action"))) {
                             throw new Error("Invalid commit action received from webview.");
                         }
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onCommitAction.fire({
                             action: msg.action,
                             hash: this.assertGitHash(msg.hash, "hash"),
@@ -771,9 +778,10 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      * Folder-icon lookup is asynchronous and can fail independently of branch discovery, so
      * failures are reported without mutating the already cached branch array.
      */
-    setBranches(branches: Branch[], worktrees: GitWorktree[] = []): void {
+    setBranches(branches: Branch[], worktrees: GitWorktree[] = [], repoKey?: string): void {
         this.branches = branches;
         this.worktrees = worktrees;
+        this.branchesRepoKey = repoKey;
         // Cache-only until a view exists. `sendBranches` is asynchronous and this call does not
         // await it, so without this guard a call made before `resolveWebviewView` still posts --
         // the await lets the view attach first, and the `ready` handler then posts the identical
@@ -894,6 +902,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.postCommitDetailState();
     }
 
+    /** The active repository, as rows name it and a click on one must; absent in unit tests. */
+    private rowsRepoKey(): string | undefined {
+        return (this.options.relayRepoKey ?? this.options.ciRepoKey)?.();
+    }
+
     /**
      * Sends cached branches with folder icon data derived from branch path segments.
      *
@@ -908,6 +921,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             type: "setBranches",
             branches: this.branches,
             worktrees: this.worktrees,
+            ...(this.branchesRepoKey !== undefined && { repoKey: this.branchesRepoKey }),
             folderIcon: folderIcons.folderIcon,
             folderExpandedIcon: folderIcons.folderExpandedIcon,
             folderIconsByName: this.branchFolderIconsByName,
@@ -964,7 +978,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
         // The page names the repository its log is read from: a "Find where CI broke" menu takes
         // it from the rows it opened on, not from the commit detail, which arrives separately.
-        const pageRepoKey = (this.options.relayRepoKey ?? this.options.ciRepoKey)?.();
+        const pageRepoKey = this.rowsRepoKey();
         try {
             const [commits, unpushedHashes] = await Promise.all([
                 this.gitOps.getLog(

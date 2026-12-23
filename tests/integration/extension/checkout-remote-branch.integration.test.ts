@@ -944,27 +944,32 @@ function twins(): { mine: string; theirs: string } {
     return { mine, theirs };
 }
 
-/** Opens a docked view on `mine`, and answers yes to whatever its actions ask. */
-async function viewOnMine(
-    viewId: string,
-): Promise<{ mine: string; theirs: string; view: ReturnType<typeof dock> }> {
+/** Opens docked views on `mine`, and answers yes to whatever their actions ask. */
+async function viewsOnMine(
+    ...viewIds: string[]
+): Promise<{ mine: string; theirs: string; views: ReturnType<typeof dock>[] }> {
     const { mine, theirs } = twins();
     await start(mine, theirs);
-    const view = dock(viewId);
-    await view.send({ type: "ready" });
+    const views = viewIds.map((viewId) => dock(viewId));
+    for (const view of views) await view.send({ type: "ready" });
     await vi.waitFor(
         () => {
-            const sent = (type: string) => view.rows.findLast((row) => row.type === type);
-            expect(JSON.stringify(sent("setBranches"))).toContain("develop");
-            expect(JSON.stringify(sent("loadCommits"))).toContain("third");
+            for (const view of views) {
+                expect(JSON.stringify(newest(view, "setBranches"))).toContain("develop");
+                expect(JSON.stringify(newest(view, "loadCommits"))).toContain("third");
+            }
         },
         { timeout: 10_000 },
     );
-    view.rows.length = 0;
     host.notices.length = 0;
     host.ran.length = 0;
     host.agree = true;
-    return { mine, theirs, view };
+    return { mine, theirs, views };
+}
+
+/** The last message of this type the view was sent. */
+function newest(view: ReturnType<typeof dock>, type: string): Record<string, unknown> | undefined {
+    return view.rows.findLast((row) => row.type === type);
 }
 
 /** A file of `repo` gets the focus, but its rows do not arrive before `release`. */
@@ -994,12 +999,19 @@ const TARGETS: Record<string, string> = {
     interactiveRebaseFromHere: "main~1",
 };
 
-/** The click on a row of `repo`. The host ignores `repositoryRoot` until #544 is fixed. */
-function rowClick(type: string, action: string, repo: string): object {
-    const click = { type, action, repositoryRoot: repo };
-    if (type === "deleteBranches") return { ...click, branches: [{ name: "develop" }] };
+/** The click on a row of `repo`, named after the repository the view's rows came with. */
+function rowClick(
+    view: ReturnType<typeof dock>,
+    type: string,
+    action: string,
+    repo: string,
+    branch = TARGETS[action] ?? "develop",
+): object {
+    const rows = newest(view, type === "commitAction" ? "loadCommits" : "setBranches");
+    const click = { type, action, repositoryRoot: rows?.repoKey };
+    if (type === "deleteBranches") return { ...click, branches: [{ name: branch }] };
     if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
-    if (type === "branchAction") return { ...click, branchName: TARGETS[action] ?? "develop" };
+    if (type === "branchAction") return { ...click, branchName: branch };
     return { ...click, hash: git(repo, "rev-parse", TARGETS[action] ?? "main") };
 }
 
@@ -1007,7 +1019,7 @@ function rowClick(type: string, action: string, repo: string): object {
 function trace(
     repo: string,
     before: Record<string, string>,
-    view: ReturnType<typeof dock>,
+    views: ReturnType<typeof dock>[],
 ): string[] {
     const now = stateOf(repo);
     return [
@@ -1016,7 +1028,10 @@ function trace(
         ...host.ran.filter((command) =>
             command.replaceAll("\\", "/").includes(repo.replaceAll("\\", "/")),
         ),
-        ...view.rows.filter((row) => row.type === "showRebaseDialog").map(() => "rebase dialog"),
+        ...views
+            .flatMap((view) => view.rows)
+            .filter((row) => row.type === "showRebaseDialog")
+            .map(() => "rebase dialog"),
     ];
 }
 
@@ -1026,60 +1041,163 @@ describe("A docked action after another repository became active (#544)", () => 
         host.ran.length = 0;
     });
 
-    // Not here because they cannot touch the other repository: the worktree actions carry a path
-    // of their own repository, and copyRevision and createPatch only read a commit by its hash.
-    const docked = [
-        ...BRANCH_ACTION_VALUES.map((action) => ["branchAction", action]),
-        ["deleteBranches", "deleteBranches"],
-        ...COMMIT_ACTION_VALUES.filter(
-            (action) => action !== "copyRevision" && action !== "createPatch",
-        ).map((action) => ["commitAction", action]),
-    ].map(([type, action]) => ["intelligit.commitGraph", type, action]);
+    const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
 
-    it.each([
-        ...docked,
-        ["intelligit.sidebarGraph", "commitAction", "revertCommit"],
-        ["intelligit.commitPanel", "branchAction", "deleteBranch"],
-        ["intelligit.commitPanel", "commitAction", "revertCommit"],
-    ])("%s: %s %s does not reach it", async (viewId, type, action) => {
-        const { mine, theirs, view } = await viewOnMine(viewId);
+    /** Sends the click and expects the refusal, and nothing else, before the answer. */
+    const expectRefused = async (
+        view: ReturnType<typeof dock>,
+        click: object,
+        name: string,
+    ): Promise<void> => {
+        const told = refusals();
+        await view.send(click);
+        expect.soft(refusals() - told, `${name}: the user was not told`).toBe(1);
+    };
+
+    it("does not reach it, whatever the action, and says why", async () => {
+        const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
+        const { mine, theirs, views } = await viewsOnMine(...ids);
         const before = { mine: stateOf(mine), theirs: stateOf(theirs) };
         const release = await focusWithoutRows(theirs);
 
-        await view.send(rowClick(type, action, mine));
-        await vi
-            .waitFor(
-                () =>
-                    expect(
-                        host.notices.some((notice) => notice.includes(REFUSED)) ||
-                            trace(theirs, before.theirs, view).length > 0,
-                    ).toBe(true),
-                { timeout: 8_000, interval: 200 },
-            )
-            .catch(() => undefined);
+        const [graph] = views;
+        for (const [index, view] of views.entries()) {
+            const kinds = [
+                ["deleteBranches", "deleteBranches"],
+                ...BRANCH_ACTION_VALUES.map((action) => ["branchAction", action]),
+                ...["open", "delete", "lock", "unlock", "move"].map((action) => [
+                    "worktreeAction",
+                    action,
+                ]),
+                ...COMMIT_ACTION_VALUES.map((action) => ["commitAction", action]),
+            ];
+            for (const [type, action] of kinds)
+                await expectRefused(
+                    view,
+                    rowClick(view, type, action, mine),
+                    `${ids[index]} ${type} ${action}`,
+                );
+        }
+        const rows = graph.rows.length;
+        await graph.send({ type: "ready" });
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows, sent once more",
+        );
+        const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
+            graph,
+            "branchAction",
+            "deleteBranch",
+            mine,
+        ) as Record<string, unknown>;
+        await expectRefused(graph, unnamed, "a row that names no repository");
         await settle();
         release();
 
-        expect(trace(theirs, before.theirs, view), "it ran in the other repository").toEqual([]);
+        expect(trace(theirs, before.theirs, views), "it ran in the other repository").toEqual([]);
         expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
-        expect(host.notices.join("\n"), "the user was not told").toContain(REFUSED);
     });
 
-    it.each([
-        ["branchAction", "deleteBranch"],
-        ["deleteBranches", "deleteBranches"],
-        ["worktreeAction", "delete"],
-        ["commitAction", "revertCommit"],
-    ])("control: %s %s works while its repository stays active", async (type, action) => {
-        const { mine, theirs, view } = await viewOnMine("intelligit.commitGraph");
-        const before = { mine: stateOf(mine), theirs: stateOf(theirs) };
+    // Its page draws no graph, so these messages come from no row and nobody waits for an answer.
+    it("does not reach it from the commit panel", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
+        const before = stateOf(theirs);
+        const release = await focusWithoutRows(theirs);
 
-        await view.send(rowClick(type, action, mine));
+        for (const [type, action] of [
+            ["branchAction", "deleteBranch"],
+            ["commitAction", "revertCommit"],
+        ])
+            await views[0].send(rowClick(views[0], type, action, mine));
+        await vi
+            .waitFor(() => expect(trace(theirs, before, views)).not.toEqual([]), {
+                timeout: 4_000,
+                interval: 200,
+            })
+            .catch(() => undefined);
+        release();
 
-        await vi.waitFor(() => expect(trace(mine, before.mine, view)).not.toEqual([]), {
-            timeout: 8_000,
-            interval: 200,
-        });
-        expect(stateOf(theirs)).toEqual(before.theirs);
+        expect(trace(theirs, before, views), "it ran in the other repository").toEqual([]);
+    });
+
+    it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        void host.commands.get("intelligit.refresh")?.();
+        await held;
+        const { Uri } = await import("vscode");
+        host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+        await vi.waitFor(
+            () =>
+                expect(
+                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), theirs),
+                ).toBe(true),
+            { timeout: 10_000 },
+        );
+        release();
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("only-here"),
+            { timeout: 10_000 },
+        );
+        const before = stateOf(theirs);
+
+        const old = rowClick(view, "branchAction", "deleteBranch", mine);
+        await expectRefused(view, old, "a row of the slow refresh");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+
+        await host.commands.get("intelligit.refresh")?.();
+        await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
+        await vi.waitFor(
+            () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
+            { timeout: 8_000 },
+        );
+    });
+
+    it("control: works while its repository stays active", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const before = stateOf(theirs);
+        const works = async (click: object, name: string, done: () => boolean): Promise<void> => {
+            await view.send(click);
+            await vi.waitFor(() => expect(done(), `${name} did nothing`).toBe(true), {
+                timeout: 8_000,
+                interval: 200,
+            });
+        };
+        const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
+
+        // The rows a file watcher refresh brings must name their repository too.
+        git(mine, "branch", "watched");
+        refsChanged(mine);
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("watched"),
+            { timeout: 10_000 },
+        );
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "watched"),
+            "branchAction",
+            () => !has("watched"),
+        );
+        await works(
+            rowClick(view, "deleteBranches", "deleteBranches", mine),
+            "deleteBranches",
+            () => !has("develop"),
+        );
+        await works(
+            rowClick(view, "worktreeAction", "delete", mine),
+            "worktreeAction",
+            () => !stateOf(mine).worktrees.includes("-tree"),
+        );
+        await works(rowClick(view, "commitAction", "revertCommit", mine), "commitAction", () =>
+            git(mine, "log", "-1", "--format=%s").startsWith("Revert"),
+        );
+        expect(stateOf(theirs)).toEqual(before);
     });
 });
