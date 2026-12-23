@@ -164,6 +164,11 @@ describe("Drop Commit (#550)", () => {
         expect(told).toBe("Drop Commit is not available for ranges containing merge commits.");
     });
 
+    it("refuses the first commit of the repository", async () => {
+        expect(await drop("main~3")).toBe("Cannot drop the initial commit of the repository.");
+        expect(subjects("main")).toEqual(["four", "three", "two", "one"]);
+    });
+
     it("drops a commit made after a merge", async () => {
         git("switch", "-q", "-c", "side", "main~1");
         commit("side");
