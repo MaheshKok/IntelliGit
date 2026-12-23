@@ -7,6 +7,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const messages = vi.hoisted(() => [] as string[]);
+/** What happens while the question is open, and how often it was asked. */
+const question = vi.hoisted(() => ({ asked: 0, meanwhile: (): void => undefined }));
 
 vi.mock("vscode", () => ({
     l10n: {
@@ -14,7 +16,11 @@ vi.mock("vscode", () => ({
             message.replace(/\{(\w+)\}/g, (_, key: string) => args[key]),
     },
     window: {
-        showWarningMessage: async (_question: string, _options: object, yes: string) => yes,
+        showWarningMessage: async (_question: string, _options: object, yes: string) => {
+            question.asked++;
+            question.meanwhile();
+            return yes;
+        },
         showErrorMessage: (message: string) => void messages.push(message),
     },
 }));
@@ -30,6 +36,7 @@ import { ABSENT_GIT_CONFIG_GLOBAL } from "../../helpers/gitConfigIsolation";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const scratch: string[] = [];
+const refreshAll = vi.fn(async () => undefined);
 let repo: string;
 
 function git(...args: string[]): string {
@@ -53,7 +60,7 @@ async function drop(revision: string): Promise<string> {
         short: validatedHash.slice(0, 8),
         executor,
         gitOps: new GitOps(executor),
-        refreshAll: async () => undefined,
+        refreshAll,
     } as CommitActionContext);
     return messages.join("\n");
 }
@@ -62,6 +69,9 @@ beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", ABSENT_GIT_CONFIG_GLOBAL);
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
+    question.asked = 0;
+    question.meanwhile = () => undefined;
+    refreshAll.mockClear();
     repo = mkdtempSync(path.join(tmpdir(), "ig-550-"));
     scratch.push(repo);
     git("init", "-q", "-b", "main");
@@ -84,6 +94,7 @@ describe("Drop Commit (#550)", () => {
         expect(subjects("main"), "the branch still has the commit").toEqual(left);
         expect(branch(), "HEAD left the branch").toBe("main");
         expect(git("status", "--porcelain")).toBe("");
+        expect(refreshAll).toHaveBeenCalledOnce();
     });
 
     it("says so on a conflict, and aborting brings everything back", async () => {
@@ -93,8 +104,10 @@ describe("Drop Commit (#550)", () => {
         const told = await drop("main~2");
 
         expect(told).toContain("Failed to drop commit:");
+        expect(told).toContain("could not apply");
         expect(told).toContain("Run 'git rebase --abort' to recover.");
         expect(told).not.toContain("Dropped");
+        expect(refreshAll).toHaveBeenCalledOnce();
         git("rebase", "--abort");
         expect(branch(), "HEAD left the branch").toBe("main");
         expect(git("rev-parse", "HEAD")).toBe(before);
@@ -111,7 +124,66 @@ describe("Drop Commit (#550)", () => {
         expect(subjects("main")).toEqual(["four", "three", "two", "one"]);
     });
 
-    it("drops nothing and keeps unsaved work", async () => {
+    it("refuses when a later merge would be lost", async () => {
+        git("switch", "-q", "-c", "side", "main~1");
+        commit("side");
+        git("switch", "-q", "main");
+        git("merge", "-q", "--no-commit", "side");
+        commit("join", "by-hand.txt");
+        const before = git("rev-parse", "main");
+
+        const told = await drop("main~2");
+
+        expect(git("rev-parse", "main"), "the merge is gone").toBe(before);
+        expect(told).toBe("Drop Commit is not available for ranges containing merge commits.");
+        expect(question.asked, "asked although it cannot be done").toBe(0);
+    });
+
+    it("drops a commit made after a merge", async () => {
+        git("switch", "-q", "-c", "side", "main~1");
+        commit("side");
+        git("switch", "-q", "main");
+        git("merge", "-q", "--no-edit", "side");
+        commit("five");
+        commit("six");
+
+        expect(await drop("main~1")).toMatch(/^Dropped \w{8} from history\.$/);
+
+        expect(subjects("main").slice(0, 2)).toEqual(["six", "Merge branch 'side'"]);
+    });
+
+    it.each([
+        [
+            "another branch is checked out",
+            () => {
+                git("switch", "-q", "other");
+            },
+        ],
+        [
+            "another branch with the same commits is checked out",
+            () => {
+                git("switch", "-q", "-c", "twin");
+            },
+        ],
+        ["the branch gets a commit", () => commit("meanwhile")],
+    ])("changes nothing when %s while the question is open", async (_, meanwhile) => {
+        git("branch", "other", "main~1");
+        let after = "";
+        const state = (): string =>
+            git("for-each-ref", "--format=%(refname) %(objectname)") + branch();
+        question.meanwhile = () => {
+            meanwhile();
+            after = state();
+        };
+
+        const told = await drop("main~2");
+
+        expect(state(), "a branch was rewritten").toBe(after);
+        expect(told).toBe("HEAD changed before the rebase started.");
+    });
+
+    it.each([false, true])("drops nothing and keeps unsaved work (autostash: %s)", async (on) => {
+        git("config", "rebase.autoStash", String(on));
         writeFileSync(path.join(repo, "one.txt"), "unsaved\n");
 
         const told = await drop("main~1");
