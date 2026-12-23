@@ -54,8 +54,8 @@ export type {
 /**
  * Branch context-menu action discriminants accepted from graph webviews.
  *
- * These values are forwarded as `intelligit.${action}` command suffixes after
- * the host validates the selected branch still exists, so each value must stay
+ * These values are forwarded as `intelligit.${action}` command suffixes, and the
+ * command then checks that the branch still exists, so each value must stay
  * aligned with the branch menu producer and registered VS Code command IDs.
  */
 export const BRANCH_ACTION_VALUES = [
@@ -169,7 +169,7 @@ export type CommitGraphOutbound =
           type: "branchAction";
           /** Validated against `BRANCH_ACTION_VALUES` before command dispatch. */
           action: BranchAction;
-          /** Git branch action name from the latest branch list; host ignores missing branches. */
+          /** Branch name from the shown list; the host looks it up in Git and reports a missing one. */
           branchName: string;
       }
     | {
