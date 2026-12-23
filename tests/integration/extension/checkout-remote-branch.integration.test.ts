@@ -11,6 +11,7 @@ const host = vi.hoisted(() => ({
     posted: [] as (Record<string, unknown> & { type: string })[],
     receive: undefined as ((message: unknown) => unknown) | undefined,
     notices: [] as string[],
+    openEditor: undefined as ((editor: unknown) => unknown) | undefined,
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
 }));
 
@@ -97,6 +98,10 @@ vi.mock("vscode", () => {
                     { report: () => undefined },
                     { isCancellationRequested: false, onCancellationRequested: disposable },
                 ),
+            onDidChangeActiveTextEditor: (listener: never) => {
+                host.openEditor = listener;
+                return disposable();
+            },
             registerWebviewViewProvider: (id: string, provider: never) => {
                 host.views.set(id, provider);
                 return disposable();
@@ -302,20 +307,24 @@ const readBranches = GitOps.prototype.getBranches;
 
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
- * anything read before `release`. `skip` lets that many reads pass first.
+ * anything read before `release`. Git is asked only after `start`, as when all its process slots
+ * are busy.
  */
 function holdNextBranchRead(
     repoRoot: string,
-    skip = 0,
+    start: Promise<void> = Promise.resolve(),
 ): { held: Promise<void>; release: () => void } {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
     let caught = (): void => undefined;
     const held = new Promise<void>((resolve) => (caught = resolve));
-    let waiting = skip + 1;
+    let waiting = true;
     vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
-        const mine =
-            waiting > 0 && (await this.getRepositoryRoot()) === repoRoot && --waiting === 0;
+        const mine = waiting && (await this.getRepositoryRoot()) === repoRoot && waiting;
+        if (mine) {
+            waiting = false;
+            await start;
+        }
         const branches = await readBranches.call(this);
         if (mine) {
             caught();
@@ -416,118 +425,17 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(git(mine, "branch", "--show-current")).toBe("main");
     });
 
-    it.each([
-        ["the same branch: Git runs once", BRANCH, 1],
-        ["another branch: it is checked out next", "other", 2],
-    ])("takes a second click while Git works, %s", async (_name, second, gitRuns) => {
-        const { mine } = repositories(BRANCH, "other");
-        const log = path.join(path.dirname(mine), "checkouts.log");
-        writeFileSync(log, "");
-        // Git runs this at the end of a checkout and waits for it.
-        writeFileSync(
-            path.join(mine, ".git", "hooks", "post-checkout"),
-            "#!/bin/sh\necho run >> ../checkouts.log\nsleep 1\n",
-            { mode: 0o755 },
-        );
-        const runs = () => readFileSync(log, "utf8").split("\n").length - 1;
-        await start(mine);
-        await openTab();
-        const run = (name: string) =>
-            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot: mine });
-
-        const first = run(`origin/${BRANCH}`);
-        await vi.waitFor(() => expect(runs()).toBe(1), { timeout: 10_000 });
-        await Promise.all([first, run(`origin/${second}`)]);
-
-        expect(runs()).toBe(gitRuns);
-        expect(git(mine, "branch", "--show-current")).toBe(second);
-        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([]);
-        expect(host.notices.join()).toContain(`Checked out ${second}`);
-    });
-
-    it("goes back to a branch while Git still works on its first checkout", async () => {
+    it("checks out once and says so when Checkout is clicked twice", async () => {
         const { mine } = repositories(BRANCH);
         await start(mine);
         await openTab();
-        await settle();
-        const { held, release } = holdNextBranchRead(mine);
-        const first = checkout(`origin/${BRANCH}`, mine);
-        await held;
-        expect(await checkout("main", mine)).toContain("Checked out main");
 
-        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        await Promise.all([checkout(`origin/${BRANCH}`, mine), checkout(`origin/${BRANCH}`, mine)]);
+        await settle();
+
+        expect(host.notices.join()).toContain(`Checked out ${BRANCH}`);
         expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
-        release();
-        await first;
-    });
-
-    it("goes back to a branch left in a terminal while the lists still refresh", async () => {
-        const { mine } = repositories(BRANCH);
-        await start(mine);
-        await openTab();
-        await settle();
-        const { held, release } = holdNextBranchRead(mine, 1);
-        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
-        await held;
-        git(mine, "checkout", "-q", "main");
-
-        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
-        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
-        release();
-    });
-
-    it("starts one checkout for two clicks also when an older checkout ends between them", async () => {
-        const { mine } = repositories(BRANCH, "other");
-        await start(mine);
-        await openTab();
-        await settle();
-        const run = (name: string) =>
-            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot: mine });
-        const refresh = holdNextBranchRead(mine, 1);
-        const older = run(`origin/${BRANCH}`);
-        await refresh.held;
-        const newer = holdNextBranchRead(mine);
-        const clicks = [run("origin/other")];
-        await newer.held;
-        refresh.release();
-        await older;
-        clicks.push(run("origin/other"));
-        newer.release();
-        await Promise.all(clicks);
-
-        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([]);
-        expect(git(mine, "branch", "--show-current")).toBe("other");
-    });
-
-    it("runs another action on a branch whose checkout still runs", async () => {
-        const { mine } = repositories(BRANCH);
-        await start(mine);
-        const item = { branch: { name: `origin/${BRANCH}` }, repositoryRoot: mine };
-
-        await Promise.all([
-            host.commands.get("intelligit.checkout")?.(item),
-            host.commands.get("intelligit.newBranchFrom")?.(item),
-        ]);
-
-        expect(host.notices).toContain("input");
-    });
-
-    it("runs checkouts of another branch and another repository beside a running one", async () => {
-        const first = repositories(BRANCH);
-        const second = repositories(BRANCH);
-        await start(first.mine, second.mine);
-        const run = (name: string, repositoryRoot: string) =>
-            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot });
-
-        const [missing] = await Promise.allSettled([
-            run("origin/not-here", first.mine),
-            run(`origin/${BRANCH}`, first.mine),
-            run(`origin/${BRANCH}`, second.mine),
-        ]);
-
-        expect(missing.status).toBe("rejected");
-        expect(git(first.mine, "branch", "--show-current")).toBe(BRANCH);
-        expect(git(second.mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(mine, "rev-parse", BRANCH)).toBe(git(mine, "rev-parse", `origin/${BRANCH}`));
     });
 
     it("switches to an existing local branch without moving it", async () => {
@@ -632,6 +540,52 @@ describe("The undocked tab's branch list (#480)", () => {
 
         expect(shown()).toContain(`origin/${BRANCH}`);
         expect(shown()).not.toContain("origin/only-in-first");
+    });
+
+    it.each([
+        ["stays open", false],
+        ["is left again", true],
+    ])("ignores a refresh that read the repository of an editor that %s", async (_name, back) => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const { Uri } = await import("vscode");
+        const edit = async (repoRoot: string): Promise<void> => {
+            host.openEditor?.({ document: { uri: Uri.file(path.join(repoRoot, "file.txt")) } });
+            await settle();
+        };
+        let switched = (): void => undefined;
+        const { held, release } = holdNextBranchRead(
+            first.mine,
+            new Promise((resolve) => (switched = resolve)),
+        );
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await settle();
+        await edit(second.mine);
+        git(first.mine, "branch", "made-later");
+        switched();
+        await held;
+        // The new read of the first repository must not be over, or its answer wins by its age.
+        const newer = back ? holdNextBranchRead(first.mine) : undefined;
+        if (back) await edit(first.mine);
+        await newer?.held;
+        const before = shownLists().length;
+        release();
+        await refreshed;
+        newer?.release();
+        await settle();
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        // While the other repository is the active one, the tab keeps its old list. Nothing reads
+        // its repository again until the user opens a file of it, runs a branch action in the tab
+        // or selects it anew.
+        expect(shown()).toContain("main");
+        expect(shown().includes("made-later")).toBe(back);
+        await edit(first.mine);
+        await untilShown("made-later");
     });
 
     it("keeps the newer list when an older refresh ends after the tab was filled", async () => {

@@ -721,7 +721,7 @@ export async function activateRepositoryMode(
         afterBranchDataApplied?: () => Promise<void>,
     ): Promise<boolean> => {
         if (!shouldContinue()) return false;
-        const root = repoRoot;
+        const switchSeq = repositorySwitchSeq;
         const undockedRead = ++undockedReadSeq;
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const [branches, refreshedWorktrees] = await Promise.all([
@@ -752,7 +752,12 @@ export async function activateRepositoryMode(
             refreshService.refreshMergeConflicts(shouldContinue),
         ];
         const panel = undocked;
-        if (panel && showUndockedRepositoryData(panel, root, undockedRead, undockedData)) {
+        // After a switch the shared Git runner may have read the new repository.
+        if (
+            panel &&
+            switchSeq === repositorySwitchSeq &&
+            showUndockedRepositoryData(panel, repoRoot, undockedRead, undockedData)
+        ) {
             refreshes.push(panel.refresh(() => shouldContinue() && undocked === panel));
         }
         await Promise.all(refreshes);
