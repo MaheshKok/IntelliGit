@@ -62,10 +62,12 @@ vi.mock("vscode", () => {
     });
     const notice =
         (level: string) =>
-        async (message: string, ...rest: (string | { modal?: boolean })[]) => {
+        async (message: string, ...rest: (string | { modal?: boolean; detail?: string })[]) => {
             const buttons = rest.filter((item) => typeof item === "string");
-            const modal = rest.some((item) => typeof item === "object" && item.modal);
-            host.notices.push(`${modal ? "question" : level}: ${message}`);
+            const options = rest.find((item) => typeof item === "object");
+            const modal = options?.modal;
+            const text = [message, options?.detail].filter(Boolean).join("\n");
+            host.notices.push(`${modal ? "question" : level}: ${text}`);
             return modal && host.agree ? buttons[0] : undefined;
         };
     const settings = new Map<string, unknown>();
@@ -1400,5 +1402,84 @@ describe("A docked action after another repository became active (#544)", () => 
             git(mine, "log", "-1", "--format=%s").startsWith("Revert"),
         );
         expect(stateOf(theirs)).toEqual(before);
+    });
+});
+
+describe("Deleting the branches selected in the graph (#551)", () => {
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    const questions = () => host.notices.filter((notice) => notice.startsWith("question: "));
+
+    /** Chooses Delete for `names`, and answers what is asked with Delete or with Cancel. */
+    async function choose(names: string[], answer: "Delete" | "Cancel", made: string[] = []) {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        for (const name of made) git(mine, "branch", name);
+        if (made.length > 0) refsChanged(mine);
+        await vi.waitFor(
+            () => {
+                const rows = JSON.stringify(newest(views[0], "setBranches"));
+                for (const name of made) expect(rows).toContain(`"${name}"`);
+            },
+            { timeout: 10_000 },
+        );
+        const branches = () => [stateOf(mine).refs, git(mine, "ls-remote", "origin")];
+        const before = branches();
+        host.agree = answer === "Delete";
+        await views[0].send({
+            ...rowClick(views[0], "deleteBranches", "deleteBranches", mine),
+            branches: names.map((name) => ({ name })),
+        });
+        await vi.waitFor(() => expect(host.notices).not.toEqual([]), { timeout: 10_000 });
+        await settle();
+        return { before, after: branches() };
+    }
+
+    it.each([
+        [["develop", "origin/feature"], "Delete these branches?\ndevelop\norigin/feature"],
+        [["develop"], "Delete branch develop?"],
+        [["origin/feature"], "Delete branch origin/feature?"],
+    ])("asks once for %j, and Cancel deletes nothing, also on the server", async (names, text) => {
+        const { before, after } = await choose(names, "Cancel");
+        expect(after, "deleted although nobody said Delete").toEqual(before);
+        expect(questions()).toEqual([`question: ${text}`]);
+    });
+
+    it("deletes them all after one Delete", async () => {
+        const { before, after } = await choose(["develop", "origin/feature"], "Delete");
+        expect(before[0]).toContain("refs/heads/develop ");
+        expect(before[1]).toContain("refs/heads/feature");
+        expect(after[0]).not.toContain("refs/heads/develop ");
+        expect(after[1]).not.toContain("refs/heads/feature");
+        expect(questions()).toHaveLength(1);
+    });
+
+    it.each([
+        [20, "question: Delete these branches?"],
+        [21, "error: Delete Branches supports at most 20 branches at once."],
+    ])("deletes %i branches only when one question can name them all", async (count, told) => {
+        const old = Array.from({ length: count - 1 }, (_, index) => `old-${index + 1}`);
+        const { before, after } = await choose(["origin/feature", ...old], "Delete", old);
+        expect(host.notices[0]?.split("\n")[0]).toBe(told);
+        if (count > 20) {
+            expect(after, "deleted without a question that names them").toEqual(before);
+            expect(questions()).toEqual([]);
+        } else {
+            expect(questions()).toEqual([`${told}\norigin/feature\n${old.join("\n")}`]);
+            expect(after[0]).not.toContain("refs/heads/old-");
+            expect(after[1]).not.toContain("refs/heads/feature");
+        }
+    });
+
+    it.each([
+        ["the current one", "main", "Cannot delete the current branch"],
+        ["one with a worktree", "treed", "Cannot delete 'treed'"],
+        ["one that is not merged", "feature", "Cannot delete unmerged branches: feature"],
+    ])("asks nothing when the selection has %s", async (_, name, refusal) => {
+        const { before, after } = await choose(["develop", name], "Delete");
+        expect(after).toEqual(before);
+        expect(questions()).toEqual([]);
+        expect(host.notices.join("\n")).toContain(refusal);
     });
 });
