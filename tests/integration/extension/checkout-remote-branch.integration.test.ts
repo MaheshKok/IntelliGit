@@ -51,6 +51,8 @@ vi.mock("vscode", () => {
         toString: () => `${scheme}://${fsPath}`,
     });
     const notice = (level: string) => async (message: string) => {
+        // An extension of an earlier test, still reading its deleted repository.
+        if (/^Git log error: spawn .* ENOENT$/.test(message)) return undefined;
         host.notices.push(`${level}: ${message}`);
     };
     const settings = new Map<string, unknown>();
@@ -424,6 +426,24 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
     });
 
+    it("runs checkouts of another branch and another repository beside a running one", async () => {
+        const first = repositories(BRANCH);
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        const run = (name: string, repositoryRoot: string) =>
+            host.commands.get("intelligit.checkout")?.({ branch: { name }, repositoryRoot });
+
+        const [missing] = await Promise.allSettled([
+            run("origin/not-here", first.mine),
+            run(`origin/${BRANCH}`, first.mine),
+            run(`origin/${BRANCH}`, second.mine),
+        ]);
+
+        expect(missing.status).toBe("rejected");
+        expect(git(first.mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(second.mine, "branch", "--show-current")).toBe(BRANCH);
+    });
+
     it("switches to an existing local branch without moving it", async () => {
         const { mine } = repositories(BRANCH);
         git(mine, "branch", "--no-track", BRANCH, "main");
@@ -445,6 +465,10 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(await checkout(`origin/${BRANCH}`, mine)).toMatch(/^error: Checkout failed: /);
         expect(git(mine, "branch", "--show-current")).toBe("main");
         expect(readFileSync(path.join(mine, "file.txt"), "utf8")).toBe("my work\n");
+
+        git(mine, "commit", "-qam", "my work");
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
     });
 
     it("offers to open a worktree that was added while the tab was open", async () => {
