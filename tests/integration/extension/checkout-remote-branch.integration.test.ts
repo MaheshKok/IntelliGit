@@ -1095,6 +1095,7 @@ describe("A docked action after another repository became active (#544)", () => 
                 );
         }
         const rows = graph.rows.length;
+        await graph.send({ type: "loadMore" });
         await graph.send({ type: "ready" });
         await vi.waitFor(() =>
             expect(graph.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
@@ -1116,6 +1117,10 @@ describe("A docked action after another repository became active (#544)", () => 
 
         expect(trace(theirs, before.theirs, views), "it ran in the other repository").toEqual([]);
         expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
+        expect(
+            graph.rows.slice(rows).filter((row) => row.append),
+            "commits of one repository were added to the list of another",
+        ).toEqual([]);
     });
 
     // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
@@ -1187,6 +1192,28 @@ describe("A docked action after another repository became active (#544)", () => 
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
     });
 
+    it("control: works after the same repository was selected again during a refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await host.commands.get("intelligit.selectRepository")?.();
+        release();
+        await refreshed;
+        await settle();
+
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the click was refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: 8_000 },
+        );
+        expect(stateOf(theirs).refs, "the other one was selected").toContain("refs/heads/develop ");
+    });
+
     it("control: works while its repository stays active", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
@@ -1206,6 +1233,8 @@ describe("A docked action after another repository became active (#544)", () => 
             "branchAction on the first rows",
             () => !has("extra"),
         );
+        await view.send({ type: "loadMore" });
+        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
         // The rows a file watcher refresh brings must name their repository too.
         git(mine, "branch", "watched");
         refsChanged(mine);

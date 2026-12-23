@@ -119,6 +119,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     private worktrees: GitWorktree[] = [];
     /** The repository `branches` and `worktrees` were read from; absent when that is not certain. */
     private branchesRepoKey: string | undefined;
+    /** The repository of the commit page shown. */
+    private pageRepoKey: string | undefined;
     private selectedCommitDetail: CommitDetail | null = null;
     private commitDetailLoading = false;
     private readonly commitChecks: CommitChecksCoordinator;
@@ -991,6 +993,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             ]);
             if (requestId === this.requestSeq && shouldContinue()) {
                 this.offset = commits.length;
+                this.pageRepoKey = pageRepoKey;
                 this.replaceCommitCheckHashScope(commits, unpushedHashes);
                 this.postToWebview({
                     type: "loadCommits",
@@ -1017,10 +1020,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      *
      * The loading guard prevents duplicate webview `loadMore` messages from racing the same
      * offset, while `requestSeq` still discards results that lose to a full reload or filter
-     * change before they complete.
+     * change before they complete. Nothing is added to the page of another repository, which stays
+     * shown until the rows of the new one arrive.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore) return;
+        if (this.loadingMore || this.pageRepoKey !== this.rowsRepoKey()) return;
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {

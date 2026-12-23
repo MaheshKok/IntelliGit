@@ -18,9 +18,9 @@ function receive(data: Record<string, unknown>): void {
     });
 }
 
-function showRepository(selectedRepositoryRoot: string): void {
-    const repositories = ["/A", "/B"].map((root) => ({ root, label: root }));
-    receive({ type: "repositories", repositories, selectedRepositoryRoot });
+function showRepositories(...roots: string[]): void {
+    const repositories = roots.map((root) => ({ root, label: root }));
+    receive({ type: "repositories", repositories, selectedRepositoryRoot: roots[0] });
 }
 
 function rowWith(text: string, selector: string): HTMLElement {
@@ -64,7 +64,7 @@ beforeEach(async () => {
         await import("../../../src/webviews/react/UndockedApp");
     });
     await flush();
-    showRepository("/A");
+    showRepositories("/A", "/B");
     const branch = { isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
     receive({
         type: "setBranches",
@@ -128,13 +128,12 @@ describe("A menu of the tab whose repository is removed (#544)", () => {
         postMessage.mockClear();
 
         open();
-        showRepository("/B");
+        showRepositories("/B");
         await flush();
         pick();
 
-        expect(
-            actions().filter(({ repositoryRoot }) => repositoryRoot === "/B"),
-            "a menu opened on a row of A acted on B",
-        ).toEqual([]);
+        expect(actions(), "a menu opened on a row of A no longer names A").toEqual([
+            expect.objectContaining({ repositoryRoot: "/A" }),
+        ]);
     });
 });

@@ -718,11 +718,11 @@ export async function activateRepositoryMode(
     };
 
     /**
-     * Shows the current branches in the docked views. After a switch since `readSeq` the shared Git
-     * runner may have read either repository: such rows carry no name, so a click on them is refused.
+     * Shows the current branches in the docked views. When the repository changed since `readSeq` the
+     * shared Git runner may have read either one: such rows carry no name, so a click is refused.
      */
     const showCurrentBranches = (readSeq: number): void => {
-        const root = readSeq === repositorySwitchSeq ? repoRoot : undefined;
+        const root = readSeq === repositoryChangeSeq ? repoRoot : undefined;
         commitGraph.setBranches(currentBranches, currentWorktrees, root);
         sidebarGraph.setBranches(currentBranches, currentWorktrees, root);
         commitPanel.setBranches(currentBranches);
@@ -740,6 +740,7 @@ export async function activateRepositoryMode(
     ): Promise<boolean> => {
         if (!shouldContinue()) return false;
         const switchSeq = repositorySwitchSeq;
+        const readSeq = repositoryChangeSeq;
         const undockedRead = ++undockedReadSeq;
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const [branches, refreshedWorktrees] = await Promise.all([
@@ -753,7 +754,7 @@ export async function activateRepositoryMode(
         currentWorktrees = refreshedWorktrees;
         currentBranches = worktreeService.decorateBranches(branches);
         const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
-        showCurrentBranches(switchSeq);
+        showCurrentBranches(readSeq);
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {
             if (!shouldContinue()) return false;
@@ -786,6 +787,8 @@ export async function activateRepositoryMode(
 
     let activeEditorSwitchSeq = 0;
     let repositorySwitchSeq = 0;
+    /** Unlike `repositorySwitchSeq` not raised when the active repository is selected again. */
+    let repositoryChangeSeq = 0;
     let activeEditorSelectionWrite = Promise.resolve();
     type ActiveRepositorySwitchOptions = {
         fromActiveEditor?: boolean;
@@ -831,6 +834,7 @@ export async function activateRepositoryMode(
         if (!shouldContinue()) return;
 
         if (repoRoot !== repository.root) {
+            repositoryChangeSeq++;
             pendingRebaseDialogRequests.cancelForOrigins(
                 [commitGraph, sidebarGraph, commitPanel],
                 repoRoot,
@@ -1739,7 +1743,7 @@ export async function activateRepositoryMode(
         refreshAfterMutation: () => getRefreshService().refreshCommitPanels(),
     });
 
-    const initialReadSeq = repositorySwitchSeq;
+    const initialReadSeq = repositoryChangeSeq;
     try {
         currentWorktrees = await worktreeService.refresh();
     } catch (err) {
