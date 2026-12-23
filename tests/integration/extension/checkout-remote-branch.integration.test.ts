@@ -1518,6 +1518,39 @@ describe("A docked action after another repository became active (#544)", () => 
         expect(subjects(mine), "it did not run in its own repository").toEqual(["second", "first"]);
     });
 
+    it.each(["abort", "start"])(
+        "%s of a rebase looks at its own repository when another one is active by then (#560)",
+        async (action) => {
+            const { mine, theirs, views } = await viewsOnMine(
+                "intelligit.commitGraph",
+                "intelligit.commitPanel",
+            );
+            const [graph, panel] = views;
+            const answer = action === "start" ? await dropNewest(graph, mine) : undefined;
+            // Only one of them is in a rebase, so a look at the other one gives the wrong answer.
+            pauseRebase(answer ? theirs : mine, false);
+            const read = GitOps.prototype.getGitDirectories;
+            let release: Promise<() => void> | undefined;
+            vi.spyOn(GitOps.prototype, "getGitDirectories").mockImplementation(async function (
+                this: GitOps,
+            ) {
+                await (release ??= focusWithoutRows(theirs));
+                return read.call(this);
+            });
+
+            if (answer) void graph.send(answer);
+            else void panel.send({ type: "abortRebase", repositoryRoot: mine });
+            await vi.waitFor(
+                () =>
+                    answer
+                        ? expect(subjects(mine), "no rebase").toEqual(["second", "first"])
+                        : expect(isPaused(mine), "still in a rebase").toBe(false),
+                { timeout: 10_000 },
+            );
+            (await release)?.();
+        },
+    );
+
     it("the force push offered after a rebase works when another repository is active (#560)", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
