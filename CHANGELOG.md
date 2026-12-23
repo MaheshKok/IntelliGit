@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.69] - 2026-12-23
+
+### Fixed
+
+- With several repositories open, a click in the docked graph or in the side bar graph can no longer change the wrong repository. Before, when you opened a file of another repository, the graph still showed the old branches and commits for a moment, and a Delete, Push or Reset clicked there ran in the other repository. Now nothing is changed and a message tells you why. Refresh in the view's title loads the right rows.
+- Selections and open menus are cleared when the shown repository changes, also in the IntelliGit tab. A refresh of the same repository keeps them.
+- Load More no longer adds commits of one repository to the list of another.
+
 ## [0.43.68] - 2026-12-23
 
 ### Fixed
