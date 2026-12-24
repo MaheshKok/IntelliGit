@@ -170,7 +170,7 @@ describe("checkoutBranch", () => {
             branch: "feature/x",
         });
 
-        expect(executor.run).toHaveBeenCalledWith(["checkout", "feature/x"]);
+        expect(executor.run).toHaveBeenCalledWith(["checkout", "feature/x", "--"]);
     });
 
     it("returns an open-worktree signal instead of checking out a branch from another worktree", async () => {

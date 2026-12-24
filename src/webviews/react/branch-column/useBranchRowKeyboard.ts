@@ -6,11 +6,7 @@ import { isBranchAction, type BranchAction, type BranchRef } from "../../protoco
 import { matchesMenuShortcut } from "../shared/components/ContextMenu";
 import { isMacWebview } from "../shared/platform";
 import { getBranchMenuItems, getBulkBranchMenuItems } from "./menu";
-
-/** Map key that keeps a local branch and a same-named remote-tracking branch apart. */
-export function branchKey(name: string, isRemote: boolean): string {
-    return `${isRemote ? "remote" : "local"}:${name}`;
-}
+import { branchKey } from "./treeModel";
 
 /** Branch-column state and callbacks the row keyboard handler reads. */
 interface BranchRowKeyboardOptions {
@@ -43,7 +39,8 @@ export function useBranchRowKeyboard({
 }: BranchRowKeyboardOptions): (event: React.KeyboardEvent<HTMLElement>) => void {
     return useCallback(
         (event: React.KeyboardEvent<HTMLElement>) => {
-            if (event.defaultPrevented || menuOpen) return;
+            // A held key would repeat a push or a delete.
+            if (event.defaultPrevented || event.repeat || menuOpen) return;
             const target = event.target as HTMLElement;
             if (
                 target.isContentEditable ||

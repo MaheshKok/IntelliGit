@@ -293,7 +293,11 @@ describe("RefreshService refresh scheduling", () => {
         expect(deps.worktrees.refresh).toHaveBeenCalledTimes(1);
         expect(deps.worktrees.decorateBranches).toHaveBeenCalledWith(rawBranches);
         expect(deps.onBranchesUpdated).toHaveBeenCalledWith(decoratedBranches);
-        expect(deps.commitGraph.setBranches).toHaveBeenCalledWith(decoratedBranches, []);
+        expect(deps.commitGraph.setBranches).toHaveBeenCalledWith(
+            decoratedBranches,
+            [],
+            "/tmp/intelligit-refresh-test",
+        );
         expect(deps.commitPanel.setBranches).toHaveBeenCalledWith(decoratedBranches);
         service.dispose();
     });
@@ -315,6 +319,24 @@ describe("RefreshService refresh scheduling", () => {
         expect(deps.commitPanel.refreshSilent).toHaveBeenCalledTimes(1);
 
         service.dispose();
+    });
+
+    it("drops a branch read that ends after the service was replaced", async () => {
+        const { service, scheduler, deps } = makeService();
+        let answer!: (branches: Branch[]) => void;
+        vi.mocked(deps.gitOps.getBranches).mockReturnValue(
+            new Promise((resolve) => (answer = resolve)),
+        );
+        scheduler.scheduleRefreshEvent("git-refs");
+        await vi.advanceTimersByTimeAsync(500);
+        expect(deps.gitOps.getBranches).toHaveBeenCalledTimes(1);
+
+        service.dispose();
+        answer([makeBranch()]);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(deps.onBranchesUpdated).not.toHaveBeenCalled();
+        expect(deps.commitGraph.setBranches).not.toHaveBeenCalled();
     });
 
     it("refreshes docked and undocked commit panels silently for implicit updates", async () => {

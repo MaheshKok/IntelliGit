@@ -409,6 +409,21 @@ export async function activateRepositoryMode(
         )?.root ?? activeRepository.root;
     let undockedBranches: Branch[] = [];
     let undockedWorktrees: GitWorktree[] = [];
+    /** Numbers the reads for the tab in starting order. */
+    let undockedReadSeq = 0;
+    /** The newest read in the two lists above; reads with a lower number come too late. */
+    let undockedStoredRead = 0;
+    /** Whether the two lists above belong to the tab's repository. */
+    let undockedListsLoaded = false;
+    /**
+     * Gives the tab a repository. Reads that began earlier no longer count: they may hold an older
+     * state or, with a shared Git runner, another repository.
+     */
+    const setUndockedRepositoryRoot = (root: string): void => {
+        undockedSelectedRepositoryRoot = root;
+        undockedStoredRead = ++undockedReadSeq;
+        undockedListsLoaded = false;
+    };
     let undockedSelectionWrite = Promise.resolve();
     let undockedRuntime:
         | {
@@ -535,9 +550,7 @@ export async function activateRepositoryMode(
         if (
             !repositories.some((repository) => repository.root === undockedSelectedRepositoryRoot)
         ) {
-            undockedSelectedRepositoryRoot = resolveUndockedRepository(
-                activeRoot ?? undefined,
-            ).root;
+            setUndockedRepositoryRoot(resolveUndockedRepository(activeRoot ?? undefined).root);
             void context.workspaceState?.update(
                 UNDOCKED_SELECTED_REPOSITORY_KEY,
                 undockedSelectedRepositoryRoot,
@@ -591,6 +604,12 @@ export async function activateRepositoryMode(
                     currentWorktrees = worktrees;
                 },
                 getUndocked: () => undocked,
+                beginUndockedRead: () => {
+                    const read = ++undockedReadSeq;
+                    return (data) => {
+                        if (undocked) showUndockedRepositoryData(undocked, root, read, data);
+                    };
+                },
             },
             root,
         );
@@ -656,16 +675,37 @@ export async function activateRepositoryMode(
         };
     };
 
-    /** Stores undocked branch data only while the requesting panel and selected root still match. */
+    /**
+     * Stores undocked branch data only while the requesting panel and selected root still match.
+     *
+     * An answer that started before the stored one is dropped. Returns whether the stored lists
+     * are the captured root's.
+     */
     const commitUndockedRepositoryData = (
         panel: UndockedViewProvider,
         capturedRoot: string,
+        read: number,
         data: { branches: Branch[]; worktrees: GitWorktree[] },
     ): boolean => {
         if (undocked !== panel || getUndockedSelectedRepositoryRoot() !== capturedRoot)
             return false;
+        if (read < undockedStoredRead) return undockedListsLoaded;
+        undockedStoredRead = read;
+        undockedListsLoaded = true;
         undockedBranches = data.branches;
         undockedWorktrees = data.worktrees;
+        return true;
+    };
+
+    /** Stores and shows in one step, so a click is never checked against another list. */
+    const showUndockedRepositoryData = (
+        panel: UndockedViewProvider,
+        capturedRoot: string,
+        read: number,
+        data: { branches: Branch[]; worktrees: GitWorktree[] },
+    ): boolean => {
+        if (!commitUndockedRepositoryData(panel, capturedRoot, read, data)) return false;
+        panel.setBranches(undockedBranches, undockedWorktrees);
         return true;
     };
 
@@ -675,6 +715,17 @@ export async function activateRepositoryMode(
         sidebarGraph.clearCommitDetail(options);
         commitPanel.clearCommitDetail(options);
         commitInfo.clear(options);
+    };
+
+    /**
+     * Shows the current branches in the docked views. When the repository changed since `readSeq` the
+     * shared Git runner may have read either one: such rows carry no name, so a click is refused.
+     */
+    const showCurrentBranches = (readSeq: number): void => {
+        const root = readSeq === repositoryChangeSeq ? repoRoot : undefined;
+        commitGraph.setBranches(currentBranches, currentWorktrees, root);
+        sidebarGraph.setBranches(currentBranches, currentWorktrees, root);
+        commitPanel.setBranches(currentBranches);
     };
 
     /**
@@ -688,6 +739,9 @@ export async function activateRepositoryMode(
         afterBranchDataApplied?: () => Promise<void>,
     ): Promise<boolean> => {
         if (!shouldContinue()) return false;
+        const switchSeq = repositorySwitchSeq;
+        const readSeq = repositoryChangeSeq;
+        const undockedRead = ++undockedReadSeq;
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const [branches, refreshedWorktrees] = await Promise.all([
             gitOps.getBranches(),
@@ -699,9 +753,8 @@ export async function activateRepositoryMode(
         if (!shouldContinue()) return false;
         currentWorktrees = refreshedWorktrees;
         currentBranches = worktreeService.decorateBranches(branches);
-        commitGraph.setBranches(currentBranches, currentWorktrees);
-        sidebarGraph.setBranches(currentBranches, currentWorktrees);
-        commitPanel.setBranches(currentBranches);
+        const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
+        showCurrentBranches(readSeq);
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {
             if (!shouldContinue()) return false;
@@ -715,11 +768,13 @@ export async function activateRepositoryMode(
             commitPanel.refresh(shouldContinue),
             refreshService.refreshMergeConflicts(shouldContinue),
         ];
-        if (undocked && undockedSelectedRepositoryRoot === repoRoot) {
-            const panel = undocked;
-            undockedBranches = currentBranches;
-            undockedWorktrees = currentWorktrees;
-            panel.setBranches(currentBranches, currentWorktrees);
+        const panel = undocked;
+        // After a switch the shared Git runner may have read the new repository.
+        if (
+            panel &&
+            switchSeq === repositorySwitchSeq &&
+            showUndockedRepositoryData(panel, repoRoot, undockedRead, undockedData)
+        ) {
             refreshes.push(panel.refresh(() => shouldContinue() && undocked === panel));
         }
         await Promise.all(refreshes);
@@ -732,6 +787,8 @@ export async function activateRepositoryMode(
 
     let activeEditorSwitchSeq = 0;
     let repositorySwitchSeq = 0;
+    /** Unlike `repositorySwitchSeq` not raised when the active repository is selected again. */
+    let repositoryChangeSeq = 0;
     let activeEditorSelectionWrite = Promise.resolve();
     type ActiveRepositorySwitchOptions = {
         fromActiveEditor?: boolean;
@@ -777,6 +834,7 @@ export async function activateRepositoryMode(
         if (!shouldContinue()) return;
 
         if (repoRoot !== repository.root) {
+            repositoryChangeSeq++;
             pendingRebaseDialogRequests.cancelForOrigins(
                 [commitGraph, sidebarGraph, commitPanel],
                 repoRoot,
@@ -990,7 +1048,7 @@ export async function activateRepositoryMode(
         if (undocked) return undocked;
 
         const initialUndockedRepository = resolveUndockedRepository(undockedSelectedRepositoryRoot);
-        undockedSelectedRepositoryRoot = initialUndockedRepository.root;
+        setUndockedRepositoryRoot(initialUndockedRepository.root);
         const undockedExecutor = new GitExecutor(initialUndockedRepository.root, mutationGate);
         const undockedGitOps = new GitOps(undockedExecutor);
         const undockedWorktreeService = new WorktreeService(
@@ -1024,9 +1082,11 @@ export async function activateRepositoryMode(
                 selectedRepositoryRoot: initialUndockedRepository.root,
                 loadRepositoryData: async (capturedRoot) => {
                     const panel = undocked;
+                    const read = ++undockedReadSeq;
                     const data = await loadCurrentUndockedRepositoryData();
-                    if (panel) commitUndockedRepositoryData(panel, capturedRoot, data);
-                    return data;
+                    if (!panel || !commitUndockedRepositoryData(panel, capturedRoot, read, data))
+                        return data;
+                    return { branches: undockedBranches, worktrees: undockedWorktrees };
                 },
                 commitChecksService,
                 commitCiDetailService,
@@ -1046,7 +1106,7 @@ export async function activateRepositoryMode(
                             undockedSelectedRepositoryRoot,
                         );
                     }
-                    undockedSelectedRepositoryRoot = root;
+                    setUndockedRepositoryRoot(root);
                     undockedSelectionWrite = undockedSelectionWrite
                         .catch(() => undefined)
                         .then(async () => {
@@ -1098,13 +1158,11 @@ export async function activateRepositoryMode(
                 }
             }),
             undocked.onBranchAction(({ action, branchName, isRemote }) => {
-                const branch = undockedBranches.find(
-                    (b) => b.name === branchName && b.isRemote === isRemote,
-                );
-                if (!branch) return;
+                // Only the name and kind: the command looks the branch up in Git and reports a
+                // missing one.
                 void vscode.commands
                     .executeCommand(`intelligit.${action}`, {
-                        branch,
+                        branch: { name: branchName, isRemote },
                         repositoryRoot: getUndockedSelectedRepositoryRoot(),
                     })
                     .then(undefined, (error) => {
@@ -1119,7 +1177,14 @@ export async function activateRepositoryMode(
                 const worktree = undockedWorktrees.find(
                     (candidate) => candidate.path === worktreePath,
                 );
-                if (!worktree) return;
+                if (!worktree) {
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t(
+                            "The selected worktree is no longer available. Refresh the repository and try again.",
+                        ),
+                    );
+                    return;
+                }
                 if (action === "open") {
                     void vscode.commands.executeCommand("intelligit.openWorktree", {
                         branch: {
@@ -1389,11 +1454,12 @@ export async function activateRepositoryMode(
         const panel = undocked;
         const capturedRoot = getUndockedSelectedRepositoryRoot();
         if (!panel || !shouldContinue()) return;
+        const read = ++undockedReadSeq;
         // The panel can be replaced while loading; commit only to the requesting instance.
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const data = await loadCurrentUndockedRepositoryData();
-        if (!shouldContinue() || !commitUndockedRepositoryData(panel, capturedRoot, data)) return;
-        panel.setBranches(data.branches, data.worktrees);
+        if (!shouldContinue() || !showUndockedRepositoryData(panel, capturedRoot, read, data))
+            return;
         if (
             !shouldContinue() ||
             undocked !== panel ||
@@ -1678,15 +1744,14 @@ export async function activateRepositoryMode(
         refreshAfterMutation: () => getRefreshService().refreshCommitPanels(),
     });
 
+    const initialReadSeq = repositoryChangeSeq;
     try {
         currentWorktrees = await worktreeService.refresh();
     } catch (err) {
         console.error("Initial worktrees refresh failed:", err);
     }
     currentBranches = worktreeService.decorateBranches(await gitOps.getBranches());
-    commitGraph.setBranches(currentBranches, currentWorktrees);
-    sidebarGraph.setBranches(currentBranches, currentWorktrees);
-    commitPanel.setBranches(currentBranches);
+    showCurrentBranches(initialReadSeq);
     void headChecks?.onRepositoryChanged();
 
     commitPanel.refreshSilent().catch((err) => {

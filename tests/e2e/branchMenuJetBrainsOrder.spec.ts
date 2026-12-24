@@ -10,6 +10,11 @@ test.use({ scenario: "clean" });
 const FEATURE = "feature/awesome";
 const UPSTREAM = `origin/${FEATURE}`;
 const SEPARATOR = "|";
+/** The shortcut hints the menu shows on this platform, as JetBrains IDEs label them. */
+const HINTS =
+    process.platform === "darwin"
+        ? { push: "⇧⌘K", rename: "F2", delete: "⌫" }
+        : { push: "Ctrl+Shift+K", rename: "F2", delete: "Delete" };
 
 /** An English menu label with its `{placeholders}` filled the way the menu quotes branch names. */
 function label(key: keyof typeof enCatalog, args: Record<string, string> = {}): string {
@@ -41,6 +46,14 @@ async function expectLayout(menu: Locator, expected: string[]): Promise<void> {
             );
         })
         .toBe(true);
+}
+
+/** Asserts each labeled row of a menu level ends with its shortcut hint. */
+async function expectHints(menu: Locator, hints: Record<string, string>): Promise<void> {
+    const rows = await layout(menu);
+    for (const [rowLabel, hint] of Object.entries(hints)) {
+        expect(rows.find((row) => row.startsWith(rowLabel))).toBe(`${rowLabel}${hint}`);
+    }
 }
 
 async function featureRow(frame: FrameLocator): Promise<Locator> {
@@ -82,6 +95,11 @@ test("branch menu follows JetBrains order, with a working tracked-branch submenu
             label("branch.menu.rename"),
             label("branch.menu.delete"),
         ]);
+        await expectHints(root, {
+            [label("branch.menu.push")]: HINTS.push,
+            [label("branch.menu.rename")]: HINTS.rename,
+            [label("branch.menu.delete")]: HINTS.delete,
+        });
 
         await root
             .getByRole("menuitem", {
@@ -103,6 +121,7 @@ test("branch menu follows JetBrains order, with a working tracked-branch submenu
             SEPARATOR,
             label("branch.menu.delete"),
         ]);
+        await expectHints(submenu, { [label("branch.menu.delete")]: HINTS.delete });
         await page.screenshot({ path: testInfo.outputPath("tracked-branch-submenu.png") });
 
         // Delete in the submenu acts on the remote branch, never on the local one.

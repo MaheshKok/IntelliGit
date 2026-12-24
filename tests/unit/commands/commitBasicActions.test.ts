@@ -7,9 +7,14 @@
 // progress wrapper, and the Git-touching gitHelpers collaborators are mocked;
 // the pure ref-name validators and getErrorMessage run for real.
 
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { fixtureJoin, fixturePath } from "../../helpers/fixturePaths";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const vscodeMock = vi.hoisted(() => ({
     l10n: {
@@ -85,7 +90,7 @@ import {
     resolveTrackedRemoteBranch,
 } from "../../../src/services/gitHelpers";
 import type { CommitActionContext } from "../../../src/commands/commitActionContext";
-import type { GitExecutor } from "../../../src/git/executor";
+import { GitExecutor } from "../../../src/git/executor";
 import type { GitOps } from "../../../src/git/operations";
 import type { Branch } from "../../../src/types";
 
@@ -307,7 +312,7 @@ describe("checkoutRevision", () => {
         warn.mockResolvedValue("Checkout");
         const ctx = makeCtx();
         await checkoutRevision(ctx);
-        expect(runOf(ctx)).toHaveBeenCalledWith(["checkout", HASH]);
+        expect(runOf(ctx)).toHaveBeenCalledWith(["checkout", HASH, "--"]);
         expect(info).toHaveBeenCalledTimes(1);
         expect(refreshOf(ctx)).toHaveBeenCalledTimes(1);
     });
@@ -319,6 +324,53 @@ describe("checkoutRevision", () => {
         await checkoutRevision(ctx);
         expect(errorMsg).toHaveBeenCalledTimes(1);
         expect(refreshOf(ctx)).toHaveBeenCalledTimes(1);
+    });
+
+    describe("with real Git", () => {
+        const GONE = "deadbeef";
+        let repo = "";
+        const file = () => path.join(repo, GONE);
+        const git = (...args: string[]) =>
+            execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+
+        beforeEach(() => {
+            repo = mkdtempSync(path.join(tmpdir(), "ig-checkout-revision-"));
+            git("init", "-q", "-b", "main");
+            git("config", "user.email", "test@example.com");
+            git("config", "user.name", "Test");
+            git("config", "core.autocrlf", "false");
+            writeFileSync(file(), "saved\n");
+            git("add", ".");
+            git("commit", "-qm", "one");
+            warn.mockResolvedValue("Checkout");
+        });
+
+        afterEach(() => removeScratchDirectories(repo));
+
+        it("keeps unsaved work in a file named like a commit that is gone", async () => {
+            writeFileSync(file(), "my work\n");
+
+            await checkoutRevision(
+                makeCtx({ executor: new GitExecutor(repo), validatedHash: GONE, short: GONE }),
+            );
+
+            expect(readFileSync(file(), "utf8")).toBe("my work\n");
+            expect(info).not.toHaveBeenCalled();
+            expect(errorMsg).toHaveBeenCalledWith(expect.stringMatching(/^Checkout failed: /));
+        });
+
+        it("checks out a commit that is there", async () => {
+            const first = git("rev-parse", "HEAD");
+            git("commit", "-q", "--allow-empty", "-m", "two");
+
+            await checkoutRevision(
+                makeCtx({ executor: new GitExecutor(repo), validatedHash: first }),
+            );
+
+            expect(git("rev-parse", "HEAD")).toBe(first);
+            expect(git("branch", "--show-current")).toBe("");
+            expect(errorMsg).not.toHaveBeenCalled();
+        });
     });
 });
 

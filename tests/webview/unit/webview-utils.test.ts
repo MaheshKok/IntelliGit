@@ -143,7 +143,7 @@ describe("branch menu", () => {
         expect(parseUpstreamBranchAction("upstream:runShell")).toBeUndefined();
     });
 
-    it("shows no tracked-branch submenu when the upstream ref is not in the branch list", () => {
+    it("shows no tracked-branch submenu without a resolved upstream branch", () => {
         const items = getBranchMenuItems(
             makeBranch({ name: "feature/gone", upstream: "origin/feature/gone", remote: "origin" }),
             "main",

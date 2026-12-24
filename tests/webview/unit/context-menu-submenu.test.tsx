@@ -124,12 +124,14 @@ describe("ContextMenu nested menus", () => {
         });
         expect(document.activeElement).toBe(row("Checkout"));
 
-        key(row("Checkout"), { key: "ArrowDown" });
-        expect(document.activeElement).toBe(row("Rename"));
-        key(row("Rename"), { key: "ArrowDown" });
-        expect(document.activeElement).toBe(row("Tracked Branch"));
-        key(row("Checkout"), { key: "ArrowUp" });
-        expect(document.activeElement).toBe(row("Delete"));
+        const focused = (): HTMLElement => document.activeElement as HTMLElement;
+        key(focused(), { key: "ArrowDown" });
+        expect(focused()).toBe(row("Rename"));
+        key(focused(), { key: "ArrowDown" });
+        expect(focused()).toBe(row("Tracked Branch"));
+        row("Checkout").focus();
+        key(focused(), { key: "ArrowUp" });
+        expect(focused()).toBe(row("Delete"));
 
         row("Tracked Branch").focus();
         key(row("Tracked Branch"), { key: "ArrowRight" });
@@ -172,6 +174,31 @@ describe("ContextMenu nested menus", () => {
         key(row("Pull"), { key: "Delete" });
         expect(onSelect).toHaveBeenCalledTimes(1);
         expect(onSelect).toHaveBeenCalledWith("upstream:delete");
+
+        unmount(root, container);
+    });
+
+    it("runs the shortcut of a nested menu the pointer opened, not the root's", () => {
+        const { root, container, onSelect } = renderMenu();
+        act(() => {
+            row("Tracked Branch").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            vi.advanceTimersByTime(200);
+        });
+        // Focus never moved into the menu, so the document listener answers the key.
+        key(document.body, { key: "Delete" });
+        expect(onSelect.mock.calls).toEqual([["upstream:delete"]]);
+
+        unmount(root, container);
+    });
+
+    it("ignores held keys and keys typed into a field", () => {
+        const { root, container, onSelect } = renderMenu();
+        const input = document.createElement("input");
+        document.body.appendChild(input);
+        key(input, { key: "Delete" });
+        key(document.body, { key: "F2", repeat: true });
+        expect(onSelect).not.toHaveBeenCalled();
+        input.remove();
 
         unmount(root, container);
     });

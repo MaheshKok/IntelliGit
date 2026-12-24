@@ -1,0 +1,1412 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+const host = vi.hoisted(() => ({
+    commands: new Map<string, (...args: unknown[]) => unknown>(),
+    folders: [] as { uri: unknown; name: string; index: number }[],
+    posted: [] as (Record<string, unknown> & { type: string })[],
+    receive: undefined as ((message: unknown) => unknown) | undefined,
+    notices: [] as string[],
+    /** Answers every question: the first button or choice, and a new name for each text. */
+    agree: false,
+    /** Folder of the running test's repositories. */
+    scratch: "",
+    /** VS Code's own commands, and the clipboard, as `name argument`. */
+    ran: [] as string[],
+    closeTab: undefined as (() => unknown) | undefined,
+    changeFolders: undefined as (() => unknown) | undefined,
+    openEditor: undefined as ((editor: unknown) => unknown) | undefined,
+    changeTheme: undefined as (() => void) | undefined,
+    views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
+}));
+
+vi.mock("vscode", () => {
+    const disposable = () => ({ dispose: () => undefined });
+    const fill = (known: Record<string, unknown>) =>
+        new Proxy(known, {
+            get: (target, name: string) => {
+                if (name in target) return target[name];
+                if (/^(on|register)/.test(name)) return disposable;
+                if (/^create/.test(name))
+                    return () =>
+                        new Proxy({} as Record<string, unknown>, {
+                            get: (made, key: string) => (key in made ? made[key] : disposable),
+                            set: (made, key: string, value) => ((made[key] = value), true),
+                        });
+                return undefined;
+            },
+        });
+    class EventEmitter {
+        private readonly listeners = new Set<(value: unknown) => unknown>();
+        readonly event = (listener: (value: unknown) => unknown) => {
+            this.listeners.add(listener);
+            return { dispose: () => this.listeners.delete(listener) };
+        };
+        fire(value: unknown): void {
+            for (const listener of [...this.listeners]) listener(value);
+        }
+        dispose(): void {
+            this.listeners.clear();
+        }
+    }
+    const uri = (fsPath: string, scheme = "file"): Record<string, unknown> => ({
+        scheme,
+        fsPath,
+        path: fsPath,
+        with: () => uri(fsPath, scheme),
+        toString: () => `${scheme}://${fsPath}`,
+    });
+    const notice =
+        (level: string) =>
+        async (message: string, ...rest: (string | { modal?: boolean })[]) => {
+            const buttons = rest.filter((item) => typeof item === "string");
+            const modal = rest.some((item) => typeof item === "object" && item.modal);
+            host.notices.push(`${modal ? "question" : level}: ${message}`);
+            return modal && host.agree ? buttons[0] : undefined;
+        };
+    const settings = new Map<string, unknown>();
+    const theme = new EventEmitter();
+    host.changeTheme = () => theme.fire({ kind: 1 });
+    const panel = () => {
+        const disposed = new EventEmitter();
+        const received = new EventEmitter();
+        host.receive = (message) => received.fire(message);
+        host.closeTab = () => disposed.fire(undefined);
+        return {
+            title: "",
+            visible: true,
+            active: true,
+            webview: {
+                html: "",
+                options: {},
+                cspSource: "",
+                asWebviewUri: (value: unknown) => value,
+                onDidReceiveMessage: received.event,
+                postMessage: async (message: never) => (host.posted.push(message), true),
+            },
+            reveal: () => undefined,
+            onDidDispose: disposed.event,
+            onDidChangeViewState: disposable,
+            dispose: () => disposed.fire(undefined),
+        };
+    };
+    return {
+        window: fill({
+            state: { focused: true },
+            activeColorTheme: { kind: 2 },
+            visibleTextEditors: [],
+            tabGroups: fill({ all: [], close: async () => true }),
+            createWebviewPanel: panel,
+            onDidChangeActiveColorTheme: theme.event,
+            showErrorMessage: notice("error"),
+            showWarningMessage: notice("warning"),
+            showInformationMessage: notice("info"),
+            // Undocking asks where to: the first answer is a tab.
+            showQuickPick: async (items: unknown[], options?: { placeHolder?: string }) => {
+                host.notices.push(`pick: ${options?.placeHolder}`);
+                return items[0];
+            },
+            showInputBox: async (options?: { prompt?: string; value?: string }) => {
+                host.notices.push(`input: ${options?.prompt}`);
+                return host.agree ? `${options?.value || "made"}-new` : undefined;
+            },
+            showOpenDialog: async (options?: { title?: string }) => {
+                host.notices.push(`folder: ${options?.title}`);
+                return host.agree ? [uri(mkdtempSync(path.join(host.scratch, "new-")))] : undefined;
+            },
+            showSaveDialog: async () => void host.notices.push("save"),
+            withProgress: async (_options: unknown, task: (...args: unknown[]) => unknown) =>
+                task(
+                    { report: () => undefined },
+                    { isCancellationRequested: false, onCancellationRequested: disposable },
+                ),
+            onDidChangeActiveTextEditor: (listener: never) => {
+                host.openEditor = listener;
+                return disposable();
+            },
+            registerWebviewViewProvider: (id: string, provider: never) => {
+                host.views.set(id, provider);
+                return disposable();
+            },
+        }),
+        workspace: fill({
+            get workspaceFolders() {
+                return host.folders;
+            },
+            onDidChangeWorkspaceFolders: (listener: never) => {
+                host.changeFolders = listener;
+                return disposable();
+            },
+            textDocuments: [],
+            notebookDocuments: [],
+            fs: {},
+            getConfiguration: (section = "") => ({
+                get: (key: string, fallback?: unknown) =>
+                    settings.has(`${section}.${key}`)
+                        ? settings.get(`${section}.${key}`)
+                        : fallback,
+                update: async (key: string, value: unknown) =>
+                    void settings.set(`${section}.${key}`, value),
+                inspect: () => undefined,
+                has: () => false,
+            }),
+        }),
+        commands: {
+            registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => {
+                host.commands.set(id, handler);
+                return disposable();
+            },
+            executeCommand: async (id: string, ...args: unknown[]) => {
+                if (!host.commands.has(id)) host.ran.push(`${id} ${args[0]}`);
+                return host.commands.get(id)?.(...args);
+            },
+        },
+        languages: fill({}),
+        env: fill({
+            language: "en",
+            appName: "test",
+            clipboard: { writeText: async (text: string) => void host.ran.push(`copy ${text}`) },
+        }),
+        extensions: fill({ all: [], getExtension: () => undefined }),
+        authentication: fill({ getSession: async () => undefined }),
+        l10n: {
+            t: (message: string, values: Record<string, unknown> = {}) =>
+                message.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? `{${key}}`)),
+        },
+        Uri: {
+            file: (value: string) => uri(value),
+            parse: (value: string) => uri(value, value.split(":")[0]),
+            from: ({ scheme, path: value }: { scheme: string; path: string }) => uri(value, scheme),
+            joinPath: (base: { fsPath: string }, ...parts: string[]) =>
+                uri([base.fsPath, ...parts].join("/")),
+        },
+        EventEmitter,
+        Disposable: class {
+            constructor(readonly dispose: () => void) {}
+        },
+        RelativePattern: class {},
+        ThemeIcon: class {},
+        ThemeColor: class {},
+        TreeItem: class {},
+        MarkdownString: class {},
+        Range: class {},
+        TabInputCustom: class {},
+        TabInputTextDiff: class {},
+        TabInputWebview: class {},
+        CancellationTokenSource: class {},
+        ViewColumn: { Active: -1, One: 1 },
+        ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
+        DecorationRangeBehavior: { ClosedClosed: 1 },
+        DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
+        ExtensionKind: { UI: 1, Workspace: 2 },
+        ExtensionMode: { Production: 1, Development: 2, Test: 3 },
+        FileType: { Directory: 2, SymbolicLink: 64 },
+        ProgressLocation: { Notification: 15 },
+        StatusBarAlignment: { Left: 1 },
+        TreeItemCollapsibleState: { None: 0 },
+        EndOfLine: { CRLF: 2 },
+    };
+});
+
+import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
+import { activate } from "../../../src/extension";
+import { GitOps } from "../../../src/git/operations";
+import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
+import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
+import {
+    BRANCH_ACTION_VALUES,
+    COMMIT_ACTION_VALUES,
+} from "../../../src/webviews/protocol/commitGraphTypes";
+
+const BRANCH = "game-store-epic-13-real-time-inventory";
+const scratch: string[] = [];
+const subscriptions: { dispose(): unknown }[] = [];
+
+function git(cwd: string, ...args: string[]): string {
+    return execFileSync(
+        "git",
+        [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+        ],
+        { cwd, encoding: "utf8", stdio: "pipe" },
+    ).trimEnd();
+}
+
+/** A bare origin with `branches`, the user's clone of it and a colleague's clone. */
+function repositories(...branches: string[]): { mine: string; theirs: string } {
+    const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-480-")));
+    scratch.push(base);
+    host.scratch = base;
+    git(base, "init", "-q", "--bare", "-b", "main", "origin.git");
+    // The extension's own commits need a name too, and a CI machine has none.
+    const clone = ["clone", "-q", "-c", "user.name=T", "-c", "user.email=t@example.com"];
+    git(base, ...clone, "origin.git", "theirs");
+    const theirs = path.join(base, "theirs");
+    writeFileSync(path.join(theirs, "file.txt"), "one\n");
+    git(theirs, "checkout", "-q", "-B", "main");
+    git(theirs, "add", ".");
+    git(theirs, "commit", "-qm", "first");
+    git(theirs, "push", "-q", "-u", "origin", "main");
+    for (const branch of branches) pushBranch(theirs, branch);
+    git(base, ...clone, "origin.git", "mine");
+    return { theirs, mine: path.join(base, "mine") };
+}
+
+function pushBranch(theirs: string, branch: string): void {
+    git(theirs, "checkout", "-q", "-b", branch, "main");
+    writeFileSync(path.join(theirs, "file.txt"), `${branch}\n`);
+    git(theirs, "commit", "-qam", branch);
+    git(theirs, "push", "-q", "origin", branch);
+}
+
+/** Starts the real extension on `folders`, with the first one as the active repository. */
+async function start(...folders: string[]): Promise<void> {
+    const memento = (...entries: [string, unknown][]) => {
+        const values = new Map(entries);
+        return {
+            get: (key: string, fallback?: unknown) =>
+                values.has(key) ? values.get(key) : fallback,
+            update: async (key: string, value: unknown) => void values.set(key, value),
+            keys: () => [...values.keys()],
+            setKeysForSync: () => undefined,
+        };
+    };
+    const vscode = await import("vscode");
+    host.folders = folders.map((folder, index) => ({
+        uri: vscode.Uri.file(folder),
+        name: path.basename(folder),
+        index,
+    }));
+    const storage = mkdtempSync(path.join(tmpdir(), "ig-480-store-"));
+    scratch.push(storage);
+    await activate({
+        subscriptions,
+        extensionUri: vscode.Uri.file(process.cwd()),
+        extensionPath: process.cwd(),
+        extension: { id: "x", extensionKind: 2, packageJSON: { version: "0.0.0" } },
+        extensionMode: 1,
+        globalStorageUri: vscode.Uri.file(storage),
+        storageUri: vscode.Uri.file(storage),
+        logUri: vscode.Uri.file(storage),
+        globalState: memento(),
+        workspaceState: memento([SELECTED_REPOSITORY_KEY, folders[0]]),
+        secrets: { get: async () => undefined, onDidChange: () => ({ dispose: () => undefined }) },
+        asAbsolutePath: (value: string) => path.join(process.cwd(), value),
+    } as never);
+}
+
+/** Opens the undocked tab of the running extension. */
+async function openTab(): Promise<void> {
+    await host.commands.get("intelligit.openUndocked")?.();
+    await vi.waitFor(() => expect(shown()).not.toEqual([]), { timeout: 10_000 });
+}
+
+/** Every branch list the tab was sent, oldest first. */
+function shownLists(): string[][] {
+    return host.posted
+        .filter((message) => message.type === "setBranches")
+        .map((message) => (message.branches as { name: string }[]).map((branch) => branch.name));
+}
+
+/** Branch names the tab shows now. */
+function shown(): string[] {
+    return shownLists().at(-1) ?? [];
+}
+
+async function untilShown(name: string): Promise<void> {
+    await vi.waitFor(() => expect(shown()).toContain(name), { timeout: 10_000 });
+}
+
+/** The file watcher reports the same change; saying it here keeps the tests off its timing. */
+function refsChanged(repoRoot: string): void {
+    publishRepositoryWorkingTreeChange({ repoRoot, source: "git-refs" });
+}
+
+/** Sends a click from the tab and returns what the user is told first, or "nothing". */
+async function click(message: Record<string, unknown>): Promise<string> {
+    host.notices.length = 0;
+    await host.receive?.(message);
+    await vi
+        .waitFor(() => expect(host.notices).not.toEqual([]), { timeout: 5_000 })
+        .catch(() => undefined);
+    return host.notices[0] ?? "nothing";
+}
+
+function checkout(branchName: string, repositoryRoot: string): Promise<string> {
+    return click({
+        type: "branchAction",
+        action: "checkout",
+        branchName,
+        isRemote: branchName.startsWith("origin/"),
+        repositoryRoot,
+    });
+}
+
+const readBranches = GitOps.prototype.getBranches;
+const readLog = GitOps.prototype.getLog;
+
+/**
+ * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
+ * anything read before `release`. Git is asked only after `start`, as when all its process slots
+ * are busy. With `all` later reads wait as well, so none of them can hide a wrong answer.
+ */
+function holdNextBranchRead(
+    repoRoot: string,
+    { start = Promise.resolve(), all = false }: { start?: Promise<void>; all?: boolean } = {},
+): { held: Promise<void>; release: () => void } {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let caught = (): void => undefined;
+    let tooLate: NodeJS.Timeout | undefined;
+    const held = new Promise<void>((resolve, reject) => {
+        caught = resolve;
+        const error = new Error(`No branch read of ${repoRoot} was caught`);
+        tooLate = setTimeout(() => reject(error), 15_000);
+    });
+    // Whoever awaits `held` gets the error; a test that failed before that needs no second one.
+    held.catch(() => undefined);
+    let waiting = true;
+    vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (this: GitOps) {
+        const root = waiting ? await this.getRepositoryRoot() : "";
+        // Git prints `C:/...` on Windows, where Node says `C:\...`.
+        const mine = waiting && areSameRepositoryRoot(root, repoRoot);
+        if (mine) {
+            clearTimeout(tooLate);
+            waiting = all;
+            await start;
+        }
+        const branches = await readBranches.call(this);
+        if (mine) {
+            caught();
+            await released;
+        }
+        return branches;
+    });
+    return { held, release };
+}
+
+/** Time for a released or refused refresh to reach the tab, had it been going to. */
+function settle(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 1_000));
+}
+
+const MISSING = "The selected branch is no longer available. Refresh the repository and try again.";
+
+afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const subscription of subscriptions.splice(0)) await subscription.dispose();
+    host.commands.clear();
+    host.views.clear();
+    host.posted.length = 0;
+    host.notices.length = 0;
+});
+
+// Not after each test: its extension may still read them and would tell the next test of errors.
+afterAll(() => removeScratchDirectories(...scratch));
+
+describe("Checkout on a remote branch in the undocked tab (#480)", () => {
+    it("checks out a branch that was there when the tab opened", async () => {
+        const { mine } = repositories(BRANCH);
+        await start(mine);
+        await openTab();
+
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "@{u}")).toBe(`origin/${BRANCH}`);
+    });
+
+    it.each([
+        ["a fetch in a terminal", async (mine: string) => void git(mine, "fetch", "-q")],
+        [
+            "the tab's Fetch button",
+            async (mine: string) => host.receive?.({ type: "fetch", repositoryRoot: mine }),
+        ],
+        [
+            "a fetch in a terminal and the tab's Refresh button",
+            async (mine: string) => {
+                git(mine, "fetch", "-q");
+                refsChanged(mine);
+                await untilShown(`origin/${BRANCH}`);
+                await host.receive?.({ type: "refresh", repositoryRoot: mine });
+            },
+        ],
+    ])("checks out a branch that came with %s while the tab was open", async (_name, fetch) => {
+        const { mine, theirs } = repositories();
+        await start(mine);
+        await openTab();
+        pushBranch(theirs, BRANCH);
+        await fetch(mine);
+        refsChanged(mine);
+        await untilShown(`origin/${BRANCH}`);
+
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "@{u}")).toBe(`origin/${BRANCH}`);
+    });
+
+    it("checks out a local branch made in a terminal while the tab was open", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        await openTab();
+        git(mine, "branch", "made-later");
+        refsChanged(mine);
+        await untilShown("made-later");
+
+        expect(await checkout("made-later", mine)).toContain("Checked out made-later");
+        expect(git(mine, "branch", "--show-current")).toBe("made-later");
+    });
+
+    it("says why, for every branch action, when the branch is not in the repository", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        await openTab();
+        const refs = git(mine, "for-each-ref");
+
+        for (const action of BRANCH_ACTION_VALUES) {
+            const told = await click({
+                type: "branchAction",
+                action,
+                branchName: "origin/not-here",
+                isRemote: true,
+                repositoryRoot: mine,
+            });
+            expect(told, action).toBe(`error: Branch action failed: ${MISSING}`);
+        }
+        expect(git(mine, "for-each-ref")).toBe(refs);
+        expect(git(mine, "branch", "--show-current")).toBe("main");
+    });
+
+    it("checks out once and says so when Checkout is clicked twice", async () => {
+        const { mine } = repositories(BRANCH);
+        await start(mine);
+        await openTab();
+
+        await Promise.all([checkout(`origin/${BRANCH}`, mine), checkout(`origin/${BRANCH}`, mine)]);
+        await settle();
+
+        expect(host.notices.join()).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(mine, "rev-parse", BRANCH)).toBe(git(mine, "rev-parse", `origin/${BRANCH}`));
+    });
+
+    it("switches to an existing local branch without moving it", async () => {
+        const { mine } = repositories(BRANCH);
+        git(mine, "branch", "--no-track", BRANCH, "main");
+        const before = git(mine, "rev-parse", BRANCH);
+        await start(mine);
+        await openTab();
+
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+        expect(git(mine, "rev-parse", BRANCH)).toBe(before);
+    });
+
+    it("keeps unsaved work and says why when Git refuses to switch", async () => {
+        const { mine } = repositories(BRANCH);
+        writeFileSync(path.join(mine, "file.txt"), "my work\n");
+        await start(mine);
+        await openTab();
+
+        expect(await checkout(`origin/${BRANCH}`, mine)).toMatch(/^error: Checkout failed: /);
+        expect(git(mine, "branch", "--show-current")).toBe("main");
+        expect(readFileSync(path.join(mine, "file.txt"), "utf8")).toBe("my work\n");
+
+        git(mine, "commit", "-qam", "my work");
+        expect(await checkout(`origin/${BRANCH}`, mine)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+    });
+
+    it.each(["file.txt", "origin/file.txt"])(
+        "keeps unsaved work in file.txt when its branch %s is deleted during the checkout",
+        async (branchName) => {
+            const { mine } = repositories("file.txt");
+            git(mine, "branch", "--no-track", "file.txt", "main");
+            // Else Git makes the branch anew from the remote one.
+            git(mine, "config", "checkout.guess", "false");
+            writeFileSync(path.join(mine, "file.txt"), "my work\n");
+            await start(mine);
+            await openTab();
+            await settle();
+            const { held, release } = holdNextBranchRead(mine);
+            const told = checkout(branchName, mine);
+            await held;
+            git(mine, "branch", "-D", "file.txt");
+            release();
+
+            expect(await told).toMatch(/^error: Checkout failed: /);
+            expect(readFileSync(path.join(mine, "file.txt"), "utf8")).toBe("my work\n");
+        },
+    );
+
+    it("offers to open a worktree that was added while the tab was open", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        await openTab();
+        git(mine, "worktree", "add", "-q", "-b", "side", "../side");
+        refsChanged(mine);
+        await untilShown("side");
+        const side = path.join(path.dirname(mine), "side");
+        const open = { type: "worktreeAction", action: "open", repositoryRoot: mine };
+
+        expect(await click({ ...open, path: side })).toBe("pick: Open worktree for side");
+        expect(await click({ ...open, path: `${side}-gone` })).toBe(
+            "error: The selected worktree is no longer available. Refresh the repository and try again.",
+        );
+    });
+});
+
+describe("The undocked tab's branch list (#480)", () => {
+    it("stays with the selected repository when another one is fetched", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const before = host.posted.length;
+        pushBranch(first.theirs, "only-in-first");
+        git(first.mine, "fetch", "-q");
+        refsChanged(first.mine);
+        await vi.waitFor(() => expect(host.posted.length).toBeGreaterThan(before), {
+            timeout: 10_000,
+        });
+        await settle();
+
+        expect(shown()).toContain(`origin/${BRANCH}`);
+        expect(shown()).not.toContain("origin/only-in-first");
+    });
+
+    it("ignores a refresh of the repository the user left while it was reading", async () => {
+        const first = repositories("only-in-first");
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        const { held, release } = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await held;
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        release();
+        await settle();
+
+        expect(shown()).toContain(`origin/${BRANCH}`);
+        expect(shown()).not.toContain("origin/only-in-first");
+    });
+
+    it.each([
+        ["stays open", false],
+        ["is left again", true],
+    ])("ignores a refresh that read the repository of an editor that %s", async (_name, back) => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const { Uri } = await import("vscode");
+        const edit = async (repoRoot: string): Promise<void> => {
+            host.openEditor?.({ document: { uri: Uri.file(path.join(repoRoot, "file.txt")) } });
+            await settle();
+        };
+        let switched = (): void => undefined;
+        const { held, release } = holdNextBranchRead(first.mine, {
+            start: new Promise((resolve) => (switched = resolve)),
+        });
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await settle();
+        await edit(second.mine);
+        git(first.mine, "branch", "made-later");
+        switched();
+        await held;
+        // The new read of the first repository must not be over, or its answer wins by its age.
+        const newer = back ? holdNextBranchRead(first.mine, { all: true }) : undefined;
+        if (back) await edit(first.mine);
+        await newer?.held;
+        const before = shownLists().length;
+        release();
+        await settle();
+        newer?.release();
+        await refreshed;
+        await settle();
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        // While the other repository is the active one, the tab keeps its old list. Nothing reads
+        // its repository again until the user opens a file of it, runs a branch action in the tab
+        // or selects it anew.
+        expect(shown()).toContain("main");
+        expect(shown().includes("made-later")).toBe(back);
+        await edit(first.mine);
+        await untilShown("made-later");
+    });
+
+    it("keeps the newer list when an older refresh ends after the tab was filled", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        // The start-up reads must be over, or the hold catches one of those.
+        await settle();
+        const { held, release } = holdNextBranchRead(mine);
+        refsChanged(mine);
+        await held;
+        git(mine, "branch", "newer");
+        await openTab();
+        await untilShown("newer");
+        const before = shownLists().length;
+        release();
+        await settle();
+
+        // Every list, because the next refresh would hide a step back.
+        for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+        expect(await checkout("newer", mine)).toContain("Checked out newer");
+    });
+
+    it("keeps the newer list when the opening tab's own read ends last", async () => {
+        const { mine } = repositories();
+        await start(mine);
+        await settle();
+        const { held, release } = holdNextBranchRead(mine);
+        const opened = openTab();
+        await held;
+        git(mine, "branch", "newer");
+        refsChanged(mine);
+        await untilShown("newer");
+        const before = shownLists().length;
+        release();
+        await opened;
+        await settle();
+
+        for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+        expect(shown()).toContain("newer");
+    });
+
+    it("ignores a refresh that began before the tab was closed and opened again", async () => {
+        const { mine } = repositories();
+        git(mine, "branch", "retired");
+        await start(mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(mine);
+        refsChanged(mine);
+        await refresh.held;
+        host.closeTab?.();
+        host.posted.length = 0;
+        git(mine, "branch", "-m", "retired", "renamed");
+        const load = holdNextBranchRead(mine);
+        const opened = openTab();
+        await load.held;
+        refresh.release();
+        await settle();
+        load.release();
+        await opened;
+        await untilShown("renamed");
+
+        for (const list of shownLists()) expect(list).not.toContain("retired");
+    });
+
+    it("ignores a refresh after a checkout that read the repository selected meanwhile", async () => {
+        const first = repositories("only-in-first");
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        const select = (repositoryRoot: string) =>
+            host.receive?.({ type: "selectRepository", repositoryRoot });
+        await select(second.mine);
+        await untilShown(`origin/${BRANCH}`);
+        await settle();
+        const lookup = holdNextBranchRead(second.mine);
+        const clicked = checkout(`origin/${BRANCH}`, second.mine);
+        await lookup.held;
+        let switched = (): void => undefined;
+        const refresh = holdNextBranchRead(second.mine, {
+            start: new Promise((resolve) => (switched = resolve)),
+        });
+        lookup.release();
+        expect(await clicked).toContain(`Checked out ${BRANCH}`);
+        await settle();
+        await select(first.mine);
+        await untilShown("origin/only-in-first");
+        switched();
+        await refresh.held;
+        const load = holdNextBranchRead(second.mine);
+        await select(second.mine);
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await untilShown(`origin/${BRANCH}`);
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain("origin/only-in-first");
+    });
+
+    it("never shows the list of a repository removed from the workspace", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const load = holdNextBranchRead(first.mine);
+        host.folders = host.folders.slice(0, 1);
+        await host.changeFolders?.();
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await settle();
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        expect(shown()).toEqual(["main", "origin/main"]);
+    });
+
+    it("shows the newer list when the load of a selected repository ends last", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        await start(first.mine, second.mine);
+        await openTab();
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const { held, release } = holdNextBranchRead(first.mine);
+        const selected = host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await held;
+        git(first.mine, "branch", "newer");
+        refsChanged(first.mine);
+        await untilShown("newer");
+        const before = shownLists().length;
+        release();
+        await selected;
+        await settle();
+
+        for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+    });
+});
+
+describe("The undocked tab's branch list after switching back and forth (#480)", () => {
+    it("never shows the other repository's branches", async () => {
+        const first = repositories(BRANCH);
+        const second = repositories("only-in-second");
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown("origin/only-in-second");
+        const load = holdNextBranchRead(first.mine);
+        const selected = host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await selected;
+        await untilShown(`origin/${BRANCH}`);
+
+        for (const list of shownLists().slice(before))
+            expect(list).not.toContain("origin/only-in-second");
+    });
+});
+
+describe("The undocked tab's branch list after leaving and coming back (#480)", () => {
+    it("ignores a refresh older than the list shown before leaving", async () => {
+        const first = repositories();
+        const second = repositories(BRANCH);
+        git(first.mine, "branch", "retired");
+        await start(first.mine, second.mine);
+        await openTab();
+        await settle();
+        const refresh = holdNextBranchRead(first.mine);
+        refsChanged(first.mine);
+        await refresh.held;
+        git(first.mine, "branch", "-m", "retired", "renamed");
+        refsChanged(first.mine);
+        await untilShown("renamed");
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown(`origin/${BRANCH}`);
+        const load = holdNextBranchRead(first.mine);
+        const selected = host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await load.held;
+        const before = shownLists().length;
+        refresh.release();
+        await settle();
+        load.release();
+        await selected;
+        await untilShown("renamed");
+
+        for (const list of shownLists().slice(before)) {
+            expect(list).not.toContain("retired");
+            expect(list).not.toContain(`origin/${BRANCH}`);
+        }
+    });
+});
+
+describe("Checkout in the docked graph (#480)", () => {
+    it("checks out a branch fetched later and says why for one that is not there", async () => {
+        const { mine, theirs } = repositories();
+        await start(mine);
+        let receive: ((message: unknown) => unknown) | undefined;
+        const on = () => ({ dispose: () => undefined });
+        host.views.get("intelligit.commitGraph")?.resolveWebviewView(
+            {
+                visible: true,
+                onDidDispose: on,
+                onDidChangeVisibility: on,
+                webview: {
+                    asWebviewUri: (uri: unknown) => uri,
+                    onDidReceiveMessage: (listener: typeof receive) => {
+                        receive = listener;
+                        return on();
+                    },
+                    postMessage: async () => true,
+                },
+            },
+            {},
+            {},
+        );
+        await receive?.({ type: "ready" });
+        const send = async (branchName: string): Promise<string> => {
+            host.receive = receive;
+            return checkout(branchName, mine);
+        };
+        pushBranch(theirs, BRANCH);
+        git(mine, "fetch", "-q");
+
+        expect(await send("origin/not-here")).toBe(`error: Branch action failed: ${MISSING}`);
+        expect(await send(`origin/${BRANCH}`)).toContain(`Checked out ${BRANCH}`);
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+    });
+});
+
+/** Everything in a repository that an action of the graph could change. */
+function stateOf(repoRoot: string): Record<string, string> {
+    return {
+        head: git(repoRoot, "rev-parse", "--symbolic-full-name", "HEAD"),
+        refs: git(repoRoot, "for-each-ref", "--format=%(refname) %(objectname) %(upstream)"),
+        reflog: git(repoRoot, "reflog", "--format=%H %gs"),
+        status: git(repoRoot, "status", "--porcelain"),
+        worktrees: git(repoRoot, "worktree", "list", "--porcelain"),
+    };
+}
+
+/** Opens a docked view; `rows` are the messages it was sent. */
+function dock(viewId: string): { rows: Record<string, unknown>[]; send(message: object): unknown } {
+    const rows: Record<string, unknown>[] = [];
+    let receive: ((message: unknown) => unknown) | undefined;
+    const on = () => ({ dispose: () => undefined });
+    host.views.get(viewId)?.resolveWebviewView(
+        {
+            visible: true,
+            onDidDispose: on,
+            onDidChangeVisibility: on,
+            webview: {
+                asWebviewUri: (uri: unknown) => uri,
+                onDidReceiveMessage: (listener: typeof receive) => {
+                    receive = listener;
+                    return on();
+                },
+                postMessage: async (message: never) => (rows.push(message), true),
+            },
+        },
+        {},
+        {},
+    );
+    return { rows, send: (message) => receive?.(message) };
+}
+
+/**
+ * Two clones of one origin with the same branches and commits, so every action could run in both:
+ * `develop` is behind its upstream, `feature` has a commit to push, `treed` has a worktree, and
+ * `main` has two commits that were never pushed.
+ */
+function twins(): { mine: string; theirs: string } {
+    const { mine, theirs } = repositories("feature");
+    git(theirs, "checkout", "-q", "main");
+    const more = (repo: string, name: string): string =>
+        git(repo, "commit-tree", "-p", name, "-m", "more", `${name}^{tree}`);
+    git(mine, "push", "-q", "origin", "main:refs/heads/develop");
+    for (const name of ["second", "third"]) {
+        writeFileSync(path.join(mine, `${name}.txt`), `${name}\n`);
+        git(mine, "add", ".");
+        git(mine, "commit", "-qm", name);
+    }
+    git(theirs, "pull", "-q", "--ff-only", mine, "main");
+    for (const repo of [mine, theirs]) {
+        git(repo, "fetch", "-q");
+        git(repo, "branch", "-q", "--track", "develop", "origin/develop");
+        git(repo, "branch", "-q", "-f", "feature", more(repo, "origin/feature"));
+        git(repo, "branch", "treed", "origin/main");
+        git(repo, "worktree", "add", "-q", `${repo}-tree`, "treed");
+    }
+    git(mine, "push", "-q", "origin", `${more(mine, "develop")}:refs/heads/develop`);
+    return { mine, theirs };
+}
+
+/** Opens docked views on `mine`, and answers yes to whatever their actions ask. */
+async function viewsOnMine(
+    ...viewIds: string[]
+): Promise<{ mine: string; theirs: string; views: ReturnType<typeof dock>[] }> {
+    const { mine, theirs } = twins();
+    await start(mine, theirs);
+    const views = viewIds.map((viewId) => dock(viewId));
+    for (const view of views) await view.send({ type: "ready" });
+    await vi.waitFor(
+        () => {
+            for (const view of views) {
+                expect(JSON.stringify(newest(view, "setBranches"))).toContain("develop");
+                expect(JSON.stringify(newest(view, "loadCommits"))).toContain("third");
+            }
+        },
+        { timeout: 10_000 },
+    );
+    host.notices.length = 0;
+    host.ran.length = 0;
+    host.agree = true;
+    return { mine, theirs, views };
+}
+
+/** The last message of this type the view was sent. */
+function newest(view: ReturnType<typeof dock>, type: string): Record<string, unknown> | undefined {
+    return view.rows.findLast((row) => row.type === type);
+}
+
+/** A file of `repo` gets the focus, but its rows do not arrive before `release`. */
+async function focusWithoutRows(repo: string): Promise<() => void> {
+    const { held, release } = holdNextBranchRead(repo);
+    const { Uri } = await import("vscode");
+    host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+    await held;
+    return release;
+}
+
+const REFUSED =
+    "The requested repository is no longer available. Select it again before running branch actions.";
+
+/** Branch or commit each action is sent for. */
+const TARGETS: Record<string, string> = {
+    openWorktree: "treed",
+    checkoutAndRebase: "feature",
+    rebaseCurrentOnto: "feature",
+    mergeIntoCurrent: "feature",
+    pushBranch: "feature",
+    cherryPick: "origin/feature",
+    cherryPickToChangelist: "origin/feature",
+    checkoutRevision: "main~1",
+    resetCurrentToHere: "main~1",
+    squashCommits: "main~1",
+    interactiveRebaseFromHere: "main~1",
+};
+
+/** Waits for the rows with the branch `only-here`; rows of a later refresh may follow at once. */
+async function slowRows(
+    view: ReturnType<typeof dock>,
+): Promise<Record<string, unknown> | undefined> {
+    const find = () =>
+        view.rows.findLast(
+            (row) => row.type === "setBranches" && JSON.stringify(row).includes("only-here"),
+        );
+    await vi.waitFor(() => expect(find(), "the slow rows did not arrive").toBeDefined(), {
+        timeout: 10_000,
+    });
+    return find();
+}
+
+/** The click on a row of `repo`, named after the repository the view's rows came with. */
+function rowClick(
+    view: ReturnType<typeof dock>,
+    type: string,
+    action: string,
+    repo: string,
+    branch = TARGETS[action] ?? "develop",
+): object {
+    const list = type === "commitAction" ? "loadCommits" : "setBranches";
+    // A page of more commits carries no name: it belongs to the list it is added to.
+    const rows = view.rows.findLast((row) => row.type === list && !row.append);
+    const click = { type, action, repositoryRoot: rows?.repoKey };
+    if (type === "deleteBranches") return { ...click, branches: [{ name: branch }] };
+    if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
+    if (type === "branchAction")
+        return { ...click, branchName: branch, isRemote: branch.startsWith("origin/") };
+    return { ...click, hash: git(repo, "rev-parse", TARGETS[action] ?? "main") };
+}
+
+/** What an action did to a repository, or asked to do there. */
+function trace(
+    repo: string,
+    before: Record<string, string>,
+    views: ReturnType<typeof dock>[],
+): string[] {
+    const now = stateOf(repo);
+    return [
+        ...Object.keys(now).filter((key) => now[key] !== before[key]),
+        // Git prints `C:/...` on Windows, where Node says `C:\\...`.
+        ...host.ran.filter((command) =>
+            command.replaceAll("\\", "/").includes(repo.replaceAll("\\", "/")),
+        ),
+        ...views
+            .flatMap((view) => view.rows)
+            .filter((row) => row.type === "showRebaseDialog")
+            .map(() => "rebase dialog"),
+    ];
+}
+
+describe("A docked action after another repository became active (#544)", () => {
+    afterEach(() => {
+        host.agree = false;
+        host.ran.length = 0;
+    });
+
+    /** Gives a file of `repo` the focus and waits until the view has the rows of `repo`. */
+    const focus = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
+        const { Uri } = await import("vscode");
+        host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+        await vi.waitFor(
+            () =>
+                expect(
+                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), repo),
+                ).toBe(true),
+            { timeout: 10_000 },
+        );
+    };
+
+    const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
+
+    /** Sends the click and expects the refusal once. */
+    const expectRefused = async (
+        view: ReturnType<typeof dock>,
+        click: object,
+        name: string,
+    ): Promise<void> => {
+        const told = refusals();
+        await view.send(click);
+        expect.soft(refusals() - told, `${name}: the user was not told`).toBe(1);
+    };
+
+    it("does not reach it, whatever the action, and says why", async () => {
+        const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
+        const { mine, theirs, views } = await viewsOnMine(...ids);
+        const before = { mine: stateOf(mine), theirs: stateOf(theirs) };
+        const release = await focusWithoutRows(theirs);
+
+        const [graph] = views;
+        for (const view of views)
+            for (const type of ["setBranches", "loadCommits"])
+                expect(newest(view, type)?.repoKey, `${type} names no repository`).toBeTruthy();
+        for (const [index, view] of views.entries()) {
+            const kinds = [
+                ["deleteBranches", "deleteBranches"],
+                ...BRANCH_ACTION_VALUES.map((action) => ["branchAction", action]),
+                ...["open", "delete", "lock", "unlock", "move"].map((action) => [
+                    "worktreeAction",
+                    action,
+                ]),
+                ...COMMIT_ACTION_VALUES.map((action) => ["commitAction", action]),
+            ];
+            for (const [type, action] of kinds)
+                await expectRefused(
+                    view,
+                    rowClick(view, type, action, mine),
+                    `${ids[index]} ${type} ${action}`,
+                );
+        }
+        const rows = graph.rows.length;
+        const named = newest(graph, "setBranches")?.repoKey;
+        await graph.send({ type: "loadMore" });
+        await graph.send({ type: "ready" });
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows, sent once more",
+        );
+        const resent = graph.rows.length;
+        host.changeTheme?.();
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(resent).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows after a theme change",
+        );
+        expect(
+            graph.rows
+                .slice(rows)
+                .filter((row) => row.type === "setBranches")
+                .map((row) => row.repoKey),
+            "the page or the theme was loaded again, and the rows lost their name",
+        ).toEqual([named, named]);
+        for (const type of ["branchAction", "deleteBranches"]) {
+            const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
+                graph,
+                type,
+                "deleteBranch",
+                mine,
+            ) as Record<string, unknown>;
+            await expectRefused(graph, unnamed, `${type}: a row that names no repository`);
+        }
+        await settle();
+        release();
+
+        expect(trace(theirs, before.theirs, views), "it ran in the other repository").toEqual([]);
+        expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
+        expect(
+            graph.rows.slice(rows).filter((row) => row.append),
+            "commits of one repository were added to the list of another",
+        ).toEqual([]);
+    });
+
+    // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
+    it("does not reach it from the commit panel", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
+        const before = stateOf(theirs);
+        const release = await focusWithoutRows(theirs);
+
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+        await vi
+            .waitFor(() => expect(trace(theirs, before, views)).not.toEqual([]), {
+                timeout: 4_000,
+                interval: 200,
+            })
+            .catch(() => undefined);
+        release();
+
+        expect(trace(theirs, before, views), "it ran in the other repository").toEqual([]);
+    });
+
+    it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        void host.commands.get("intelligit.refresh")?.();
+        await held;
+        await focus(view, theirs);
+        release();
+        const { repoKey } = (await slowRows(view)) ?? {};
+        const before = stateOf(theirs);
+
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
+        await expectRefused(view, old, "a row of the slow refresh");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+
+        await host.commands.get("intelligit.refresh")?.();
+        await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
+        await vi.waitFor(
+            () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
+            { timeout: 8_000 },
+        );
+    });
+
+    it("does not reach it from the rows of a slow start", async () => {
+        const { mine, theirs } = twins();
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        const started = start(mine, theirs);
+        await held;
+        const view = dock("intelligit.commitGraph");
+        await view.send({ type: "ready" });
+        await focus(view, theirs);
+        release();
+        await started;
+        const { repoKey } = (await slowRows(view)) ?? {};
+        const before = stateOf(theirs);
+        host.agree = true;
+
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
+        await expectRefused(view, old, "a row of the slow start");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
+
+    it("keeps the rows of a repository that was left and opened again usable", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await focus(view, theirs);
+        await focus(view, mine);
+        const before = stateOf(theirs);
+
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the fresh rows were refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: 8_000 },
+        );
+
+        // This read may have seen either repository, although the first one is active again.
+        await settle();
+        const rows = view.rows.length;
+        release();
+        await refreshed;
+        await vi.waitFor(() =>
+            expect(view.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            view,
+            rowClick(view, "branchAction", "deleteBranch", mine, "feature"),
+            "a row read across two changes",
+        );
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
+
+    it.each([
+        ["another repository became active", false],
+        ["another repository was active in between", true],
+    ])("adds no commits that were asked for before %s", async (_, back) => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        let asked = false;
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        // Git gets its turn only after the change, so it reads whatever is active then.
+        vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
+            this: GitOps,
+            ...args: Parameters<GitOps["getLog"]>
+        ) {
+            if (args[3]) {
+                asked = true;
+                await answered;
+            }
+            return readLog.apply(this, args);
+        });
+        const more = view.send({ type: "loadMore" });
+        await vi.waitFor(() => expect(asked).toBe(true));
+        const release = await focusWithoutRows(theirs);
+        if (back) await focus(view, mine);
+        const rows = view.rows.length;
+        answer();
+        await more;
+        await settle();
+
+        expect(view.rows.slice(rows).filter((row) => row.append)).toEqual([]);
+        release();
+    });
+
+    it("loads more again after the other repository could not be read", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { Uri } = await import("vscode");
+        const read = vi
+            .spyOn(GitOps.prototype, "getBranches")
+            .mockRejectedValueOnce(new Error("unreadable"));
+        host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        await settle();
+        const rows = view.rows.length;
+        await view.send({ type: "loadMore" });
+        expect(view.rows.slice(rows), "commits of the other one were added").toEqual([]);
+
+        host.openEditor?.({ document: { uri: Uri.file(path.join(mine, "file.txt")) } });
+        // A page that replaces the list also ends the wait of the view for more commits.
+        await vi.waitFor(
+            () =>
+                expect(view.rows.slice(rows).filter((row) => row.type === "loadCommits")).toEqual([
+                    expect.objectContaining({ append: false }),
+                ]),
+            { timeout: 10_000 },
+        );
+        await view.send({ type: "loadMore" });
+        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
+    });
+
+    it("control: works after the same repository was selected again during a refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await host.commands.get("intelligit.selectRepository")?.();
+        release();
+        await refreshed;
+        await settle();
+
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the click was refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: 8_000 },
+        );
+        expect(stateOf(theirs).refs, "the other one was selected").toContain("refs/heads/develop ");
+    });
+
+    it("control: works while its repository stays active", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "branch", "extra");
+        const before = stateOf(theirs);
+        const works = async (click: object, name: string, done: () => boolean): Promise<void> => {
+            await view.send(click);
+            await vi.waitFor(() => expect(done(), `${name} did nothing`).toBe(true), {
+                timeout: 8_000,
+                interval: 200,
+            });
+        };
+        const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
+
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "extra"),
+            "branchAction on the first rows",
+            () => !has("extra"),
+        );
+        await view.send({ type: "loadMore" });
+        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
+        // The rows a file watcher refresh brings must name their repository too.
+        git(mine, "branch", "watched");
+        refsChanged(mine);
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("watched"),
+            { timeout: 10_000 },
+        );
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "watched"),
+            "branchAction",
+            () => !has("watched"),
+        );
+        await works(
+            rowClick(view, "deleteBranches", "deleteBranches", mine),
+            "deleteBranches",
+            () => !has("develop"),
+        );
+        await works(
+            rowClick(view, "worktreeAction", "delete", mine),
+            "worktreeAction",
+            () => !stateOf(mine).worktrees.includes("-tree"),
+        );
+        await works(rowClick(view, "commitAction", "revertCommit", mine), "commitAction", () =>
+            git(mine, "log", "-1", "--format=%s").startsWith("Revert"),
+        );
+        expect(stateOf(theirs)).toEqual(before);
+    });
+});

@@ -120,7 +120,7 @@ type BranchRowFormat = [
     refname: "%(refname)",
     name: "%(refname:short)",
     hash: "%(objectname:short)",
-    upstream: "%(upstream:short)",
+    upstream: "%(upstream)",
     track: "%(upstream:track,nobracket)",
     head: "%(HEAD)",
     symref: "%(symref:short)",
@@ -134,7 +134,7 @@ const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(refname)",
     "%(refname:short)",
     "%(objectname:short)",
-    "%(upstream:short)",
+    "%(upstream)",
     "%(upstream:track,nobracket)",
     "%(HEAD)",
     "%(symref:short)",
@@ -297,9 +297,23 @@ function parseTrackingCounts(track: string | undefined): { ahead: number; behind
     };
 }
 
+/**
+ * Strips `refs/heads/` or `refs/remotes/` from a full ref name. `%(refname:short)` cannot be used
+ * for this: when a name is ambiguous, for example a local branch named `origin/main` next to the
+ * remote branch, Git shortens the remote one to `remotes/origin/main`.
+ */
+function branchShortName(ref: string): string | undefined {
+    for (const prefix of ["refs/heads/", "refs/remotes/"]) {
+        if (ref.startsWith(prefix)) return ref.slice(prefix.length);
+    }
+    return undefined;
+}
+
 /** Builds one public branch record or discards symbolic and invalid branch rows. */
 function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefined {
-    const [refname, name, hash, upstream, track, head, , committerDateRaw] = row;
+    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw] = row;
+    const name = branchShortName(refname) ?? shortName;
+    const upstream = branchShortName(upstreamRef) ?? upstreamRef;
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");
