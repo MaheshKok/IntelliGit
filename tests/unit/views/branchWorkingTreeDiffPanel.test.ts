@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     listeners: [] as Listener[],
     openDiff: vi.fn(async () => undefined),
     revisionIndexReads: vi.fn(),
+    /** Runs before each full line count; a test can make one fail or wait. */
+    beforeFullCount: vi.fn(async () => undefined),
 }));
 
 vi.mock("vscode", () => ({
@@ -106,6 +108,12 @@ vi.mock("../../../src/git/branchWorkingTreeDiff", async () => {
             mocks.revisionIndexReads();
             return actual.readRevisionIndexDiff(...args);
         },
+        readAllWorkingTreeDiffStats: async (
+            ...args: Parameters<typeof actual.readAllWorkingTreeDiffStats>
+        ) => {
+            await mocks.beforeFullCount();
+            return actual.readAllWorkingTreeDiffStats(...args);
+        },
     };
 });
 
@@ -115,6 +123,8 @@ const execFileAsync = promisify(execFile);
 const directories: string[] = [];
 
 afterEach(async () => {
+    mocks.beforeFullCount.mockReset();
+    mocks.beforeFullCount.mockImplementation(async () => undefined);
     mocks.panels.forEach((panel) => panel.close());
     mocks.panels.length = 0;
     mocks.listeners.length = 0;
@@ -139,6 +149,24 @@ async function repository(): Promise<string> {
     await git(root, ["branch", "feature"]);
     await writeFile(path.join(root, "a.txt"), "one\nmore\n");
     return root;
+}
+
+/** Edits enough tracked files that the host counts lines with one full read. */
+async function editMany(root: string, count = 40): Promise<void> {
+    for (let index = 0; index < count; index++)
+        await writeFile(path.join(root, `bulk-${index}.txt`), `bulk ${index}\n`);
+    await git(root, ["add", "-A"]);
+    await git(root, ["commit", "-q", "-m", "bulk"]);
+    await git(root, ["branch", "-f", "feature"]);
+    for (let index = 0; index < count; index++)
+        await writeFile(path.join(root, `bulk-${index}.txt`), `bulk ${index}\nedited\n`);
+}
+
+function statsResults(panel: (typeof mocks.panels)[number]) {
+    return panel.messages.filter((message) => message.type === "worktreeDiffStatsResult") as Array<{
+        generation: number;
+        stats: Array<[string, number, number]>;
+    }>;
 }
 
 async function until(check: () => boolean, label: string): Promise<void> {
@@ -226,13 +254,46 @@ describe("branch ↔ working-tree panel host", () => {
         expect(lists(panel)[1].state.files.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
     });
 
+    it("keeps a full line count running across a webview reload of the same list", async () => {
+        const root = await repository();
+        await editMany(root);
+        let release: () => void = () => undefined;
+        mocks.beforeFullCount.mockImplementationOnce(
+            () => new Promise<undefined>((resolve) => (release = () => resolve(undefined))),
+        );
+        const panel = await openReady(root);
+        await until(() => mocks.beforeFullCount.mock.calls.length === 1, "the full count");
+        await panel.receive({ type: "worktreeDiffReady" });
+        await until(() => lists(panel).length >= 2, "the re-posted list");
+        release();
+        await until(() => statsResults(panel).length > 0, "the full count result");
+        const latest = lists(panel).at(-1)!.state.generation;
+        expect(statsResults(panel)[0].generation).toBe(latest);
+        expect(statsResults(panel)[0].stats).toContainEqual(["bulk-0.txt", 1, 0]);
+    });
+
+    it("retries a failed full line count on the next request", async () => {
+        const root = await repository();
+        await editMany(root);
+        mocks.beforeFullCount.mockRejectedValueOnce(new Error("count failed"));
+        const panel = await openReady(root);
+        await until(
+            () => panel.messages.some((message) => message.type === "worktreeDiffError"),
+            "the failed count",
+        );
+        const generation = lists(panel).at(-1)!.state.generation;
+        await panel.receive({ type: "worktreeDiffStats", generation, paths: ["bulk-1.txt"] });
+        await until(() => statsResults(panel).length > 0, "the retried count");
+        expect(mocks.beforeFullCount).toHaveBeenCalledTimes(2);
+        expect(statsResults(panel)[0].stats).toContainEqual(["bulk-1.txt", 1, 0]);
+    });
+
     it("opens only listed files, with the side order the webview shows", async () => {
         const root = await repository();
         const panel = await openReady(root);
         const oid = (await git(root, ["rev-parse", "feature"])).trim();
         await panel.receive({
             type: "worktreeDiffOpen",
-            generation: 1,
             path: "a.txt",
             swapped: true,
         });
@@ -248,7 +309,6 @@ describe("branch ↔ working-tree panel host", () => {
         );
         await panel.receive({
             type: "worktreeDiffOpen",
-            generation: 1,
             path: "b.txt",
             swapped: false,
         });

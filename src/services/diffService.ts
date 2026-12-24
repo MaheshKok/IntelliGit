@@ -892,9 +892,12 @@ export async function openRevisionWorkingTreeFileDiff(
                 revisionContent,
                 request.oid.slice(0, 8),
             );
-            const worktreeUri = (await fileExists(fileUri))
-                ? fileUri
-                : createReadonlyDiffUri(filePath, "", vscode.l10n.t("Working tree"));
+            // An open editor keeps a file's text even after it is deleted on disk, and that text
+            // is what the next save writes, so the native diff shows it the way the viewer does.
+            const worktreeUri =
+                hasOpenDocument(fileUri) || (await fileExists(fileUri))
+                    ? fileUri
+                    : createReadonlyDiffUri(filePath, "", vscode.l10n.t("Working tree"));
             if (cancellationToken.isCancellationRequested) return;
             await vscode.commands.executeCommand(
                 "vscode.diff",
@@ -904,6 +907,12 @@ export async function openRevisionWorkingTreeFileDiff(
             );
         },
         beginEditableDiffSession,
+    );
+}
+
+function hasOpenDocument(uri: vscode.Uri): boolean {
+    return vscode.workspace.textDocuments.some(
+        (document) => document.uri.toString() === uri.toString(),
     );
 }
 

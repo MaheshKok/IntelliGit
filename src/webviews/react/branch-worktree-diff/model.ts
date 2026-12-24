@@ -33,6 +33,7 @@ export function toDisplayFile(
     const additions = file.additions ?? 0;
     const deletions = file.deletions ?? 0;
     const renamed = file.oldPath !== undefined;
+    const iconIndex = swapped && renamed ? file.oldIconIndex : file.iconIndex;
     return {
         id: file.path,
         path: swapped && renamed ? (file.oldPath as string) : file.path,
@@ -41,9 +42,7 @@ export function toDisplayFile(
         additions: swapped ? deletions : additions,
         deletions: swapped ? additions : deletions,
         statsState: counted ? "ready" : "pending",
-        ...(file.iconIndex === undefined || !icons[file.iconIndex]
-            ? {}
-            : { icon: icons[file.iconIndex] }),
+        ...(iconIndex === undefined || !icons[iconIndex] ? {} : { icon: icons[iconIndex] }),
     };
 }
 

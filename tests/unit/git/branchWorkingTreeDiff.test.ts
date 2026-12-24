@@ -100,8 +100,11 @@ async function makeLocalChanges(root: string): Promise<void> {
     await write(root, "untracked.txt", "never listed\n");
 }
 
-async function readList(root: string, oid: string) {
-    const executor = new GitExecutor(root);
+async function readList(
+    root: string,
+    oid: string,
+    executor: Pick<GitExecutor, "runBinary"> = new GitExecutor(root),
+) {
     const [revisionIndex, changed] = await Promise.all([
         readRevisionIndexDiff(executor, oid),
         readWorkingTreeChangedPaths(executor),
@@ -116,6 +119,19 @@ async function plainDiff(root: string, oid: string): Promise<WorkingTreeDiffEntr
             oldPath === undefined ? { path: file, status } : { path: file, oldPath, status },
         )
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** A real executor that records every Git argument list it runs. */
+function recordingExecutor(root: string) {
+    const calls: string[][] = [];
+    const real = new GitExecutor(root);
+    const executor = {
+        runBinary: (args: string[], options?: Parameters<GitExecutor["runBinary"]>[1]) => {
+            calls.push(args);
+            return real.runBinary(args, options);
+        },
+    };
+    return { executor, calls };
 }
 
 /** Listed files whose working tree equals the index, the ones index-side counts may serve. */
@@ -196,7 +212,7 @@ describe("revision ↔ working tree file list", () => {
         expect(result.entries).toEqual([{ path: "staged.txt", status: "M" }]);
     });
 
-    it("recomputes a large working-tree set with one full read", async () => {
+    it("recomputes a large working-tree set with one full read and no pathspec", async () => {
         const { root, oid } = await repository();
         for (let index = 0; index < 40; index++)
             await write(root, `bulk/file-${index}.txt`, body(`bulk-${index}`));
@@ -205,8 +221,63 @@ describe("revision ↔ working tree file list", () => {
         for (let index = 0; index < 40; index++)
             await write(root, `bulk/file-${index}.txt`, body(`bulk-${index}`, "changed\n"));
         await makeLocalChanges(root);
-        const result = await readList(root, oid);
+        const { executor, calls } = recordingExecutor(root);
+        const result = await readList(root, oid, executor);
         expect(result.entries).toEqual(await plainDiff(root, oid));
+        const workingTreeReads = calls.filter(
+            (args) => args.includes("diff") && !args.includes("--cached"),
+        );
+        expect(workingTreeReads).toHaveLength(1);
+        expect(workingTreeReads[0].at(-1)).toBe("--");
+        expect(workingTreeReads[0]).not.toContain("--literal-pathspecs");
+    });
+
+    it("falls back to the full read for a submodule staged and moved again", async () => {
+        const { root } = await repository();
+        const library = await mkdtemp(path.join(tmpdir(), "intelligit-worktree-diff-sub-"));
+        directories.push(library);
+        await git(library, ["init", "-q", "-b", "main"]);
+        await git(library, ["config", "user.name", "Test User"]);
+        await git(library, ["config", "user.email", "test@example.invalid"]);
+        await git(library, ["commit", "-q", "--allow-empty", "-m", "one"]);
+        await git(root, [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            library,
+            "lib",
+        ]);
+        await git(root, ["commit", "-q", "-m", "add submodule"]);
+        const base = (await git(root, ["rev-parse", "HEAD"])).trim();
+        const sub = path.join(root, "lib");
+        await git(sub, [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "two",
+        ]);
+        await git(root, ["add", "lib"]);
+        await git(sub, [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "three",
+        ]);
+        const result = await readList(root, base);
+        expect(result.entries).toEqual(await plainDiff(root, base));
+        expect(result.entries).toContainEqual({ path: "lib", status: "M" });
     });
 
     it("reads line counts index-side for files the working tree leaves alone", async () => {
@@ -231,14 +302,7 @@ describe("revision ↔ working tree file list", () => {
         await git(root, ["add", "staged.txt"]);
         await write(root, "staged.txt", body("staged.txt", "staged\nand edited\n"));
         await write(root, "unstaged.txt", body("unstaged.txt", "edited\n"));
-        const calls: string[][] = [];
-        const real = new GitExecutor(root);
-        const recording = {
-            runBinary: (args: string[], options?: Parameters<GitExecutor["runBinary"]>[1]) => {
-                calls.push(args);
-                return real.runBinary(args, options);
-            },
-        };
+        const { executor: recording, calls } = recordingExecutor(root);
         const [revisionIndex, changed] = await Promise.all([
             readRevisionIndexDiff(recording, oid),
             readWorkingTreeChangedPaths(recording),

@@ -5,6 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
 import type { ProviderLoadResult, SideSpec } from "./unifiedDiffTypes";
 
@@ -102,9 +103,10 @@ async function loadRawSide(
         return loadRef(
             options.repoRoot,
             options.side.ref,
+            // A ref-side path is a name Git listed, so it is passed on exactly as listed.
             options.side.path === undefined
                 ? options.filePath
-                : assertRepoRelativePath(options.side.path),
+                : assertListedRepoRelativePath(options.side.path),
             options.maxBytes,
             options.executor,
         );

@@ -16,8 +16,10 @@ export interface WorkingTreeDiffFile {
     /** Line counts once read; absent while pending. */
     additions?: number;
     deletions?: number;
-    /** Index into `WorkingTreeDiffState.icons`. */
+    /** Index into `WorkingTreeDiffState.icons` for `path`. */
     iconIndex?: number;
+    /** Index into `WorkingTreeDiffState.icons` for `oldPath`, shown when the sides are swapped. */
+    oldIconIndex?: number;
 }
 
 /** A complete list snapshot. A newer `generation` replaces every earlier one. */
@@ -46,7 +48,8 @@ export type WorkingTreeDiffOutbound =
     | { type: "worktreeDiffReady" }
     | { type: "worktreeDiffRefresh" }
     | { type: "worktreeDiffStats"; generation: number; paths: string[] }
-    | { type: "worktreeDiffOpen"; generation: number; path: string; swapped: boolean };
+    /** Opens `path` against the host's current list, whichever generation the click saw. */
+    | { type: "worktreeDiffOpen"; path: string; swapped: boolean };
 
 /** Messages the host sends to the comparison panel. */
 export type WorkingTreeDiffInbound =

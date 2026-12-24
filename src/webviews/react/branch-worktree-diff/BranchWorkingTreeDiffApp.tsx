@@ -17,6 +17,7 @@ import { ToolbarIconButton } from "../shared/components/ToolbarIconButton";
 import { VIRTUAL_THRESHOLD, VirtualFileTreeRows } from "../shared/components/VirtualFileTreeRows";
 import { buildFileTree, type TreeEntry } from "../shared/fileTree";
 import { t } from "../shared/i18n";
+import { isMacWebview } from "../shared/platform";
 import { JETBRAINS_UI } from "../shared/tokens";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import { applyStats, toDisplayFile, type DisplayFile } from "./model";
@@ -29,8 +30,6 @@ interface PersistedView {
 
 const vscode = getVsCodeApi<WorkingTreeDiffOutbound, PersistedView>();
 const STATS_FLUSH_MS = 24;
-const isMacWebview =
-    typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent + navigator.platform);
 const STATS_REQUEST_PATHS = 512;
 
 interface ViewState {
@@ -204,12 +203,7 @@ export function App(): React.ReactElement {
     const open = useCallback(
         (id: string) => {
             if (!list) return;
-            vscode.postMessage({
-                type: "worktreeDiffOpen",
-                generation: list.generation,
-                path: id,
-                swapped,
-            });
+            vscode.postMessage({ type: "worktreeDiffOpen", path: id, swapped });
         },
         [list, swapped],
     );

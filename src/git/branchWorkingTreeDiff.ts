@@ -256,7 +256,9 @@ async function editedWorkingTreeEntries(
         if (
             change !== "modified" ||
             indexChange.status !== "M" ||
+            // Links and submodules are not files hash-object can read.
             indexChange.srcMode === "120000" ||
+            indexChange.srcMode === "160000" ||
             indexChange.srcMode !== indexChange.dstMode ||
             /[\r\n]/.test(file)
         )

@@ -111,7 +111,11 @@ describe("branch ↔ working-tree list on a wide repository", () => {
     it("lists, refreshes and counts within budget without writing the index", async () => {
         const executor = new GitExecutor(root);
         const index = path.join(root, ".git", "index");
-        const before = `${(await stat(index, { bigint: true })).mtimeNs}:${(await readFile(index)).length}`;
+        const fingerprint = async () => {
+            const info = await stat(index, { bigint: true });
+            return `${info.ino}:${info.mtimeNs}:${(await readFile(index)).toString("base64")}`;
+        };
+        const before = await fingerprint();
         let entries = 0;
         const list = await median(async () => {
             const [revisionIndex, changed] = await Promise.all([
@@ -145,9 +149,7 @@ describe("branch ↔ working-tree list on a wide repository", () => {
                 `all counts ${allCounts.toFixed(0)} ms`,
         );
         expect(entries).toBe(BRANCH_CHANGES + 8);
-        expect(
-            `${(await stat(index, { bigint: true })).mtimeNs}:${(await readFile(index)).length}`,
-        ).toBe(before);
+        expect(await fingerprint()).toBe(before);
         if (timingBudgetsApply) {
             // Measured on an M-series Mac: see the console line above; the budgets keep 4x headroom.
             expect(list, "first list").toBeLessThan(2_000);

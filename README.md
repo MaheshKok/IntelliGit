@@ -162,9 +162,10 @@ rename, delete, and worktree creation, in the same order as JetBrains IDEs. A
 local branch whose remote-tracking branch still exists has a Tracked Branch
 submenu with that remote branch's actions. Where the branch's menu offers the
 action, the focused row answers F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or
-Ctrl+Shift+K (push). Show Diff with Working Tree lists every file that differs
-between a branch and your working tree in an editor tab, with line counts, a swap
-of the two sides and a per-file diff.
+Ctrl+Shift+K (push). Show Diff with Working Tree lists every tracked file that
+differs between a branch and your working tree in an editor tab, with line counts,
+a swap of the two sides and a per-file diff; untracked files are left out, as in
+`git diff`.
 
 ### Commit Actions
 

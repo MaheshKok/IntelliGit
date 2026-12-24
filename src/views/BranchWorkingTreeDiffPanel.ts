@@ -201,10 +201,12 @@ export class BranchWorkingTreeDiffPanel {
     /** Maps a repository change onto the part of the comparison it can have invalidated. */
     private observe(event: RepositoryWorkingTreeChange): void {
         if (event.unsaved) return;
+        // `git-state` covers packed-refs and HEAD, which can move the branch as well as the
+        // index; re-resolving the branch costs one rev-parse.
         this.markStale(
             event.source === "workspace-file"
                 ? Staleness.WorkingTree
-                : event.source === "git-refs"
+                : event.source === "git-refs" || event.source === "git-state"
                   ? Staleness.Revision
                   : Staleness.Index,
         );
@@ -346,27 +348,38 @@ export class BranchWorkingTreeDiffPanel {
         if (!result || !oid || !this.ready) return;
         const generation = ++this.generation;
         await this.iconTheme.initIconThemeData();
+        // Renamed rows also carry their branch-side icon, shown when the sides are swapped.
+        const renamed = result.entries.filter((entry) => entry.oldPath !== undefined);
         const decorated = await this.iconTheme.decorateFilePaths<{
             path: string;
             icon?: ThemeTreeIcon;
-        }>(result.entries.map((entry) => ({ path: entry.path })));
-        const folderIconsByName = await this.iconTheme.getFolderIconsByPaths(
-            result.entries.map((entry) => entry.path),
-        );
+        }>([
+            ...result.entries.map((entry) => ({ path: entry.path })),
+            ...renamed.map((entry) => ({ path: entry.oldPath as string })),
+        ]);
+        const folderIconsByName = await this.iconTheme.getFolderIconsByPaths([
+            ...result.entries.map((entry) => entry.path),
+            ...renamed.map((entry) => entry.oldPath as string),
+        ]);
         if (generation !== this.generation || result !== this.result || this.closed) return;
         const icons: ThemeTreeIcon[] = [];
         const iconIndexes = new Map<string, number>();
-        const files = result.entries.map((entry, index): WorkingTreeDiffFile => {
-            const icon = decorated[index]?.icon;
-            let iconIndex: number | undefined;
-            if (icon) {
-                const iconKey = JSON.stringify(icon);
-                iconIndex = iconIndexes.get(iconKey);
-                if (iconIndex === undefined) {
-                    iconIndex = icons.push(icon) - 1;
-                    iconIndexes.set(iconKey, iconIndex);
-                }
+        const indexOf = (icon: ThemeTreeIcon | undefined): number | undefined => {
+            if (!icon) return undefined;
+            const iconKey = JSON.stringify(icon);
+            let iconIndex = iconIndexes.get(iconKey);
+            if (iconIndex === undefined) {
+                iconIndex = icons.push(icon) - 1;
+                iconIndexes.set(iconKey, iconIndex);
             }
+            return iconIndex;
+        };
+        const oldIcons = new Map(
+            renamed.map((entry, index) => [entry, decorated[result.entries.length + index]?.icon]),
+        );
+        const files = result.entries.map((entry, index): WorkingTreeDiffFile => {
+            const iconIndex = indexOf(decorated[index]?.icon);
+            const oldIconIndex = indexOf(oldIcons.get(entry));
             const stat = this.stats.get(statKey(entry));
             return {
                 path: entry.path,
@@ -374,6 +387,7 @@ export class BranchWorkingTreeDiffPanel {
                 status: entry.status,
                 ...(stat ? { additions: stat.additions, deletions: stat.deletions } : {}),
                 ...(iconIndex === undefined ? {} : { iconIndex }),
+                ...(oldIconIndex === undefined ? {} : { oldIconIndex }),
             };
         });
         const { folderIcons, iconFonts } = this.iconTheme.getThemeData();
@@ -400,28 +414,38 @@ export class BranchWorkingTreeDiffPanel {
      * equals the index are still served first by small index-side reads.
      */
     private readAllStats(): void {
-        if (this.fullStatsRunning || !this.oid) return;
+        if (this.fullStatsRunning || !this.oid || !this.result) return;
         this.fullStatsRunning = true;
-        void this.readAllStatsNow(this.generation, this.oid);
+        void this.readAllStatsNow(this.result, this.oid, this.statsController.signal);
     }
 
-    private async readAllStatsNow(generation: number, oid: string): Promise<void> {
-        const { signal } = this.statsController;
+    /**
+     * Counts belong to the list they were read for, not to a generation: a webview reload
+     * re-posts the same list under a new generation and the counts still apply to it.
+     */
+    private async readAllStatsNow(
+        result: WorkingTreeDiffResult,
+        oid: string,
+        signal: AbortSignal,
+    ): Promise<void> {
         try {
             const all = await readAllWorkingTreeDiffStats(this.executor, oid, signal);
-            if (signal.aborted || generation !== this.generation || !this.result) return;
+            if (signal.aborted || result !== this.result) return;
             const stats: WorkingTreeDiffStatTuple[] = [];
-            for (const entry of this.result.entries) {
+            for (const entry of result.entries) {
                 const key = statKey(entry);
                 if (this.stats.has(key)) continue;
                 const stat = all.get(entry.path) ?? { additions: 0, deletions: 0 };
                 this.stats.set(key, stat);
                 stats.push([entry.path, stat.additions, stat.deletions]);
             }
-            this.post({ type: "worktreeDiffStatsResult", generation, stats });
+            this.post({ type: "worktreeDiffStatsResult", generation: this.generation, stats });
         } catch (error) {
             if (signal.aborted) return;
             this.post({ type: "worktreeDiffError", message: describeError(error) });
+        } finally {
+            // A newer list has its own run; a failed run leaves room for the next request.
+            if (!signal.aborted && result === this.result) this.fullStatsRunning = false;
         }
     }
 
@@ -469,7 +493,7 @@ export class BranchWorkingTreeDiffPanel {
         try {
             while (this.statsQueue.length && !this.closed) {
                 const { signal } = this.statsController;
-                const generation = this.generation;
+                const result = this.result;
                 const oid = this.oid;
                 const batch = this.statsQueue
                     .splice(0, MAX_WORKING_TREE_DIFF_STATS_PATHS)
@@ -479,7 +503,7 @@ export class BranchWorkingTreeDiffPanel {
                     // Batches are sequential on purpose: one bounded Git process at a time.
                     // react-doctor-disable-next-line react-doctor/async-await-in-loop
                     const read = await readIndexSideDiffStats(this.executor, oid, batch, signal);
-                    if (signal.aborted || generation !== this.generation) continue;
+                    if (signal.aborted || result !== this.result) continue;
                     const stats: WorkingTreeDiffStatTuple[] = [];
                     for (const entry of batch) {
                         const stat = read.get(entry.path) ?? { additions: 0, deletions: 0 };
@@ -487,7 +511,11 @@ export class BranchWorkingTreeDiffPanel {
                         this.statsQueued.delete(statKey(entry));
                         stats.push([entry.path, stat.additions, stat.deletions]);
                     }
-                    this.post({ type: "worktreeDiffStatsResult", generation, stats });
+                    this.post({
+                        type: "worktreeDiffStatsResult",
+                        generation: this.generation,
+                        stats,
+                    });
                 } catch (error) {
                     if (signal.aborted) continue;
                     throw error;

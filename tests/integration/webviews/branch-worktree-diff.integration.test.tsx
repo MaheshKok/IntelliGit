@@ -118,7 +118,6 @@ describe("branch ↔ working-tree comparison webview", () => {
         );
         expect(posted("worktreeDiffOpen").at(-1)).toEqual({
             type: "worktreeDiffOpen",
-            generation: 1,
             path: "src/changed.ts",
             swapped: false,
         });

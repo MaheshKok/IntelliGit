@@ -70,6 +70,7 @@ const mocks = vi.hoisted(() => {
         openEditableDiff: vi.fn(),
         subscribeToRepositoryWorkingTreeChanges: vi.fn(),
         stat: vi.fn(),
+        textDocuments: [] as Array<{ uri: { toString(): string } }>,
     };
 });
 
@@ -92,6 +93,7 @@ vi.mock("vscode", () => ({
         registerTextDocumentContentProvider: mocks.registerTextDocumentContentProvider,
         onDidCloseTextDocument: mocks.onDidCloseTextDocument,
         fs: { stat: mocks.stat },
+        textDocuments: mocks.textDocuments,
     },
 }));
 
@@ -461,6 +463,33 @@ describe("diffService", () => {
         expect(left.scheme).toBe(right.scheme);
         expect(left.path).toBe("/gone.ts");
         expect(title).toBe("gone.ts (Working Tree ↔ feature)");
+    });
+
+    it("keeps an open buffer of a file deleted on disk on the working-tree side", async () => {
+        const gitOps = makeGitOps();
+        const oid = "d".repeat(40);
+        const fileUri = mocks.FakeUri.joinPath(mocks.FakeUri.file("/repo"), "open.ts");
+        mocks.textDocuments.push({ uri: fileUri });
+        try {
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: "/repo",
+                    oid,
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                gitOps,
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+        }
+
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(right.toString()).toBe(fileUri.toString());
+        expect(mocks.stat).not.toHaveBeenCalled();
     });
 
     it("refuses a branch ↔ working-tree file outside the repository", async () => {
