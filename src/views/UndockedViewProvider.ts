@@ -15,7 +15,11 @@ import { ChangeWorkflowHost, isChangeWorkflowCommand } from "./ChangeWorkflowHos
 import { captureWebview } from "../e2e/webviewCapture";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
-import { isBranchHistoryFilter, resolveBranchSelections } from "../git/branchRefs";
+import {
+    historyFilterRevision,
+    isBranchHistoryFilter,
+    resolveBranchSelections,
+} from "../git/branchRefs";
 import {
     type CommitMessageGenerationHost,
     CommitMessageGenerationCoordinator,
@@ -1994,7 +1998,7 @@ export class UndockedViewProvider {
         return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
             this.gitOps.getLog(
                 this.PAGE_SIZE,
-                this.currentBranch ?? undefined,
+                historyFilterRevision(this.branches, this.currentBranch),
                 this.filterText || undefined,
                 offset,
             ),

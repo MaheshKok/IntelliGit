@@ -197,6 +197,28 @@ describe("ContextMenu nested menus", () => {
         unmount(root, container);
     });
 
+    it("returns focus to the row when the pointer closes a keyboard-opened nested menu", () => {
+        const { root, container } = renderMenu({ focusFirstItem: true });
+        act(() => {
+            vi.runAllTimers();
+        });
+        row("Tracked Branch").focus();
+        key(row("Tracked Branch"), { key: "ArrowRight" });
+        act(() => {
+            vi.runAllTimers();
+        });
+        expect(document.activeElement).toBe(row("Pull"));
+
+        act(() => {
+            row("Checkout").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            vi.advanceTimersByTime(200);
+        });
+        expect(rows().some((candidate) => candidate.textContent === "Pull")).toBe(false);
+        expect(document.activeElement).toBe(row("Tracked Branch"));
+
+        unmount(root, container);
+    });
+
     it("runs a shortcut for the level that has focus", () => {
         const { root, container, onSelect } = renderMenu({ focusFirstItem: true });
         act(() => {

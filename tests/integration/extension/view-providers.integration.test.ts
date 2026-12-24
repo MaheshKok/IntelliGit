@@ -4041,8 +4041,8 @@ describe("view providers integration", () => {
         expect(fileDiffs).toEqual([{ commitHash: "abc1234", filePath: "src/a.ts" }]);
         expect(dockRequests).toHaveLength(1);
         expect(gitOps.getLog).toHaveBeenCalledWith(500, undefined, "fix", 0);
-        expect(gitOps.getLog).toHaveBeenCalledWith(500, "main", undefined, 0);
-        expect(gitOps.getLog).toHaveBeenCalledWith(500, "main", undefined, 1);
+        expect(gitOps.getLog).toHaveBeenCalledWith(500, "refs/heads/main", undefined, 0);
+        expect(gitOps.getLog).toHaveBeenCalledWith(500, "refs/heads/main", undefined, 1);
 
         await send({ type: "saveCommitDraft", repositoryRoot: "/repo", message: "new draft" });
         expect(new ChangelistStore(workspaceStore).draft("/repo", "all")).toBe("new draft");

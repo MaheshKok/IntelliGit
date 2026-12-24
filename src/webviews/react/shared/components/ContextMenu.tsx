@@ -311,6 +311,11 @@ function MenuLevel({
     const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** Rows of the innermost nested menu open below this level; `null` while none is open. */
     const innermostBelow = useRef<MenuItem[] | null>(null);
+    /** The row the open nested menu hangs from, read by the hover timer. */
+    const openRow = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        openRow.current = open?.row ?? null;
+    }, [open]);
     const hasAnyIcon = items.some((item) => !item.separator && !!item.icon);
     const hasAnyTrailing = items.some(
         (item) => !item.separator && (!!item.hint || !!item.children),
@@ -371,6 +376,16 @@ function MenuLevel({
             clearHoverTimer();
             hoverTimer.current = setTimeout(() => {
                 hoverTimer.current = null;
+                // Focus inside the nested menu the pointer is closing goes back to its row, as
+                // Escape does, so the keys keep working.
+                const active = document.activeElement;
+                if (
+                    active &&
+                    ref.current?.contains(active) &&
+                    active.closest("[data-menu-level]") !== ref.current
+                ) {
+                    openRow.current?.focus();
+                }
                 setOpen(next);
             }, SUBMENU_HOVER_DELAY_MS);
         },
