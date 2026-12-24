@@ -27,7 +27,7 @@ function showBranches(repoKey?: string, hash = HASH): void {
         branches: [
             { ...branch, name: "main", isCurrent: true },
             { ...branch, name: "develop" },
-            { ...branch, name: "feature" },
+            { ...branch, name: "feature", hash: `c${hash.slice(1)}` },
         ],
         worktrees: [
             { path: "/tree", branch: "treed", head: HASH, isMain: false, isCurrent: false },
@@ -213,7 +213,9 @@ describe("A click in the docked graph names the repository of its row (#544)", (
             const click = postMessage.mock.calls
                 .map(([message]) => message)
                 .find((m) => m.type === type);
-            const branches = names.map((name) => expect.objectContaining({ name, hash: HASH }));
+            const branches = [{ hash: HASH }, { hash: `c${HASH.slice(1)}` }].map((row, index) =>
+                expect.objectContaining({ ...row, name: names[index] }),
+            );
             expect(click).toMatchObject(names.length > 0 ? { branches } : { seenHash: HASH });
         },
     );

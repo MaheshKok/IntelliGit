@@ -1814,6 +1814,7 @@ describe("Deleting a branch on the server (#563)", () => {
     afterEach(() => {
         host.agree = false;
         host.reply = undefined;
+        vi.unstubAllEnvs();
     });
 
     /** Presses this button on the message about a deleted branch. */
@@ -1971,17 +1972,17 @@ describe("Deleting a branch on the server (#563)", () => {
     it("shows Git's own words when the server refuses for another reason", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         // The words Git uses for a moved branch, here only in the address of the server.
-        const server = path.join(path.dirname(mine), "stale info.git");
+        const server = path.join(path.dirname(mine), "(stale info).git");
         git(mine, "clone", "-q", "--bare", path.join(path.dirname(mine), "origin.git"), server);
         git(server, "config", "receive.denyDeletes", "true");
         git(mine, "remote", "set-url", "--push", "origin", server);
-        const before = onServer(mine, "feature");
+        const before = git(server, "rev-parse", "refs/heads/feature");
         await views[0].send(
             rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
         );
 
         expect(await told()).toMatch(/^error: Delete failed: [^]*deletion prohibited/);
-        expect(onServer(mine, "feature")).toBe(before);
+        expect(git(server, "rev-parse", "refs/heads/feature")).toBe(before);
     });
 
     it("stops at the branch that moved, names it and shows what is left", async () => {
@@ -2050,9 +2051,27 @@ describe("Deleting a branch on the server (#563)", () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         const deleted = git(mine, "rev-parse", "develop");
         hideBehindTag(mine, deleted, "main");
-        host.press = "Restore";
+        press("Restore");
         await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
 
+        expect(await told()).toBe("info: Restored develop");
+        expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
+    });
+
+    it("deletes on the server and restores in a repository with 64-digit hashes", async () => {
+        vi.stubEnv("GIT_DEFAULT_HASH", "sha256");
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const deleted = git(mine, "rev-parse", "develop");
+        expect(deleted, "control").toHaveLength(64);
+        await views[0].send(
+            rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+        );
+        expect(await told()).toBe("info: Deleted origin/feature");
+        expect(onServer(mine, "feature")).toBe("");
+
+        host.notices.length = 0;
+        press("Restore");
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
         expect(await told()).toBe("info: Restored develop");
         expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
     });
