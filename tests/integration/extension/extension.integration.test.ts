@@ -2917,7 +2917,7 @@ describe("extension integration", () => {
         await registeredCommands.get("intelligit.deleteBranch")?.({
             branch: {
                 name: "feature-local",
-                hash: "a1b2c3d4",
+                hash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
@@ -2926,7 +2926,7 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["branch", "feature-local", "a1b2c3d4"]);
+        expect(executorRun).toHaveBeenCalledWith(["branch", "feature-local", FULL_HASH]);
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",
