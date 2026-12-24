@@ -309,6 +309,8 @@ function MenuLevel({
     const [open, setOpen] = useState<OpenSubmenu | null>(null);
     const openIndex = open?.index ?? null;
     const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Rows of the innermost nested menu open below this level; `null` while none is open. */
+    const innermostBelow = useRef<MenuItem[] | null>(null);
     const hasAnyIcon = items.some((item) => !item.separator && !!item.icon);
     const hasAnyTrailing = items.some(
         (item) => !item.separator && (!!item.hint || !!item.children),
@@ -458,26 +460,32 @@ function MenuLevel({
                 default:
                     break;
             }
-            const shortcutIndex = event.repeat ? -1 : findShortcutIndex(items, event);
-            const shortcutItem = items[shortcutIndex];
-            const shortcutRow = level.querySelector<HTMLElement>(
-                `:scope > [data-menu-index="${shortcutIndex}"]`,
-            );
-            if (shortcutItem && shortcutRow) {
+            // A nested menu the pointer opened while focus stayed here is the one on screen, so
+            // its rows answer the shortcut.
+            const shortcutRows = innermostBelow.current ?? items;
+            const shortcutItem = event.repeat
+                ? undefined
+                : shortcutRows[findShortcutIndex(shortcutRows, event)];
+            if (shortcutItem) {
                 handled();
-                activate(shortcutItem, shortcutIndex, shortcutRow, true);
+                onSelect(shortcutItem.action);
+                onClose();
             }
         },
-        [activate, items, onCloseLevel, openNow],
+        [activate, items, onClose, onCloseLevel, onSelect, openNow],
     );
 
     const openItem = open ? items[open.index] : undefined;
     const openChildren = openItem?.children;
     useEffect(() => {
+        innermostBelow.current = openChildren ?? null;
         onInnermostChange?.(openChildren ?? null);
     }, [onInnermostChange, openChildren]);
     const reportFromChild = useCallback(
-        (innermost: MenuItem[] | null) => onInnermostChange?.(innermost ?? openChildren ?? null),
+        (innermost: MenuItem[] | null) => {
+            innermostBelow.current = innermost ?? openChildren ?? null;
+            onInnermostChange?.(innermostBelow.current);
+        },
         [onInnermostChange, openChildren],
     );
 
@@ -524,7 +532,10 @@ function MenuLevel({
                                         row: event.currentTarget,
                                         focusFirstItem: false,
                                     });
-                            } else if (openIndex !== null && openIndex !== i) {
+                            } else if (openIndex === null) {
+                                // The pointer left a submenu row before its menu opened.
+                                clearHoverTimer();
+                            } else {
                                 scheduleOpen(null);
                             }
                         }}

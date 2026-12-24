@@ -2,7 +2,7 @@
 
 import React, { act } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BranchAction } from "../../../src/webviews/protocol/commitGraphTypes";
+import type { BranchAction, BranchRef } from "../../../src/webviews/protocol/commitGraphTypes";
 import type {
     MultiRepositoryCommitPanelState,
     RepositoryCommitPanelState,
@@ -131,7 +131,7 @@ describe("app logic coverage", () => {
         const postMessage = vi.fn();
         type BranchColumnMockProps = {
             onSelectBranch: (branch: string | null) => void;
-            onBranchAction: (action: BranchAction, branch: string) => void;
+            onBranchAction: (action: BranchAction, branch: BranchRef) => void;
         };
         type CommitListMockProps = {
             onSelectCommit: (hash: string) => void;
@@ -150,7 +150,9 @@ describe("app logic coverage", () => {
                     <button id="branch-null" onClick={() => props.onSelectBranch(null)} />
                     <button
                         id="branch-action"
-                        onClick={() => props.onBranchAction("checkout", "main")}
+                        onClick={() =>
+                            props.onBranchAction("checkout", { name: "main", isRemote: false })
+                        }
                     />
                 </div>
             ),
@@ -222,7 +224,9 @@ describe("app logic coverage", () => {
         const types = postMessage.mock.calls.map((c) => c[0]?.type);
         expect(types).toContain("ready");
         expect(types).toContain("filterBranch");
-        expect(types).toContain("branchAction");
+        expect(
+            postMessage.mock.calls.map((c) => c[0]).find((m) => m?.type === "branchAction"),
+        ).toMatchObject({ action: "checkout", branchName: "main", isRemote: false });
         expect(types).toContain("commitAction");
         expect(types.filter((t) => t === "loadMore")).toHaveLength(1);
         expect(types).toContain("filterText");

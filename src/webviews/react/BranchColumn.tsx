@@ -18,7 +18,12 @@ import {
     getWorktreeMenuItems,
     parseUpstreamBranchAction,
 } from "./branch-column/menu";
-import { branchKey, buildPrefixTree, buildRemoteGroups } from "./branch-column/treeModel";
+import {
+    branchHistoryName,
+    branchKey,
+    buildPrefixTree,
+    buildRemoteGroups,
+} from "./branch-column/treeModel";
 import { BranchColumnSections } from "./branch-column/BranchColumnSections";
 import { BranchSearchBar } from "./branch-column/components/BranchSearchBar";
 import { getVsCodeApi } from "./shared/vscodeApi";
@@ -229,6 +234,18 @@ export function BranchColumn({
         () => new Map(branches.map((branch) => [branchKey(branch.name, branch.isRemote), branch])),
         [branches],
     );
+    const localBranchNames = useMemo(
+        () => new Set(branches.filter((branch) => !branch.isRemote).map((branch) => branch.name)),
+        [branches],
+    );
+    /** The row whose history the graph shows, matched by kind so a same-named pair stays apart. */
+    const selectedBranchKey = useMemo(() => {
+        if (selectedBranch === null) return null;
+        const shown = branches.find(
+            (branch) => branchHistoryName(branch, localBranchNames) === selectedBranch,
+        );
+        return shown ? branchKey(shown.name, shown.isRemote) : null;
+    }, [branches, localBranchNames, selectedBranch]);
     /** The remote branch a local branch tracks, when Git still has that remote-tracking ref. */
     const getUpstream = useCallback(
         (branch: Branch): Branch | undefined =>
@@ -285,9 +302,9 @@ export function BranchColumn({
             }
 
             dispatch({ type: "clearSelectedBranches" });
-            onSelectBranch(branch.name);
+            onSelectBranch(branchHistoryName(branch, localBranchNames));
         },
-        [onSelectBranch],
+        [localBranchNames, onSelectBranch],
     );
 
     const getBulkBranches = useCallback(
@@ -434,6 +451,7 @@ export function BranchColumn({
             <BranchColumnSections
                 current={current}
                 selectedBranch={selectedBranch}
+                selectedBranchKey={selectedBranchKey}
                 expandedSections={expandedSections}
                 expandedFolders={expandedFolders}
                 localTree={localTree}

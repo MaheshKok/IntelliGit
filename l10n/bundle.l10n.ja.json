@@ -282,6 +282,8 @@
     "OK": "わかりました",
     "Delete Anyway": "とにかく削除する",
     "Delete branch {branch}?": "ブランチ{branch}を削除しますか？",
+    "Delete Branches supports at most {count} branches at once.": "ブランチの削除で一度に処理できるブランチは最大 {count} 件です。",
+    "Delete these branches?": "これらのブランチを削除しますか？",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "ブランチ {branch} には、現在のブランチに対してマージされていないコミットがあります。それでも削除しますか？削除すると、現在のブランチから到達できないコミットが完全に失われる可能性があります。",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "ブランチ {branch} には、'{target}' に対してマージされていないコミットがあります。それでも削除しますか？削除すると、'{target}' から到達できないコミットが完全に失われる可能性があります。",
     "Delete failed: unable to determine remote target for '{branch}'.": "削除に失敗しました: '{branch}' のリモートターゲットを特定できません。",
