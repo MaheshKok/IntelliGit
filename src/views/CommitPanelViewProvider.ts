@@ -12,6 +12,7 @@ import {
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { GitOps } from "../git/operations";
+import { isBranchHistoryFilter } from "../git/branchRefs";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CommitChecksSettings } from "../services/commitChecks/settingsConfig";
 import {
@@ -1639,7 +1640,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         const requestId = ++runtime.requestSeq;
         runtime.offset = 0;
         runtime.loadingMore = false;
-        if (runtime.currentBranch && !this.branches.some((b) => b.name === runtime.currentBranch)) {
+        if (runtime.currentBranch && !isBranchHistoryFilter(this.branches, runtime.currentBranch)) {
             runtime.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
         }

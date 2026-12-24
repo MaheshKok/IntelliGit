@@ -32,6 +32,8 @@ import {
 export interface BranchColumnSectionsProps {
     current?: Branch;
     selectedBranch: string | null;
+    /** `branchKey` of the row whose history the graph shows. */
+    selectedBranchKey: string | null;
     expandedSections: Set<string>;
     expandedFolders: Set<string>;
     localTree: TreeNode[];
@@ -61,6 +63,7 @@ export interface BranchColumnSectionsProps {
 export function BranchColumnSections({
     current,
     selectedBranch,
+    selectedBranchKey,
     expandedSections,
     expandedFolders,
     localTree,
@@ -138,7 +141,7 @@ export function BranchColumnSections({
                                 key={`local-${node.fullName ?? node.label}`}
                                 node={node}
                                 depth={0}
-                                selectedBranch={selectedBranch}
+                                selectedBranchKey={selectedBranchKey}
                                 selectedBranchKeys={selectedBranchKeys}
                                 expandedFolders={expandedFolders}
                                 onSelectBranch={onSelectBranch}
@@ -190,7 +193,7 @@ export function BranchColumnSections({
                                                 key={`remote-${remote}-${node.fullName ?? node.label}`}
                                                 node={node}
                                                 depth={1}
-                                                selectedBranch={selectedBranch}
+                                                selectedBranchKey={selectedBranchKey}
                                                 selectedBranchKeys={selectedBranchKeys}
                                                 expandedFolders={expandedFolders}
                                                 onSelectBranch={onSelectBranch}

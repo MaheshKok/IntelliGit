@@ -1,9 +1,18 @@
 import type { Branch } from "../../../types";
+import type { BranchRef } from "../../protocol/commitGraphTypes";
 import type { RemoteGroup, TreeNode } from "./types";
 
 /** Map key that keeps a local branch and a same-named remote-tracking branch apart. */
 export function branchKey(name: string, isRemote: boolean): string {
     return `${isRemote ? "remote" : "local"}:${name}`;
+}
+
+/**
+ * The name a branch row filters the commit history by. A remote branch whose name a local branch
+ * also has uses Git's unambiguous `remotes/origin/main`, so each row shows its own history.
+ */
+export function branchHistoryName(branch: BranchRef, localNames: ReadonlySet<string>): string {
+    return branch.isRemote && localNames.has(branch.name) ? `remotes/${branch.name}` : branch.name;
 }
 
 /**

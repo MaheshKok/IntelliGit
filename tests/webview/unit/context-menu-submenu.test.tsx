@@ -136,6 +136,24 @@ describe("ContextMenu nested menus", () => {
         unmount(root, container);
     });
 
+    it.each(["Checkout", "Unavailable"])(
+        "does not open a nested menu the pointer left for %s before it opened",
+        (target) => {
+            const { root, container } = renderMenu({
+                items: [...ITEMS, { label: "Unavailable", action: "unavailable", disabled: true }],
+            });
+            act(() => {
+                row("Tracked Branch").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+                vi.advanceTimersByTime(50);
+                row(target).dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+                vi.advanceTimersByTime(200);
+            });
+            expect(rows().some((candidate) => candidate.textContent === "Pull")).toBe(false);
+
+            unmount(root, container);
+        },
+    );
+
     it("moves with the arrow keys, enters with ArrowRight and leaves with Escape", () => {
         const { root, container, onClose, onSelect } = renderMenu({ focusFirstItem: true });
         act(() => {
@@ -205,6 +223,24 @@ describe("ContextMenu nested menus", () => {
         });
         // Focus never moved into the menu, so the document listener answers the key.
         key(document.body, { key: "Delete" });
+        expect(onSelect.mock.calls).toEqual([["upstream:delete"]]);
+
+        unmount(root, container);
+    });
+
+    it("runs the shortcut of a nested menu the pointer opened while the root kept focus", () => {
+        const { root, container, onSelect } = renderMenu({ focusFirstItem: true });
+        act(() => {
+            vi.runAllTimers();
+        });
+        expect(document.activeElement).toBe(row("Checkout"));
+        act(() => {
+            row("Tracked Branch").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            vi.advanceTimersByTime(200);
+        });
+        expect(document.activeElement).toBe(row("Checkout"));
+
+        key(row("Checkout"), { key: "Delete" });
         expect(onSelect.mock.calls).toEqual([["upstream:delete"]]);
 
         unmount(root, container);

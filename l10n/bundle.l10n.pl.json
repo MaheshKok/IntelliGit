@@ -268,6 +268,8 @@
     "OK": "OK",
     "Delete Anyway": "Usuń mimo wszystko",
     "Delete branch {branch}?": "Usunąć gałąź {branch}?",
+    "Delete Branches supports at most {count} branches at once.": "Usuwanie gałęzi obsługuje maksymalnie {count} gałęzi naraz.",
+    "Delete these branches?": "Usunąć te gałęzie?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Gałąź {branch} ma niezintegrowane zatwierdzenia względem gałęzi bieżącej. Usunąć mimo to? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z gałęzi bieżącej.",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "Gałąź {branch} ma niezintegrowane zatwierdzenia względem '{target}'. Usunąć mimo to? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z '{target}'.",
     "Delete failed: unable to determine remote target for '{branch}'.": "Nie udało się usunąć: nie można określić zdalnego celu dla '{branch}'.",

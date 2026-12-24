@@ -66,7 +66,8 @@ const BRANCH_ICON_SPACER_ADVANCE =
 interface Props {
     node: TreeNode;
     depth: number;
-    selectedBranch: string | null;
+    /** `branchKey` of the row whose history the graph shows. */
+    selectedBranchKey: string | null;
     /** `branchKey`s of the command/ctrl-selected rows. */
     selectedBranchKeys?: Set<string>;
     expandedFolders: Set<string>;
@@ -208,7 +209,7 @@ function BranchIndentGuides({ depth }: { depth: number }): React.ReactElement | 
 export function BranchTreeNodeRow({
     node,
     depth,
-    selectedBranch,
+    selectedBranchKey,
     selectedBranchKeys = new Set<string>(),
     expandedFolders,
     onSelectBranch,
@@ -267,7 +268,7 @@ export function BranchTreeNodeRow({
                             key={`${folderKey}/${child.fullName ?? child.label}`}
                             node={child}
                             depth={depth + 1}
-                            selectedBranch={selectedBranch}
+                            selectedBranchKey={selectedBranchKey}
                             selectedBranchKeys={selectedBranchKeys}
                             expandedFolders={expandedFolders}
                             onSelectBranch={onSelectBranch}
@@ -288,11 +289,9 @@ export function BranchTreeNodeRow({
     const isCurrent = node.branch?.isCurrent;
     const shortName = node.branch?.name.replace(/^.*\//, "") ?? "";
     const isMainLike = !!node.branch && (shortName === "main" || shortName === "master");
+    const rowKey = node.branch ? branchKey(node.branch.name, node.branch.isRemote) : undefined;
     const isSelected =
-        selectedBranch === node.fullName ||
-        (node.branch
-            ? selectedBranchKeys.has(branchKey(node.branch.name, node.branch.isRemote))
-            : false);
+        rowKey !== undefined && (rowKey === selectedBranchKey || selectedBranchKeys.has(rowKey));
     /** Delegates branch selection to multi-select handlers when present, otherwise selects directly. */
     const handleSelectBranch = (event: React.MouseEvent): void => {
         if (!node.fullName) return;

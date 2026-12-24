@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import { runMergeCommand } from "./mergeCommand";
 import { GitExecutor } from "../git/executor";
 import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
+import { branchRevision } from "../git/branchRefs";
 import type { Branch } from "../types";
 import type { CreateWorktreeOptions } from "../services/worktreeService";
 import { getErrorMessage, isBranchNotFullyMergedError } from "../utils/errors";
@@ -262,13 +263,17 @@ function assertBranchListPayload(payload: unknown): Branch[] {
         .filter((branch): branch is Branch => Boolean(branch));
 }
 
-/** Removes duplicate branch rows while preserving the user's selection order. */
-function uniqueBranchesByName(branches: Branch[]): Branch[] {
+/**
+ * Removes duplicate branch rows while preserving the user's selection order. A local and a
+ * remote branch that share a name are different branches.
+ */
+function uniqueBranches(branches: Branch[]): Branch[] {
     const seen = new Set<string>();
     const unique: Branch[] = [];
     for (const branch of branches) {
-        if (seen.has(branch.name)) continue;
-        seen.add(branch.name);
+        const key = `${branch.isRemote}:${branch.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         unique.push(branch);
     }
     return unique;
@@ -296,6 +301,27 @@ async function assertBulkBranchesMerged(
         }),
     );
     return results.filter((name): name is string => name !== null);
+}
+
+/**
+ * The most branches one question can name. The native macOS window does not scroll: 20 names of 70
+ * characters make it 774 points high, which just fits a screen of 800.
+ */
+const MAX_BULK_DELETE_BRANCHES = 20;
+
+/** Asks once before a bulk deletion, with the name of every branch it would delete. */
+async function confirmBulkBranchDelete(branches: Branch[]): Promise<boolean> {
+    const names = branches.map((branch) => branch.name);
+    const deleteLabel = vscode.l10n.t("Delete");
+    const single = names.length === 1;
+    const confirmed = await vscode.window.showWarningMessage(
+        single
+            ? vscode.l10n.t("Delete branch {branch}?", { branch: names[0] })
+            : vscode.l10n.t("Delete these branches?"),
+        { modal: true, detail: single ? undefined : names.join("\n") },
+        deleteLabel,
+    );
+    return confirmed === deleteLabel;
 }
 
 /** Deletes either a local branch ref or its remote-tracking target without mixing the two paths. */
@@ -618,8 +644,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.newBranchFrom",
             handler: async (item) => {
-                const base = item.branch?.name;
-                if (!base) return;
+                const branch = item.branch;
+                const base = branch?.name;
+                if (!branch || !base) return;
                 if (!validateBranchArg(base, "base branch name")) return;
                 const newName = await vscode.window.showInputBox({
                     prompt: vscode.l10n.t("New branch from {branch}", { branch: base }),
@@ -636,7 +663,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     return;
                 }
                 try {
-                    await executor.run(["checkout", "-b", newName, base]);
+                    await executor.run(["checkout", "-b", newName, branchRevision(branch)]);
                     showTimedInformationMessage(
                         vscode.l10n.t("Created and checked out {branch}", { branch: newName }),
                     );
@@ -694,8 +721,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.rebaseCurrentOnto",
             handler: async (item) => {
-                const name = item.branch?.name;
-                if (!name) return;
+                const branch = item.branch;
+                const name = branch?.name;
+                if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
                 const rebaseLabel = vscode.l10n.t("Rebase");
                 const confirm = await vscode.window.showWarningMessage(
@@ -705,7 +733,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 );
                 if (confirm !== rebaseLabel) return;
                 try {
-                    await executor.run(["rebase", name]);
+                    await executor.run(["rebase", branchRevision(branch)]);
                     showTimedInformationMessage(
                         vscode.l10n.t("Rebased onto {branch}", { branch: name }),
                     );
@@ -721,12 +749,13 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.mergeIntoCurrent",
             handler: async (item) => {
-                const name = item.branch?.name;
-                if (!name) return;
+                const branch = item.branch;
+                const name = branch?.name;
+                if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
                 await runMergeCommand(name, gitOps, {
                     targetBranch: getCurrentBranchName() || undefined,
-                    merge: (branch) => executor.run(["merge", branch]),
+                    merge: () => executor.run(["merge", branchRevision(branch)]),
                     refresh: refreshRepository,
                     refreshConflicts: refreshConflictUi,
                     openConflictSession,
@@ -945,7 +974,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.deleteBranches",
             handler: async (payload) => {
-                const branches = uniqueBranchesByName(assertBranchListPayload(payload));
+                const branches = uniqueBranches(assertBranchListPayload(payload));
                 if (branches.length === 0) return;
 
                 try {
@@ -992,6 +1021,17 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         );
                         return;
                     }
+
+                    if (branches.length > MAX_BULK_DELETE_BRANCHES) {
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t(
+                                "Delete Branches supports at most {count} branches at once.",
+                                { count: MAX_BULK_DELETE_BRANCHES },
+                            ),
+                        );
+                        return;
+                    }
+                    if (!(await confirmBulkBranchDelete(branches))) return;
 
                     const deleted: string[] = [];
                     for (const branch of branches) {
