@@ -72,8 +72,13 @@ test("Checkout and Update rebases a diverged branch onto the fetched upstream", 
     const { app, page } = await launchPullFixture(fixtureWorkspace);
     try {
         await checkoutAndUpdateWork(page);
-        await expect.poll(() => git(["rev-parse", "HEAD^"]).trim()).toBe(incoming);
-        expect(git(["branch", "--show-current"]).trim()).toBe("work");
+        // The replayed commit sits on a detached HEAD until the rebase moves the branch to it.
+        await expect
+            .poll(() => [
+                git(["branch", "--show-current"]).trim(),
+                git(["rev-parse", "HEAD^"]).trim(),
+            ])
+            .toEqual(["work", incoming]);
         expect(git(["show", "-s", "--format=%s", "HEAD"]).trim()).toBe("Local work commit");
         expect(git(["status", "--porcelain"])).toBe("");
         await expect(page.locator(".notifications-toasts")).toContainText(/Pulled successfully/);

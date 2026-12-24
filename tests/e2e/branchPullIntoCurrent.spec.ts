@@ -73,7 +73,13 @@ for (const strategy of ["rebase", "merge"] as const) {
                     return false;
                 }
             };
-            await expect.poll(containsRelease).toBe(true);
+            // A rebase checks out the release tip before it replays the local commit, so HEAD
+            // contains the release while still detached; wait until the branch is back on main.
+            await expect
+                .poll(
+                    () => git(["branch", "--show-current"]).trim() === "main" && containsRelease(),
+                )
+                .toBe(true);
             const parents = git(["show", "-s", "--format=%P", "HEAD"]).trim().split(" ");
             if (strategy === "merge") expect(parents).toEqual([localHead, latestRelease]);
             else expect(parents).toHaveLength(1);
