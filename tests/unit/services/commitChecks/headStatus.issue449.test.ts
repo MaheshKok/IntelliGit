@@ -779,8 +779,9 @@ describe("issue #449 item 9: no notification while a re-run's fence holds", () =
         ).toEqual([0, true]);
 
         await vi.advanceTimersByTimeAsync(headMonitorDelayMs(0));
-        // The claim's folder writes are real disk I/O: turn the loop until the notification, at most 200 rounds.
-        for (let i = 0; i < 200 && s.show.mock.calls.length === 0; i += 1) await settle();
+        // The claim's folder writes are real disk I/O: turn the loop until the notification, at most 10 seconds.
+        const end = Date.now() + 10_000;
+        while (Date.now() < end && s.show.mock.calls.length === 0) await settle();
         expect(
             [s.show.mock.calls.length, status.isPolling()],
             "the next ladder poll reads after the cleared fence and notifies once",
