@@ -1268,8 +1268,10 @@ describe("A docked action after another repository became active (#544)", () => 
         const rows = view.rows.length;
         release();
         await refreshed;
-        await vi.waitFor(() =>
-            expect(view.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        // A loaded CI runner can take longer than the default second to post these rows.
+        await vi.waitFor(
+            () => expect(view.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+            { timeout: 10_000 },
         );
         await expectRefused(
             view,
@@ -1375,10 +1377,22 @@ describe("A docked action after another repository became active (#544)", () => 
         };
         const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
 
+        const rowsBeforeDelete = view.rows.length;
         await works(
             rowClick(view, "branchAction", "deleteBranch", mine, "extra"),
             "branchAction on the first rows",
             () => !has("extra"),
+        );
+        // The delete reloads the list. Asking for more before that page arrives races with it, and
+        // on a loaded runner the reload can land last and replace the page Load More added.
+        await vi.waitFor(
+            () =>
+                expect(
+                    view.rows
+                        .slice(rowsBeforeDelete)
+                        .some((row) => row.type === "loadCommits" && !row.append),
+                ).toBe(true),
+            { timeout: 10_000 },
         );
         await view.send({ type: "loadMore" });
         expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
