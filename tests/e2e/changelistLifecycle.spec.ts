@@ -674,7 +674,11 @@ test.describe("Changelists in two windows", () => {
             await expect(
                 secondFrame.getByRole("alert"),
                 "the second window must refuse a list mutation during the pending operation",
-            ).toContainText("A targeted operation is pending review.");
+            ).toContainText(
+                hostText(
+                    'An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command "Complete Uncommitted History Action".',
+                ),
+            );
             await expect(second.page.locator(".quick-input-widget")).toBeHidden();
             expect(await listNames(workspace.root)).toEqual(listsDuringPending);
             await attachScreenshot(first.page, testInfo, "first-window-pending.png");

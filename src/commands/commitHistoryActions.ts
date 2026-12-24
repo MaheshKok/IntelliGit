@@ -32,6 +32,7 @@ import {
     showTargetHistoryResult,
     undoCommitRoute,
 } from "./targetHistoryActions";
+import { unfinishedOperationMessage } from "../views/targetHistoryControl";
 
 /**
  * Soft-resets unpushed commits through the selected commit back into the index.
@@ -93,7 +94,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         // Typed route, decided after consent and before any destination prompt.
         const route = await undoCommitRoute(ctx, { commit: ctx.validatedHash, ...position });
         if (route.route === "busy") {
-            showTargetHistoryResult(ctx.short, "undoCommit", { outcome: "busy" });
+            showTargetHistoryResult(ctx, "undoCommit", { outcome: "busy" });
             return;
         }
         if (route.route === "plainReset") {
@@ -117,7 +118,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         const refusal = result?.outcome === "notApplied" && refusals[result.reason ?? ""];
         if (result?.outcome === "applied") showTimedInformationMessage(undone);
         else if (refusal) vscode.window.showErrorMessage(refusal);
-        else if (result) showTargetHistoryResult(ctx.short, "undoCommit", result);
+        else if (result) showTargetHistoryResult(ctx, "undoCommit", result);
     } catch (err) {
         const message = getErrorMessage(err);
         vscode.window.showErrorMessage(
@@ -264,6 +265,23 @@ async function refusalNow(
     const now = await readPosition(run);
     if (now.head !== position.head || now.branch !== position.branch) return texts.moved;
     return (await isCommitPushed(run, commit)) ? texts.pushed : undefined;
+}
+
+/**
+ * Prepares the look, under the lock, whether an operation into a changelist is unfinished. It could
+ * not be finished any more once the branch moves. Unreadable changelists do not block a command.
+ */
+async function unfinishedOperationCheck(
+    ctx: CommitActionContext,
+): Promise<() => string | undefined> {
+    const { root, gitDir } = await ctx.gitOps.deriveFor(ctx.repoRoot).getGitDirectories();
+    try {
+        await ctx.changelists.connect(root, gitDir);
+    } catch (error) {
+        console.warn("[IntelliGit] Changelists could not be read:", getErrorMessage(error));
+        return () => undefined;
+    }
+    return () => ctx.changelists.get(root).pendingTargetOperation && unfinishedOperationMessage();
 }
 
 /**
@@ -604,6 +622,7 @@ async function amendHeadCommitMessage(
     });
     if (!nextMessage) return;
     try {
+        const unfinished = await unfinishedOperationCheck(ctx);
         const refusal = await ctx.executor.runWithinMutationGate(async (run) => {
             const refused = await refusalNow(run, position, ctx.validatedHash, {
                 moved: vscode.l10n.t(
@@ -612,6 +631,8 @@ async function amendHeadCommitMessage(
                 pushed,
             });
             if (refused) return refused;
+            const blocked = unfinished();
+            if (blocked) return blocked;
             // Without `--only`, Git refuses this itself.
             if (await run(["ls-files", "-u"]))
                 return vscode.l10n.t("Resolve the conflicts first, then edit the message.");
@@ -753,11 +774,15 @@ async function performSquash(
     try {
         const rawCommonDir = await runSquashGit(ctx, ["rev-parse", "--git-common-dir"]);
         const commonDir = ctx.mutationGate.resolveCommonDir(ctx.repoRoot, rawCommonDir);
+        const unfinished = await unfinishedOperationCheck(ctx);
         await ctx.mutationGate.run(ctx.repoRoot, commonDir, async () => {
             let automaticStashOid: string | undefined;
             let softResetApplied = false;
             let squashSucceeded = false;
             try {
+                // Before the stash: no operation can begin while the lock is held.
+                const blocked = unfinished();
+                if (blocked) throw new Error(blocked);
                 const status = (await runSquashGit(ctx, ["status", "--porcelain"])).trim();
                 if (status) {
                     automaticStashOid = await createAutomaticSquashStash(ctx);

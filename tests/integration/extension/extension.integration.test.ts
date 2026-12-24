@@ -1405,6 +1405,20 @@ describe("extension integration", () => {
         expect(latestSidebarGraphProvider!.refresh).toHaveBeenCalledTimes(1);
     });
 
+    it("asks about an unfinished operation in the repository whose message was clicked (#581)", async () => {
+        const { activate } = await import("../../../src/extension");
+        await activate({
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext);
+
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.("/clicked");
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.();
+
+        const roots = gitOpsState.controlTargetHistory.mock.calls.map(([root]) => root as string);
+        expect(roots).toEqual(["/clicked", "/repo"]);
+    });
+
     it("Open in Checks from the sidebar graph opens that commit in the details pane's Checks tab", async () => {
         const { activate } = await import("../../../src/extension");
         const context = {

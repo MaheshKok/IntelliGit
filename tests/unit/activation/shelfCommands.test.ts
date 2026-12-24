@@ -466,16 +466,39 @@ describe("native targeted unshelve", () => {
             "busy",
             "Another repository operation is running or awaiting review. Nothing was unshelved.",
         ],
-        ["appliedNeedsReview", "Unshelve changed files but needs review before it can finish."],
-    ] as const)("reports %s distinctly instead of generic success", async (status, text) => {
+        [
+            "appliedNeedsReview",
+            "Unshelve changed files but needs review before it can finish.",
+            "Review",
+        ],
+    ] as const)("reports %s distinctly instead of generic success", async (status, ...shown) => {
         const { service } = register();
         service.unshelve.mockResolvedValue(targetResult(status));
         pickShelfThenTarget("new", "D");
 
         await mocks.commands.get("intelligit.unshelve")?.();
 
-        expect(mocks.showWarningMessage, `${status} message`).toHaveBeenCalledWith(text);
+        expect(mocks.showWarningMessage, `${status} message`).toHaveBeenCalledWith(...shown);
         expect(mocks.showInformationMessage).not.toHaveBeenCalledWith("Shelf unshelved.");
+    });
+
+    it("says which command ends the unfinished operation that blocks an Unshelve", async () => {
+        const { service, changelists } = register();
+        service.unshelve.mockImplementation(async () => {
+            changelists.get.mockReturnValue({
+                ...changelistState,
+                pendingTargetOperation: { kind: "undoCommit" },
+            } as never);
+            return targetResult("busy");
+        });
+        pickShelfThenTarget("new", "D");
+
+        await mocks.commands.get("intelligit.unshelve")?.();
+
+        expect(mocks.showWarningMessage).toHaveBeenLastCalledWith(
+            expect.stringContaining('run the command "Complete Uncommitted History Action"'),
+            "Review",
+        );
     });
 
     it("refresh failure after applied Git keeps the success result", async () => {

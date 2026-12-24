@@ -3,7 +3,7 @@ import type { ChangelistStore, TargetOperationLease } from "../changes/changelis
 import type {
     TargetOperationExpectedState,
     TargetOperationEvidence,
-    TargetOperationRecord,
+    UnfinishedTargetOperation,
 } from "../changes/targetOperation";
 import { isUtf8 } from "node:buffer";
 import { lstat } from "node:fs/promises";
@@ -13,6 +13,7 @@ import { reconcileRanges } from "../changes/rangeMapping";
 import type { TargetOperationAttribution } from "../changes/rangeMetadata";
 import { MAX_PARTIAL_TEXT_BYTES } from "./partialSnapshot";
 import type { GitExecutor } from "./executor";
+import { RepositoryLockBusyError } from "./repositoryLock";
 import {
     abortTargetNativeOperation,
     captureTargetNativeEvidence,
@@ -27,8 +28,8 @@ import {
 
 /** A known pending operation that history Continue/Abort cannot finish, unlike unreadable metadata. */
 export class PendingTargetOperationKindError extends Error {
-    /** Keeps the pending kind so the caller can name the operation to the user. */
-    constructor(readonly kind: TargetOperationRecord["kind"]) {
+    /** Keeps the operation so the caller can name it to the user and close exactly this one. */
+    constructor(readonly operation: UnfinishedTargetOperation) {
         super("The pending target operation requires its own recovery workflow.");
         this.name = "PendingTargetOperationKindError";
     }
@@ -54,18 +55,27 @@ export async function captureTargetHistoryReview(
         const state = store.inspectTargetOperationLease(persistence.root, lease);
         const pending = state.pendingTargetOperation;
         if (!pending) return undefined;
+        const expected = {
+            id: pending.id,
+            revision: state.revision,
+            expectedPhase: pending.phase,
+        };
         if (!["cherryPick", "revert"].includes(pending.kind))
-            throw new PendingTargetOperationKindError(pending.kind);
+            throw new PendingTargetOperationKindError({ ...expected, kind: pending.kind });
         const git = executor.deriveFor(persistence.root);
         return await git.runWithinMutationGate(async () => {
+            // Both actions need the commit it started at. Exit code 1: the branch has no commit any more.
+            const head = await git.runBinary(["rev-parse", "-q", "--verify", "HEAD"], {
+                expectedExitCodes: [0, 1],
+            });
+            if (head.stdout.toString("utf8").trim() !== pending.headBefore)
+                throw new PendingTargetOperationKindError({ ...expected, kind: pending.kind });
             const saved = await persistence.loadTargetOperationEvidence(pending.evidenceHash);
             const paths = saved.paths.map((entry) => entry.path);
             const observed = await captureTargetNativeEvidence(git, persistence, pending.id, paths);
             return {
                 action,
-                id: pending.id,
-                revision: state.revision,
-                expectedPhase: pending.phase,
+                ...expected,
                 recordedEvidenceHash: pending.evidenceHash,
                 observedEvidenceHash: await persistence.storeTargetOperationEvidence(observed),
                 paths,
@@ -229,7 +239,7 @@ export async function continueReviewedTargetHistoryOperation(
     } catch (error) {
         result = {
             id: review.id,
-            outcome: "appliedNeedsReview",
+            outcome: error instanceof RepositoryLockBusyError ? "busy" : "appliedNeedsReview",
             reason: error instanceof Error ? error.message : "History completion requires review.",
         };
     }
@@ -293,7 +303,7 @@ export async function abortReviewedTargetHistoryOperation(
     } catch (error) {
         result = {
             id: review.id,
-            outcome: "appliedNeedsReview",
+            outcome: error instanceof RepositoryLockBusyError ? "busy" : "appliedNeedsReview",
             reason: error instanceof Error ? error.message : "History abort requires review.",
         };
     }

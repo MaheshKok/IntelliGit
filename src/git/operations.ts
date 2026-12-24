@@ -11,6 +11,10 @@ import {
     type TargetHistoryRequest,
     type TargetHistoryResult,
 } from "./targetHistoryOperation";
+import type {
+    TargetOperationExpectedState,
+    UnfinishedTargetOperation,
+} from "../changes/targetOperation";
 import type { ChangelistState } from "../webviews/protocol/changeSelection";
 import {
     access,
@@ -382,7 +386,12 @@ export class GitOps {
     ): Promise<
         | { status: "noPending" }
         | { status: "cancelled"; id: string }
-        | { status: "handled"; result: TargetHistoryResult }
+        | {
+              status: "handled";
+              result: TargetHistoryResult;
+              /** Set when the action was refused and closing the operation is what is left. */
+              unfinished?: UnfinishedTargetOperation;
+          }
     > {
         const git = this.executor.deriveFor(root);
         const directories = await new GitOps(git).getGitDirectories();
@@ -394,7 +403,43 @@ export class GitOps {
         const result = await (action === "continue"
             ? continueReviewedTargetHistoryOperation(git, persistence, store, review)
             : abortReviewedTargetHistoryOperation(git, persistence, store, review));
-        return { status: "handled", result };
+        const { pendingTargetOperation: pending, revision } = store.get(directories.root);
+        if (result.outcome !== "appliedNeedsReview" || pending?.phase !== "reviewRequired")
+            return { status: "handled", result };
+        return {
+            status: "handled",
+            result,
+            unfinished: {
+                id: pending.id,
+                revision,
+                expectedPhase: pending.phase,
+                kind: pending.kind,
+            },
+        };
+    }
+    /** Closes an operation nothing can finish, once no other one runs; Git and files stay as they are. */
+    async closeTargetOperation(
+        root: string,
+        store: ChangelistStore,
+        expected: TargetOperationExpectedState,
+    ): Promise<void> {
+        const git = this.executor.deriveFor(root);
+        const ops = new GitOps(git);
+        const directories = await ops.getGitDirectories();
+        const lease = await store.acquireTargetOperationLease(directories.root);
+        try {
+            await git.runWithinMutationGate(async () => {
+                // Closing is the last way out, so without a status it goes on with the known files.
+                const changed = await ops.getStatus({ withStats: false }).catch(() => undefined);
+                await store.closeTargetOperation(
+                    lease,
+                    expected,
+                    changed?.map((file) => file.path),
+                );
+            });
+        } finally {
+            await lease.release();
+        }
     }
     /**
      * Run one uncommitted history intent at the captured root. The prompt sees authoritative lists

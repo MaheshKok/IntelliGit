@@ -10,6 +10,7 @@ import {
 import { pickMainlineParent } from "../services/gitHelpers";
 import { getErrorMessage } from "../utils/errors";
 import { showTimedInformationMessage } from "../utils/notifications";
+import { offerOperationReview, unfinishedOperationMessage } from "../views/targetHistoryControl";
 import { pickChangelistTarget, type CapturedSourceList } from "./changelistTarget";
 import type { CommitActionContext } from "./commitActionContext";
 
@@ -104,7 +105,7 @@ async function historyToChangelist(
             head,
             ...(parent.kind === "notMerge" ? {} : { mainline: parent.parentNumber }),
         });
-        if (result) showTargetHistoryResult(ctx.short, kind, result);
+        if (result) showTargetHistoryResult(ctx, kind, result);
     } catch (err) {
         const message = getErrorMessage(err);
         vscode.window.showErrorMessage(
@@ -117,7 +118,7 @@ async function historyToChangelist(
 
 /** Reports one targeted outcome; only `applied` is a plain success. */
 export function showTargetHistoryResult(
-    short: string,
+    { short, repoRoot, changelists }: CommitActionContext,
     kind: TargetHistoryRequest["kind"],
     result: Pick<TargetHistoryResult, "outcome" | "reason">,
 ): void {
@@ -150,11 +151,12 @@ export function showTargetHistoryResult(
             );
             return;
         case "appliedNeedsReview":
-            vscode.window.showWarningMessage(
+            void offerOperationReview(
                 vscode.l10n.t(
                     "Git changed files for {short}, but the changelist update needs review: {reason}",
                     { short, reason },
                 ),
+                repoRoot,
             );
             return;
         case "stale":
@@ -166,6 +168,10 @@ export function showTargetHistoryResult(
             );
             return;
         case "busy":
+            if (changelists.get(repoRoot).pendingTargetOperation) {
+                void offerOperationReview(unfinishedOperationMessage(), repoRoot);
+                return;
+            }
             vscode.window.showWarningMessage(
                 vscode.l10n.t(
                     "Another changelist or Git operation is running. Nothing was applied for {short}.",

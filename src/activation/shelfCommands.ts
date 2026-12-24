@@ -13,6 +13,7 @@ import { logShelfOperation, logShelfWarning } from "../services/shelfObservabili
 import type { TargetShelfMutationResult } from "../services/shelfTargetRestore";
 import type { DiscoveredRepository } from "../services/repositoryDiscovery";
 import { getErrorMessage } from "../utils/errors";
+import { offerOperationReview, unfinishedOperationMessage } from "../views/targetHistoryControl";
 
 /** Command IDs that must remain available in repository and no-repository activation modes. */
 export const SHELF_COMMAND_IDS = [
@@ -113,9 +114,20 @@ export function registerShelfCommands(deps: ShelfCommandsDeps): void {
         localize("The shelf or changelists changed. Nothing was unshelved; try again.");
 
     /** Every targeted outcome has its own text; only a fully applied restore reports success. */
-    const reportTargetedRestore = (result: TargetShelfMutationResult): void => {
+    const reportTargetedRestore = (result: TargetShelfMutationResult, root: string): void => {
         if (result.status === "applied") {
             vscode.window.showInformationMessage(localize("Shelf unshelved."));
+            return;
+        }
+        if (result.status === "appliedNeedsReview") {
+            void offerOperationReview(
+                localize("Unshelve changed files but needs review before it can finish."),
+                root,
+            );
+            return;
+        }
+        if (result.status === "busy" && deps.changelists.get(root).pendingTargetOperation) {
+            void offerOperationReview(unfinishedOperationMessage(), root);
             return;
         }
         vscode.window.showWarningMessage(
@@ -127,9 +139,6 @@ export function registerShelfCommands(deps: ShelfCommandsDeps): void {
                 stale: staleRestoreMessage(),
                 busy: localize(
                     "Another repository operation is running or awaiting review. Nothing was unshelved.",
-                ),
-                appliedNeedsReview: localize(
-                    "Unshelve changed files but needs review before it can finish.",
                 ),
             }[result.status],
         );
@@ -217,7 +226,7 @@ export function registerShelfCommands(deps: ShelfCommandsDeps): void {
                 { operation: "unshelve", repositoryRoot: service.repositoryRoot },
                 result,
             );
-            reportTargetedRestore(result);
+            reportTargetedRestore(result, service.repositoryRoot);
             if (result.status !== "stale" && result.status !== "busy")
                 await refreshAfter("unshelve");
         } catch (error) {
@@ -336,7 +345,7 @@ export function registerShelfCommands(deps: ShelfCommandsDeps): void {
                 { operation: "unshelve", repositoryRoot: service.repositoryRoot },
                 result,
             );
-            reportTargetedRestore(result);
+            reportTargetedRestore(result, service.repositoryRoot);
             await refreshAfter("unshelve");
         } catch (error) {
             logShelfWarning("apply patch to changelist failed", error);

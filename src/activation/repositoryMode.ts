@@ -1614,9 +1614,9 @@ export async function activateRepositoryMode(
                 action === "continue"
                     ? "intelligit.completeTargetedHistory"
                     : "intelligit.discardTargetedHistory",
-                async () => {
+                async (root?: unknown) => {
                     // Captured before the review prompt so a repository switch cannot retarget it.
-                    const controlRoot = getRepoRoot();
+                    const controlRoot = typeof root === "string" ? root : getRepoRoot();
                     const handled = await controlTargetHistoryWithConfirmation({
                         gitOps: new GitOps(new GitExecutor(controlRoot, mutationGate)),
                         root: controlRoot,

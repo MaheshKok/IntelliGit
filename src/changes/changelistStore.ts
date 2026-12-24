@@ -147,6 +147,14 @@ export class ChangelistRevisionError extends Error {
     }
 }
 
+/** A change is refused because an operation is unfinished, so callers can say how to end it. */
+export class PendingTargetOperationError extends Error {
+    /** Keeps the message every caller without its own text already showed. */
+    constructor() {
+        super("A targeted operation is pending review.");
+    }
+}
+
 /** What a list action reads from the shown lists; an ownership write leaves it unchanged. */
 export function listsIntent(state: Pick<ChangelistState, "lists" | "activeId">): string {
     return JSON.stringify([state.lists, state.activeId]);
@@ -201,7 +209,7 @@ function assertTargetOperationWriteAllowed(state: ChangelistState, pendingWrite?
             (pending.phase === "ownershipPublished" || pending.phase === "shelfPublished")
         )
     )
-        throw new Error("A targeted operation is pending review.");
+        throw new PendingTargetOperationError();
 }
 
 /** Fixed key order makes retries independent of object insertion order and mutable checkpoints. */
@@ -510,6 +518,29 @@ function ownsNoLiveChange(change: ChangeOwnership): boolean {
             ({ snapshot }) =>
                 snapshot.baseHash === change.tracking?.baseHash && snapshot.anchorCount > 0,
         )
+    );
+}
+
+/** Nothing chosen, and the file has to be chosen again before a commit takes it. */
+function awaitsNewChoice(selection: { lineIds: readonly string[]; reviewRequired?: boolean }) {
+    return selection.reviewRequired === true && selection.lineIds.length === 0;
+}
+
+/**
+ * Withdraws what was chosen for a commit in one changed file, in every view that shows it. It is
+ * saved, so a panel that was hidden or closed meanwhile cannot bring an old check mark back.
+ */
+function withdrawChoice(state: ChangelistState, file: string): void {
+    const owner = (state.files[file] ??= state.activeId);
+    const change = (state.changes[file] ??= { contentId: "", lines: {}, totalChanges: 0 });
+    const withdrawn = {
+        contentId: change.contentId,
+        lineIds: [],
+        total: 0,
+        reviewRequired: true,
+    };
+    change.selections = Object.fromEntries(
+        ["all", owner, ...Object.values(change.lines)].map((scope) => [scope, withdrawn]),
     );
 }
 
@@ -1091,8 +1122,7 @@ export class ChangelistStore {
                     status = "known";
                     return;
                 }
-                if (state.pendingTargetOperation)
-                    throw new Error("A targeted operation is pending review.");
+                if (state.pendingTargetOperation) throw new PendingTargetOperationError();
                 if (state.revision !== target.revision) throw new ChangelistRevisionError();
                 let destinationId: string;
                 let destinationCreation: TargetOperationRecord["destinationCreation"];
@@ -1893,6 +1923,42 @@ export class ChangelistStore {
         );
     }
 
+    /**
+     * Ends an operation that nothing can finish. Only the record and the lease are needed, never its
+     * evidence, and neither Git nor a file is changed. The operation may have added changes to any of
+     * the changed files, `paths`, so what was chosen for a commit there must be chosen again.
+     */
+    async closeTargetOperation(
+        lease: TargetOperationLease,
+        expected: TargetOperationExpectedState,
+        paths?: readonly string[],
+    ): Promise<ChangelistState> {
+        const root = this.targetOperationRoot(lease);
+        const captured = structuredClone(expected);
+        return this.write(
+            root,
+            captured.revision,
+            (state) => {
+                const pending = requireTargetOperation(state, captured);
+                this.removeUnchangedTargetDestination(state, pending);
+                for (const file of paths ?? Object.keys(state.files))
+                    withdrawChoice(state, assertRepoRelativePath(file));
+                state.targetOperationReceipts ??= {};
+                state.targetOperationReceipts[pending.id] = {
+                    version: 1,
+                    id: pending.id,
+                    requestHash: pending.requestHash,
+                    outcome: "aborted",
+                    ...retainedReceiptEvidence(pending),
+                };
+                delete state.pendingTargetOperation;
+            },
+            true,
+            undefined,
+            lease,
+        );
+    }
+
     /** Cleanup is limited to an unchanged, inactive, unused list created by this operation. */
     private removeUnchangedTargetDestination(
         state: ChangelistState,
@@ -2022,7 +2088,7 @@ export class ChangelistStore {
                     const consumed =
                         change &&
                         ownsNoLiveChange(change) &&
-                        Object.keys(change.selections ?? {}).length === 0;
+                        Object.values(change.selections ?? {}).every(awaitsNewChoice);
                     if (
                         !current.has(file) &&
                         (!change || consumed) &&

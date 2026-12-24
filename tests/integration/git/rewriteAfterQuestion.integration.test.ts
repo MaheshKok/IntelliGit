@@ -3,11 +3,13 @@
 // more (#581, #582).
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
     mkdtempSync,
     readdirSync,
     readFileSync,
     realpathSync,
+    renameSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
@@ -16,6 +18,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const messages = vi.hoisted(() => [] as string[]);
+/** Every confirmation asked, with its detail; each is answered with its button. */
+const questions = vi.hoisted(() => [] as string[]);
 /** What happens, once, while a question of this kind is open: a confirmation, a text or a list. */
 const during = vi.hoisted(() => ({}) as Record<string, (() => void) | undefined>);
 
@@ -32,8 +36,15 @@ vi.mock("vscode", () => {
                 message.replace(/\{(\w+)\}/g, (_, key: string) => args[key]),
         },
         window: {
-            showWarningMessage: async (message: string, options?: object, yes?: string) =>
-                options ? ask("confirm", yes) : void messages.push(message),
+            showWarningMessage: async (
+                message: string,
+                options?: { detail?: string } | string,
+                yes?: string,
+            ) => {
+                if (typeof options !== "object") return void messages.push(message);
+                questions.push(`${message}\n${options.detail ?? ""}`);
+                return ask("confirm", yes);
+            },
             showInputBox: async () => ask("text", "new text"),
             showQuickPick: async (items: unknown[]) => ask("list", items[0]),
             showErrorMessage: (message: string) => void messages.push(message),
@@ -46,7 +57,7 @@ vi.mock("../../../src/utils/notifications", () => ({
     runWithNotificationProgress: (_title: string, task: () => unknown) => task(),
 }));
 
-import { ChangelistStore } from "../../../src/changes/changelistStore";
+import { ChangelistStore, type TargetOperationLease } from "../../../src/changes/changelistStore";
 import type { CommitActionContext } from "../../../src/commands/commitActionContext";
 import {
     dropCommit,
@@ -118,6 +129,7 @@ beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", ABSENT_GIT_CONFIG_GLOBAL);
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
+    questions.length = 0;
     for (const kind of Object.keys(during)) during[kind] = undefined;
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-556-")));
     scratch.push(folder);
@@ -698,6 +710,7 @@ describe("an operation that nobody can finish any more", () => {
     /** The existing command, with every question answered by its button. */
     async function control(action: "continue" | "abort"): Promise<void> {
         messages.length = 0;
+        questions.length = 0;
         await controlTargetHistoryWithConfirmation({
             gitOps: new GitOps(new GitExecutor(repo, gate)),
             root: repo,
@@ -737,12 +750,14 @@ describe("an operation that nobody can finish any more", () => {
         });
     });
 
-    it("can be closed when what it saved about the files is gone (#581)", async () => {
+    const pending = () => store.get(repo).pendingTargetOperation;
+    const closings = () => questions.filter((question) => question.startsWith("Close the"));
+
+    it("can be closed without what it saved about the files (#581)", async () => {
         await conflicted(cherryPickToChangelist);
-        const { evidenceHash } = store.get(repo).pendingTargetOperation!;
+        git("commit", "-q", "--amend", "--only", "-m", "by hand");
         const folder = path.join(repo, ".git/intelligit/changelists/evidence");
-        rmSync(path.join(folder, `${evidenceHash}.operation.json`));
-        store = new ChangelistStore();
+        rmSync(path.join(folder, `${pending()!.evidenceHash}.operation.json`));
         const before = [state(), git("ls-files", "-u")];
 
         await control("abort");
@@ -750,6 +765,127 @@ describe("an operation that nobody can finish any more", () => {
         expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
         await expectFree();
     });
+
+    it("can be closed when its branch has no commit any more (#582)", async () => {
+        await conflicted(cherryPickToChangelist);
+        git("symbolic-ref", "HEAD", "refs/heads/gone");
+        await control("continue");
+        await expectFree();
+    });
+
+    it("is not offered for closing while it can still be finished (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        await control("continue");
+        expect(messages.join(), "control: it was finished").toContain(
+            "Resolve all index conflicts",
+        );
+        expect(closings()).toEqual([]);
+        expect(pending(), "it was closed").toBeDefined();
+        resolve();
+        await control("continue");
+        expect(closings()).toEqual([]);
+        await expectFree();
+    });
+
+    it("is offered for closing when it needs review and the action was refused (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        const lease = await store.acquireTargetOperationLease(repo);
+        const { id, phase } = pending()!;
+        await store.markTargetOperationReview(lease, {
+            id,
+            revision: store.revision(repo),
+            expectedPhase: phase,
+        });
+        await lease.release();
+        write("four.txt", "half resolved\n");
+        const before = [state(), git("ls-files", "-u")];
+
+        await control("abort");
+
+        expect(closings(), "nobody was asked").toHaveLength(1);
+        expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
+        await expectFree();
+    });
+
+    it.each([
+        ["before the question", undefined],
+        ["while the question is open", "confirm"],
+    ])("stays open when another operation runs %s (#581)", async (_, question) => {
+        await conflicted(cherryPickToChangelist);
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        let lease: Promise<TargetOperationLease> | undefined;
+        const begin = () => void (lease = other.acquireTargetOperationLease(repo));
+        if (question) {
+            git("commit", "-q", "--amend", "--only", "-m", "by hand");
+            // The other window needs a moment to get the lock, so the answer waits for it.
+            const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
+            during[question] = () => {
+                begin();
+                vi.spyOn(store, "acquireTargetOperationLease").mockImplementation(async (root) => {
+                    await lease;
+                    return acquire.call(store, root);
+                });
+            };
+        } else {
+            begin();
+            await lease;
+        }
+
+        await control("abort");
+
+        expect(messages.join()).toContain("Try again in a moment");
+        expect(closings(), "Close was offered").toHaveLength(question ? 1 : 0);
+        await (await lease)!.release();
+        expect(pending(), "it was closed").toBeDefined();
+    });
+
+    it("closes nothing else when another operation took its place (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        git("commit", "-q", "--amend", "--only", "-m", "by hand");
+        const gitOps = new GitOps(new GitExecutor(repo, gate));
+        const other = { id: randomUUID(), revision: store.revision(repo) };
+        await expect(
+            gitOps.closeTargetOperation(repo, store, { ...other, expectedPhase: "conflicted" }),
+        ).rejects.toThrow("identity changed");
+        expect(pending()).toBeDefined();
+    });
+
+    it("keeps a list that is used, with its message, and removes an unused one (#581)", async () => {
+        closedAt("finishTargetOperation");
+        await run(undoCommit, "main~1");
+        await reopen();
+        const { destinationId } = pending()!;
+        const draft = store.draft(repo, destinationId);
+        await store.saveDraft(repo, destinationId, draft, "my words");
+        await control("abort");
+        expect(store.draft(repo, destinationId)).toBe("my words");
+        expect(store.get(repo).files["four.txt"], "the file left its list").toBe(destinationId);
+
+        git("reset", "-q", "--hard");
+        await run(undoCommit, "main");
+        expect(pending(), "control: nothing is left open").toBeUndefined();
+    });
+
+    it("removes a list that the operation made and nobody used (#581)", async () => {
+        await WAYS[0][1]();
+        const { destinationId, createdDestination } = pending()!;
+        expect(createdDestination, "control: the list was there before").toBe(true);
+        await control("abort");
+        expect(store.get(repo).lists.map((list) => list.id)).not.toContain(destinationId);
+    });
+
+    it.each([
+        ["Undo Commit", undoCommit, "main"],
+        ["Cherry-pick", cherryPickToChangelist, "main~1"],
+    ] as [string, Command, string][])(
+        "%s says that an earlier operation is unfinished (#581)",
+        async (_, command, revision) => {
+            await conflicted(cherryPickToChangelist);
+            messages.length = 0;
+            expect(await run(command, revision)).toContain("Complete Uncommitted History Action");
+        },
+    );
 
     it.each([
         ["Edit Commit Message", editCommitMessage, "main"],
@@ -764,8 +900,37 @@ describe("an operation that nobody can finish any more", () => {
             await run(command, revision);
 
             expect(state(), "the branch was moved").toBe(before);
+            expect(messages.join()).toContain("Complete Uncommitted History Action");
             await control("continue");
+            expect(closings(), "it could not be finished").toEqual([]);
             await expectFree();
+        },
+    );
+
+    it.each([
+        ["Edit Commit Message", editCommitMessage, "main", "text"],
+        ["Squash Commits", squashCommits, "main~1", "confirm"],
+    ] as [string, Command, string, string][])(
+        "%s sees an operation that began in another window meanwhile (#582)",
+        async (_, command, revision, question) => {
+            await conflicted(cherryPickToChangelist);
+            resolve();
+            const unfinished = ["main", "main~1"].map((name) => git("rev-parse", name));
+            const folder = path.join(repo, ".git/intelligit");
+            const aside = path.join(repo, ".git/aside");
+            renameSync(folder, aside);
+            store = new ChangelistStore();
+            await store.connect(repo, path.join(repo, ".git"));
+            expect(pending(), "control: it is there already").toBeUndefined();
+            during[question] = () => {
+                rmSync(folder, { recursive: true });
+                renameSync(aside, folder);
+            };
+
+            await run(command, revision);
+
+            expect(["main", "main~1"].map((name) => git("rev-parse", name))).toEqual(unfinished);
+            expect(messages.join()).toContain("Complete Uncommitted History Action");
         },
     );
 });
