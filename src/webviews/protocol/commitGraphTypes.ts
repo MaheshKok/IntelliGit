@@ -54,8 +54,8 @@ export type {
 /**
  * Branch context-menu action discriminants accepted from graph webviews.
  *
- * These values are forwarded as `intelligit.${action}` command suffixes after
- * the host validates the selected branch still exists, so each value must stay
+ * These values are forwarded as `intelligit.${action}` command suffixes, and the
+ * command then checks that the branch still exists, so each value must stay
  * aligned with the branch menu producer and registered VS Code command IDs.
  */
 export const BRANCH_ACTION_VALUES = [
@@ -183,9 +183,11 @@ export type CommitGraphOutbound =
     | {
           /** Command requesting a branch context-menu action on the host side. */
           type: "branchAction";
+          /** `repoKey` of the message that brought the row; the host refuses another repository. */
+          repositoryRoot?: string;
           /** Validated against `BRANCH_ACTION_VALUES` before command dispatch. */
           action: BranchAction;
-          /** Git branch action name from the latest branch list; host ignores missing branches. */
+          /** Branch name from the shown list; the host looks it up in Git and reports a missing one. */
           branchName: string;
           /** Whether `branchName` names a remote-tracking branch rather than a local one. */
           isRemote: boolean;
@@ -193,6 +195,8 @@ export type CommitGraphOutbound =
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */
           type: "deleteBranches";
+          /** `repoKey` of the message that brought the row; the host refuses another repository. */
+          repositoryRoot?: string;
           /** Selected branch rows from the latest branch list before command dispatch. */
           branches?: Branch[];
           /** Legacy payload kept so older webviews fail closed through host validation. */
@@ -201,6 +205,8 @@ export type CommitGraphOutbound =
     | {
           /** Command requesting a worktree row action on the host side. */
           type: "worktreeAction";
+          /** `repoKey` of the message that brought the row; the host refuses another repository. */
+          repositoryRoot?: string;
           /** Validated against `WORKTREE_ACTION_VALUES` before command dispatch. */
           action: WorktreeAction;
           /** Absolute worktree path from the latest trusted host snapshot. */
@@ -209,6 +215,8 @@ export type CommitGraphOutbound =
     | {
           /** Command requesting a commit context-menu action on the host side. */
           type: "commitAction";
+          /** `repoKey` of the message that brought the row; the host refuses another repository. */
+          repositoryRoot?: string;
           /** Validated against `COMMIT_ACTION_VALUES` before Git action dispatch. */
           action: CommitAction;
           /** Full Git object ID for the targeted commit; host validates before dispatch. */
@@ -369,6 +377,11 @@ export type CommitGraphInbound =
           repositoryLabel?: string | null;
           /** Worktrees parsed from `git worktree list --porcelain -z` for branch navigation. */
           worktrees?: GitWorktree[];
+          /**
+           * The repository these branches and worktrees were read from. Absent when that is not
+           * certain, and in the undocked tab, whose rows belong to its selected repository.
+           */
+          repoKey?: string;
           /** Default collapsed folder icon for branch tree groups when the theme resolves one. */
           folderIcon?: ThemeTreeIcon;
           /** Default expanded folder icon for branch tree groups when the theme resolves one. */
@@ -429,7 +442,7 @@ export type CommitGraphInbound =
           folderIconsByName?: ThemeFolderIconMap;
           /** Webview-safe font-face payloads needed to render glyph-based file icons. */
           iconFonts?: ThemeIconFont[];
-          /** Repository the Checks tab asks about; absent hides the Checks tab. */
+          /** Repository of the commit, also for the Checks tab; absent hides that tab. */
           ciRepoKey?: string;
       }
     | {

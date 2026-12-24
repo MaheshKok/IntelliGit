@@ -159,9 +159,10 @@ Branch actions live where branch decisions happen. The branch tree groups
 current, local, remote, and worktree branches, then exposes context-aware actions
 such as checkout, new branch, checkout-and-rebase, checkout-and-update, rebase,
 merge, update, pull into the current branch, push, rename, delete, and worktree
-creation, in the same order as JetBrains IDEs. A branch that tracks a remote
-branch has a Tracked Branch submenu with that remote branch's actions, and the
-focused branch answers F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or
+creation, in the same order as JetBrains IDEs. A local branch whose
+remote-tracking branch still exists has a Tracked Branch submenu with that
+remote branch's actions. Where the branch's menu offers the action, the focused
+row answers F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or
 Ctrl+Shift+K (push).
 
 ### Commit Actions

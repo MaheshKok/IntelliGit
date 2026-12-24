@@ -43,6 +43,8 @@ const BRANCHES: Branch[] = [
     branch({ name: "main", isCurrent: true, upstream: "origin/main", remote: "origin" }),
     branch({ name: "feature", upstream: "origin/feature", remote: "origin" }),
     branch({ name: "other" }),
+    // Tracks a remote branch that no longer exists.
+    branch({ name: "stale", upstream: "origin/gone", remote: "origin" }),
     // A local branch spelled like a remote branch: only the row's kind tells them apart.
     branch({ name: "origin/feature" }),
     branch({ name: "origin/main", isRemote: true, remote: "origin" }),
@@ -136,6 +138,34 @@ describe("BranchColumn shortcuts", () => {
         unmount(root, container);
     });
 
+    it("ignores a held key", () => {
+        const { root, container, onBranchAction } = renderColumn();
+        press(row(container, "feature", false), { key: "Delete", repeat: true });
+        expect(onBranchAction).not.toHaveBeenCalled();
+        unmount(root, container);
+    });
+
+    it("keeps the kind of every selected row in a bulk delete", () => {
+        const { root, container, onDeleteBranches } = renderColumn();
+        act(() => {
+            row(container, "origin/feature", true).dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+            );
+            row(container, "other", false).dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+            );
+        });
+        // The local branch spelled `origin/feature` was not selected and stays unselected.
+        expect(row(container, "origin/feature", false).classList.contains("selected")).toBe(false);
+        press(row(container, "other", false), { key: "Delete" });
+
+        expect(onDeleteBranches).toHaveBeenCalledWith([
+            expect.objectContaining({ name: "origin/feature", isRemote: true }),
+            expect.objectContaining({ name: "other", isRemote: false }),
+        ]);
+        unmount(root, container);
+    });
+
     it("deletes every selected branch when Delete is pressed on one of them", () => {
         const { root, container, onBranchAction, onDeleteBranches } = renderColumn();
         act(() => {
@@ -158,6 +188,23 @@ describe("BranchColumn shortcuts", () => {
 });
 
 describe("BranchColumn tracked-branch submenu", () => {
+    it("has no submenu when the tracked remote branch is not in the list", () => {
+        vi.useFakeTimers();
+        try {
+            const { root, container } = renderColumn();
+            press(row(container, "stale", false), { key: "ContextMenu" });
+            act(() => {
+                vi.runAllTimers();
+            });
+            expect(menuRows().some((item) => item.textContent?.startsWith("Tracked Branch"))).toBe(
+                false,
+            );
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("sends submenu actions for the upstream remote branch, not the local branch", () => {
         vi.useFakeTimers();
         try {

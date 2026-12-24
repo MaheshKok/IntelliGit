@@ -100,6 +100,7 @@ import {
     assertNullableString,
     assertNumber,
     assertRepoPathArray,
+    assertRowRepository,
     assertShelfId,
     assertString,
     readBranchActionRequest,
@@ -1142,13 +1143,7 @@ export class UndockedViewProvider {
         )
             return;
         const requested = "repositoryRoot" in msg ? msg.repositoryRoot : undefined;
-        if (requested !== root || !this.findRepository(requested)) {
-            throw new Error(
-                vscode.l10n.t(
-                    "The requested repository is no longer available. Select it again before running branch actions.",
-                ),
-            );
-        }
+        assertRowRepository(this.findRepository(requested) && requested, root);
     }
 
     /** Dispatches validated webview actions, routing Pull through a captured repository facade. */

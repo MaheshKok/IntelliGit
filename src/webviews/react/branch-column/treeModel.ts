@@ -1,6 +1,11 @@
 import type { Branch } from "../../../types";
 import type { RemoteGroup, TreeNode } from "./types";
 
+/** Map key that keeps a local branch and a same-named remote-tracking branch apart. */
+export function branchKey(name: string, isRemote: boolean): string {
+    return `${isRemote ? "remote" : "local"}:${name}`;
+}
+
 /**
  * Builds a slash-delimited prefix tree for branch names.
  *

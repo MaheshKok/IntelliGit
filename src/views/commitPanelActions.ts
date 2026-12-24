@@ -34,6 +34,7 @@ import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertStashIndex } from "../git/operationSupport";
 import {
     assertNumber,
+    assertBoolean,
     assertRepoPathArray,
     assertShelfChangeId,
     assertShelfGeneration,
@@ -862,11 +863,6 @@ async function assertExistingChangeIds(
         throw new Error("Shelf change ID does not exist.");
     }
     return changeIds;
-}
-
-function assertBoolean(value: unknown, field: string): boolean {
-    if (typeof value !== "boolean") throw new Error(`Expected boolean for '${field}'.`);
-    return value;
 }
 
 function assertUnshelveMode(value: unknown): "flattened" | "exactState" {
