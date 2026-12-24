@@ -469,11 +469,12 @@ export function CommitGraphPanel({
     );
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branchName: string) => {
+        (action: BranchAction, branchName: string, seenHash: string) => {
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName,
+                seenHash,
                 repositoryRoot: branchesRepoKey,
             });
         },

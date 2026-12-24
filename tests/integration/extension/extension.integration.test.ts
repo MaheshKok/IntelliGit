@@ -14,6 +14,8 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 /** Command callback shape captured by the VS Code command-registration mock. */
 type CommandHandler = (...args: unknown[]) => unknown;
 
+/** Only a full hash is taken as the commit the user saw. */
+const FULL_HASH = "a1b2c3d4".repeat(5);
 const registeredCommands = new Map<string, CommandHandler>();
 const mockDisposables: Array<{ dispose: () => void }> = [];
 const executeCommandFallback = vi.fn(async () => undefined);
@@ -1907,10 +1909,18 @@ describe("extension integration", () => {
         await activateExtensionForCommandTests();
         executorRun.mockClear();
 
-        latestCommitGraphProvider!.emitDeleteBranches([{ name: "origin/feature-remote" }]);
+        latestCommitGraphProvider!.emitDeleteBranches([
+            { name: "origin/feature-remote", seenHash: FULL_HASH },
+        ]);
         await waitForAsync();
 
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-remote"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            `--force-with-lease=refs/heads/feature-remote:${FULL_HASH}`,
+            "origin",
+            "--delete",
+            "refs/heads/feature-remote",
+        ]);
         expect(executorRun).not.toHaveBeenCalledWith(["branch", "-d", "origin/feature-remote"]);
     });
 
@@ -2001,11 +2011,18 @@ describe("extension integration", () => {
                     isRemote: true,
                     isCurrent: false,
                     remote: "origin",
+                    seenHash: FULL_HASH,
                 },
             ],
         });
 
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-remote"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            `--force-with-lease=refs/heads/feature-remote:${FULL_HASH}`,
+            "origin",
+            "--delete",
+            "refs/heads/feature-remote",
+        ]);
         expect(executorRun).not.toHaveBeenCalledWith([
             "branch",
             "-d",
@@ -2026,7 +2043,7 @@ describe("extension integration", () => {
             },
             {
                 name: "feature-local",
-                hash: "a1b2c3d4",
+                hash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
@@ -2035,7 +2052,7 @@ describe("extension integration", () => {
             },
             {
                 name: "origin/feature-local",
-                hash: "a1b2c3d4",
+                hash: FULL_HASH,
                 isRemote: true,
                 isCurrent: false,
                 remote: "origin",
@@ -2056,7 +2073,8 @@ describe("extension integration", () => {
             branches: [
                 {
                     name: "feature-local",
-                    hash: "a1b2c3d4",
+                    hash: FULL_HASH,
+                    seenHash: FULL_HASH,
                     isRemote: false,
                     isCurrent: false,
                     upstream: "origin/feature-local",
@@ -2065,7 +2083,13 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-local"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
+            "origin",
+            "--delete",
+            "refs/heads/feature-local",
+        ]);
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",
@@ -2894,7 +2918,7 @@ describe("extension integration", () => {
         await registeredCommands.get("intelligit.deleteBranch")?.({
             branch: {
                 name: "feature-local",
-                hash: "a1b2c3d4",
+                hash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
@@ -2903,7 +2927,11 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["branch", "feature-local", "a1b2c3d4"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "branch",
+            "feature-local",
+            `${FULL_HASH}^{commit}`,
+        ]);
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",
@@ -2912,6 +2940,16 @@ describe("extension integration", () => {
     });
 
     it("supports delete tracked branch action after deleting local branch", async () => {
+        gitOpsState.getBranches.mockResolvedValue([
+            {
+                name: "origin/feature-local",
+                hash: FULL_HASH,
+                isRemote: true,
+                isCurrent: false,
+                ahead: 0,
+                behind: 0,
+            },
+        ]);
         const { activate } = await import("../../../src/extension");
         const context = {
             extensionUri: { fsPath: "/ext", path: "/ext" },
@@ -2928,7 +2966,8 @@ describe("extension integration", () => {
         await registeredCommands.get("intelligit.deleteBranch")?.({
             branch: {
                 name: "feature-local",
-                hash: "a1b2c3d4",
+                hash: FULL_HASH,
+                seenHash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
@@ -2937,7 +2976,13 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-local"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
+            "origin",
+            "--delete",
+            "refs/heads/feature-local",
+        ]);
         expect(withProgress).toHaveBeenCalledWith(
             expect.objectContaining({
                 location: 15,
@@ -2964,14 +3009,16 @@ describe("extension integration", () => {
             branch: {
                 name: "origin/feature-fallback",
                 isRemote: true,
+                seenHash: FULL_HASH,
             },
         });
 
         expect(executorRun).toHaveBeenCalledWith([
             "push",
+            `--force-with-lease=refs/heads/feature-fallback:${FULL_HASH}`,
             "origin",
             "--delete",
-            "feature-fallback",
+            "refs/heads/feature-fallback",
         ]);
         expect(withProgress).toHaveBeenCalledWith(
             expect.objectContaining({

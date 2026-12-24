@@ -26,6 +26,8 @@ export interface Branch {
     remote?: string;
     ahead: number;
     behind: number;
+    /** The commit the clicked row showed. `hash` may be newer: it is read again after the click. */
+    seenHash?: string;
 }
 
 /** Lifecycle state of a Git worktree as reported by `git worktree list --porcelain`. */

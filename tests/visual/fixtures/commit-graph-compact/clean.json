@@ -17,7 +17,7 @@
                 "branches": [
                     {
                         "name": "conflict/with-main",
-                        "hash": "971232b6",
+                        "hash": "971232b6502175f15915dfb4f82e0c2eec616983",
                         "isRemote": false,
                         "isCurrent": false,
                         "committerDate": 946717200,
@@ -28,7 +28,7 @@
                     },
                     {
                         "name": "feature/awesome",
-                        "hash": "c36f07f4",
+                        "hash": "c36f07f4133abf938ac1ad50e5bcffa963c28d13",
                         "isRemote": false,
                         "isCurrent": false,
                         "committerDate": 946713600,
@@ -39,7 +39,7 @@
                     },
                     {
                         "name": "main",
-                        "hash": "4d7fe713",
+                        "hash": "4d7fe7131419dc84f5dd44d8893a00585e648648",
                         "isRemote": false,
                         "isCurrent": true,
                         "isDefault": true,
@@ -54,7 +54,7 @@
                     },
                     {
                         "name": "topic/mergeable",
-                        "hash": "858fea22",
+                        "hash": "858fea22dee678a970450bdc498c7b0a871efe67",
                         "isRemote": false,
                         "isCurrent": false,
                         "committerDate": 946699200,
@@ -65,7 +65,7 @@
                     },
                     {
                         "name": "origin/main",
-                        "hash": "4d7fe713",
+                        "hash": "4d7fe7131419dc84f5dd44d8893a00585e648648",
                         "isRemote": true,
                         "isCurrent": false,
                         "isDefault": true,

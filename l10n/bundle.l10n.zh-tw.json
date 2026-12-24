@@ -883,6 +883,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "所選變更尚未提交，但無法還原選取中繼資料。請先檢查選取內容再重試。",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "所選變更尚未暫存，但無法還原選取中繼資料。請先檢查選取內容再重試。",
     "The requested repository is no longer available. Select it again before running branch actions.": "要求的儲存庫已無法使用。請重新選取儲存庫後再執行分支操作。",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "伺服器上的此分支包含您可能尚未看到的提交，因此未刪除。請先擷取並檢查這些提交。",
     "The selected branch is no longer available. Refresh the repository and try again.": "所選分支已無法使用。請重新整理儲存庫後重試。",
     "The selected worktree is no longer available. Refresh the repository and try again.": "所選 Worktree 已無法使用。請重新整理儲存庫後重試。",
     "Branch action failed: {message}": "分支操作失敗：{message}",

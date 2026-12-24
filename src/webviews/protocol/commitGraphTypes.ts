@@ -173,6 +173,8 @@ export type CommitGraphOutbound =
           action: BranchAction;
           /** Branch name from the shown list; the host looks it up in Git and reports a missing one. */
           branchName: string;
+          /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+          seenHash?: string;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

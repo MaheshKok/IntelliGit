@@ -366,7 +366,7 @@ describe("low coverage components", () => {
         act(() => {
             rename.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
-        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main");
+        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main", "feed1234");
 
         const searchInput = container.querySelector(
             'input[placeholder="Search branches"]',

@@ -52,7 +52,7 @@ export interface UndockedActions {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branchName: string) => void;
+    handleBranchAction: (action: BranchAction, branchName: string, seenHash: string) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -131,12 +131,13 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     }, []);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branchName: string) => {
+        (action: BranchAction, branchName: string, seenHash: string) => {
             if (!selectedRepositoryRoot) return;
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName,
+                seenHash,
                 repositoryRoot: selectedRepositoryRoot,
             });
         },

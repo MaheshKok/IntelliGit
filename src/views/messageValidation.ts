@@ -62,6 +62,11 @@ export function assertGitHash(value: unknown, field: string): string {
     return hash;
 }
 
+/** The commit a clicked branch row showed; `deleteOnServer` checks it before it is used. */
+export function clickedHash(value: unknown): string | undefined {
+    return typeof value === "string" ? value : undefined;
+}
+
 /**
  * Validates finite numeric fields used for stash indexes and persisted layout dimensions.
  *

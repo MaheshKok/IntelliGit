@@ -65,7 +65,7 @@ import {
     type CommitCiDetailSource,
 } from "./ciDetailHandler";
 import { answerCiLogMessage } from "./ciLogHandler";
-import { assertRowRepository } from "./messageValidation";
+import { assertRowRepository, clickedHash } from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
 import { answerCiActionMessage, ciActionAccess, type CiActionOptions } from "./ciActionHandler";
@@ -166,6 +166,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     private readonly _onBranchAction = new vscode.EventEmitter<{
         action: BranchAction;
         branchName: string;
+        seenHash?: string;
     }>();
     readonly onBranchAction = this._onBranchAction.event;
 
@@ -521,6 +522,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         this._onBranchAction.fire({
                             action: msg.action,
                             branchName: this.assertString(msg.branchName, "branchName"),
+                            seenHash: clickedHash(msg.seenHash),
                         });
                         break;
                     case "deleteBranches":
@@ -1288,7 +1290,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                   this.assertBranchObjectName(item, `branches[${index}]`),
               )
             : this.assertBranchNames(msg.branchNames, "branchNames");
-        return this.resolveBranchSelection(names, field);
+        return this.resolveBranchSelection(names, field).map((branch, index) => ({
+            ...branch,
+            seenHash: clickedHash(
+                (msg.branches as { hash?: unknown }[] | undefined)?.[index]?.hash,
+            ),
+        }));
     }
 
     /** Resolves validated branch names to the provider's latest trusted branch rows. */
