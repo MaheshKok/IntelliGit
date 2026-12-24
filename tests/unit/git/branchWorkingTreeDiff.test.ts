@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +15,7 @@ import {
     type WorkingTreeDiffResult,
 } from "../../../src/git/branchWorkingTreeDiff";
 import { GitExecutor } from "../../../src/git/executor";
+import { FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const execFileAsync = promisify(execFile);
@@ -313,6 +314,45 @@ describe("revision ↔ working tree file list", () => {
             [],
         );
         expect(calls.some((args) => args[0] === "hash-object")).toBe(true);
+    });
+
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "hashes names that start with a quote or hold a line break",
+        async () => {
+            const { root } = await repository();
+            const names = ['"quoted.txt', '"restored.txt', "line\nbreak.txt"];
+            for (const name of names) await write(root, name, body(name));
+            await git(root, ["add", "-A"]);
+            await git(root, ["commit", "-q", "-m", "odd names"]);
+            const oid = (await git(root, ["rev-parse", "HEAD"])).trim();
+            // Staged, then edited again or put back: both need the working-tree file's hash.
+            for (const name of names) {
+                await write(root, name, body(name, "staged\n"));
+                await git(root, ["add", "--", name]);
+            }
+            await write(root, '"quoted.txt', body('"quoted.txt', "edited\n"));
+            await write(root, '"restored.txt', body('"restored.txt'));
+            await write(root, "line\nbreak.txt", body("line\nbreak.txt"));
+            const result = await readList(root, oid);
+            expect(result.entries).toEqual(await plainDiff(root, oid));
+            expect(result.entries.map((entry) => entry.path)).toEqual(['"quoted.txt']);
+        },
+    );
+
+    it("hashes a link that core.symlinks=false checked out as a plain file", async () => {
+        const { root } = await repository();
+        await git(root, ["config", "core.symlinks", "false"]);
+        const link = (target: string) =>
+            `120000,${execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: root, input: target }).toString().trim()},link`;
+        await git(root, ["update-index", "--add", "--cacheinfo", link("kept.txt")]);
+        await write(root, "link", "kept.txt");
+        await git(root, ["commit", "-q", "-m", "link"]);
+        const oid = (await git(root, ["rev-parse", "HEAD"])).trim();
+        // Retargeted in the index, then put back in the working tree.
+        await git(root, ["update-index", "--cacheinfo", link("dir/nested.txt")]);
+        const result = await readList(root, oid);
+        expect(result.entries).toEqual(await plainDiff(root, oid));
+        expect(result.entries.map((entry) => entry.path)).not.toContain("link");
     });
 
     it("refuses a statistics request above its path budget", async () => {

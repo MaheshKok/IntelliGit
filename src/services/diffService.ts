@@ -853,7 +853,8 @@ export async function openRevisionWorkingTreeFileDiff(
     request: RevisionWorkingTreeFileDiff,
     gitOps: Pick<GitOps, "getFileContentAtRef">,
 ): Promise<void> {
-    if (!isValidGitHash(request.oid)) throw new Error("Invalid revision for a working-tree diff.");
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(request.oid))
+        throw new Error("Invalid revision for a working-tree diff.");
     const filePath = assertListedRepoRelativePath(request.path);
     const revisionPath =
         request.oldPath === undefined ? filePath : assertListedRepoRelativePath(request.oldPath);

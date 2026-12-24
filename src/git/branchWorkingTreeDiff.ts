@@ -18,7 +18,7 @@
 // diff of a 100,000-file index take up to 4 s even for one path (unpack_trees revisits the
 // unmatched entries), while the whole comparison takes about 0.5 s.
 
-import { readFile, readlink } from "node:fs/promises";
+import { lstat, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
 import type { GitExecutor } from "./executor";
 import { UNTRANSLATED_GIT_ENV } from "./operations";
@@ -460,37 +460,19 @@ async function hashWorkingTreeFiles(
 ): Promise<Map<RawDiffRecord, string>> {
     const hashes = new Map<RawDiffRecord, string>();
     const links = records.filter((record) => record.dstMode === "120000");
-    // `--stdin-paths` takes one path per line, so a name with a line break is hashed alone.
-    const batch = records.filter(
-        (record) => record.dstMode !== "120000" && !/[\r\n]/.test(record.path),
-    );
-    const single = records.filter(
-        (record) => record.dstMode !== "120000" && /[\r\n]/.test(record.path),
-    );
+    const batch = records.filter((record) => record.dstMode !== "120000");
     if (batch.length) {
         const output = await executor.runBinary(["hash-object", "--stdin-paths"], {
-            input: Buffer.from(batch.map((record) => `${record.path}\n`).join("")),
+            input: Buffer.from(batch.map((record) => `${stdinPath(record.path)}\n`).join("")),
             signal,
         });
         const lines = output.stdout.toString("utf8").trim().split("\n");
         if (lines.length !== batch.length) throw new Error("Git returned incomplete hashes.");
         batch.forEach((record, index) => hashes.set(record, lines[index]));
     }
-    for (const record of single) {
-        // A handful at most; each reads one file through its path's filters.
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop
-        const output = await executor.runBinary(
-            ["hash-object", `--path=${record.path}`, "--stdin"],
-            {
-                input: await readFile(path.join(repoRoot, record.path)),
-                signal,
-            },
-        );
-        hashes.set(record, output.stdout.toString("utf8").trim());
-    }
     for (const record of links) {
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
-        const target = await readlink(path.join(repoRoot, record.path), { encoding: "buffer" });
+        const target = await readLinkTarget(path.join(repoRoot, record.path));
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
         const output = await executor.runBinary(["hash-object", "--no-filters", "--stdin"], {
             input: target,
@@ -499,6 +481,23 @@ async function hashWorkingTreeFiles(
         hashes.set(record, output.stdout.toString("utf8").trim());
     }
     return hashes;
+}
+
+/** A link's target; with `core.symlinks=false` Git checks a link out as a file holding it. */
+async function readLinkTarget(file: string): Promise<Buffer> {
+    return (await lstat(file)).isSymbolicLink()
+        ? readlink(file, { encoding: "buffer" })
+        : readFile(file);
+}
+
+/**
+ * `--stdin-paths` reads one path per line and unquotes a line that starts with `"`, so such a
+ * path, or one with a line break, is passed C-quoted.
+ */
+function stdinPath(file: string): string {
+    if (!file.startsWith('"') && !/[\r\n]/.test(file)) return file;
+    const escaped = file.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+    return `"${escaped}"`;
 }
 
 function isPairingCandidate(status: WorkingTreeDiffStatus): boolean {

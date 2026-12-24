@@ -435,7 +435,8 @@ describe("diffService", () => {
 
     it("puts the working tree first when swapped, and an empty side for a deleted file", async () => {
         const gitOps = makeGitOps();
-        const oid = "b".repeat(40);
+        // A SHA-256 repository's full commit ID.
+        const oid = "b".repeat(64);
         mocks.stat.mockRejectedValueOnce(
             Object.assign(new Error("missing"), { code: "FileNotFound" }),
         );
@@ -492,7 +493,7 @@ describe("diffService", () => {
         expect(mocks.stat).not.toHaveBeenCalled();
     });
 
-    it("refuses a branch ↔ working-tree file outside the repository", async () => {
+    it("refuses a branch ↔ working-tree file outside the repository or at a short revision", async () => {
         await expect(
             openRevisionWorkingTreeFileDiff(
                 {
@@ -505,6 +506,18 @@ describe("diffService", () => {
                 makeGitOps(),
             ),
         ).rejects.toThrow(/escaping/);
+        await expect(
+            openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: "/repo",
+                    oid: "c".repeat(12),
+                    revisionLabel: "feature",
+                    path: "a.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            ),
+        ).rejects.toThrow(/Invalid revision/);
         expect(mocks.openEditableDiff).not.toHaveBeenCalled();
     });
 
