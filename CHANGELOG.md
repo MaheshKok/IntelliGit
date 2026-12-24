@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.71] - 2026-12-24
+
+### Fixed
+
+- With several repositories open, Abort, Continue and starting an interactive rebase now stay in the repository you chose. Before, when you opened a file of another repository at that moment, they could run there instead. Starting a rebase could then remove a commit from the branch of the other repository.
+
 ## [0.43.70] - 2026-12-23
 
 ### Fixed
