@@ -2927,7 +2927,11 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["branch", "feature-local", FULL_HASH]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "branch",
+            "feature-local",
+            `${FULL_HASH}^{commit}`,
+        ]);
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",

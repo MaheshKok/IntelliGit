@@ -1928,6 +1928,30 @@ describe("Deleting a branch on the server (#563)", () => {
         expect(onServer(mine, "feature")).toBe("");
     });
 
+    it.each(["first", "second"])(
+        "does not say that nothing was deleted when only the %s of two push addresses refuses",
+        async (moved) => {
+            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+            const origin = git(mine, "remote", "get-url", "origin");
+            const mirror = `${mine}-mirror.git`;
+            git(mine, "clone", "-q", "--bare", origin, mirror);
+            for (const address of moved === "first" ? [origin, mirror] : [mirror, origin])
+                git(mine, "remote", "set-url", "--add", "--push", "origin", address);
+            const commit = colleaguePushes(theirs, "feature");
+
+            await views[0].send(
+                rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+            );
+
+            const message = await told();
+            expect(message).not.toContain(UNSEEN);
+            expect(message).toMatch(/- \[deleted\] +feature/);
+            expect(message).toContain("(stale info)");
+            expect(onServer(mine, "feature")).toBe(commit);
+            expect(git(mine, "ls-remote", mirror, "refs/heads/feature"), "control").toBe("");
+        },
+    );
+
     it("deletes several branches, each at its own commit", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         const rows = newest(views[0], "setBranches")?.branches as Branch[];
@@ -2088,16 +2112,22 @@ describe("Deleting a branch on the server (#563)", () => {
         expect(stateOf(mine).refs).not.toContain("refs/heads/develop ");
     });
 
-    it("Restore brings the deleted commit back, not a tag that is named like it", async () => {
-        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
-        const deleted = git(mine, "rev-parse", "develop");
-        hideBehindTag(mine, deleted, "main");
-        press("Restore");
-        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+    it.each([
+        ["short", hideBehindTag],
+        ["full", (repo: string, commit: string, tip: string) => git(repo, "tag", commit, tip)],
+    ])(
+        "Restore brings the deleted commit back, not a tag named like its %s hash",
+        async (_, hide) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const deleted = git(mine, "rev-parse", "develop");
+            hide(mine, deleted, "main");
+            press("Restore");
+            await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
 
-        expect(await told()).toBe("info: Restored develop");
-        expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
-    });
+            expect(await told()).toBe("info: Restored develop");
+            expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
+        },
+    );
 
     it("deletes on the server and restores in a repository with 64-digit hashes", async () => {
         vi.stubEnv("GIT_DEFAULT_HASH", "sha256");
