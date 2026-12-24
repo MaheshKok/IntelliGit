@@ -23,6 +23,7 @@ import type {
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
 import type { VsCodeApi } from "./shared/vscodeApi";
+import { selectsFirstCommit } from "./commit-graph/commitSelection";
 import { RebaseDialog } from "./shared/components/RebaseDialog/RebaseDialog";
 
 interface Props {
@@ -161,6 +162,8 @@ export function NativeCommitGraph({
     const loadingMore = useRef(false);
     const selectedHashRef = useRef<string | null>(selectedHash);
     const selectFirstOnNextLoadRef = useRef(false);
+    /** The repository the selected commit was chosen in. */
+    const selectionRepoKeyRef = useRef<string | undefined>(undefined);
     // The repository of the rows shown, from the last replacing page; the list hands it back with
     // a click from a menu, as it stood when that menu opened.
     const [repoKey, setRepoKey] = useState<string | undefined>(undefined);
@@ -191,17 +194,23 @@ export function NativeCommitGraph({
             switch (data.type) {
                 case "loadCommits": {
                     loadingMore.current = false;
-                    const forceFirstCommit = !data.append && selectFirstOnNextLoadRef.current;
+                    const forceFirstCommit = selectsFirstCommit(
+                        data,
+                        selectFirstOnNextLoadRef.current,
+                        selectionRepoKeyRef.current,
+                    );
                     const previousSelectedHash = selectedHashRef.current;
                     const firstCommitHash = data.commits[0]?.hash ?? null;
-                    // Only a branch change may move the selection on its own: a refresh keeps the
-                    // hash already selected, even when this page no longer lists it (#246).
+                    // Only a change of branch or repository may move the selection on its own: a
+                    // refresh keeps the hash already selected, even when this page no longer lists
+                    // it (#246).
                     const nextSelectedHash = forceFirstCommit
                         ? firstCommitHash
                         : (previousSelectedHash ??
                           (!data.append ? firstCommitHash : previousSelectedHash));
                     if (!data.append) {
                         selectFirstOnNextLoadRef.current = false;
+                        selectionRepoKeyRef.current = data.repoKey;
                         setRepoKey(data.repoKey);
                     }
                     selectedHashRef.current = nextSelectedHash;
@@ -233,6 +242,7 @@ export function NativeCommitGraph({
                     // Every commit list receives the detail another list selected; ring that row.
                     // This compact graph draws no details of its own.
                     selectedHashRef.current = data.detail.hash;
+                    selectionRepoKeyRef.current = data.ciRepoKey;
                     dispatch({ type: "selectCommit", hash: data.detail.hash });
                     break;
                 case "setFilterText":
@@ -303,9 +313,9 @@ export function NativeCommitGraph({
 
     const handleCommitAction = useCallback(
         (action: CommitAction, hash: string) => {
-            vscode.postMessage({ type: "commitAction", action, hash });
+            vscode.postMessage({ type: "commitAction", action, hash, repositoryRoot: repoKey });
         },
-        [vscode],
+        [vscode, repoKey],
     );
     const handleRequestCommitChecks = useCallback(
         (hashes: string[], force = false) => {
@@ -371,7 +381,9 @@ export function NativeCommitGraph({
     }, [vscode]);
     return (
         <>
+            {/* Keyed: nothing selected or opened in one repository outlives its rows. */}
             <CommitList
+                key={repoKey}
                 commits={commits}
                 selectedHash={selectedHash}
                 filterText={filterText}

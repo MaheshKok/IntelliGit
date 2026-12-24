@@ -203,16 +203,16 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Branch names and kinds from webviews are matched against current branch state before
-     * dispatch so command handlers receive the same context shape as tree actions.
+     * Only the name and kind are passed on: the command looks the branch up in Git before it
+     * acts and reports one that is missing. The kind keeps a local branch named like a remote
+     * branch (`origin/main`) apart from it.
      */
     const forwardBranchAction = ({ action, branchName, isRemote }: BranchActionRequest): void => {
-        const branch = getCurrentBranches().find(
-            (b) => b.name === branchName && b.isRemote === isRemote,
-        );
-        if (!branch) return;
         void vscode.commands
-            .executeCommand(`intelligit.${action}`, { branch, repositoryRoot: getRepoRoot() })
+            .executeCommand(`intelligit.${action}`, {
+                branch: { name: branchName, isRemote },
+                repositoryRoot: getRepoRoot(),
+            })
             .then(undefined, (error) => {
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Branch action failed: {message}", {
@@ -465,7 +465,6 @@ export function registerRepositoryViewEvents(
         commitPanel.onBranchFilterChanged(clearCommitDetail),
         commitGraph.onBranchAction(forwardBranchAction),
         sidebarGraph.onBranchAction(forwardBranchAction),
-        commitPanel.onBranchAction(forwardBranchAction),
         commitGraph.onDeleteBranches?.(forwardDeleteBranches) ??
             new vscode.Disposable(() => undefined),
         sidebarGraph.onDeleteBranches?.(forwardDeleteBranches) ??

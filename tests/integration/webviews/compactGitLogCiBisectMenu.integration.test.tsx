@@ -131,9 +131,10 @@ describe("compact Git Log Find where CI broke", () => {
         unmount(root, container);
     });
 
-    it("does not relabel a still-open A menu as B when B loads shared rows", () => {
+    it("closes an open A menu when B loads shared rows, so nothing from A runs as B", () => {
         window.intelligitE2E = true;
-        const { root, container, vscode } = renderCompact();
+        const { root, container } = renderCompact();
+        expect(menuItems(), "control: the A menu is open").not.toEqual([]);
         send({
             type: "loadCommits",
             commits: COMMITS,
@@ -141,16 +142,7 @@ describe("compact Git Log Find where CI broke", () => {
             hasMore: false,
             repoKey: "/repo-b",
         });
-        const item = menuItems().find((el) => el.textContent?.includes("Find where CI broke"));
-        expect(item, "control: the A menu is still open").toBeDefined();
-        act(() => item!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-        expect(
-            vscode.postMessage,
-            "a menu opened on A cannot send a B click",
-        ).not.toHaveBeenCalledWith(expect.objectContaining({ repoKey: "/repo-b" }));
-        expect(vscode.postMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ type: "findCiBreakInChecks", repoKey: "/repo-a" }),
-        );
+        expect(menuItems(), "the A menu is still open").toEqual([]);
         unmount(root, container);
     });
 

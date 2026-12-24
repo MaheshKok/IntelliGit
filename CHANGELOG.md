@@ -26,6 +26,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - For your current branch's own remote branch, the menu no longer offers **Checkout** and **Checkout and Rebase**, which only checked out the branch you were already on.
 - A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first.
 
+## [0.43.69] - 2026-12-23
+
+### Fixed
+
+- With several repositories open, a click in the docked graph or in the side bar graph can no longer change the wrong repository. Before, when you opened a file of another repository, the graph still showed the old branches and commits for a moment, and a Delete, Push or Reset clicked there ran in the other repository. Now nothing is changed and a message tells you why. Refresh in the view's title loads the right rows.
+- Selections and open menus are cleared when the shown repository changes, also in the IntelliGit tab. A refresh of the same repository keeps them.
+- Load More no longer adds commits of one repository to the list of another.
+
+## [0.43.68] - 2026-12-23
+
+### Fixed
+
+- Drop Commit now really removes the commit from your branch, and you stay on that branch. Before, the message said the commit was dropped, but the branch still had it and you were no longer on any branch. If a merge came after the commit, Drop Commit now says that it cannot drop it. If the old behaviour happened to you, nothing was deleted: while you are still on no branch, `git switch -c <name>` keeps what you see on a new branch; if you have switched to a branch since, `git reflog` shows where it was.
+
+## [0.43.67] - 2026-12-23
+
+### Fixed
+
+- Checkout, and every other action in a branch's right-click menu, now works in the IntelliGit tab for a branch that appeared while the tab was open, for example after a fetch. Before, nothing happened and no message was shown. If the branch is gone by the time you click, you now get a message, in the tab and in the docked graph.
+- Opening, locking, moving or deleting a worktree that appeared while the IntelliGit tab was open now works too. Before, nothing happened and no message was shown.
+- With several repositories open, the IntelliGit tab no longer shows another repository's branches after that repository was fetched.
+- Unsaved changes are no longer lost when you check out a branch or a commit that was deleted a moment before and a file has exactly the same name. You now get a message and the file stays as it is. This covers Checkout, Checkout and Rebase, the branch list in the file menu and checking out a commit.
+
 ## [0.43.66] - 2026-12-22
 
 ### Fixed
