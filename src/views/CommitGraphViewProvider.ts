@@ -4,7 +4,11 @@
 
 import * as vscode from "vscode";
 import { GitOps } from "../git/operations";
-import { isBranchHistoryFilter, resolveBranchSelections } from "../git/branchRefs";
+import {
+    historyFilterRevision,
+    isBranchHistoryFilter,
+    resolveBranchSelections,
+} from "../git/branchRefs";
 import { postWebviewMessage } from "./webviewDelivery";
 import type {
     Branch,
@@ -980,7 +984,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             const [commits, unpushedHashes] = await Promise.all([
                 this.gitOps.getLog(
                     this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, this.currentBranch),
                     this.filterText || undefined,
                     0,
                 ),
@@ -1026,7 +1030,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             const [commits, unpushedHashes] = await Promise.all([
                 this.gitOps.getLog(
                     this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, this.currentBranch),
                     this.filterText || undefined,
                     this.offset,
                 ),

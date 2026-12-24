@@ -12,7 +12,7 @@ import {
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { GitOps } from "../git/operations";
-import { isBranchHistoryFilter } from "../git/branchRefs";
+import { historyFilterRevision, isBranchHistoryFilter } from "../git/branchRefs";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CommitChecksSettings } from "../services/commitChecks/settingsConfig";
 import {
@@ -1648,7 +1648,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 runtime.gitOps.getLog(
                     this.PAGE_SIZE,
-                    runtime.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, runtime.currentBranch),
                     runtime.filterText || undefined,
                     0,
                 ),
@@ -1685,7 +1685,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 runtime.gitOps.getLog(
                     this.PAGE_SIZE,
-                    runtime.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, runtime.currentBranch),
                     runtime.filterText || undefined,
                     runtime.offset,
                 ),

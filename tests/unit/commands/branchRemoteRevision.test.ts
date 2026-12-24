@@ -83,10 +83,10 @@ describe("branch commands on a remote branch a local branch shadows", () => {
         expect(executor.run).toHaveBeenCalledWith(args);
     });
 
-    it("keeps the bare name for the local branch", async () => {
+    it("gives Git the full ref of the local branch too", async () => {
         const { executor, run } = handlers();
         await run("intelligit.mergeIntoCurrent", { branch: LOCAL });
-        expect(executor.run).toHaveBeenCalledWith(["merge", "origin/feature"]);
+        expect(executor.run).toHaveBeenCalledWith(["merge", "refs/heads/origin/feature"]);
     });
 
     it("deletes both branches when both are selected", async () => {
