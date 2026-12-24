@@ -468,6 +468,9 @@ function unseenCommitsError(): Error {
     );
 }
 
+/** Only a full hash: Git reads a short one as a tag or branch of that name, if there is one. */
+const FULL_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
 /**
  * Deletes a branch on the server, but only while it is still at `seenHash`, the commit the user
  * saw. Git checks that with the server, so commits pushed since then are never deleted.
@@ -477,8 +480,7 @@ export async function deleteOnServer(
     { remote, remoteBranch }: { remote: string; remoteBranch: string },
     seenHash: string | undefined,
 ): Promise<void> {
-    // Only a full hash: Git reads a short one as a tag or branch of that name, if there is one.
-    if (!seenHash || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(seenHash)) {
+    if (!seenHash || !FULL_HASH.test(seenHash)) {
         throw new Error(
             vscode.l10n.t(
                 "The selected branch is no longer available. Refresh the repository and try again.",
@@ -489,8 +491,8 @@ export async function deleteOnServer(
     try {
         await executor.run(["push", lease, remote, "--delete", `refs/heads/${remoteBranch}`]);
     } catch (error) {
-        // Git never translates these two words. With the brackets they are not from an address.
-        if (getErrorMessage(error).includes("(stale info)")) throw unseenCommitsError();
+        // Git's line about the branch starts with "!" and may be translated, except for these words.
+        if (/^ *!.*\(stale info\)$/m.test(getErrorMessage(error))) throw unseenCommitsError();
         throw error;
     }
 }
@@ -526,7 +528,7 @@ export async function showDeletedBranchActions(
             );
             return;
         }
-        if (!isValidGitHash(branch.hash)) {
+        if (!FULL_HASH.test(branch.hash)) {
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Cannot restore '{branch}': missing or invalid commit hash.", {
                     branch: branch.name,
