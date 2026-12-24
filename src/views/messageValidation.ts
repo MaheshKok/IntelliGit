@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
+import type { BranchSelection } from "../git/branchRefs";
 import { isValidGitHash } from "../services/gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { assertValidBranchName } from "../utils/gitRefs";
 import { isBranchAction, type BranchActionRequest } from "../webviews/protocol/commitGraphTypes";
 
 /** Validates an untrusted payload field as an array containing only strings. */
@@ -64,6 +66,22 @@ export function readBranchActionRequest(
         branchName: assertString(msg.branchName, "branchName"),
         isRemote: assertBoolean(msg.isRemote, "isRemote"),
     };
+}
+
+/**
+ * Validates one row of a bulk branch selection: a valid branch name and, when the row sent it,
+ * its kind. Older payloads carry only the name.
+ */
+export function readBranchSelection(value: unknown, field: string): BranchSelection {
+    if (!value || typeof value !== "object") {
+        throw new Error(`Expected branch object for '${field}'.`);
+    }
+    const row = value as { name?: unknown; isRemote?: unknown };
+    const name = assertString(row.name, `${field}.name`);
+    assertValidBranchName(name);
+    return row.isRemote === undefined
+        ? { name }
+        : { name, isRemote: assertBoolean(row.isRemote, `${field}.isRemote`) };
 }
 
 /**

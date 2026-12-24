@@ -4,6 +4,7 @@
 
 import * as vscode from "vscode";
 import { GitOps } from "../git/operations";
+import { isBranchHistoryFilter, resolveBranchSelections } from "../git/branchRefs";
 import { postWebviewMessage } from "./webviewDelivery";
 import type {
     Branch,
@@ -64,7 +65,11 @@ import {
     type CommitCiDetailSource,
 } from "./ciDetailHandler";
 import { answerCiLogMessage } from "./ciLogHandler";
-import { assertRowRepository, readBranchActionRequest } from "./messageValidation";
+import {
+    assertRowRepository,
+    readBranchActionRequest,
+    readBranchSelection,
+} from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
 import { answerCiActionMessage, ciActionAccess, type CiActionOptions } from "./ciActionHandler";
@@ -985,7 +990,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         if (
             !this.applyDefaultBranchFilter() &&
             this.currentBranch &&
-            !this.branches.some((b) => b.name === this.currentBranch)
+            !isBranchHistoryFilter(this.branches, this.currentBranch)
         ) {
             this.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
@@ -1293,44 +1298,22 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     /**
      * Validates branch selections received from bulk webview actions before command dispatch.
      *
-     * Names are resolved through the latest host-owned branch snapshot so webviews cannot
+     * Names and row kinds are resolved through the latest host-owned branch snapshot so webviews cannot
      * forge remote metadata or smuggle path traversal/options into repository commands.
      */
     private assertBranchSelection(msg: { branches?: unknown; branchNames?: unknown }): Branch[] {
         const field = Array.isArray(msg.branches) ? "branches" : "branchNames";
-        const names = Array.isArray(msg.branches)
-            ? msg.branches.map((item, index) =>
-                  this.assertBranchObjectName(item, `branches[${index}]`),
-              )
-            : this.assertBranchNames(msg.branchNames, "branchNames");
-        return this.resolveBranchSelection(names, field);
-    }
-
-    /** Resolves validated branch names to the provider's latest trusted branch rows. */
-    private resolveBranchSelection(names: string[], field: string): Branch[] {
-        if (names.length === 0) {
+        const selections = Array.isArray(msg.branches)
+            ? msg.branches.map((item, index) => readBranchSelection(item, `branches[${index}]`))
+            : this.assertBranchNames(msg.branchNames, "branchNames").map((name) => ({ name }));
+        if (selections.length === 0) {
             throw new Error(`Expected at least one branch for '${field}'.`);
         }
-        const branchesByName = new Map(this.branches.map((branch) => [branch.name, branch]));
-        const selected = names
-            .map((name) => branchesByName.get(name))
-            .filter((branch): branch is Branch => Boolean(branch));
-        if (selected.length !== names.length) {
-            const found = new Set(selected.map((branch) => branch.name));
-            const missing = names.filter((name) => !found.has(name));
+        const { selected, missing } = resolveBranchSelections(this.branches, selections);
+        if (missing.length > 0) {
             throw new Error(`Unknown branch name(s) for '${field}': ${missing.join(", ")}`);
         }
         return selected;
-    }
-
-    /** Reads and validates only the selector name from an untrusted webview branch row. */
-    private assertBranchObjectName(value: unknown, field: string): string {
-        if (!value || typeof value !== "object") {
-            throw new Error(`Expected branch object for '${field}'.`);
-        }
-        const name = this.assertString((value as { name?: unknown }).name, `${field}.name`);
-        assertValidBranchName(name);
-        return name;
     }
 
     private assertBranchNames(value: unknown, field: string): string[] {

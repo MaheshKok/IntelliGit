@@ -128,6 +128,39 @@ describe("BranchColumn shortcuts", () => {
         unmount(root, container);
     });
 
+    it("shows the history of the clicked row when a local branch shares its name", () => {
+        const onSelectBranch = vi.fn();
+        const view = (selectedBranch: string | null) => (
+            <BranchColumn
+                branches={BRANCHES}
+                selectedBranch={selectedBranch}
+                onSelectBranch={onSelectBranch}
+                onBranchAction={vi.fn()}
+            />
+        );
+        const { root, container } = mount(view(null));
+        act(() => {
+            row(container, "origin/feature", true).click();
+            row(container, "origin/feature", false).click();
+            row(container, "origin/main", true).click();
+        });
+        expect(onSelectBranch.mock.calls).toEqual([
+            ["remotes/origin/feature"],
+            ["origin/feature"],
+            ["origin/main"],
+        ]);
+
+        const selected = (): boolean[] =>
+            [true, false].map((isRemote) =>
+                row(container, "origin/feature", isRemote).classList.contains("selected"),
+            );
+        act(() => root.render(view("remotes/origin/feature")));
+        expect(selected()).toEqual([true, false]);
+        act(() => root.render(view("origin/feature")));
+        expect(selected()).toEqual([false, true]);
+        unmount(root, container);
+    });
+
     it("does not delete the current branch, and ignores keys typed in the search box", () => {
         const { root, container, onBranchAction } = renderColumn();
         press(row(container, "main", false), { key: "Delete" });
