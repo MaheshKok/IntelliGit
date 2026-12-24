@@ -213,6 +213,9 @@ const COMMANDS: [string, Command, string, string, string, RegExp, string[]][] = 
 const changed = (revision: string): string =>
     `The repository or changelists changed. Nothing was applied for ${git("rev-parse", revision).slice(0, 8)}; try again.`;
 
+const MOVED_DURING_EDIT =
+    "HEAD changed while you were editing the message, so nothing was changed.";
+
 /** With a local change to an undone file, Undo asks for no changelist. */
 const prepare = (name: string): void => {
     if (name === "Undo Commit") write("three.txt", "local\n");
@@ -295,24 +298,33 @@ it("Squash Commits puts local changes back when the commit was pushed meanwhile 
     expect(readFileSync(path.join(repo, "new.txt"), "utf8")).toBe("new\n");
 });
 
-describe.each(
-    COMMANDS.filter(([, command]) => command === undoCommit || command === squashCommits),
-)(
-    "%s, when another branch with the same commits is checked out",
+describe.each(COMMANDS)(
+    "%s, when something else with the same commits is checked out",
     (name, command, revision, question, _, success, left) => {
         const refused = (): string =>
-            command === undoCommit
-                ? changed(revision)
-                : "Squash Commits failed: HEAD moved before Squash Commits could reset it.";
+            ({
+                "Drop Commit": "HEAD changed before the rebase started.",
+                "Squash Commits":
+                    "Squash Commits failed: HEAD moved before Squash Commits could reset it.",
+                "Edit Commit Message": MOVED_DURING_EDIT,
+            })[name] ?? changed(revision);
 
-        it.each(["the question is open", "the first check runs"])(
-            "changes nothing when that happens while %s (#579)",
-            async (when) => {
+        it.each([
+            ["the question is open", "main", "twin"],
+            ["the first check runs", "main", "twin"],
+            ["the question is open", "no branch", "twin"],
+            ["the question is open", "main", "no branch"],
+        ])(
+            "changes nothing when, while %s, it goes from %s to %s (#579)",
+            async (when, from, to) => {
+                const checkOut = (what: string) =>
+                    git("switch", "-q", what === "no branch" ? "--detach" : what);
                 prepare(name);
                 git("branch", "twin");
+                checkOut(from);
                 let after = "";
                 const happen = () => {
-                    git("switch", "-q", "twin");
+                    checkOut(to);
                     after = state();
                 };
                 const executor = new GitExecutor(repo, gate);
@@ -327,8 +339,8 @@ describe.each(
 
                 const told = await run(command, revision, executor);
 
-                expect(after, "control: the branch was not switched").toContain("twin");
-                expect(state(), "the other branch was rewritten").toBe(after);
+                expect(after, "control: nothing else was checked out").not.toBe("");
+                expect(state(), "something else was rewritten").toBe(after);
                 expect(told).toBe(refused());
                 if (command === undoCommit) await expectNothingLeft();
             },
@@ -436,7 +448,6 @@ describe("Undo Commit into a changelist, right before HEAD moves", () => {
 });
 
 describe("Edit Commit Message, when something else is checked out", () => {
-    const MOVED = "HEAD changed while you were editing the message, so nothing was changed.";
     const changes: [string, () => void][] = [
         ["a terminal makes a commit", () => commit("theirs")],
         [
@@ -458,7 +469,7 @@ describe("Edit Commit Message, when something else is checked out", () => {
         const told = await run(editCommitMessage, "main");
 
         expect(state(), "another commit or branch was rewritten").toBe(after);
-        expect(told).toBe(MOVED);
+        expect(told).toBe(MOVED_DURING_EDIT);
     });
 
     it.each(changes)("changes nothing when %s during the first check (#556)", async (_, happen) => {
@@ -478,7 +489,7 @@ describe("Edit Commit Message, when something else is checked out", () => {
         const told = await run(editCommitMessage, "main", executor);
 
         expect(state(), "another commit or branch was rewritten").toBe(after);
-        expect(told).toBe(MOVED);
+        expect(told).toBe(MOVED_DURING_EDIT);
     });
 });
 
