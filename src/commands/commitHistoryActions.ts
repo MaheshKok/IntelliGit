@@ -589,8 +589,8 @@ async function ensureInCurrentBranchHistory(
  * Prompts for a replacement `HEAD` commit message and amends the current commit.
  *
  * This path rewrites only the message of the tip commit, and only while `position` is still checked
- * out and the commit is not pushed. It catches amend failures for VS Code UI, and refreshes views
- * after the amend attempt.
+ * out, the commit is not pushed and no file has conflicts. It catches amend failures for VS Code UI,
+ * and refreshes views after the amend attempt.
  */
 async function amendHeadCommitMessage(
     ctx: CommitActionContext,
@@ -611,9 +611,13 @@ async function amendHeadCommitMessage(
                 ),
                 pushed,
             });
+            if (refused) return refused;
+            // Without `--only`, Git refuses this itself.
+            if (await run(["ls-files", "-u"]))
+                return vscode.l10n.t("Resolve the conflicts first, then edit the message.");
             // `--only` without files leaves staged files out of the commit.
-            if (!refused) await run(["commit", "--amend", "--only", "-m", nextMessage]);
-            return refused;
+            await run(["commit", "--amend", "--only", "-m", nextMessage]);
+            return undefined;
         });
         if (refusal) vscode.window.showErrorMessage(refusal);
         else showTimedInformationMessage(vscode.l10n.t("Commit message updated."));

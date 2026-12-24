@@ -256,6 +256,7 @@
     "The checked-out branch changed before the rebase started.": "The checked-out branch changed before the rebase started.",
     "HEAD changed before the rebase started.": "HEAD changed before the rebase started.",
     "HEAD changed while you were editing the message, so nothing was changed.": "HEAD changed while you were editing the message, so nothing was changed.",
+    "Resolve the conflicts first, then edit the message.": "Resolve the conflicts first, then edit the message.",
     "Git stopped without leaving a resumable rebase.": "Git stopped without leaving a resumable rebase.",
     "An unexpected error occurred.": "An unexpected error occurred.",
     "Invalid commit hash received for commit action.": "Invalid commit hash received for commit action.",

@@ -53,6 +53,10 @@ import {
     squashCommits,
     undoCommit,
 } from "../../../src/commands/commitHistoryActions";
+import {
+    cherryPickToChangelist,
+    revertToChangelist,
+} from "../../../src/commands/targetHistoryActions";
 import { GitExecutor } from "../../../src/git/executor";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
 import { GitOps } from "../../../src/git/operations";
@@ -432,25 +436,33 @@ describe("Undo Commit into a changelist, with a file staged by someone else", ()
         git("add", "three.txt");
     };
 
-    it.each(["with the push", "when Undo looks for conflicts"])(
-        "is refused before it starts when the commit was pushed during the question, staged %s (#556)",
-        async (when) => {
+    it.each([
+        ["the commit is pushed", "together with that"],
+        ["the commit is pushed", "when Undo looks for conflicts"],
+        ["another branch is checked out", "when Undo looks for conflicts"],
+    ])(
+        "is refused before it starts when %s during the question, and the file staged %s (#556, #579)",
+        async (what, when) => {
+            git("branch", "twin");
+            const pushed = what === "the commit is pushed";
             let after = "";
             during.list = () => {
-                git("push", "-q", "origin", "main");
-                if (when === "with the push") stage();
+                if (pushed) git("push", "-q", "origin", "main");
+                else git("switch", "-q", "twin");
+                if (when === "together with that") stage();
                 after = state();
             };
-            if (when !== "with the push")
+            if (when !== "together with that")
                 beforeLastChecks(() => {
                     stage();
                     after = state();
                 });
+            const refused = pushed ? only("Undo Commit") : changed("main~1");
 
             const told = await run(undoCommit, "main~1");
 
-            expect(after, "control: the push did not happen").not.toBe("");
-            expect(told).toBe(only("Undo Commit"));
+            expect(after, "control: nothing happened").not.toBe("");
+            expect(told).toBe(refused);
             expect(state(), "a commit or the staged file was changed").toBe(after);
             await expectNothingLeft();
         },
@@ -595,3 +607,18 @@ it.each<[string, () => void]>([
     expect(everything(), "the commit was rewritten").toEqual(before);
     expect(told).toBe("Resolve the conflicts first, then edit the message.");
 });
+
+it.each([
+    ["Cherry-pick", cherryPickToChangelist, "main", "A\tfour.txt", /^Cherry-picked \w{8} into/],
+    ["Revert", revertToChangelist, "main~1", "D\tthree.txt", /^Reverted \w{8} into/],
+])(
+    "%s into a changelist still works for a pushed commit",
+    async (_, command, commit, staged, told) => {
+        git("push", "-q", "origin", "main");
+        git("switch", "-q", "--detach", "main~1");
+
+        expect(await run(command, commit)).toMatch(told);
+
+        expect(git("diff", "--cached", "--name-status")).toBe(staged);
+    },
+);

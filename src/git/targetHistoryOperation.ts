@@ -415,18 +415,33 @@ export async function isCommitPushed(
 }
 
 /**
+ * Rejects with `BRANCH_CHANGED` when `branch` is not checked out any more, and with `COMMIT_PUSHED`
+ * when `commit`, the oldest one an undo would undo, was pushed. Checked before the operation is
+ * written down, because one that is refused later can stay pending, and again right before the move.
+ */
+async function assertUndoable(
+    git: GitExecutor,
+    { commit, branch }: Pick<TargetHistoryRequest, "commit" | "branch">,
+): Promise<void> {
+    const run = (args: string[]) => git.run(args);
+    if (branch !== undefined && (await currentBranch(run)) !== branch)
+        throw new Error(BRANCH_CHANGED);
+    if (await isCommitPushed(run, commit)) throw new Error(COMMIT_PUSHED);
+}
+
+/**
  * `reset --soft` to `parent` that moves HEAD only while it still names `head`, so a commit another
  * Git process made after HEAD was read is never dropped from the branch. False means Git finished
- * and refused because another process moved HEAD somewhere other than `parent`. Rejects with
- * `BRANCH_CHANGED` when `branch` is not checked out any more, and with `COMMIT_PUSHED` when
- * `commit`, the oldest one it would undo, was pushed meanwhile.
+ * and refused because another process moved HEAD somewhere other than `parent`. Rejects when the
+ * undo is not allowed any more.
  */
 async function softResetFrom(
     git: GitExecutor,
     gitDir: string,
-    { commit, head, branch }: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
+    request: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
     parent: string,
 ): Promise<boolean> {
+    const { head } = request;
     // reset --soft refuses on unmerged stages or MERGE_HEAD, read just before the move as Git does.
     const unmerged = (await git.run(["ls-files", "-u", "-z"])).length > 0;
     const merging = await access(path.join(gitDir, "MERGE_HEAD")).then(
@@ -434,10 +449,7 @@ async function softResetFrom(
         () => false,
     );
     if (unmerged || merging) throw new Error("Cannot do a soft reset in the middle of a merge.");
-    const run = (args: string[]) => git.run(args);
-    if (branch !== undefined && (await currentBranch(run)) !== branch)
-        throw new Error(BRANCH_CHANGED);
-    if (await isCommitPushed(run, commit)) throw new Error(COMMIT_PUSHED);
+    await assertUndoable(git, request);
     // One transaction, so ORIG_HEAD changes only together with HEAD. Only a Git that finished with
     // 128 can have refused; a killed or failed run may have moved HEAD, so its error propagates.
     const { exitCode, stderr } = await git.runBinary(
@@ -544,7 +556,7 @@ async function readHistorySnapshots(
  */
 async function admittedPaths(
     git: GitExecutor,
-    request: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "mainline">,
+    request: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "branch" | "mainline">,
 ): Promise<{ paths: string[]; whole: Set<string>; parent: string }> {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.commit))
         throw new Error("History commit must be an exact object ID.");
@@ -571,6 +583,7 @@ async function admittedPaths(
         );
         if (ancestor.exitCode !== 0)
             throw new Error("The selected commit is not in the current branch history.");
+        await assertUndoable(git, request);
     }
     const result = await git.runBinary([
         "diff-tree",
