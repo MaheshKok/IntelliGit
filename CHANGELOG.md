@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.73] - 2026-12-24
+
+### Fixed
+
+- With several repositories open, a Git command that has to wait now stays in the repository you started it in. Before, when you opened a file of another repository while the command waited, it could run there instead: a view could show the wrong branches or commits for a moment, and a change could land in the other repository.
+
 ## [0.43.72] - 2026-12-24
 
 ### Fixed
