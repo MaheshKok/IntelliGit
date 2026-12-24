@@ -149,20 +149,20 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
                 repositoryRoot: selectedRepositoryRoot,
             });
         },
-        [selectedRepositoryRoot],
+        [loadingMore, selectedRepositoryRoot],
     );
 
     const handleSwapCompare = useCallback(() => {
         if (!selectedRepositoryRoot) return;
         loadingMore.current = false;
         vscode.postMessage({ type: "swapCompare", repositoryRoot: selectedRepositoryRoot });
-    }, [selectedRepositoryRoot]);
+    }, [loadingMore, selectedRepositoryRoot]);
 
     const handleCloseCompare = useCallback(() => {
         if (!selectedRepositoryRoot) return;
         loadingMore.current = false;
         vscode.postMessage({ type: "closeCompare", repositoryRoot: selectedRepositoryRoot });
-    }, [selectedRepositoryRoot]);
+    }, [loadingMore, selectedRepositoryRoot]);
 
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchRef) => {
