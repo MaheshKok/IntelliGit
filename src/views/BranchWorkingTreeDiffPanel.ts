@@ -37,7 +37,7 @@ import { buildWebviewShellHtml } from "./webviewHtml";
 import { postWebviewMessage } from "./webviewDelivery";
 
 /** The branch a comparison panel is bound to for its whole life. */
-export interface BranchWorkingTreeDiffTarget {
+interface BranchWorkingTreeDiffTarget {
     /** Name as the branch tree shows it: `main`, `origin/main`. */
     readonly name: string;
     /** Full ref the panel re-resolves on every refresh. */

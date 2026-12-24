@@ -25,7 +25,7 @@ import { UNTRANSLATED_GIT_ENV } from "./operations";
 import { parseNulNumstat } from "./workingFileStats";
 
 /** Status of one file between a revision and the working tree, in Git's name-status letters. */
-export type WorkingTreeDiffStatus = "A" | "C" | "D" | "M" | "R" | "T" | "U";
+type WorkingTreeDiffStatus = "A" | "C" | "D" | "M" | "R" | "T" | "U";
 
 /** One file that differs between the revision and the working tree. */
 export interface WorkingTreeDiffEntry {
@@ -75,7 +75,7 @@ export interface WorkingTreeDiffStat {
 /** One statistics request reads at most this many listed files. */
 export const MAX_WORKING_TREE_DIFF_STATS_PATHS = 32;
 /** A listing whose raw Git output exceeds this is refused instead of shown incomplete. */
-export const MAX_WORKING_TREE_DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
+const MAX_WORKING_TREE_DIFF_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const NULL_OID = /^0+$/;
 const RENAME_SKIPPED = /rename detection was skipped/i;
