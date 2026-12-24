@@ -157,11 +157,12 @@ Bitbucket Cloud, or Bitbucket Server checks with links back to the provider.
 
 Branch actions live where branch decisions happen. The branch tree groups
 current, local, remote, and worktree branches, then exposes context-aware actions
-such as checkout, new branch, checkout-and-rebase, rebase, merge, update, push,
-rename, delete, and worktree creation, in the same order as JetBrains IDEs. A
-branch that tracks a remote branch has a Tracked Branch submenu with that remote
-branch's actions, and the focused branch answers F2 (rename), Delete or ⌫
-(delete) and ⇧⌘K or Ctrl+Shift+K (push).
+such as checkout, new branch, checkout-and-rebase, compare with the current
+branch, rebase, merge, update, push, rename, delete, and worktree creation, in the
+same order as JetBrains IDEs. A branch that tracks a remote branch has a Tracked
+Branch submenu with that remote branch's actions, and the focused branch answers
+F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or Ctrl+Shift+K (push). See
+[Compare with Current](docs/features/compare-with-current.md).
 
 ### Commit Actions
 
@@ -226,7 +227,7 @@ add the remote, and push the selected branch through one guided flow.
 | Commit workflow   | Staging by section, folder, or file; rollback; delete; jump to source; amend; commit; push                                                                         |
 | Shelf/Stash       | Git-native stash plus separate patch-based Shelve; preview files, show diff, apply, pop, drop, import/export                                                       |
 | Graph and history | Branch lanes, branch search, commit search, branch filter, pagination, changed files, commit metadata                                                              |
-| Branches          | Checkout, new branch, checkout-and-rebase, rebase, merge, update, push, rename, delete                                                                             |
+| Branches          | Checkout, new branch, checkout-and-rebase, compare with current, rebase, merge, update, push, rename, delete                                                       |
 | Commits           | Copy hash, create patch, cherry-pick, checkout revision, reset, revert, push up to here, undo, edit message, squash, drop, interactive rebase, new branch, new tag |
 | Worktrees         | Create, create from branch, delete, lock, unlock, move, prune, repair                                                                                              |
 | Merge conflicts   | Conflict tree, conflict sessions, horizontal Yours/Result/Theirs editor, editable result, accept yours/theirs, VS Code native merge editor                         |

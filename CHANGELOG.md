@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.2] - 2026-12-24
+
+### Added
+
+- **Compare with 'main'** in a branch's menu (local branches, remote branches and the Tracked Branch submenu) switches the Git log to the commits that branch has and your current branch lacks, like JetBrains IDEs. A bar above the list names both branches and counts the commits; **Swap Branches** lists your current branch's own commits instead, and **Close Comparison** brings back the branch filter you had. Commit details, search, the commit menu and CI checks work on the listed commits, and cherry-pick is offered on the compared branch's commits. Where a branch's own history stops, the graph draws a short stub instead of a lane that runs to the bottom. Works in the bottom Git log and the undocked view.
+- Comparing stays quick on long-diverged branches. The first page appears while IntelliGit lists both branches once in the background; every later page and the swapped view then take about 20 ms instead of repeating Git's whole walk. If a comparison takes a second or more and the repository has no commit-graph file, IntelliGit offers once to write one, which makes Git about 10 times faster here. Nothing is written unless you click.
+
 ## [0.44.0] - 2026-12-24
 
 ### Added
