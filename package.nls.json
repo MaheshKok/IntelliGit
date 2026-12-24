@@ -62,6 +62,7 @@
     "command.push": "Push",
     "command.rename": "Rename...",
     "command.delete": "Delete",
+    "command.showDiffWithWorkingTree": "Show Diff with Working Tree",
     "command.createWorktree": "Create Worktree...",
     "command.deleteWorktree": "Delete Worktree",
     "command.lockWorktree": "Lock Worktree",

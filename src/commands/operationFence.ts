@@ -49,6 +49,7 @@ export const BRANCH_COMMAND_FENCE_DECISIONS: Readonly<Record<string, boolean | u
     "intelligit.worktree.create": false,
     "intelligit.newBranchFrom": false,
     "intelligit.pushBranch": false,
+    "intelligit.showDiffWithWorkingTree": false,
 };
 
 /**

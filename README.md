@@ -161,7 +161,9 @@ such as checkout, new branch, checkout-and-rebase, rebase, merge, update, push,
 rename, delete, and worktree creation, in the same order as JetBrains IDEs. A
 branch that tracks a remote branch has a Tracked Branch submenu with that remote
 branch's actions, and the focused branch answers F2 (rename), Delete or ⌫
-(delete) and ⇧⌘K or Ctrl+Shift+K (push).
+(delete) and ⇧⌘K or Ctrl+Shift+K (push). Show Diff with Working Tree lists every
+file that differs between a branch and your working tree in an editor tab, with
+line counts, a swap of the two sides and a per-file diff.
 
 ### Commit Actions
 

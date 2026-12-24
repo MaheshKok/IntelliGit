@@ -102,7 +102,9 @@ async function loadRawSide(
         return loadRef(
             options.repoRoot,
             options.side.ref,
-            options.filePath,
+            options.side.path === undefined
+                ? options.filePath
+                : assertRepoRelativePath(options.side.path),
             options.maxBytes,
             options.executor,
         );
@@ -274,7 +276,8 @@ export function countLines(bytes: Uint8Array): number {
         : lines;
 }
 
-function isFileNotFoundError(error: unknown): boolean {
+/** VS Code's missing-file conditions, matched without depending on one error class instance. */
+export function isFileNotFoundError(error: unknown): boolean {
     return (
         typeof error === "object" &&
         error !== null &&

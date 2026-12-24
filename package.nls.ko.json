@@ -35,6 +35,7 @@
     "command.push": "푸시",
     "command.rename": "이름을 바꾸다...",
     "command.delete": "삭제",
+    "command.showDiffWithWorkingTree": "작업 트리와의 차이 표시",
     "command.rollback": "롤백",
     "command.jumpToSource": "소스로 이동",
     "command.stashChanges": "변경 내용 스태시",

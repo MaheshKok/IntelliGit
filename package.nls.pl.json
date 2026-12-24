@@ -35,6 +35,7 @@
     "command.push": "Push",
     "command.rename": "Przemianować...",
     "command.delete": "Usuwać",
+    "command.showDiffWithWorkingTree": "Pokaż różnice z drzewem roboczym",
     "command.rollback": "Cofnij",
     "command.jumpToSource": "Przejdź do źródła",
     "command.stashChanges": "Schowaj zmiany",

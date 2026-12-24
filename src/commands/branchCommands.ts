@@ -51,6 +51,8 @@ export interface BranchCommandDeps {
     refreshRepository?: () => Promise<void>;
     /** Publishes the branch in the repository captured by the originating host. */
     publishBranch?: () => Promise<void>;
+    /** Opens the branch ↔ working-tree comparison in the captured repository. */
+    showDiffWithWorkingTree: (branch: Branch) => Promise<void>;
 }
 
 /**
@@ -516,8 +518,9 @@ async function deleteSingleBranch(
  * The returned entries wire `intelligit.checkout`, `intelligit.newBranchFrom`,
  * `intelligit.checkoutAndRebase`, `intelligit.rebaseCurrentOnto`,
  * `intelligit.mergeIntoCurrent`, `intelligit.updateBranch`, `intelligit.pushBranch`,
- * `intelligit.renameBranch`, and `intelligit.deleteBranch`. Handlers require a branch payload from
- * the branch view and otherwise no-op.
+ * `intelligit.renameBranch`, `intelligit.deleteBranch`, and the read-only
+ * `intelligit.showDiffWithWorkingTree`. Handlers require a branch payload from the branch view and
+ * otherwise no-op.
  *
  * Successful branch mutations refresh IntelliGit views through `intelligit.refresh`. Git failures
  * are caught and shown as VS Code messages; merge/update conflicts open the Conflicts session and
@@ -928,6 +931,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 const branch = item.branch;
                 if (!branch) return;
                 await deleteSingleBranch(branch, executor, getCurrentBranches, refreshRepository);
+            },
+        },
+        {
+            id: "intelligit.showDiffWithWorkingTree",
+            handler: async (item) => {
+                const branch = item.branch;
+                if (!branch) return;
+                if (!validateBranchArg(branch.name)) return;
+                await deps.showDiffWithWorkingTree(branch);
             },
         },
         {

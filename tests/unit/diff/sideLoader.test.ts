@@ -109,6 +109,28 @@ describe("loadDiffSide", () => {
         );
     });
 
+    it("reads a ref side at its own path, such as the source of a rename", async () => {
+        const binaryExecutor = executor({ bytes: Buffer.from("before move\n") });
+
+        const result = await loadDiffSide(
+            options({ kind: "ref", ref: "HEAD", path: "old/name.txt" }, binaryExecutor),
+        );
+
+        expect(result).toMatchObject({ status: "loaded", text: "before move\n" });
+        expect(binaryExecutor.runBinary).toHaveBeenNthCalledWith(
+            1,
+            ["cat-file", "-s", "HEAD:old/name.txt"],
+            expect.anything(),
+        );
+        expect(binaryExecutor.runBinary).toHaveBeenCalledWith(
+            ["ls-tree", "-z", "HEAD", "--", "old/name.txt"],
+            expect.anything(),
+        );
+        await expect(
+            loadDiffSide(options({ kind: "ref", ref: "HEAD", path: "../escape" }, binaryExecutor)),
+        ).rejects.toThrow(/escaping/);
+    });
+
     it("delegates a ref whose size probe exceeds the cap before reading content", async () => {
         const binaryExecutor = executor({ size: 33, bytes: Buffer.from("too large") });
 

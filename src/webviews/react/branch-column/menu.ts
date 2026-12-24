@@ -228,7 +228,12 @@ function getRemoteBranchMenuItems<A extends string>(
                   },
               ]),
     ];
-    const compareGroup: MenuEntry<A>[] = [];
+    const compareGroup: MenuEntry<A>[] = [
+        {
+            label: t("branch.menu.showDiffWithWorkingTree"),
+            action: action("showDiffWithWorkingTree"),
+        },
+    ];
     const integrateGroup: MenuEntry<A>[] = [
         {
             label: t("branch.menu.rebaseOnto", { current, selected }),
@@ -364,7 +369,9 @@ export function getBranchMenuItems(
             action: "checkoutAndRebase",
         },
     ];
-    const compareGroup: BranchMenuItem[] = [];
+    const compareGroup: BranchMenuItem[] = [
+        { label: t("branch.menu.showDiffWithWorkingTree"), action: "showDiffWithWorkingTree" },
+    ];
     const integrateGroup: BranchMenuItem[] = [
         { label: t("branch.menu.rebaseOnto", { current, selected }), action: "rebaseCurrentOnto" },
         { label: t("branch.menu.mergeInto", { selected, current }), action: "mergeIntoCurrent" },

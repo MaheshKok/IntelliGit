@@ -35,6 +35,7 @@
     "command.push": "Push",
     "command.rename": "Renomear...",
     "command.delete": "Excluir",
+    "command.showDiffWithWorkingTree": "Mostrar diferenças com a árvore de trabalho",
     "command.rollback": "Reverter",
     "command.jumpToSource": "Ir para a fonte",
     "command.stashChanges": "Guardar no Stash",

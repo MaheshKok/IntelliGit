@@ -35,6 +35,7 @@
     "command.push": "プッシュ",
     "command.rename": "名前を変更する...",
     "command.delete": "消去",
+    "command.showDiffWithWorkingTree": "ワーキングツリーとの差分を表示",
     "command.rollback": "ロールバック",
     "command.jumpToSource": "ソースへジャンプ",
     "command.stashChanges": "変更をスタッシュ",

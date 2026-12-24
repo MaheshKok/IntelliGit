@@ -178,6 +178,8 @@ const COMMAND_ENTRIES = [
         mutating: true,
         notCovered: COMMAND_NOT_COVERED,
     },
+    // Read-only comparison panel. Runtime scenario: tests/e2e/branchWorkingTreeDiff.spec.ts.
+    { kind: "command", id: "intelligit.showDiffWithWorkingTree", mutating: false },
     {
         kind: "command",
         id: "intelligit.worktree.create",
@@ -520,6 +522,11 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "historyMore", mutating: false },
     { kind: "webview", id: "historySelect", mutating: false },
     { kind: "webview", id: "historyAction", mutating: false },
+    // Read-only comparison panel. Runtime scenario: tests/e2e/branchWorkingTreeDiff.spec.ts.
+    { kind: "webview", id: "worktreeDiffReady", mutating: false },
+    { kind: "webview", id: "worktreeDiffRefresh", mutating: false },
+    { kind: "webview", id: "worktreeDiffStats", mutating: false },
+    { kind: "webview", id: "worktreeDiffOpen", mutating: false },
     {
         kind: "webview",
         id: "startInteractiveRebase",

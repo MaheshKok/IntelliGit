@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.3] - 2026-12-24
+
+### Added
+
+- **Show Diff with Working Tree** in a branch's menu, like JetBrains IDEs. It opens an editor tab listing every file that differs between that branch and your working tree, staged and unstaged changes included, with line counts. Double-click, **Enter** or **⌘D** (**Ctrl+D**) opens one file's diff, where you can edit the working-tree side; **Swap Sides** turns the direction around. Untracked files are not listed, the same as `git diff`. It is in the menu of local branches, remote branches and the Tracked Branch submenu.
+- The list keeps up with your work while its tab is visible: saving a file re-reads only the working tree, and staging or a branch moving re-reads the rest. It never writes Git's index, so a commit you start at the same time cannot fail on `index.lock` because of it. Line counts load first for the rows on screen.
+
 ## [0.44.0] - 2026-12-24
 
 ### Added
