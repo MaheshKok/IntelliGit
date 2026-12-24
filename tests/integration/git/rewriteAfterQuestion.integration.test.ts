@@ -1,8 +1,15 @@
 // The commands that rewrite commits, against real Git, while something changes before the answer
-// (#556), and Edit Commit Message with staged files (#576).
+// (#556, #579), and Edit Commit Message with staged files (#576).
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,6 +134,32 @@ afterEach(async () => {
     await removeScratchDirectories(...scratch.splice(0));
 });
 
+/** No list and no pending operation of an Undo, neither in memory nor on disk. */
+async function expectNothingLeft(): Promise<void> {
+    for (const known of [store, new ChangelistStore()]) {
+        await known.connect(repo, path.join(repo, ".git"));
+        expect(known.get(repo).pendingTargetOperation).toBeUndefined();
+        expect(known.get(repo).lists, "a list was left behind").toHaveLength(1);
+    }
+}
+
+/** Lets something happen, once, when Undo looks for conflicts, its last step before the checks. */
+function beforeLastChecks(happen: () => void): void {
+    const read = GitExecutor.prototype.runBinary;
+    let done = false;
+    vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(function (
+        this: GitExecutor,
+        args,
+        ...rest
+    ) {
+        if (!done && args.join(" ") === "ls-files -u -z") {
+            done = true;
+            happen();
+        }
+        return read.call(this, args, ...rest);
+    });
+}
+
 const only = (name: string) => `${name} is available only for unpushed commits.`;
 /** Command, chosen commit, its last question, the refusal, and what a success looks like. */
 const COMMANDS: [string, Command, string, string, string, RegExp, string[]][] = [
@@ -177,6 +210,9 @@ const COMMANDS: [string, Command, string, string, string, RegExp, string[]][] = 
     ],
 ];
 
+const changed = (revision: string): string =>
+    `The repository or changelists changed. Nothing was applied for ${git("rev-parse", revision).slice(0, 8)}; try again.`;
+
 /** With a local change to an undone file, Undo asks for no changelist. */
 const prepare = (name: string): void => {
     if (name === "Undo Commit") write("three.txt", "local\n");
@@ -205,13 +241,7 @@ describe.each(COMMANDS)("%s", (name, command, revision, question, refusal, succe
             expect(push, "control: the push did not happen").toHaveBeenCalledOnce();
             expect(state(), "a pushed commit was rewritten").toBe(before);
             expect(told).toBe(refusal);
-            if (command !== undoCommit) return;
-            // A second store reads what was saved.
-            for (const known of [store, new ChangelistStore()]) {
-                await known.connect(repo, path.join(repo, ".git"));
-                expect(known.get(repo).pendingTargetOperation).toBeUndefined();
-                expect(known.get(repo).lists, "a list was left behind").toHaveLength(1);
-            }
+            if (command === undoCommit) await expectNothingLeft();
         },
     );
 
@@ -263,6 +293,146 @@ it("Squash Commits puts local changes back when the commit was pushed meanwhile 
     expect(told).toBe(`Squash Commits failed: ${only("Squash Commits")}`);
     expect(state(), "a change is missing or still stashed").toBe(before);
     expect(readFileSync(path.join(repo, "new.txt"), "utf8")).toBe("new\n");
+});
+
+describe.each(
+    COMMANDS.filter(([, command]) => command === undoCommit || command === squashCommits),
+)(
+    "%s, when another branch with the same commits is checked out",
+    (name, command, revision, question, _, success, left) => {
+        const refused = (): string =>
+            command === undoCommit
+                ? changed(revision)
+                : "Squash Commits failed: HEAD moved before Squash Commits could reset it.";
+
+        it.each(["the question is open", "the first check runs"])(
+            "changes nothing when that happens while %s (#579)",
+            async (when) => {
+                prepare(name);
+                git("branch", "twin");
+                let after = "";
+                const happen = () => {
+                    git("switch", "-q", "twin");
+                    after = state();
+                };
+                const executor = new GitExecutor(repo, gate);
+                const read = executor.run.bind(executor);
+                if (when === "the question is open") during[question] = happen;
+                else
+                    vi.spyOn(executor, "run").mockImplementation(async (args, ...rest) => {
+                        const answer = await read(args, ...rest);
+                        if (args.includes("--remotes") && !after) happen();
+                        return answer;
+                    });
+
+                const told = await run(command, revision, executor);
+
+                expect(after, "control: the branch was not switched").toContain("twin");
+                expect(state(), "the other branch was rewritten").toBe(after);
+                expect(told).toBe(refused());
+                if (command === undoCommit) await expectNothingLeft();
+            },
+        );
+
+        it("still works when no branch is checked out", async () => {
+            prepare(name);
+            git("switch", "-q", "--detach");
+            const main = git("rev-parse", "main");
+
+            expect(await run(command, revision)).toMatch(success);
+
+            expect(git("log", "--format=%s", "HEAD").split("\n")).toEqual(left);
+            expect(git("rev-parse", "main")).toBe(main);
+        });
+    },
+);
+
+it("Squash Commits puts local changes back when another branch was checked out (#579)", async () => {
+    write("one.txt", "staged\n");
+    git("add", "one.txt");
+    write("one.txt", "changed\n");
+    write("new.txt", "new\n");
+    git("branch", "twin");
+    let after = "";
+    during.confirm = () => {
+        git("switch", "-q", "twin");
+        after = state();
+    };
+
+    const told = await run(squashCommits, "main~1");
+
+    expect(told).toBe("Squash Commits failed: HEAD moved before Squash Commits could reset it.");
+    expect(state(), "a branch was rewritten, or a change is missing or stashed").toBe(after);
+    expect(readFileSync(path.join(repo, "new.txt"), "utf8")).toBe("new\n");
+});
+
+describe("Undo Commit into a changelist, right before HEAD moves", () => {
+    it.each<[string, () => void]>([
+        ["a branch with the same commits is checked out", () => void git("switch", "-q", "twin")],
+        ["a branch with one more commit is checked out", () => void git("switch", "-q", "ahead")],
+        [
+            "a terminal commits and pushes",
+            () => {
+                commit("theirs");
+                git("push", "-q", "origin", "main");
+            },
+        ],
+    ])("changes nothing and leaves nothing open when %s (#579)", async (_, happen) => {
+        git("branch", "twin");
+        git("switch", "-q", "-c", "ahead");
+        commit("extra");
+        git("switch", "-q", "main");
+        let after = "";
+        beforeLastChecks(() => {
+            happen();
+            after = state();
+        });
+        const refused = changed("main~1");
+
+        const told = await run(undoCommit, "main~1");
+
+        expect(after, "control: nothing happened").not.toBe("");
+        expect(state(), "a branch was rewritten").toBe(after);
+        expect(told).toBe(refused);
+        await expectNothingLeft();
+    });
+
+    it("asks for a review when the commit was pushed and a file was staged meanwhile (#556)", async () => {
+        const head = git("rev-parse", "main");
+        during.list = () => void git("push", "-q", "origin", "main");
+        beforeLastChecks(() => {
+            write("three.txt", "theirs\n");
+            git("add", "three.txt");
+        });
+
+        const told = await run(undoCommit, "main~1");
+
+        expect(git("rev-parse", "main")).toBe(head);
+        expect(told, "the review is not mentioned").toMatch(
+            /^Git changed files for \w{8}, but the changelist update needs review: The commit has already been pushed\.$/,
+        );
+        expect(store.get(repo).pendingTargetOperation?.phase).toBe("reviewRequired");
+    });
+
+    it("saves the checked-out commit but not the branch (#579)", async () => {
+        git("switch", "-q", "-c", "zebra");
+        const head = git("rev-parse", "HEAD");
+        const folder = path.join(repo, ".git", "intelligit");
+        const saved = (): string =>
+            readdirSync(folder, { recursive: true, withFileTypes: true })
+                .filter((entry) => entry.isFile())
+                .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), "utf8"))
+                .join("\n");
+        let prepared = "";
+        beforeLastChecks(() => {
+            prepared = saved();
+        });
+
+        expect(await run(undoCommit, "main~1")).toMatch(/^Undid 2 commit\(s\) up to \w{8}\.$/);
+
+        expect(prepared, "control: nothing was saved").toContain(head);
+        expect(prepared + saved()).not.toContain("zebra");
+    });
 });
 
 describe("Edit Commit Message, when something else is checked out", () => {
