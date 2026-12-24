@@ -221,12 +221,11 @@ describe("runCheckoutAndUpdate", () => {
     it("integrates a diverged branch through Pull with the update setting and no second fetch", async () => {
         const { gitOps, deps } = makeDeps({ fastForward: { kind: "diverged" } });
         await runCheckoutAndUpdate(deps, FEATURE);
-        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith({
-            kind: "fetchedUpstream",
-        });
+        const source = { kind: "fetchedUpstream", branch: "feature", tip: FETCHED };
+        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(source);
         expect(mocks.readPullUpdateStrategy).toHaveBeenCalledOnce();
         expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ strategy: "merge", source: { kind: "fetchedUpstream" } }),
+            expect.objectContaining({ strategy: "merge", source }),
         );
         expect(gitOps.fetchRemoteBranch).toHaveBeenCalledOnce();
         expect(deps.refreshRepository, "Pull's refresh is the only refresh").toHaveBeenCalledOnce();
@@ -278,6 +277,18 @@ describe("runCheckoutAndUpdate", () => {
         await settle();
         expect(executor.run).not.toHaveBeenCalled();
         expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("refuses a symbolic branch with its own message", async () => {
+        const { gitOps, deps } = makeDeps({
+            fastForward: { kind: "refused", reason: "symbolic" },
+        });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledWith(
+            "'feature' is a symbolic reference to another branch, so Checkout and Update left it unchanged.",
+        );
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 
     it("says the branch moved when checkout fails after the fast-forward", async () => {

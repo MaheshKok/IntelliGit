@@ -256,6 +256,7 @@
     "Checked out {branch} and updated it from {upstream}.": "已檢出 {branch}，並從 {upstream} 更新。",
     "Checked out {branch}. It is ahead of {upstream}, so there was nothing to update.": "已檢出 {branch}。它領先於 {upstream}，無需更新。",
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "「{branch}」已在某個工作樹中檢出，因此「簽出並更新」未變更它。",
+    "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "「{branch}」是指向其他分支的符號參照，因此「簽出並更新」未變更它。",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} 已從 {upstream} 更新，但檢出失敗：{message}",
     "Checkout and Update failed: {message}": "簽出並更新失敗：{message}",
     "Rebase": "變基",

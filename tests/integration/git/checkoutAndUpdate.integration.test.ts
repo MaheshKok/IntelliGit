@@ -150,6 +150,18 @@ describe("Checkout and Update's gated fast-forward and checkout using real Git",
         },
     );
 
+    it("refuses a symbolic branch instead of moving the checked-out branch it points to", async () => {
+        git(local, "checkout", "feature");
+        git(local, "symbolic-ref", "refs/heads/alias", "refs/heads/feature");
+        const fetched = await advanceRemote();
+        expect(await ops.fastForwardAndCheckout("alias", fetched)).toEqual({
+            kind: "refused",
+            reason: "symbolic",
+        });
+        expect(git(local, "rev-parse", "refs/heads/feature")).toBe(oldTip);
+        expect(git(local, "branch", "--show-current")).toBe("feature");
+    });
+
     it("treats a branch that exists only as a folder of other branches as missing", async () => {
         git(local, "branch", "release/1.2", "main");
         const fetched = await advanceRemote();

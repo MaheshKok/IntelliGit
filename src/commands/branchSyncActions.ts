@@ -207,9 +207,11 @@ async function updateAndCheckout(
     plan: Extract<CheckoutUpdatePlan, { kind: "update" }>,
 ): Promise<void> {
     const values = { branch: plan.branch, upstream: plan.upstream.trackingName };
-    const result = await withCheckoutProgress(
+    const outcome = await withCheckoutProgress(
         plan.branch,
-        async (): Promise<{ fetchError: unknown } | FastForwardCheckoutResult> => {
+        async (): Promise<
+            { fetchError: unknown } | { fetchedTip: string; result: FastForwardCheckoutResult }
+        > => {
             let fetchedTip: string;
             try {
                 fetchedTip = await fetchUpstream(deps, plan.upstream);
@@ -217,20 +219,29 @@ async function updateAndCheckout(
                 return { fetchError };
             }
             try {
-                return await deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip);
+                return {
+                    fetchedTip,
+                    result: await deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip),
+                };
             } catch (error) {
-                return { kind: "failed", phase: "fast-forward", fastForwarded: false, error };
+                return {
+                    fetchedTip,
+                    result: { kind: "failed", phase: "fast-forward", fastForwarded: false, error },
+                };
             }
         },
     );
-    if ("fetchError" in result) {
-        offerCheckoutOnly(deps, selected, result.fetchError);
+    if ("fetchError" in outcome) {
+        offerCheckoutOnly(deps, selected, outcome.fetchError);
         return;
     }
+    const { fetchedTip, result } = outcome;
     if (result.kind === "diverged") {
-        // Pull refreshes once when it runs; a refused or cancelled Pull still leaves a new checkout.
+        // Pull refuses to integrate unless this branch is still checked out and its upstream is
+        // still the fetched commit. It refreshes once when it runs; a refused or cancelled Pull
+        // still leaves a new checkout.
         const pull = await pullFromPanel(pullDeps(deps, plan.upstream.trackingName), {
-            source: { kind: "fetchedUpstream" },
+            source: { kind: "fetchedUpstream", branch: plan.branch, tip: fetchedTip },
         });
         if (pull === "not-started") await deps.refreshRepository();
         return;
@@ -251,14 +262,19 @@ async function updateAndCheckout(
         );
     } else if (result.kind === "refused") {
         showTimedWarningMessage(
-            result.reason === "missing"
-                ? vscode.l10n.t(
-                      "The selected branch is no longer available. Refresh the repository and try again.",
-                  )
-                : vscode.l10n.t(
-                      "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.",
-                      values,
-                  ),
+            {
+                missing: vscode.l10n.t(
+                    "The selected branch is no longer available. Refresh the repository and try again.",
+                ),
+                "checked-out": vscode.l10n.t(
+                    "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.",
+                    values,
+                ),
+                symbolic: vscode.l10n.t(
+                    "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.",
+                    values,
+                ),
+            }[result.reason],
         );
     } else {
         const message = getErrorMessage(result.error);

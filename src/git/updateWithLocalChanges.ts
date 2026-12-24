@@ -82,12 +82,13 @@ export type PullUpdateStrategy = "rebase" | "merge";
  * - `remoteBranch`: Pull fetches only this remote branch and integrates it, so the current branch
  *   needs no upstream of its own (Pull into … Using Rebase/Merge).
  * - `fetchedUpstream`: integrates the upstream's remote-tracking ref without fetching again, for
- *   callers that fetched it a moment ago (Checkout and Update on a diverged branch).
+ *   callers that fetched it a moment ago (Checkout and Update on a diverged branch). It is refused
+ *   unless `branch` is still checked out and its upstream still points at the fetched `tip`.
  */
 export type PullUpdateSource =
     | { kind: "upstream" }
     | { kind: "remoteBranch"; remote: string; branch: string }
-    | { kind: "fetchedUpstream" };
+    | { kind: "fetchedUpstream"; branch: string; tip: string };
 
 const UPSTREAM_SOURCE: PullUpdateSource = { kind: "upstream" };
 
@@ -223,6 +224,23 @@ function sameContext(
     );
 }
 
+/**
+ * Adds to `refusal` the one check that reads Git: a fetched-upstream source no longer applies once
+ * another branch was checked out after the caller's checkout, or another fetch moved the upstream
+ * away from the commit the caller fetched.
+ */
+async function readRefusal(
+    run: RunGit,
+    state: UpdateState,
+    source: PullUpdateSource,
+): Promise<PullUpdateRefusal | undefined> {
+    const reason = refusal(state, source);
+    if (reason || source.kind !== "fetchedUpstream") return reason;
+    if (state.branch !== source.branch) return "context-changed";
+    const tip = (await run(["rev-parse", "--verify", "@{upstream}^{commit}"])).trim();
+    return tip === source.tip ? undefined : "context-changed";
+}
+
 /** Performs no mutations and propagates read failures as explicit preflight outcomes. */
 export async function preparePullUpdate(
     run: RunGit,
@@ -230,7 +248,7 @@ export async function preparePullUpdate(
 ): Promise<PullUpdatePreparation> {
     try {
         const state = await readState(run);
-        const reason = refusal(state, source);
+        const reason = await readRefusal(run, state, source);
         if (reason) return { kind: "refused", reason };
         const { repositoryRoot, branch, head, upstream, dirty } = state;
         return { kind: "ready", context: { repositoryRoot, branch, head, upstream, dirty } };
@@ -246,7 +264,8 @@ export async function preparePullUpdate(
  */
 function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource): string[] {
     if (source.kind === "fetchedUpstream") {
-        // No upstream argument, so rebase keeps its default fork-point handling against @{upstream}.
+        // No upstream argument, so rebase keeps its default fork-point handling against @{upstream},
+        // which the transaction has checked still points at the fetched commit.
         return strategy === "rebase"
             ? ["rebase", "--no-autostash"]
             : ["merge", "--no-autostash", "--no-edit", "--ff", "@{upstream}"];
@@ -353,7 +372,7 @@ export async function pullUpdateWithinGate(
     try {
         const pullArgs = integrationArgs(options.strategy, source);
         let state = await readState(run);
-        const reason = refusal(state, source);
+        const reason = await readRefusal(run, state, source);
         if (reason) return { kind: "refused", reason };
         if (!sameContext(state, options.expected, true))
             return { kind: "refused", reason: "context-changed" };

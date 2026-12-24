@@ -256,6 +256,7 @@
     "Checked out {branch} and updated it from {upstream}.": "Выполнено переключение на {branch} и обновление из {upstream}.",
     "Checked out {branch}. It is ahead of {upstream}, so there was nothing to update.": "Выполнено переключение на {branch}. Ветка опережает {upstream}, поэтому обновлять нечего.",
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "Ветка '{branch}' извлечена в worktree, поэтому «Checkout и обновление» её не изменило.",
+    "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "Ветка '{branch}' — символическая ссылка на другую ветку, поэтому «Checkout и обновление» её не изменило.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "Ветка {branch} обновлена из {upstream}, но переключиться на неё не удалось: {message}",
     "Checkout and Update failed: {message}": "Не удалось выполнить Checkout и обновление: {message}",
     "Rebase": "Ребаза",

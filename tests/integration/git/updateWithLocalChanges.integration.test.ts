@@ -446,7 +446,7 @@ describe("pull with local changes using real Git", () => {
             writeFileSync(path.join(upstream, "remote.txt"), "newer than the fetch\n");
             git(upstream, "commit", "-am", "not fetched yet");
             git(upstream, "push");
-            const source = { kind: "fetchedUpstream" } as const;
+            const source = { kind: "fetchedUpstream", branch: "main", tip: fetchedHead } as const;
             const preparation = await ops.preparePullWithLocalChanges(source);
             if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
             const result = await ops.pullPreservingLocalChanges({
@@ -463,6 +463,28 @@ describe("pull with local changes using real Git", () => {
             );
         },
     );
+
+    it("an already fetched upstream is refused once another fetch has moved it", async () => {
+        git(local, "fetch", "origin");
+        const fetchedHead = git(local, "rev-parse", "refs/remotes/origin/main");
+        const source = { kind: "fetchedUpstream", branch: "main", tip: fetchedHead } as const;
+        const preparation = await ops.preparePullWithLocalChanges(source);
+        if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+        writeFileSync(path.join(upstream, "remote.txt"), "fetched by someone else\n");
+        git(upstream, "commit", "-am", "fetched later");
+        git(upstream, "push");
+        git(local, "fetch", "origin");
+        const head = git(local, "rev-parse", "HEAD");
+        const result = await ops.pullPreservingLocalChanges({
+            expected: preparation.context,
+            saveLocalChanges: true,
+            strategy: "merge",
+            source,
+        });
+        expect(result).toEqual({ kind: "refused", reason: "context-changed" });
+        expect(git(local, "rev-parse", "HEAD")).toBe(head);
+        expect(git(local, "stash", "list")).toBe("");
+    });
 
     it("a gone upstream refuses the plain Pull by name instead of failing to resolve it", async () => {
         git(local, "checkout", "-b", "gone");

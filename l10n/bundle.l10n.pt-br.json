@@ -256,6 +256,7 @@
     "Checked out {branch} and updated it from {upstream}.": "Checkout de {branch} realizado e atualizado a partir de {upstream}.",
     "Checked out {branch}. It is ahead of {upstream}, so there was nothing to update.": "Checkout de {branch} realizado. Ele está à frente de {upstream}, então não havia nada para atualizar.",
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}' está com checkout em um worktree, então \"Checkout e atualizar\" não o alterou.",
+    "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}' é uma referência simbólica para outro branch, então \"Checkout e atualizar\" não o alterou.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} foi atualizado a partir de {upstream}, mas o checkout falhou: {message}",
     "Checkout and Update failed: {message}": "Falha em Checkout e atualizar: {message}",
     "Rebase": "Rebase",

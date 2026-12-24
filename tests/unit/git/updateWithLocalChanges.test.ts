@@ -21,6 +21,8 @@ describe("pull with local changes contract", () => {
     let upstreamHeaders: string;
     const owned = "a".repeat(40);
     const other = "b".repeat(40);
+    const fetched = "d".repeat(40);
+    const fetchedSource = { kind: "fetchedUpstream", branch: "main", tip: fetched } as const;
     let intercept: (args: string[]) => Promise<string | undefined>;
     let run: ReturnType<typeof vi.fn<(args: string[]) => Promise<string>>>;
 
@@ -45,6 +47,7 @@ describe("pull with local changes contract", () => {
             if (overridden !== undefined) return overridden;
             if (args[0] === "rev-parse") {
                 if (args[1] === "--show-toplevel" || args[1] === "--absolute-git-dir") return root;
+                if (args[1] === "--verify") return `${fetched}\n`;
                 return expected.upstream;
             }
             if (args[0] === "status")
@@ -333,7 +336,7 @@ describe("pull with local changes contract", () => {
     ] as const)(
         "an already fetched upstream integrates with %s and never fetches again",
         async (strategy, args) => {
-            expect(await update(true, strategy, { kind: "fetchedUpstream" })).toMatchObject({
+            expect(await update(true, strategy, fetchedSource)).toMatchObject({
                 kind: "complete",
             });
             expect(run).toHaveBeenCalledWith([...args]);
@@ -343,11 +346,31 @@ describe("pull with local changes contract", () => {
         },
     );
 
+    it.each([
+        ["another branch was checked out", { ...fetchedSource, branch: "feature" }],
+        ["another fetch moved the upstream", { ...fetchedSource, tip: other }],
+    ] as const)(
+        "an already fetched upstream is refused before saving when %s",
+        async (_name, source) => {
+            expect(await preparePullUpdate(run, source)).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+            expect(await update(true, "rebase", source)).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+            expect(
+                run.mock.calls.some(([args]) => ["stash", "rebase", "merge"].includes(args[0])),
+            ).toBe(false);
+        },
+    );
+
     it("a remote branch source needs no upstream, while the plain Pull still refuses", async () => {
         upstreamHeaders = "";
         expected = { ...expected, upstream: "" };
         expect(await preparePullUpdate(run)).toEqual({ kind: "refused", reason: "no-upstream" });
-        expect(await update(true, "rebase", { kind: "fetchedUpstream" })).toEqual({
+        expect(await update(true, "rebase", fetchedSource)).toEqual({
             kind: "refused",
             reason: "no-upstream",
         });

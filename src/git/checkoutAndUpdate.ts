@@ -16,7 +16,7 @@ type BranchTipRelation = "equal" | "fast-forward" | "ahead" | "diverged";
 export type FastForwardCheckoutResult =
     | { kind: "checked-out"; relation: Exclude<BranchTipRelation, "diverged"> }
     | { kind: "diverged" }
-    | { kind: "refused"; reason: "missing" | "checked-out" }
+    | { kind: "refused"; reason: "missing" | "checked-out" | "symbolic" }
     | {
           kind: "failed";
           phase: "fast-forward" | "checkout";
@@ -26,22 +26,22 @@ export type FastForwardCheckoutResult =
 
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** Reads the branch tip and the worktree, if any, that has it checked out. */
+/** Reads the branch tip, the worktree, if any, that has it checked out, and its symref target. */
 async function readLocalBranch(
     run: RunGit,
     ref: string,
-): Promise<{ tip: string; worktreePath: string } | undefined> {
+): Promise<{ tip: string; worktreePath: string; symref: string } | undefined> {
     // The pattern also matches refs below `ref/`, so only the exact name is accepted.
     const output = await run([
         "for-each-ref",
-        "--format=%(refname)%00%(objectname)%00%(worktreepath)",
+        "--format=%(refname)%00%(objectname)%00%(worktreepath)%00%(symref)",
         ref,
     ]);
     for (const line of output.split("\n")) {
-        const [name, tip, worktreePath] = line.split("\0");
+        const [name, tip, worktreePath, symref] = line.split("\0");
         if (name !== ref) continue;
         if (!tip || !FULL_OBJECT_ID.test(tip)) throw new Error(`Git reported no tip for ${ref}.`);
-        return { tip, worktreePath: worktreePath ?? "" };
+        return { tip, worktreePath: worktreePath ?? "", symref: symref ?? "" };
     }
     return undefined;
 }
@@ -67,8 +67,10 @@ async function readRelation(
  *
  * The supplied runner must be the ungated runner of a held mutation gate. A branch checked out in
  * any worktree, including this one, is refused: moving its ref would leave that worktree's files
- * and index describing the old commit. The ref update is a compare-and-swap on the tip read here,
- * so a concurrent writer makes it fail instead of being overwritten.
+ * and index describing the old commit. A symbolic branch is refused too: Git reports no worktree
+ * for it even when its target is checked out, and `update-ref` would move that target. The ref
+ * update is a compare-and-swap on the tip read here, so a concurrent writer makes it fail instead
+ * of being overwritten.
  */
 export async function fastForwardAndCheckoutWithinGate(
     run: RunGit,
@@ -81,6 +83,7 @@ export async function fastForwardAndCheckoutWithinGate(
     const ref = `refs/heads/${branch}`;
     const local = await readLocalBranch(run, ref);
     if (!local) return { kind: "refused", reason: "missing" };
+    if (local.symref) return { kind: "refused", reason: "symbolic" };
     if (local.worktreePath) return { kind: "refused", reason: "checked-out" };
     const relation = await readRelation(run, local.tip, request.fetchedTip);
     let fastForwarded = false;
