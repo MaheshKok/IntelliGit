@@ -215,6 +215,27 @@ describe.each(COMMANDS)("%s", (name, command, revision, question, refusal, succe
         },
     );
 
+    it("changes nothing when the last check fails (#556)", async () => {
+        prepare(name);
+        const before = state();
+        const read = GitExecutor.prototype.runBinary;
+        const fail = vi.fn(() => Promise.reject(new Error("cannot read")));
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(function (
+            this: GitExecutor,
+            args,
+            ...rest
+        ) {
+            const last = args[0] === "rev-list" && args.includes(git("rev-parse", revision));
+            return last && args.at(-1) === "--remotes" ? fail() : read.call(this, args, ...rest);
+        });
+
+        const told = await run(command, revision);
+
+        expect(fail, "control: nothing was checked").toHaveBeenCalledOnce();
+        expect(state(), "a commit was rewritten without the check").toBe(before);
+        expect(told).toContain("cannot read");
+    });
+
     it("works when nothing was pushed", async () => {
         prepare(name);
         const asked = vi.fn();

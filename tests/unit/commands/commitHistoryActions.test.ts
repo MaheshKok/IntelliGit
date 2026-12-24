@@ -555,6 +555,7 @@ describe("squashCommits", () => {
             ["rev-parse", "--verify", "--quiet", "refs/stash^{commit}"],
             ["status", "--porcelain"],
             ["rev-parse", "HEAD"],
+            ["rev-list", "--max-count=1", HASH_A, "--not", "--remotes"],
             ["reset", "--soft", `${HASH_A}^`],
             ["commit", "-m", "Combined message"],
             ["stash", "apply", "--index", STASH_HASH],

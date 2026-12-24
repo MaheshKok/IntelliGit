@@ -2301,6 +2301,8 @@ describe("Deleting a branch on the server (#563)", () => {
             expect(git(mine, "rev-parse", "develop"), "control").not.toBe(newer);
             const move = vi.fn(() => {
                 git(mine, "branch", "-q", "-f", "develop", newer);
+                // Without `refs/heads/`, Git would read this tag.
+                git(mine, "tag", "develop", "main");
             });
             host.meanwhile = () => {
                 if (when === "the question is open") return move();

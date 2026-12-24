@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.74] - 2026-12-24
+
+### Fixed
+
+- Drop Commit, Undo Commit, Edit Commit Message and Squash Commits check again after you confirm. If the commit was pushed while the question was open, nothing changes and IntelliGit tells you so. Before, it rewrote the commit although others could already have it.
+- Edit Commit Message no longer changes a different commit or branch when something else gets checked out or committed in a terminal while you type.
+- Edit Commit Message only changes the message. Files you have staged stay staged. Before, they were added to the commit.
+- Restore after deleting a local branch brings back the commit the branch really had. Before, it could bring back an older one when the branch moved while the question was open.
+
 ## [0.43.73] - 2026-12-24
 
 ### Fixed

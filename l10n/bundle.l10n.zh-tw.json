@@ -504,6 +504,7 @@
     "A Git rebase is already in progress.": "Git 變基已在進行中。",
     "The checked-out branch changed before the rebase started.": "已檢出的分支在變基開始前已變更。",
     "HEAD changed before the rebase started.": "HEAD 在變基開始前已變更。",
+    "HEAD changed while you were editing the message, so nothing was changed.": "編輯訊息期間 HEAD 已變更，因此未做任何變更。",
     "Git stopped without leaving a resumable rebase.": "Git 已停止且未留下可繼續的變基。",
     "An unexpected error occurred.": "發生未預期的錯誤。",
     "Interactive rebase completed. Force-push the rewritten commits?": "互動式變基已完成。要強制推送重寫後的提交嗎？",

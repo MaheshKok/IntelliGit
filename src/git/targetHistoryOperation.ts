@@ -375,7 +375,7 @@ export async function preflightUndoCommit(
                       }),
                   )
                 : { reason: "noChanges" as const };
-            if (!refusal || !(await softResetFrom(git, persistence.gitDir, request.head, parent)))
+            if (!refusal || !(await softResetFrom(git, persistence.gitDir, request, parent)))
                 return { route: "targeted" };
             return { route: "plainReset", ...refusal };
         });
@@ -392,15 +392,27 @@ export async function preflightUndoCommit(
     }
 }
 
+/** The error message of an undo that was refused because its commit is already on a remote. */
+export const COMMIT_PUSHED = "The commit has already been pushed.";
+
+/** The rule of `GitOps.getUnpushedCommitHashes` for one commit: does a remote-tracking ref have it? */
+export async function isCommitPushed(
+    run: (args: string[]) => Promise<string>,
+    commit: string,
+): Promise<boolean> {
+    return !(await run(["rev-list", "--max-count=1", commit, "--not", "--remotes"])).trim();
+}
+
 /**
  * `reset --soft` to `parent` that moves HEAD only while it still names `head`, so a commit another
  * Git process made after HEAD was read is never dropped from the branch. False means Git finished
- * and refused because another process moved HEAD somewhere other than `parent`.
+ * and refused because another process moved HEAD somewhere other than `parent`. Rejects with
+ * `COMMIT_PUSHED` when `commit`, the oldest one it would undo, was pushed meanwhile.
  */
 async function softResetFrom(
     git: GitExecutor,
     gitDir: string,
-    head: string,
+    { commit, head }: Pick<TargetHistoryRequest, "commit" | "head">,
     parent: string,
 ): Promise<boolean> {
     // reset --soft refuses on unmerged stages or MERGE_HEAD, read just before the move as Git does.
@@ -410,6 +422,7 @@ async function softResetFrom(
         () => false,
     );
     if (unmerged || merging) throw new Error("Cannot do a soft reset in the middle of a merge.");
+    if (await isCommitPushed((args) => git.run(args), commit)) throw new Error(COMMIT_PUSHED);
     // One transaction, so ORIG_HEAD changes only together with HEAD. Only a Git that finished with
     // 128 can have refused; a killed or failed run may have moved HEAD, so its error propagates.
     const { exitCode, stderr } = await git.runBinary(
@@ -466,7 +479,7 @@ async function runHistoryCommand(
     const mainline = intent.mainline === undefined ? [] : ["--mainline", String(intent.mainline)];
     try {
         if (intent.kind === "undoCommit")
-            return (await softResetFrom(git, gitDir, intent.head, parent)) ? undefined : false;
+            return (await softResetFrom(git, gitDir, intent, parent)) ? undefined : false;
         await run([
             intent.kind === "cherryPick" ? "cherry-pick" : "revert",
             "--no-commit",
