@@ -1,23 +1,43 @@
 import type { Branch } from "../types";
 
 /**
- * The revision Git should read for a branch row. A remote branch is passed as its full
- * `refs/remotes/` ref: its bare name would resolve to a local branch spelled the same way,
- * such as a local `origin/main`.
+ * The full ref Git should read for a branch row. A bare name can resolve to something else: a
+ * tag named like a local branch, or a local branch named like a remote one, such as `origin/main`.
+ * Commands that need a branch name rather than a revision, like `checkout`, keep the name.
  */
 export function branchRevision(branch: Pick<Branch, "name" | "isRemote">): string {
-    return branch.isRemote ? `refs/remotes/${branch.name}` : branch.name;
+    return `${branch.isRemote ? "refs/remotes" : "refs/heads"}/${branch.name}`;
 }
 
 /**
- * Whether a commit-history filter still names one of `branches`. A remote branch whose name a
- * local branch also has is filtered by Git's own unambiguous name, `remotes/origin/main`.
+ * The full ref a commit-history filter names among `branches`. A remote branch whose name a local
+ * branch also has is filtered by Git's own unambiguous name, `remotes/origin/main`.
  */
+function findHistoryFilterRef(branches: readonly Branch[], filter: string): string | undefined {
+    const branch =
+        branches.find((candidate) => !candidate.isRemote && candidate.name === filter) ??
+        branches.find(
+            (candidate) =>
+                candidate.isRemote &&
+                (candidate.name === filter || `remotes/${candidate.name}` === filter),
+        );
+    return branch ? branchRevision(branch) : undefined;
+}
+
+/** Whether a commit-history filter still names one of `branches`. */
 export function isBranchHistoryFilter(branches: readonly Branch[], filter: string): boolean {
-    return branches.some(
-        (branch) =>
-            branch.name === filter || (branch.isRemote && `remotes/${branch.name}` === filter),
-    );
+    return findHistoryFilterRef(branches, filter) !== undefined;
+}
+
+/**
+ * The revision `git log` reads for a commit-history filter: the full ref of the branch it names,
+ * or the filter itself while the branch list does not have it.
+ */
+export function historyFilterRevision(
+    branches: readonly Branch[],
+    filter: string | null,
+): string | undefined {
+    return filter === null ? undefined : (findHistoryFilterRef(branches, filter) ?? filter);
 }
 
 /** A branch a webview selected: its name and, when the row carried it, its kind. */

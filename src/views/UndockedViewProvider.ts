@@ -15,7 +15,11 @@ import { ChangeWorkflowHost, isChangeWorkflowCommand } from "./ChangeWorkflowHos
 import { captureWebview } from "../e2e/webviewCapture";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
-import { isBranchHistoryFilter, resolveBranchSelections } from "../git/branchRefs";
+import {
+    historyFilterRevision,
+    isBranchHistoryFilter,
+    resolveBranchSelections,
+} from "../git/branchRefs";
 import {
     type CommitMessageGenerationHost,
     CommitMessageGenerationCoordinator,
@@ -1911,7 +1915,7 @@ export class UndockedViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 this.gitOps.getLog(
                     this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, this.currentBranch),
                     this.filterText || undefined,
                     0,
                 ),
@@ -1947,7 +1951,7 @@ export class UndockedViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 this.gitOps.getLog(
                     this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, this.currentBranch),
                     this.filterText || undefined,
                     this.offset,
                 ),

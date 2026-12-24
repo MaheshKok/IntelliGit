@@ -293,7 +293,7 @@ async function assertBulkBranchesMerged(
     const results = await Promise.all(
         localBranches.map(async (branch) => {
             try {
-                await executor.run(["merge-base", "--is-ancestor", branch.name, "HEAD"]);
+                await executor.run(["merge-base", "--is-ancestor", branchRevision(branch), "HEAD"]);
                 return null;
             } catch {
                 return branch.name;
@@ -860,7 +860,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             await executor.run([
                                 "push",
                                 tracked.remote,
-                                `${branch.name}:${tracked.remoteBranch}`,
+                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
                             ]);
                         } else {
                             await gitOps.push();
@@ -870,11 +870,11 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             await executor.run([
                                 "push",
                                 tracked.remote,
-                                `${branch.name}:${tracked.remoteBranch}`,
+                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
                             ]);
                         } else {
                             const remoteName = assertValidRemoteName(fallbackRemoteName);
-                            await executor.run(["push", "-u", remoteName, branch.name]);
+                            await executor.run(["push", "-u", remoteName, branchRevision(branch)]);
                         }
                     }
                 };

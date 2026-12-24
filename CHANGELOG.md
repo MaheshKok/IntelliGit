@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - For your current branch's own remote branch, the menu no longer offers **Checkout** and **Checkout and Rebase**, which only checked out the branch you were already on.
 - A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first. Merge, rebase, new branch, checkout and worktrees from the remote branch use the remote branch, clicking it shows its own history, and selecting several branches and deleting them keeps them apart too.
 - The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
+- A branch that has a tag of the same name is listed under its own name, and merge, rebase, push, new branches and its history use the branch rather than the tag. Before, it was listed as `heads/name`, and Checkout left you on a detached HEAD.
+
+## [0.43.71] - 2026-12-24
+
+### Fixed
+
+- With several repositories open, Abort, Continue and starting an interactive rebase now stay in the repository you chose. Before, when you opened a file of another repository at that moment, they could run there instead. Starting a rebase could then remove a commit from the branch of the other repository.
 
 ## [0.43.70] - 2026-12-23
 

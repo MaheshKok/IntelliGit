@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
     branchRevision,
+    historyFilterRevision,
     isBranchHistoryFilter,
     resolveBranchSelections,
     toBranchSelection,
@@ -55,6 +56,18 @@ describe("resolveBranchSelections", () => {
     });
 });
 
+describe("historyFilterRevision", () => {
+    it("reads the full ref of the branch a filter names", () => {
+        expect(historyFilterRevision(BRANCHES, null)).toBeUndefined();
+        expect(historyFilterRevision(BRANCHES, "main")).toBe("refs/heads/main");
+        expect(historyFilterRevision(BRANCHES, "origin/feature")).toBe("refs/heads/origin/feature");
+        expect(historyFilterRevision(BRANCHES, "remotes/origin/feature")).toBe(
+            "refs/remotes/origin/feature",
+        );
+        expect(historyFilterRevision(BRANCHES, "gone")).toBe("gone");
+    });
+});
+
 describe("isBranchHistoryFilter", () => {
     it("accepts branch names and Git's name for a remote branch a local one shadows", () => {
         expect(isBranchHistoryFilter(BRANCHES, "main")).toBe(true);
@@ -82,8 +95,10 @@ describe("branchRevision", () => {
             await git("reset", "--hard", "HEAD~1");
 
             const revision = branchRevision(REMOTE);
-            expect(branchRevision(LOCAL)).toBe("origin/feature");
             expect(await git("rev-parse", revision)).toBe(remoteTip);
+            // A tag named like a local branch would win over the bare name.
+            await git("tag", "main", remoteTip);
+            expect(await git("rev-parse", branchRevision(MAIN))).not.toBe(remoteTip);
 
             await git("checkout", "--track", revision);
             expect(await git("rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
@@ -98,7 +113,7 @@ describe("branchRevision", () => {
                 "refs/remotes/origin/feature",
             );
 
-            await git("checkout", "main");
+            await git("checkout", "main", "--");
             await git("merge", "--ff-only", revision);
             expect(await git("rev-parse", "HEAD")).toBe(remoteTip);
         } finally {
