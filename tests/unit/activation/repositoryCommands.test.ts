@@ -739,6 +739,42 @@ describe("registerRepositoryCommands", () => {
         expect(deps.openConflictSession).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["opens the conflicts of", [{ path: "conflict.txt" }]],
+        ["finds no conflicts in", []],
+    ])(
+        "%s the repository it was started in, also when another is selected meanwhile (#542)",
+        async (_, found) => {
+            const gitOps = makeGitOps();
+            const deps = makeDeps(gitOps);
+            let active = "/repo";
+            deps.getRepoRoot = () => active;
+            const check = async (): Promise<never> => {
+                active = "/other";
+                return found as never;
+            };
+            const scoped = makeGitOps();
+            gitOps.getConflictFilesDetailed = vi.fn(check);
+            scoped.getConflictFilesDetailed = vi.fn(check);
+            vi.mocked(gitOps.deriveFor).mockImplementation((root) =>
+                root === "/repo" ? scoped : makeGitOps(),
+            );
+            // As in repositoryMode.ts.
+            vi.mocked(deps.openConflictSession).mockImplementation((labels = {}) =>
+                deps.openConflictSessionForRepository(gitOps.deriveFor(active), active, labels),
+            );
+            registerRepositoryCommands(deps);
+
+            await mocks.commands.get("intelligit.openConflictSession")?.();
+
+            expect(active, "control: no other repository was selected").toBe("/other");
+            const opened = vi.mocked(deps.openConflictSessionForRepository).mock.calls;
+            expect(opened.map(([, root]) => root)).toEqual(found.length ? ["/repo"] : []);
+            if (found.length) expect(opened[0][0]).toBe(scoped);
+            expect(mocks.showInformationMessage).toHaveBeenCalledTimes(found.length ? 0 : 1);
+        },
+    );
+
     it.each([{}, { repositoryRoot: "/unknown" }, { repositoryRoot: 3 }, "malformed"])(
         "rejects invalid explicit conflict context %j without falling back to the active repository",
         async (context) => {

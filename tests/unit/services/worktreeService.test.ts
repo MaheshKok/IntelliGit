@@ -136,6 +136,59 @@ describe("WorktreeService", () => {
         },
     );
 
+    describe("when two lists are read at once (#542)", () => {
+        /** Two reads of one repository. Selecting another one and coming back looks the same. */
+        const start = () => {
+            const answers: PromiseWithResolvers<string>[] = [];
+            const run = vi.fn(() => {
+                const answer = Promise.withResolvers<string>();
+                answers.push(answer);
+                return answer.promise;
+            });
+            const service = new WorktreeService({ run } as unknown as GitExecutor, () => "/repo");
+            const emitted: (string | null)[] = [];
+            service.onDidChangeWorktrees((worktrees) => emitted.push(worktrees[0].branch));
+            const older = service.refresh();
+            const newer = service.refresh();
+            return { service, answers, older, newer, emitted, run };
+        };
+
+        it("keeps the newer list when the older one arrives last", async () => {
+            const { service, answers, older, newer, emitted, run } = start();
+            answers[1].resolve(porcelain("newer"));
+            await newer;
+            answers[0].resolve(porcelain("older"));
+            await older;
+
+            expect((await service.listWorktrees())[0].branch).toBe("newer");
+            expect(emitted).toEqual(["newer"]);
+            expect(run, "control: the list was read again").toHaveBeenCalledTimes(2);
+        });
+
+        it("shows the older list until the newer one arrives", async () => {
+            const { service, answers, older, newer, emitted } = start();
+            answers[0].resolve(porcelain("older"));
+            await older;
+            expect((await service.listWorktrees())[0].branch).toBe("older");
+            answers[1].resolve(porcelain("newer"));
+            await newer;
+
+            expect((await service.listWorktrees())[0].branch).toBe("newer");
+            expect(emitted).toEqual(["older", "newer"]);
+        });
+
+        it("keeps the older list when the newer read fails", async () => {
+            const { service, answers, older, newer, run } = start();
+            answers[1].reject(new Error("cannot read"));
+            await expect(newer).rejects.toThrow("cannot read");
+            answers[0].resolve(porcelain("older"));
+            await older;
+
+            expect((await service.listWorktrees())[0].branch).toBe("older");
+            expect(run).toHaveBeenCalledTimes(2);
+        });
+    });
+
     it("decorates matching local branches without mutating the source list", async () => {
         const executor = createExecutor([
             porcelainRecords([
