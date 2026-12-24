@@ -37,6 +37,9 @@ export class WorktreeService implements vscode.Disposable {
     private readonly _onDidChangeWorktrees = new vscode.EventEmitter<GitWorktree[]>();
     readonly onDidChangeWorktrees = this._onDidChangeWorktrees.event;
     private cache: GitWorktree[] | undefined;
+    /** Counts the reads, and which of them the last kept list came from. */
+    private reads = 0;
+    private keptRead = 0;
 
     private readonly createExecutor: (repoRoot: string) => GitExecutor;
 
@@ -51,16 +54,21 @@ export class WorktreeService implements vscode.Disposable {
 
     /** Return cached worktrees, loading them from Git on first use. */
     async listWorktrees(): Promise<GitWorktree[]> {
-        this.cache ??= await readWorktrees(this.executor, this.getCurrentRoot());
-        return this.cache;
+        return this.cache ?? (await this.refresh());
     }
 
     /** Reload worktrees from Git and notify native views. */
     async refresh(): Promise<GitWorktree[]> {
         this.cache = undefined;
-        this.cache = await readWorktrees(this.executor, this.getCurrentRoot());
-        this._onDidChangeWorktrees.fire(this.cache);
-        return this.cache;
+        const read = ++this.reads;
+        const root = this.getCurrentRoot();
+        const worktrees = await readWorktrees(this.executor, root);
+        // Another repository was selected meanwhile, or a newer read was faster: its list must stay.
+        if (root !== this.getCurrentRoot() || read < this.keptRead) return worktrees;
+        this.keptRead = read;
+        this.cache = worktrees;
+        this._onDidChangeWorktrees.fire(worktrees);
+        return worktrees;
     }
 
     /**
