@@ -4486,6 +4486,18 @@ describe("what was chosen for a commit before an unfinished operation was closed
         expect(refusals()).toMatch(/needs? review/);
     });
 
+    it("withdraws the known files when the changed files cannot be read", async () => {
+        const [name, conflict, during] = WAYS[0];
+        const unreadable = () =>
+            void vi
+                .spyOn(GitOps.prototype, "getStatus")
+                .mockRejectedValueOnce(new Error("no status"));
+        await closeStuck([name, conflict, during, unreadable], undefined);
+        await observe();
+        expect(await commitChecked(own())).toEqual([]);
+        expect(refusals()).toContain("The partial selection needs review.");
+    });
+
     it("forgets a file once it was committed in the terminal", async () => {
         await closeStuck(WAYS[0], undefined);
         await observe();

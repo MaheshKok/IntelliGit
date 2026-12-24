@@ -43,7 +43,8 @@ vi.mock("vscode", () => {
                 options?: { detail?: string } | string,
                 yes?: string,
             ) => {
-                if (typeof options !== "object") return void messages.push(message);
+                if (typeof options !== "object")
+                    return void messages.push(options ? `${message} [${options}]` : message);
                 questions.push(`${message}\n${options.detail ?? ""}`);
                 return ask("confirm", yes);
             },
@@ -744,13 +745,15 @@ describe("an operation that nobody can finish any more", () => {
         it.each(WAYS)("closes %s and changes nothing else (#581, #582)", async (_, stick) => {
             await stick();
             await reopen();
-            expect(store.get(repo).pendingTargetOperation, "control: nothing open").toBeDefined();
+            const { id } = pending()!;
             const before = [state(), git("ls-files", "-u")];
 
             await control(action);
 
             expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
             await expectFree();
+            // A late repeat of the same request must not run again.
+            expect(store.get(repo).targetOperationReceipts?.[id]?.outcome).toBe("aborted");
         });
     });
 
@@ -797,6 +800,11 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
+    it("leads from the message that it needs review to the question (#581)", async () => {
+        await WAYS[0][1]();
+        expect(messages.join()).toMatch(/needs review: .*\[Review\]/s);
+    });
+
     it("is not offered for closing while it can still be finished (#581)", async () => {
         await conflicted(cherryPickToChangelist);
         await control("continue");
@@ -811,8 +819,7 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
-    it("is offered for closing when it needs review and the action was refused (#581)", async () => {
-        await conflicted(cherryPickToChangelist);
+    async function markForReview(): Promise<void> {
         const lease = await store.acquireTargetOperationLease(repo);
         const { id, phase } = pending()!;
         await store.markTargetOperationReview(lease, {
@@ -821,6 +828,11 @@ describe("an operation that nobody can finish any more", () => {
             expectedPhase: phase,
         });
         await lease.release();
+    }
+
+    it("is offered for closing when it needs review and the action was refused (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        await markForReview();
         write("four.txt", "half resolved\n");
         const before = [state(), git("ls-files", "-u")];
 
@@ -832,16 +844,18 @@ describe("an operation that nobody can finish any more", () => {
     });
 
     it.each([
-        ["before the question", undefined],
-        ["while the question is open", "confirm"],
-    ])("stays open when another operation runs %s (#581)", async (_, question) => {
+        ["before the question", undefined, false],
+        ["while the question is open", "confirm", false],
+        ["while Abort asks", "confirm", true],
+    ])("stays open when another operation runs %s (#581)", async (_, question, aborts) => {
         await conflicted(cherryPickToChangelist);
+        if (aborts) await markForReview();
         const other = new ChangelistStore();
         await other.connect(repo, path.join(repo, ".git"));
         let lease: Promise<TargetOperationLease> | undefined;
         const begin = () => void (lease = other.acquireTargetOperationLease(repo));
         if (question) {
-            git("commit", "-q", "--amend", "--only", "-m", "by hand");
+            if (!aborts) git("commit", "-q", "--amend", "--only", "-m", "by hand");
             // The other window needs a moment to get the lock, so the answer waits for it.
             const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
             during[question] = () => {
@@ -859,9 +873,31 @@ describe("an operation that nobody can finish any more", () => {
         await control("abort");
 
         expect(messages.join()).toContain("Try again in a moment");
-        expect(closings(), "Close was offered").toHaveLength(question ? 1 : 0);
+        expect(closings(), "Close was offered").toHaveLength(question && !aborts ? 1 : 0);
         await (await lease)!.release();
         expect(pending(), "it was closed").toBeDefined();
+    });
+
+    it("is closed only after a Git command that is still running (#581)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        const executor = new GitExecutor(repo, gate);
+        let finish = () => undefined as void;
+        let running: Promise<void> | undefined;
+        await new Promise<void>((begun) => {
+            running = executor.runWithinMutationGate(() => {
+                begun();
+                return new Promise<void>((resolved) => (finish = resolved));
+            });
+        });
+        const { id, phase: expectedPhase } = pending()!;
+        const expected = { id, revision: store.revision(repo), expectedPhase };
+        const closing = new GitOps(executor).closeTargetOperation(repo, store, expected);
+        await new Promise((resolved) => setTimeout(resolved, 500));
+        expect(pending(), "it did not wait").toBeDefined();
+        finish();
+        await Promise.all([running, closing]);
+        expect(pending()).toBeUndefined();
     });
 
     it("closes nothing else when another operation took its place (#581)", async () => {
@@ -914,14 +950,16 @@ describe("an operation that nobody can finish any more", () => {
     );
 
     it.each([
-        ["Edit Commit Message", editCommitMessage, "main"],
-        ["Squash Commits", squashCommits, "main~1"],
-    ] as [string, Command, string][])(
+        ["Edit Commit Message", editCommitMessage, "main", false],
+        ["Squash Commits", squashCommits, "main~1", false],
+        ["Edit Commit Message right after a start", editCommitMessage, "main", true],
+    ] as [string, Command, string, boolean][])(
         "%s waits until a cherry-pick is finished (#582)",
-        async (_, command, revision) => {
+        async (_, command, revision, starts) => {
             await conflicted(cherryPickToChangelist);
             resolve();
             const before = state();
+            if (starts) store = new ChangelistStore();
 
             await run(command, revision);
 
@@ -932,6 +970,16 @@ describe("an operation that nobody can finish any more", () => {
             await expectFree();
         },
     );
+
+    it("does not keep Edit Commit Message from working when the lists cannot be read (#582)", async () => {
+        await conflicted(cherryPickToChangelist);
+        resolve();
+        writeFileSync(path.join(repo, ".git/intelligit/changelists/state.json"), "broken");
+        store = new ChangelistStore();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await run(editCommitMessage, "main");
+        expect(git("log", "-1", "--format=%s").trim(), messages.join()).toBe("new text");
+    });
 
     it.each([
         ["Edit Commit Message", editCommitMessage, "main", "text"],
