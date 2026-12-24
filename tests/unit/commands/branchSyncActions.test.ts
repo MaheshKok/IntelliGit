@@ -268,7 +268,7 @@ describe("runCheckoutAndUpdate", () => {
         );
         await settle();
         expect(gitOps.getActiveOperation, "the fence is checked again").toHaveBeenCalledOnce();
-        expect(executor.run).toHaveBeenCalledExactlyOnceWith(["checkout", "feature"]);
+        expect(executor.run).toHaveBeenCalledExactlyOnceWith(["checkout", "feature", "--"]);
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 
