@@ -495,7 +495,11 @@ export async function deleteOnServer(
         await executor.run(["push", lease, remote, "--delete", `refs/heads/${remoteBranch}`]);
     } catch (error) {
         // Git's line about the branch starts with "!" and may be translated, except for these words.
-        if (/^ *!.*\(stale info\)$/m.test(getErrorMessage(error))) throw unseenCommitsError();
+        const output = getErrorMessage(error);
+        // A remote can have several push addresses. When one of them did delete the branch (a line
+        // that starts with "- ["), only Git's own lines tell what happened where.
+        const deletedElsewhere = /^ *- \[/m.test(output);
+        if (!deletedElsewhere && /^ *!.*\(stale info\)$/m.test(output)) throw unseenCommitsError();
         throw error;
     }
 }
@@ -540,7 +544,8 @@ export async function showDeletedBranchActions(
             return;
         }
         try {
-            await executor.run(["branch", branch.name, branch.hash]);
+            // For a bare hash, `git branch` would take a tag of that name.
+            await executor.run(["branch", branch.name, `${branch.hash}^{commit}`]);
             showTimedInformationMessage(
                 vscode.l10n.t("Restored {branch}", { branch: branch.name }),
             );
