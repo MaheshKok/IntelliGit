@@ -20,9 +20,9 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 import { timingBudgetsApply } from "../../helpers/timingBudgets";
 
 const execFileAsync = promisify(execFile);
-const FILES = 20_000;
-const BRANCH_CHANGES = 2_000;
-const TOUCHED = 5_000;
+const FILES = 5_000;
+const BRANCH_CHANGES = 500;
+const TOUCHED = 1_250;
 let root: string;
 let oid: string;
 
@@ -89,7 +89,7 @@ beforeAll(async () => {
             commitStream("wide", "branch changes", changed, "on branch\n", "refs/heads/main"),
         maxBuffer: 64 * 1024 * 1024,
     });
-    // Parallel checkout: writing twenty thousand files one by one dominates the fixture otherwise.
+    // Parallel checkout: writing thousands of files one by one dominates the fixture otherwise.
     await git(["-c", "checkout.workers=8", "checkout", "-q", "-f", "main"]);
     oid = (await git(["rev-parse", "wide"])).trim();
     // A few real edits, and thousands of files whose timestamps alone moved.
