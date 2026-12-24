@@ -302,6 +302,8 @@ export function BranchTreeNodeRow({
         <button
             type="button"
             className={`branch-row${isSelected ? " selected" : ""}`}
+            data-branch-name={node.branch?.name}
+            data-branch-remote={node.branch ? String(node.branch.isRemote) : undefined}
             onClick={handleSelectBranch}
             onContextMenu={(event) => {
                 if (node.branch) onContextMenu(event, node.branch);

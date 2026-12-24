@@ -1,5 +1,6 @@
 import { isValidGitHash } from "../services/gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { isBranchAction, type BranchActionRequest } from "../webviews/protocol/commitGraphTypes";
 
 /** Validates an untrusted payload field as an array containing only strings. */
 export function assertStringArray(value: unknown, field: string): string[] {
@@ -34,6 +35,34 @@ export function assertString(value: unknown, field: string): string {
         throw new Error(`Expected string for '${field}', got ${typeof value}`);
     }
     return value;
+}
+
+/** Extracts a required boolean field from an untrusted webview payload without coercion. */
+export function assertBoolean(value: unknown, field: string): boolean {
+    if (typeof value !== "boolean") {
+        throw new Error(`Expected boolean for '${field}', got ${typeof value}`);
+    }
+    return value;
+}
+
+/**
+ * Validates a `branchAction` webview message: a known action, a branch name and the branch kind.
+ *
+ * The kind is required so a local branch named like a remote branch (`origin/main`) can never be
+ * mistaken for it when the host looks the branch up again before dispatching.
+ */
+export function readBranchActionRequest(
+    msg: Readonly<Record<string, unknown>>,
+): BranchActionRequest {
+    const action = assertString(msg.action, "action");
+    if (!isBranchAction(action)) {
+        throw new Error("Invalid branch action received from webview.");
+    }
+    return {
+        action,
+        branchName: assertString(msg.branchName, "branchName"),
+        isRemote: assertBoolean(msg.isRemote, "isRemote"),
+    };
 }
 
 /**

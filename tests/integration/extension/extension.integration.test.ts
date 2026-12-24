@@ -341,7 +341,11 @@ class MockCommitGraphViewProvider {
     static readonly sidebarViewType = "intelligit.sidebarGraph";
     private commitSelectedEmitter = new MockEventEmitter<string>();
     private branchFilterEmitter = new MockEventEmitter<string | null>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private deleteBranchesEmitter = new MockEventEmitter<Array<{ name: string } | string>>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
@@ -417,7 +421,7 @@ class MockCommitGraphViewProvider {
         this.branchFilterEmitter.fire(value);
     }
     /** Emits branch-menu actions from the mocked graph provider. */
-    emitBranchAction(payload: { action: string; branchName: string }): void {
+    emitBranchAction(payload: { action: string; branchName: string; isRemote: boolean }): void {
         this.branchActionEmitter.fire(payload);
     }
     /** Emits bulk branch deletion from the mocked graph provider. */
@@ -477,7 +481,11 @@ class MockCommitPanelViewProvider {
     private workingTreeEmitter = new MockEventEmitter<void>();
     private commitSelectedEmitter = new MockEventEmitter<string>();
     private branchFilterEmitter = new MockEventEmitter<string | null>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
         hash: string;
@@ -541,7 +549,7 @@ class MockCommitPanelViewProvider {
         this.branchFilterEmitter.fire(value);
     }
     /** Emits branch actions from the mocked commit panel. */
-    emitBranchAction(payload: { action: string; branchName: string }): void {
+    emitBranchAction(payload: { action: string; branchName: string; isRemote: boolean }): void {
         this.branchActionEmitter.fire(payload);
     }
     /** Emits commit-row actions from the mocked commit panel. */
@@ -570,7 +578,11 @@ class MockCommitPanelViewProvider {
 class MockUndockedViewProvider {
     static readonly viewType = "intelligit.undocked";
     private commitSelectedEmitter = new MockEventEmitter<string>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
         hash: string;
@@ -3028,6 +3040,7 @@ describe("extension integration", () => {
         latestCommitGraphProvider!.emitBranchAction({
             action: "checkout",
             branchName: "main",
+            isRemote: false,
         });
         await waitForAsync();
         latestCommitGraphProvider!.emitCommitSelected("a1b2c3d4");
@@ -3133,7 +3146,11 @@ describe("extension integration", () => {
             await activateCommitGraph();
             gitOpsState.getActiveOperation.mockResolvedValue("rebase");
 
-            latestCommitGraphProvider!.emitBranchAction({ action: "checkout", branchName: "main" });
+            latestCommitGraphProvider!.emitBranchAction({
+                action: "checkout",
+                branchName: "main",
+                isRemote: false,
+            });
             await waitForAsync();
 
             expect(showErrorMessage).toHaveBeenCalledWith(
@@ -3149,6 +3166,7 @@ describe("extension integration", () => {
             latestCommitGraphProvider!.emitBranchAction({
                 action: "pushBranch",
                 branchName: "main",
+                isRemote: false,
             });
             await waitForAsync();
 
@@ -3467,6 +3485,7 @@ describe("extension integration", () => {
             latestCommitGraphProvider!.emitBranchAction({
                 action: "checkout",
                 branchName: "missing-branch",
+                isRemote: false,
             });
 
             const changedUri = { fsPath: "/repo/src/example.ts", path: "/repo/src/example.ts" };

@@ -12,6 +12,7 @@ const vscodeMock = vi.hoisted(() => ({
                 : message,
     },
     window: { showErrorMessage: vi.fn() },
+    commands: { executeCommand: vi.fn(async () => undefined) },
     Disposable: class {
         constructor(private readonly onDispose: () => void) {}
         dispose(): void {
@@ -44,7 +45,7 @@ import type { CommitGraphViewProvider } from "../../../src/views/CommitGraphView
 import type { CommitInfoViewProvider } from "../../../src/views/CommitInfoViewProvider";
 import type { CommitPanelViewProvider } from "../../../src/views/CommitPanelViewProvider";
 import type { RefreshService } from "../../../src/views/RefreshService";
-import type { CommitDetail } from "../../../src/types";
+import type { Branch, CommitDetail } from "../../../src/types";
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -386,5 +387,72 @@ describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
                 "whose changed files are not the ones on show",
         ).toHaveBeenCalledTimes(1);
         expect(sidebarGraph.setCommitDetail).toHaveBeenCalledWith({ hash: "b1" });
+    });
+});
+
+describe("registerRepositoryViewEvents branch actions", () => {
+    it("dispatches to the branch of the requested kind when a local branch shares a remote name", async () => {
+        const branchAction = fakeEmitter<unknown>();
+        const fakeProvider = () => ({
+            onCommitSelected: fakeEmitter<string>().event,
+            onBranchFilterChanged: fakeEmitter<string | null>().event,
+            onBranchAction: fakeEmitter<unknown>().event,
+            onCommitAction: fakeEmitter<unknown>().event,
+            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
+            onRebaseDialogCancel: fakeEmitter<unknown>().event,
+            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+        });
+        const branch = (name: string, isRemote: boolean): Branch => ({
+            name,
+            hash: "abc1234",
+            isRemote,
+            isCurrent: false,
+            ahead: 0,
+            behind: 0,
+        });
+        const local = branch("origin/feature", false);
+        const remote = branch("origin/feature", true);
+        const deps: RepositoryViewEventDeps = {
+            context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
+            executor: {} as unknown as GitExecutor,
+            gitOps: {} as unknown as GitOps,
+            commitGraph: {
+                ...fakeProvider(),
+                onBranchAction: branchAction.event,
+            } as unknown as CommitGraphViewProvider,
+            sidebarGraph: fakeProvider() as unknown as CommitGraphViewProvider,
+            commitPanel: {
+                ...fakeProvider(),
+                onRebaseControl: fakeEmitter<unknown>().event,
+            } as unknown as CommitPanelViewProvider,
+            commitInfo: {
+                onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+                setCommitDetail: vi.fn(),
+                clear: vi.fn(),
+            } as unknown as CommitInfoViewProvider,
+            getRepoRoot: () => "/repo",
+            getCurrentBranches: () => [local, remote],
+            getCurrentWorktrees: () => [],
+            refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
+            pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
+            mutationGate: {} as unknown as RepositoryMutationGate,
+        };
+        registerRepositoryViewEvents(
+            deps,
+            vi.fn(async () => undefined),
+        );
+
+        branchAction.fire({ action: "deleteBranch", branchName: "origin/feature", isRemote: true });
+        branchAction.fire({
+            action: "renameBranch",
+            branchName: "origin/feature",
+            isRemote: false,
+        });
+        await Promise.resolve();
+
+        expect(vscodeMock.commands.executeCommand.mock.calls).toEqual([
+            ["intelligit.deleteBranch", { branch: remote, repositoryRoot: "/repo" }],
+            ["intelligit.renameBranch", { branch: local, repositoryRoot: "/repo" }],
+        ]);
     });
 });

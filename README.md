@@ -158,7 +158,10 @@ Bitbucket Cloud, or Bitbucket Server checks with links back to the provider.
 Branch actions live where branch decisions happen. The branch tree groups
 current, local, remote, and worktree branches, then exposes context-aware actions
 such as checkout, new branch, checkout-and-rebase, rebase, merge, update, push,
-rename, delete, and worktree creation.
+rename, delete, and worktree creation, in the same order as JetBrains IDEs. A
+branch that tracks a remote branch has a Tracked Branch submenu with that remote
+branch's actions, and the focused branch answers F2 (rename), Delete or ⌫
+(delete) and ⇧⌘K or Ctrl+Shift+K (push).
 
 ### Commit Actions
 

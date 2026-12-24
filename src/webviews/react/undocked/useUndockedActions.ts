@@ -7,7 +7,12 @@
 import { useCallback } from "react";
 import type React from "react";
 import type { Branch } from "../../../types";
-import type { BranchAction, CommitAction, WorktreeAction } from "../../protocol/commitGraphTypes";
+import type {
+    BranchAction,
+    BranchRef,
+    CommitAction,
+    WorktreeAction,
+} from "../../protocol/commitGraphTypes";
 import type { UnifiedOutbound } from "../../protocol/undockedMessages";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import type {
@@ -52,7 +57,7 @@ export interface UndockedActions {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branchName: string) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -131,12 +136,13 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     }, []);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branchName: string) => {
+        (action: BranchAction, branch: BranchRef) => {
             if (!selectedRepositoryRoot) return;
             vscode.postMessage({
                 type: "branchAction",
                 action,
-                branchName,
+                branchName: branch.name,
+                isRemote: branch.isRemote,
                 repositoryRoot: selectedRepositoryRoot,
             });
         },

@@ -5,7 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import type { Branch, GitWorktree } from "../types";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     CommitGraphInbound,
     WorktreeAction,
@@ -203,17 +203,13 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Branch names from webviews are matched against current branch state before
+     * Branch names and kinds from webviews are matched against current branch state before
      * dispatch so command handlers receive the same context shape as tree actions.
      */
-    const forwardBranchAction = ({
-        action,
-        branchName,
-    }: {
-        action: BranchAction;
-        branchName: string;
-    }): void => {
-        const branch = getCurrentBranches().find((b) => b.name === branchName);
+    const forwardBranchAction = ({ action, branchName, isRemote }: BranchActionRequest): void => {
+        const branch = getCurrentBranches().find(
+            (b) => b.name === branchName && b.isRemote === isRemote,
+        );
         if (!branch) return;
         void vscode.commands
             .executeCommand(`intelligit.${action}`, { branch, repositoryRoot: getRepoRoot() })

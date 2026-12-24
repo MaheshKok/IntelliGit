@@ -92,6 +92,8 @@ export function BranchColumnSections({
                     <button
                         type="button"
                         className={`branch-row${selectedBranch === null ? " selected" : ""}`}
+                        data-branch-name={current.name}
+                        data-branch-remote="false"
                         onClick={() => {
                             onClearSelectedBranches();
                             onSelectBranch(null);

@@ -4,6 +4,7 @@ import React, { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Branch, Commit, GitWorktree, WorkingFile } from "../../../src/types";
 import { BranchColumn } from "../../../src/webviews/react/BranchColumn";
+import { getBulkBranchMenuItems } from "../../../src/webviews/react/branch-column/menu";
 import { FileTree } from "../../../src/webviews/react/commit-panel/components/FileTree";
 import { CommitList } from "../../../src/webviews/react/CommitList";
 import { ContextMenu } from "../../../src/webviews/react/shared/components/ContextMenu";
@@ -200,7 +201,10 @@ describe("BranchColumn integration", () => {
         act(() => {
             renameItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
-        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main");
+        expect(onBranchAction).toHaveBeenCalledWith(
+            "renameBranch",
+            expect.objectContaining({ name: "main", isRemote: false }),
+        );
 
         unmount(root, container);
     });
@@ -259,8 +263,9 @@ describe("BranchColumn integration", () => {
             );
         });
 
+        // The row text ends with the Delete shortcut hint.
         const labels = contextMenuItems().map((item) => item.textContent?.trim());
-        expect(labels).toEqual(["Delete Branches"]);
+        expect(labels).toEqual([`Delete Branches${getBulkBranchMenuItems()[0]?.hint ?? ""}`]);
 
         act(() => {
             contextMenuItems()[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -302,8 +307,9 @@ describe("BranchColumn integration", () => {
                 }),
             );
         });
+        // The row text ends with the Delete shortcut hint.
         const labels = contextMenuItems().map((item) => item.textContent?.trim());
-        expect(labels).toEqual(["Delete Branches"]);
+        expect(labels).toEqual([`Delete Branches${getBulkBranchMenuItems()[0]?.hint ?? ""}`]);
 
         act(() => {
             contextMenuItems()[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));

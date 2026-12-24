@@ -3849,6 +3849,7 @@ describe("view providers integration", () => {
                 repositoryRoot: "/repo",
                 action: "mergeIntoCurrent",
                 branchName: "topic",
+                isRemote: false,
             }),
         ).rejects.toThrow("repository is no longer available");
         expect(action).not.toHaveBeenCalled();
@@ -3987,6 +3988,7 @@ describe("view providers integration", () => {
             type: "branchAction",
             action: "checkout",
             branchName: "main",
+            isRemote: false,
             repositoryRoot: "/repo",
         });
         await send({
@@ -3998,7 +4000,9 @@ describe("view providers integration", () => {
         await send({ type: "openCommitFileDiff", commitHash: "abc1234", filePath: "src/a.ts" });
         await send({ type: "dock" });
         expect(selected).toEqual(["abc1234"]);
-        expect(branchActions).toEqual([{ action: "checkout", branchName: "main" }]);
+        expect(branchActions).toEqual([
+            { action: "checkout", branchName: "main", isRemote: false },
+        ]);
         expect(commitActions).toEqual([{ action: "copyRevision", hash: "abc1234" }]);
         expect(fileDiffs).toEqual([{ commitHash: "abc1234", filePath: "src/a.ts" }]);
         expect(dockRequests).toHaveLength(1);
@@ -5380,8 +5384,17 @@ describe("view providers integration", () => {
         expect(branchFilter).toHaveBeenCalledWith("main");
         expect(postMessageSpy).toHaveBeenCalledWith({ type: "setFilterText", text: "" });
 
-        await webview.send({ type: "branchAction", action: "checkout", branchName: "main" });
-        expect(branchAction).toHaveBeenCalledWith({ action: "checkout", branchName: "main" });
+        await webview.send({
+            type: "branchAction",
+            action: "checkout",
+            branchName: "main",
+            isRemote: false,
+        });
+        expect(branchAction).toHaveBeenCalledWith({
+            action: "checkout",
+            branchName: "main",
+            isRemote: false,
+        });
 
         await webview.send({ type: "commitAction", action: "copyRevision", hash: "abc1234" });
         expect(commitAction).toHaveBeenCalledWith({

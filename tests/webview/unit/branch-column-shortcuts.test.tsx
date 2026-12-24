@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+
+import React, { act } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Branch } from "../../../src/types";
+import { BranchColumn } from "../../../src/webviews/react/BranchColumn";
+import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
+import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
+
+vi.mock("../../../src/webviews/react/shared/vscodeApi", () => ({
+    getVsCodeApi: () => ({
+        // Everything expanded, so remote rows render.
+        getState: () => ({
+            branchColumn: {
+                branchFilter: "",
+                expandedSections: ["local", "remote"],
+                expandedFolders: ["remote-origin", "local/origin"],
+            },
+        }),
+        setState: vi.fn(),
+        postMessage: vi.fn(),
+    }),
+}));
+
+initReactDomTestEnvironment();
+
+beforeEach(() => {
+    installWebviewI18n();
+});
+
+function branch(overrides: Partial<Branch> & Pick<Branch, "name">): Branch {
+    return {
+        hash: "abc1234",
+        isRemote: false,
+        isCurrent: false,
+        ahead: 0,
+        behind: 0,
+        ...overrides,
+    };
+}
+
+const BRANCHES: Branch[] = [
+    branch({ name: "main", isCurrent: true, upstream: "origin/main", remote: "origin" }),
+    branch({ name: "feature", upstream: "origin/feature", remote: "origin" }),
+    branch({ name: "other" }),
+    // A local branch spelled like a remote branch: only the row's kind tells them apart.
+    branch({ name: "origin/feature" }),
+    branch({ name: "origin/main", isRemote: true, remote: "origin" }),
+    branch({ name: "origin/feature", isRemote: true, remote: "origin" }),
+];
+
+function renderColumn() {
+    const onBranchAction = vi.fn();
+    const onDeleteBranches = vi.fn();
+    const mounted = mount(
+        <BranchColumn
+            branches={BRANCHES}
+            selectedBranch={null}
+            onSelectBranch={vi.fn()}
+            onBranchAction={onBranchAction}
+            onDeleteBranches={onDeleteBranches}
+        />,
+    );
+    return { ...mounted, onBranchAction, onDeleteBranches };
+}
+
+function row(container: HTMLElement, name: string, isRemote: boolean): HTMLElement {
+    const match = container.querySelector<HTMLElement>(
+        `.branch-row[data-branch-name="${name}"][data-branch-remote="${isRemote}"]`,
+    );
+    if (!match) throw new Error(`Missing branch row ${name}`);
+    return match;
+}
+
+function press(target: HTMLElement, init: KeyboardEventInit): void {
+    act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+    });
+}
+
+function menuRows(): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>(".intelligit-context-item"));
+}
+
+describe("BranchColumn shortcuts", () => {
+    it("renames with F2 and deletes with Delete on a focused local branch", () => {
+        const { root, container, onBranchAction } = renderColumn();
+        press(row(container, "feature", false), { key: "F2" });
+        press(row(container, "feature", false), { key: "Delete" });
+
+        expect(onBranchAction.mock.calls).toEqual([
+            ["renameBranch", expect.objectContaining({ name: "feature", isRemote: false })],
+            ["deleteBranch", expect.objectContaining({ name: "feature", isRemote: false })],
+        ]);
+        unmount(root, container);
+    });
+
+    it("pushes with the primary-Shift-K chord on a local branch only", () => {
+        const { root, container, onBranchAction } = renderColumn();
+        // jsdom is not macOS, so the primary modifier is Control.
+        press(row(container, "feature", false), { key: "K", ctrlKey: true, shiftKey: true });
+        press(row(container, "origin/feature", true), {
+            key: "K",
+            ctrlKey: true,
+            shiftKey: true,
+        });
+
+        expect(onBranchAction.mock.calls).toEqual([
+            ["pushBranch", expect.objectContaining({ name: "feature", isRemote: false })],
+        ]);
+        unmount(root, container);
+    });
+
+    it("keeps a remote branch and a same-named local branch apart", () => {
+        const { root, container, onBranchAction } = renderColumn();
+        press(row(container, "origin/feature", true), { key: "Delete" });
+        press(row(container, "origin/feature", true), { key: "F2" });
+        press(row(container, "origin/feature", false), { key: "F2" });
+
+        expect(onBranchAction.mock.calls).toEqual([
+            ["deleteBranch", expect.objectContaining({ name: "origin/feature", isRemote: true })],
+            ["renameBranch", expect.objectContaining({ name: "origin/feature", isRemote: false })],
+        ]);
+        unmount(root, container);
+    });
+
+    it("does not delete the current branch, and ignores keys typed in the search box", () => {
+        const { root, container, onBranchAction } = renderColumn();
+        press(row(container, "main", false), { key: "Delete" });
+        const search = container.querySelector<HTMLInputElement>("input");
+        expect(search).toBeTruthy();
+        press(search!, { key: "F2" });
+        press(search!, { key: "Delete" });
+
+        expect(onBranchAction).not.toHaveBeenCalled();
+        unmount(root, container);
+    });
+
+    it("deletes every selected branch when Delete is pressed on one of them", () => {
+        const { root, container, onBranchAction, onDeleteBranches } = renderColumn();
+        act(() => {
+            row(container, "feature", false).dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+            );
+            row(container, "other", false).dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+            );
+        });
+        press(row(container, "other", false), { key: "Delete" });
+
+        expect(onDeleteBranches).toHaveBeenCalledWith([
+            expect.objectContaining({ name: "feature" }),
+            expect.objectContaining({ name: "other" }),
+        ]);
+        expect(onBranchAction).not.toHaveBeenCalled();
+        unmount(root, container);
+    });
+});
+
+describe("BranchColumn tracked-branch submenu", () => {
+    it("sends submenu actions for the upstream remote branch, not the local branch", () => {
+        vi.useFakeTimers();
+        try {
+            const { root, container, onBranchAction } = renderColumn();
+            press(row(container, "feature", false), { key: "ContextMenu" });
+            act(() => {
+                vi.runAllTimers();
+            });
+            const labels = menuRows().map((item) => item.textContent);
+            expect(labels).toContain("Tracked Branch 'origin/feature'");
+            // A keyboard-opened menu puts focus on its first row.
+            expect(document.activeElement).toBe(menuRows()[0]);
+
+            const tracked = menuRows().find(
+                (item) => item.textContent === "Tracked Branch 'origin/feature'",
+            );
+            act(() => {
+                tracked?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            });
+            const remove = menuRows()
+                .filter((item) => item.textContent?.startsWith("Delete"))
+                .at(-1);
+            act(() => {
+                remove?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            });
+
+            expect(onBranchAction).toHaveBeenCalledTimes(1);
+            expect(onBranchAction).toHaveBeenCalledWith(
+                "deleteBranch",
+                expect.objectContaining({ name: "origin/feature", isRemote: true }),
+            );
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

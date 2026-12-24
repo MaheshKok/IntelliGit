@@ -100,18 +100,20 @@ describe("undocked repository selector", () => {
         await render(<Harness />);
         const old = actions!;
         act(() => selectRoot!("/repo-b"));
-        actions!.handleBranchAction("mergeIntoCurrent", "topic");
-        old.handleBranchAction("updateBranch", "main");
+        actions!.handleBranchAction("mergeIntoCurrent", { name: "origin/topic", isRemote: true });
+        old.handleBranchAction("updateBranch", { name: "main", isRemote: false });
         expect(postMessage).toHaveBeenNthCalledWith(1, {
             type: "branchAction",
             action: "mergeIntoCurrent",
-            branchName: "topic",
+            branchName: "origin/topic",
+            isRemote: true,
             repositoryRoot: "/repo-b",
         });
         expect(postMessage).toHaveBeenNthCalledWith(2, {
             type: "branchAction",
             action: "updateBranch",
             branchName: "main",
+            isRemote: false,
             repositoryRoot: "/repo-a",
         });
         for (const [source, repositoryRoot] of [

@@ -14,7 +14,12 @@ import type {
     ThemeTreeIcon,
     WorkingFile,
 } from "../../../types";
-import type { BranchAction, CommitAction, WorktreeAction } from "../../protocol/commitGraphTypes";
+import type {
+    BranchAction,
+    BranchRef,
+    CommitAction,
+    WorktreeAction,
+} from "../../protocol/commitGraphTypes";
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
 import { CommitList } from "../CommitList";
@@ -97,7 +102,7 @@ export interface UndockedLayoutProps {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branchName: string) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;

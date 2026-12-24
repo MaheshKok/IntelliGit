@@ -14,14 +14,13 @@ import type {
     ThemeFolderIconMap,
 } from "../types";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     CommitGraphOutbound,
     CommitGraphInbound,
     WorktreeAction,
 } from "../webviews/protocol/commitGraphTypes";
 import {
-    isBranchAction,
     isCommitAction,
     isWorktreeAction,
     REVIEW_PROMPT_DECISION_VALUES,
@@ -33,6 +32,7 @@ import {
     type ReviewPromptResult,
 } from "../services/reviewPromptHost";
 import { getErrorMessage } from "../utils/errors";
+import { readBranchActionRequest } from "./messageValidation";
 import { IconThemeService } from "./shared/IconThemeService";
 import { isRedundantPost, serializeWebviewPayload } from "./shared/postedPayload";
 import { registerThemeChangeListeners, disposeAll } from "./shared/themeListeners";
@@ -158,10 +158,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     private readonly _onBranchFilterChanged = new vscode.EventEmitter<string | null>();
     readonly onBranchFilterChanged = this._onBranchFilterChanged.event;
 
-    private readonly _onBranchAction = new vscode.EventEmitter<{
-        action: BranchAction;
-        branchName: string;
-    }>();
+    private readonly _onBranchAction = new vscode.EventEmitter<BranchActionRequest>();
     readonly onBranchAction = this._onBranchAction.event;
 
     private readonly _onDeleteBranches = new vscode.EventEmitter<Branch[]>();
@@ -509,13 +506,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         await this.loadInitial();
                         break;
                     case "branchAction":
-                        if (!isBranchAction(this.assertString(msg.action, "action"))) {
-                            throw new Error("Invalid branch action received from webview.");
-                        }
-                        this._onBranchAction.fire({
-                            action: msg.action,
-                            branchName: this.assertString(msg.branchName, "branchName"),
-                        });
+                        this._onBranchAction.fire(readBranchActionRequest(msg));
                         break;
                     case "deleteBranches":
                         this._onDeleteBranches.fire(this.assertBranchSelection(msg));

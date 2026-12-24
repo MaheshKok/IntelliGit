@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-24
+
+### Added
+
+- A local branch that tracks a remote branch now has a **Tracked Branch 'origin/…'** submenu in its branch menu, like JetBrains IDEs. It holds the same actions as the remote branch's own menu, so you can check out, rebase onto, merge or delete the remote branch without scrolling to it in the Remote list. The submenu is missing when the remote branch no longer exists.
+- Branch rows answer the JetBrains keys: **F2** renames, **Delete** (**⌫** on macOS) deletes, and **⇧⌘K** (**Ctrl+Shift+K**) pushes the focused branch. Delete on one of several selected branches deletes all of them. The menu shows each key next to its action, and the keys also work while the menu is open. They only act inside the branch list, so ⇧⌘K keeps deleting lines in the editor.
+- Branch menus work from the keyboard: the Menu key or **Shift+F10** opens one, the arrow keys move through it, **→** opens the tracked-branch submenu and **←** or **Escape** leaves it.
+
+### Changed
+
+- Branch menus now list their actions in the same order as JetBrains IDEs, and every kind of branch keeps that order: check out, rebase or merge, worktree, update and push, then rename and delete. **Create Worktree…** is now **New Worktree from 'branch'…** and sits after Merge; **Open Worktree** takes its place when the branch is checked out in another worktree.
+- A menu taller than its panel now scrolls, so its last actions are no longer cut off in a short bottom panel.
+
+### Fixed
+
+- The menu of a remote branch no longer shows **Update**, which did nothing when clicked.
+- For your current branch's own remote branch, the menu no longer offers **Checkout** and **Checkout and Rebase**, which only checked out the branch you were already on.
+- A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first.
+
 ## [0.43.66] - 2026-12-22
 
 ### Fixed

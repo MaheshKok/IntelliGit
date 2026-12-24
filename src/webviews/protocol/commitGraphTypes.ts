@@ -104,6 +104,19 @@ const WORKTREE_ACTION_VALUES = ["open", "delete", "lock", "unlock", "move"] as c
 /** Action value sent by branch context menus and accepted by host branch routing. */
 export type BranchAction = (typeof BRANCH_ACTION_VALUES)[number];
 
+/**
+ * The identity of one branch row: its short name and whether it is a remote-tracking ref. Both
+ * are needed because a local branch may be named like a remote branch (`origin/main`).
+ */
+export type BranchRef = Pick<Branch, "name" | "isRemote">;
+
+/** A validated branch context-menu request as host providers forward it for command dispatch. */
+export interface BranchActionRequest {
+    action: BranchAction;
+    branchName: string;
+    isRemote: boolean;
+}
+
 /** Action value sent by commit context menus and accepted by host commit routing. */
 export type CommitAction = (typeof COMMIT_ACTION_VALUES)[number];
 
@@ -171,6 +184,8 @@ export type CommitGraphOutbound =
           action: BranchAction;
           /** Git branch action name from the latest branch list; host ignores missing branches. */
           branchName: string;
+          /** Whether `branchName` names a remote-tracking branch rather than a local one. */
+          isRemote: boolean;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

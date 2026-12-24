@@ -1097,8 +1097,10 @@ export async function activateRepositoryMode(
                     );
                 }
             }),
-            undocked.onBranchAction(({ action, branchName }) => {
-                const branch = undockedBranches.find((b) => b.name === branchName);
+            undocked.onBranchAction(({ action, branchName, isRemote }) => {
+                const branch = undockedBranches.find(
+                    (b) => b.name === branchName && b.isRemote === isRemote,
+                );
                 if (!branch) return;
                 void vscode.commands
                     .executeCommand(`intelligit.${action}`, {

@@ -51,11 +51,7 @@ import { getErrorMessage } from "../utils/errors";
 import { postWebviewMessage } from "./webviewDelivery";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertValidBranchName } from "../utils/gitRefs";
-import {
-    isBranchAction,
-    isCommitAction,
-    isWorktreeAction,
-} from "../webviews/protocol/commitGraphTypes";
+import { isCommitAction, isWorktreeAction } from "../webviews/protocol/commitGraphTypes";
 import type {
     Branch,
     Commit,
@@ -66,7 +62,7 @@ import type {
     WorkingFile,
 } from "../types";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     WorktreeAction,
 } from "../webviews/protocol/commitGraphTypes";
@@ -106,6 +102,7 @@ import {
     assertRepoPathArray,
     assertShelfId,
     assertString,
+    readBranchActionRequest,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -308,10 +305,7 @@ export class UndockedViewProvider {
     // Event emitters
     private readonly _onCommitSelected = new vscode.EventEmitter<string>();
     readonly onCommitSelected = this._onCommitSelected.event;
-    private readonly _onBranchAction = new vscode.EventEmitter<{
-        action: BranchAction;
-        branchName: string;
-    }>();
+    private readonly _onBranchAction = new vscode.EventEmitter<BranchActionRequest>();
     readonly onBranchAction = this._onBranchAction.event;
 
     private readonly _onDeleteBranches = new vscode.EventEmitter<Branch[]>();
@@ -1283,13 +1277,7 @@ export class UndockedViewProvider {
                 await this.loadInitial();
                 break;
             case "branchAction":
-                if (!isBranchAction(assertString(msg.action, "action"))) {
-                    throw new Error("Invalid branch action received from webview.");
-                }
-                this._onBranchAction.fire({
-                    action: msg.action,
-                    branchName: assertString(msg.branchName, "branchName"),
-                });
+                this._onBranchAction.fire(readBranchActionRequest(msg));
                 break;
             case "deleteBranches":
                 this._onDeleteBranches.fire(this.assertBranchSelection(msg));
