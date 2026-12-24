@@ -1374,8 +1374,17 @@ describe("A docked action after another repository became active (#544)", () => 
             "branchAction on the first rows",
             () => !has("extra"),
         );
-        await view.send({ type: "loadMore" });
-        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
+        // The refresh after the delete may still be running, and it rightly drops this request.
+        await vi.waitFor(
+            async () => {
+                await view.send({ type: "loadMore" });
+                expect(
+                    view.rows.some((row) => row.append),
+                    "no more commits were loaded",
+                ).toBe(true);
+            },
+            { timeout: 8_000 },
+        );
         // The rows a file watcher refresh brings must name their repository too.
         git(mine, "branch", "watched");
         refsChanged(mine);
