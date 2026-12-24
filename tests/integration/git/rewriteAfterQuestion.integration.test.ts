@@ -1,5 +1,6 @@
 // The commands that rewrite commits, against real Git, while something changes before the answer
-// (#556, #579), and Edit Commit Message with staged files (#576).
+// (#556, #579), Edit Commit Message with staged files (#576), and operations nobody can finish any
+// more (#581, #582).
 
 import { execFileSync } from "node:child_process";
 import {
@@ -62,6 +63,7 @@ import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordina
 import { GitOps } from "../../../src/git/operations";
 import { RepositoryLock } from "../../../src/git/repositoryLock";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
+import { controlTargetHistoryWithConfirmation } from "../../../src/views/targetHistoryControl";
 import { ABSENT_GIT_CONFIG_GLOBAL } from "../../helpers/gitConfigIsolation";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
@@ -622,3 +624,148 @@ it.each([
         expect(git("diff", "--cached", "--name-status")).toBe(staged);
     },
 );
+
+describe("an operation that nobody can finish any more", () => {
+    /** The step of the lists that fails, as when VS Code is closed at that moment. */
+    const closedAt = (step: "publishTargetOwnership" | "finishTargetOperation") =>
+        vi.spyOn(ChangelistStore.prototype, step).mockRejectedValue(new Error("closed"));
+
+    /** A change into a changelist that stops with a conflict in four.txt. */
+    async function conflicted(command: Command): Promise<void> {
+        write("four.txt", "theirs\n");
+        git("commit", "-qam", "theirs");
+        write("four.txt", "mine\n");
+        git("commit", "-qam", "mine");
+        await run(command, "main~1");
+        expect(git("ls-files", "-u"), "control: there is no conflict").not.toBe("");
+    }
+
+    function resolve(): void {
+        write("four.txt", "resolved\n");
+        git("add", "four.txt");
+    }
+
+    const WAYS: [string, () => Promise<unknown>][] = [
+        [
+            "an Undo that needs review",
+            async () => {
+                beforeLastChecks(() => {
+                    git("push", "-q", "origin", "main");
+                    write("three.txt", "theirs\n");
+                    git("add", "three.txt");
+                });
+                await run(undoCommit, "main~1");
+            },
+        ],
+        [
+            "an Undo closed after the branch moved",
+            async () => {
+                closedAt("publishTargetOwnership");
+                await run(undoCommit, "main~1");
+            },
+        ],
+        [
+            "an Undo closed at its last step",
+            async () => {
+                closedAt("finishTargetOperation");
+                await run(undoCommit, "main~1");
+            },
+        ],
+        ...(
+            [
+                ["cherry-pick", cherryPickToChangelist],
+                ["revert", revertToChangelist],
+            ] as const
+        ).flatMap(([name, command]): [string, () => Promise<unknown>][] => [
+            [
+                `a ${name} after a commit in the terminal`,
+                async () => {
+                    await conflicted(command);
+                    resolve();
+                    git("commit", "-qm", "by hand");
+                },
+            ],
+            [
+                `a ${name} with open conflicts after a message edit in the terminal`,
+                async () => {
+                    await conflicted(command);
+                    git("commit", "-q", "--amend", "--only", "-m", "by hand");
+                },
+            ],
+        ]),
+    ];
+
+    /** The existing command, with every question answered by its button. */
+    async function control(action: "continue" | "abort"): Promise<void> {
+        messages.length = 0;
+        await controlTargetHistoryWithConfirmation({
+            gitOps: new GitOps(new GitExecutor(repo, gate)),
+            root: repo,
+            changelists: store,
+            action,
+            onConflictStateChanged: async () => undefined,
+        });
+    }
+
+    /** As after a restart of VS Code. */
+    async function reopen(): Promise<void> {
+        vi.restoreAllMocks();
+        store = new ChangelistStore();
+        await store.connect(repo, path.join(repo, ".git"));
+    }
+
+    async function expectFree(): Promise<void> {
+        await reopen();
+        expect(store.get(repo).pendingTargetOperation, "it is still open").toBeUndefined();
+        await (
+            await store.beginCommit(repo)
+        )();
+        await store.create(repo, undefined, "later");
+    }
+
+    describe.each(["continue", "abort"] as const)("%s", (action) => {
+        it.each(WAYS)("closes %s and changes nothing else (#581, #582)", async (_, stick) => {
+            await stick();
+            await reopen();
+            expect(store.get(repo).pendingTargetOperation, "control: nothing open").toBeDefined();
+            const before = [state(), git("ls-files", "-u")];
+
+            await control(action);
+
+            expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
+            await expectFree();
+        });
+    });
+
+    it("can be closed when what it saved about the files is gone (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        const { evidenceHash } = store.get(repo).pendingTargetOperation!;
+        const folder = path.join(repo, ".git/intelligit/changelists/evidence");
+        rmSync(path.join(folder, `${evidenceHash}.operation.json`));
+        store = new ChangelistStore();
+        const before = [state(), git("ls-files", "-u")];
+
+        await control("abort");
+
+        expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
+        await expectFree();
+    });
+
+    it.each([
+        ["Edit Commit Message", editCommitMessage, "main"],
+        ["Squash Commits", squashCommits, "main~1"],
+    ] as [string, Command, string][])(
+        "%s waits until a cherry-pick is finished (#582)",
+        async (_, command, revision) => {
+            await conflicted(cherryPickToChangelist);
+            resolve();
+            const before = state();
+
+            await run(command, revision);
+
+            expect(state(), "the branch was moved").toBe(before);
+            await control("continue");
+            await expectFree();
+        },
+    );
+});
