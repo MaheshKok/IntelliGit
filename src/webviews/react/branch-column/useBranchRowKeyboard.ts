@@ -2,7 +2,11 @@ import type React from "react";
 import { useCallback } from "react";
 
 import type { Branch } from "../../../types";
-import { isBranchAction, type BranchAction, type BranchRef } from "../../protocol/commitGraphTypes";
+import {
+    isBranchAction,
+    type BranchAction,
+    type BranchActionTarget,
+} from "../../protocol/commitGraphTypes";
 import { matchesMenuShortcut } from "../shared/components/ContextMenu";
 import { isMacWebview } from "../shared/platform";
 import { getBranchMenuItems, getBulkBranchMenuItems } from "./menu";
@@ -16,7 +20,7 @@ interface BranchRowKeyboardOptions {
     currentBranchName: string;
     getBulkBranches: (branch: Branch) => Branch[] | undefined;
     getUpstream: (branch: Branch) => Branch | undefined;
-    onBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
     openBranchContextMenuFromRow: (row: HTMLElement, branch: Branch) => void;
 }

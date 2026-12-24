@@ -120,7 +120,7 @@ type BranchRow = [
 type BranchRowFormat = [
     refname: "%(refname)",
     name: "%(refname:short)",
-    hash: "%(objectname:short)",
+    hash: "%(objectname)",
     upstream: "%(upstream)",
     track: "%(upstream:track,nobracket)",
     head: "%(HEAD)",
@@ -135,7 +135,7 @@ export type ActiveOperationKind = "none" | "merge" | "cherry-pick" | "revert" | 
 const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(refname)",
     "%(refname:short)",
-    "%(objectname:short)",
+    "%(objectname)",
     "%(upstream)",
     "%(upstream:track,nobracket)",
     "%(HEAD)",

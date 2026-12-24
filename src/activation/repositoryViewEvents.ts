@@ -199,14 +199,19 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Only the name and kind are passed on: the command looks the branch up in Git before it
+     * Only the name, the kind and the commit the row showed are passed on: the command looks the branch up in Git before it
      * acts and reports one that is missing. The kind keeps a local branch named like a remote
      * branch (`origin/main`) apart from it.
      */
-    const forwardBranchAction = ({ action, branchName, isRemote }: BranchActionRequest): void => {
+    const forwardBranchAction = ({
+        action,
+        branchName,
+        isRemote,
+        seenHash,
+    }: BranchActionRequest): void => {
         void vscode.commands
             .executeCommand(`intelligit.${action}`, {
-                branch: { name: branchName, isRemote },
+                branch: { name: branchName, isRemote, seenHash },
                 repositoryRoot: getRepoRoot(),
             })
             .then(undefined, (error) => {

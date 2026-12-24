@@ -91,13 +91,21 @@ describe("branch commands on a remote branch a local branch shadows", () => {
 
     it("deletes both branches when both are selected", async () => {
         const { executor, run } = handlers();
-        await run("intelligit.deleteBranches", { branches: [LOCAL, REMOTE] });
+        await run("intelligit.deleteBranches", {
+            branches: [LOCAL, { ...REMOTE, seenHash: REMOTE.hash }],
+        });
         const deletes = executor.run.mock.calls
             .map(([args]) => args)
             .filter((args) => args.includes("-d") || args.includes("--delete"));
         expect(deletes).toEqual([
             ["branch", "-d", "origin/feature"],
-            ["push", "origin", "--delete", "feature"],
+            [
+                "push",
+                `--force-with-lease=refs/heads/feature:${REMOTE.hash}`,
+                "origin",
+                "--delete",
+                "refs/heads/feature",
+            ],
         ]);
     });
 });

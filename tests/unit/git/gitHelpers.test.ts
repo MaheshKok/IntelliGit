@@ -53,6 +53,7 @@ import {
     resolveTrackedRemoteBranch,
     resolveRemoteDeleteTarget,
     checkoutBranch,
+    deleteOnServer,
     buildCommitFilePatch,
 } from "../../../src/services/gitHelpers";
 import type { Branch } from "../../../src/types";
@@ -447,6 +448,24 @@ describe("resolveRemoteDeleteTarget", () => {
                 makeBranch({ name: "origin/--upload-pack=/tmp/pwn", isRemote: true }),
             ),
         ).toBeNull();
+    });
+});
+
+describe("deleteOnServer", () => {
+    it.each([
+        ["our text", "in English", " ! [rejected]        feature (stale info)"],
+        ["our text", "translated", " ! [zurückgewiesen] (delete) -> feature (stale info)"],
+        ["Git's words", "for another reason", " ! [remote rejected] feature (deletion prohibited)"],
+    ])("shows %s when the server refuses %s", async (text, _, line) => {
+        const refusal = new Error(
+            `git push exited with 1: To /srv/(stale info)\n${line}\nerror: failed to push some refs to '/srv/(stale info)'`,
+        );
+        const executor = {
+            run: vi.fn().mockRejectedValue(refusal),
+        } as unknown as GitExecutor;
+        await expect(
+            deleteOnServer(executor, { remote: "origin", remoteBranch: "feature" }, "a".repeat(40)),
+        ).rejects.toThrow(text === "our text" ? /that you may not have seen/ : refusal.message);
     });
 });
 

@@ -883,6 +883,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "O commit selecionado não foi publicado, mas não foi possível restaurar os metadados da seleção. Revise a seleção antes de tentar novamente.",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "As alterações selecionadas não foram adicionadas ao índice, mas não foi possível restaurar os metadados da seleção. Revise a seleção antes de tentar novamente.",
     "The requested repository is no longer available. Select it again before running branch actions.": "O repositório solicitado não está mais disponível. Selecione-o novamente antes das ações de branch.",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "A branch tem commits no servidor que talvez você ainda não tenha visto, por isso não foi excluída. Primeiro busque-os e verifique-os.",
     "The selected branch is no longer available. Refresh the repository and try again.": "A branch selecionada não está mais disponível. Atualize o repositório e tente novamente.",
     "The selected worktree is no longer available. Refresh the repository and try again.": "O worktree selecionado não está mais disponível. Atualize o repositório e tente novamente.",
     "Branch action failed: {message}": "Falha na ação de branch: {message}",

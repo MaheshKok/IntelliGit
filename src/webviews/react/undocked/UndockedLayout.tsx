@@ -16,7 +16,7 @@ import type {
 } from "../../../types";
 import type {
     BranchAction,
-    BranchRef,
+    BranchActionTarget,
     CommitAction,
     WorktreeAction,
 } from "../../protocol/commitGraphTypes";
@@ -102,7 +102,7 @@ export interface UndockedLayoutProps {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
