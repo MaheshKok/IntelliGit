@@ -1066,377 +1066,366 @@ function trace(
     ];
 }
 
-// These tests switch repositories and run Git several times each. On a loaded macOS runner one
-// switch alone has taken over ten seconds, so each wait has room and the tests a longer clock.
+// These tests switch repositories and run Git several times each. On a loaded runner a switch has
+// taken over ten seconds, so each wait has room and the tests a longer clock.
 const SWITCH_WAIT_MS = 30_000;
+const SLOW = { timeout: 120_000 };
 
-describe(
-    "A docked action after another repository became active (#544)",
-    { timeout: 120_000 },
-    () => {
-        afterEach(() => {
-            host.agree = false;
-            host.ran.length = 0;
-        });
+describe("A docked action after another repository became active (#544)", SLOW, () => {
+    afterEach(() => {
+        host.agree = false;
+        host.ran.length = 0;
+    });
 
-        /** Gives a file of `repo` the focus and waits until the view has the rows of `repo`. */
-        const focus = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
-            const { Uri } = await import("vscode");
-            host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
-            await vi.waitFor(
-                () =>
-                    expect(
-                        areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), repo),
-                    ).toBe(true),
-                { timeout: SWITCH_WAIT_MS },
-            );
-        };
+    /** Gives a file of `repo` the focus and waits until the view has the rows of `repo`. */
+    const focus = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
+        const { Uri } = await import("vscode");
+        host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+        await vi.waitFor(
+            () =>
+                expect(
+                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), repo),
+                ).toBe(true),
+            { timeout: SWITCH_WAIT_MS },
+        );
+    };
 
-        const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
+    const refusals = () => host.notices.filter((notice) => notice.includes(REFUSED)).length;
 
-        /** Sends the click and expects the refusal once. */
-        const expectRefused = async (
-            view: ReturnType<typeof dock>,
-            click: object,
-            name: string,
-        ): Promise<void> => {
-            const told = refusals();
-            await view.send(click);
-            expect.soft(refusals() - told, `${name}: the user was not told`).toBe(1);
-        };
+    /** Sends the click and expects the refusal once. */
+    const expectRefused = async (
+        view: ReturnType<typeof dock>,
+        click: object,
+        name: string,
+    ): Promise<void> => {
+        const told = refusals();
+        await view.send(click);
+        expect.soft(refusals() - told, `${name}: the user was not told`).toBe(1);
+    };
 
-        it("does not reach it, whatever the action, and says why", async () => {
-            const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
-            const { mine, theirs, views } = await viewsOnMine(...ids);
-            const before = { mine: stateOf(mine), theirs: stateOf(theirs) };
-            const release = await focusWithoutRows(theirs);
+    it("does not reach it, whatever the action, and says why", async () => {
+        const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
+        const { mine, theirs, views } = await viewsOnMine(...ids);
+        const before = { mine: stateOf(mine), theirs: stateOf(theirs) };
+        const release = await focusWithoutRows(theirs);
 
-            const [graph] = views;
-            for (const view of views)
-                for (const type of ["setBranches", "loadCommits"])
-                    expect(newest(view, type)?.repoKey, `${type} names no repository`).toBeTruthy();
-            for (const [index, view] of views.entries()) {
-                const kinds = [
-                    ["deleteBranches", "deleteBranches"],
-                    ...BRANCH_ACTION_VALUES.map((action) => ["branchAction", action]),
-                    ...["open", "delete", "lock", "unlock", "move"].map((action) => [
-                        "worktreeAction",
-                        action,
-                    ]),
-                    ...COMMIT_ACTION_VALUES.map((action) => ["commitAction", action]),
-                ];
-                for (const [type, action] of kinds)
-                    await expectRefused(
-                        view,
-                        rowClick(view, type, action, mine),
-                        `${ids[index]} ${type} ${action}`,
-                    );
-            }
-            const rows = graph.rows.length;
-            const named = newest(graph, "setBranches")?.repoKey;
-            await graph.send({ type: "loadMore" });
-            await graph.send({ type: "ready" });
-            await vi.waitFor(() =>
-                expect(graph.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
-            );
-            await expectRefused(
+        const [graph] = views;
+        for (const view of views)
+            for (const type of ["setBranches", "loadCommits"])
+                expect(newest(view, type)?.repoKey, `${type} names no repository`).toBeTruthy();
+        for (const [index, view] of views.entries()) {
+            const kinds = [
+                ["deleteBranches", "deleteBranches"],
+                ...BRANCH_ACTION_VALUES.map((action) => ["branchAction", action]),
+                ...["open", "delete", "lock", "unlock", "move"].map((action) => [
+                    "worktreeAction",
+                    action,
+                ]),
+                ...COMMIT_ACTION_VALUES.map((action) => ["commitAction", action]),
+            ];
+            for (const [type, action] of kinds)
+                await expectRefused(
+                    view,
+                    rowClick(view, type, action, mine),
+                    `${ids[index]} ${type} ${action}`,
+                );
+        }
+        const rows = graph.rows.length;
+        const named = newest(graph, "setBranches")?.repoKey;
+        await graph.send({ type: "loadMore" });
+        await graph.send({ type: "ready" });
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows, sent once more",
+        );
+        const resent = graph.rows.length;
+        host.changeTheme?.();
+        await vi.waitFor(() =>
+            expect(graph.rows.slice(resent).map((row) => row.type)).toContain("setBranches"),
+        );
+        await expectRefused(
+            graph,
+            rowClick(graph, "branchAction", "deleteBranch", mine),
+            "the same rows after a theme change",
+        );
+        expect(
+            graph.rows
+                .slice(rows)
+                .filter((row) => row.type === "setBranches")
+                .map((row) => row.repoKey),
+            "the page or the theme was loaded again, and the rows lost their name",
+        ).toEqual([named, named]);
+        for (const type of ["branchAction", "deleteBranches"]) {
+            const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
                 graph,
-                rowClick(graph, "branchAction", "deleteBranch", mine),
-                "the same rows, sent once more",
-            );
-            const resent = graph.rows.length;
-            host.changeTheme?.();
-            await vi.waitFor(() =>
-                expect(graph.rows.slice(resent).map((row) => row.type)).toContain("setBranches"),
-            );
-            await expectRefused(
-                graph,
-                rowClick(graph, "branchAction", "deleteBranch", mine),
-                "the same rows after a theme change",
-            );
-            expect(
-                graph.rows
-                    .slice(rows)
-                    .filter((row) => row.type === "setBranches")
-                    .map((row) => row.repoKey),
-                "the page or the theme was loaded again, and the rows lost their name",
-            ).toEqual([named, named]);
-            for (const type of ["branchAction", "deleteBranches"]) {
-                const { repositoryRoot: _unnamed, ...unnamed } = rowClick(
-                    graph,
-                    type,
-                    "deleteBranch",
-                    mine,
-                ) as Record<string, unknown>;
-                await expectRefused(graph, unnamed, `${type}: a row that names no repository`);
-            }
-            await settle();
-            release();
+                type,
+                "deleteBranch",
+                mine,
+            ) as Record<string, unknown>;
+            await expectRefused(graph, unnamed, `${type}: a row that names no repository`);
+        }
+        await settle();
+        release();
 
-            expect(trace(theirs, before.theirs, views), "it ran in the other repository").toEqual(
-                [],
-            );
-            expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
-            expect(
-                graph.rows.slice(rows).filter((row) => row.append),
-                "commits of one repository were added to the list of another",
-            ).toEqual([]);
-        });
+        expect(trace(theirs, before.theirs, views), "it ran in the other repository").toEqual([]);
+        expect(stateOf(mine), "it ran in the repository the user saw").toEqual(before.mine);
+        expect(
+            graph.rows.slice(rows).filter((row) => row.append),
+            "commits of one repository were added to the list of another",
+        ).toEqual([]);
+    });
 
-        // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
-        it("does not reach it from the commit panel", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
-            const before = stateOf(theirs);
-            const release = await focusWithoutRows(theirs);
+    // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
+    it("does not reach it from the commit panel", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
+        const before = stateOf(theirs);
+        const release = await focusWithoutRows(theirs);
 
-            await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
-            await vi
-                .waitFor(() => expect(trace(theirs, before, views)).not.toEqual([]), {
-                    timeout: 4_000,
-                    interval: 200,
-                })
-                .catch(() => undefined);
-            release();
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+        await vi
+            .waitFor(() => expect(trace(theirs, before, views)).not.toEqual([]), {
+                timeout: 4_000,
+                interval: 200,
+            })
+            .catch(() => undefined);
+        release();
 
-            expect(trace(theirs, before, views), "it ran in the other repository").toEqual([]);
-        });
+        expect(trace(theirs, before, views), "it ran in the other repository").toEqual([]);
+    });
 
-        it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            git(mine, "branch", "only-here");
-            const { held, release } = holdNextBranchRead(mine);
-            void host.commands.get("intelligit.refresh")?.();
-            await held;
-            await focus(view, theirs);
-            release();
-            const { repoKey } = (await slowRows(view)) ?? {};
-            const before = stateOf(theirs);
+    it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        void host.commands.get("intelligit.refresh")?.();
+        await held;
+        await focus(view, theirs);
+        release();
+        const { repoKey } = (await slowRows(view)) ?? {};
+        const before = stateOf(theirs);
 
-            const old = {
-                ...rowClick(view, "branchAction", "deleteBranch", mine),
-                repositoryRoot: repoKey,
-            };
-            await expectRefused(view, old, "a row of the slow refresh");
-            await settle();
-            expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
+        await expectRefused(view, old, "a row of the slow refresh");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
 
-            await host.commands.get("intelligit.refresh")?.();
-            await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
-            await vi.waitFor(
-                () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
-                { timeout: SWITCH_WAIT_MS },
-            );
-        });
+        await host.commands.get("intelligit.refresh")?.();
+        await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
+        await vi.waitFor(
+            () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
+            { timeout: SWITCH_WAIT_MS },
+        );
+    });
 
-        it("does not reach it from the rows of a slow start", async () => {
-            const { mine, theirs } = twins();
-            git(mine, "branch", "only-here");
-            const { held, release } = holdNextBranchRead(mine);
-            const started = start(mine, theirs);
-            await held;
-            const view = dock("intelligit.commitGraph");
-            await view.send({ type: "ready" });
-            await focus(view, theirs);
-            release();
-            await started;
-            const { repoKey } = (await slowRows(view)) ?? {};
-            const before = stateOf(theirs);
-            host.agree = true;
+    it("does not reach it from the rows of a slow start", async () => {
+        const { mine, theirs } = twins();
+        git(mine, "branch", "only-here");
+        const { held, release } = holdNextBranchRead(mine);
+        const started = start(mine, theirs);
+        await held;
+        const view = dock("intelligit.commitGraph");
+        await view.send({ type: "ready" });
+        await focus(view, theirs);
+        release();
+        await started;
+        const { repoKey } = (await slowRows(view)) ?? {};
+        const before = stateOf(theirs);
+        host.agree = true;
 
-            const old = {
-                ...rowClick(view, "branchAction", "deleteBranch", mine),
-                repositoryRoot: repoKey,
-            };
-            await expectRefused(view, old, "a row of the slow start");
-            await settle();
-            expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
-        });
+        const old = {
+            ...rowClick(view, "branchAction", "deleteBranch", mine),
+            repositoryRoot: repoKey,
+        };
+        await expectRefused(view, old, "a row of the slow start");
+        await settle();
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
 
-        it("keeps the rows of a repository that was left and opened again usable", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            const { held, release } = holdNextBranchRead(mine);
-            const refreshed = host.commands.get("intelligit.refresh")?.();
-            await held;
-            await focus(view, theirs);
-            await focus(view, mine);
-            const before = stateOf(theirs);
+    it("keeps the rows of a repository that was left and opened again usable", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await focus(view, theirs);
+        await focus(view, mine);
+        const before = stateOf(theirs);
 
-            await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
-            await vi.waitFor(
-                () =>
-                    expect(stateOf(mine).refs, "the fresh rows were refused").not.toContain(
-                        "refs/heads/develop ",
-                    ),
-                { timeout: SWITCH_WAIT_MS },
-            );
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the fresh rows were refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: SWITCH_WAIT_MS },
+        );
 
-            // This read may have seen either repository, although the first one is active again.
-            await settle();
-            const rows = view.rows.length;
-            release();
-            await refreshed;
-            // A loaded CI runner can take longer than the default second to post these rows.
-            await vi.waitFor(
-                () => expect(view.rows.slice(rows).map((row) => row.type)).toContain("setBranches"),
-                { timeout: SWITCH_WAIT_MS },
-            );
+        // This read may have seen either repository, although the first one is active again.
+        await settle();
+        const rows = view.rows.length;
+        release();
+        await refreshed;
+        await settle();
+        // Depending on how the two changes interleave with it, the held read either brings rows,
+        // which a click must not use, or is dropped as stale and brings none. Both are safe; only
+        // rows it did bring can be clicked.
+        if (view.rows.slice(rows).some((row) => row.type === "setBranches")) {
             await expectRefused(
                 view,
                 rowClick(view, "branchAction", "deleteBranch", mine, "feature"),
                 "a row read across two changes",
             );
-            expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
-        });
+        }
+        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
+    });
 
-        it.each([
-            ["another repository became active", false],
-            ["another repository was active in between", true],
-        ])("adds no commits that were asked for before %s", async (_, back) => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            let asked = false;
-            let answer = (): void => undefined;
-            const answered = new Promise<void>((resolve) => (answer = resolve));
-            // Git gets its turn only after the change, so it reads whatever is active then.
-            vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
-                this: GitOps,
-                ...args: Parameters<GitOps["getLog"]>
-            ) {
-                if (args[3]) {
-                    asked = true;
-                    await answered;
-                }
-                return readLog.apply(this, args);
+    it.each([
+        ["another repository became active", false],
+        ["another repository was active in between", true],
+    ])("adds no commits that were asked for before %s", async (_, back) => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        let asked = false;
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        // Git gets its turn only after the change, so it reads whatever is active then.
+        vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
+            this: GitOps,
+            ...args: Parameters<GitOps["getLog"]>
+        ) {
+            if (args[3]) {
+                asked = true;
+                await answered;
+            }
+            return readLog.apply(this, args);
+        });
+        const more = view.send({ type: "loadMore" });
+        await vi.waitFor(() => expect(asked).toBe(true));
+        const release = await focusWithoutRows(theirs);
+        if (back) await focus(view, mine);
+        const rows = view.rows.length;
+        answer();
+        await more;
+        await settle();
+
+        expect(view.rows.slice(rows).filter((row) => row.append)).toEqual([]);
+        release();
+    });
+
+    it("loads more again after the other repository could not be read", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { Uri } = await import("vscode");
+        const read = vi
+            .spyOn(GitOps.prototype, "getBranches")
+            .mockRejectedValueOnce(new Error("unreadable"));
+        host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+        await vi.waitFor(() => expect(read).toHaveBeenCalled());
+        await settle();
+        const rows = view.rows.length;
+        await view.send({ type: "loadMore" });
+        expect(view.rows.slice(rows), "commits of the other one were added").toEqual([]);
+
+        host.openEditor?.({ document: { uri: Uri.file(path.join(mine, "file.txt")) } });
+        // A page that replaces the list also ends the wait of the view for more commits.
+        await vi.waitFor(
+            () =>
+                expect(view.rows.slice(rows).filter((row) => row.type === "loadCommits")).toEqual([
+                    expect.objectContaining({ append: false }),
+                ]),
+            { timeout: SWITCH_WAIT_MS },
+        );
+        await view.send({ type: "loadMore" });
+        expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
+    });
+
+    it("control: works after the same repository was selected again during a refresh", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const { held, release } = holdNextBranchRead(mine);
+        const refreshed = host.commands.get("intelligit.refresh")?.();
+        await held;
+        await host.commands.get("intelligit.selectRepository")?.();
+        release();
+        await refreshed;
+        await settle();
+
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
+        await vi.waitFor(
+            () =>
+                expect(stateOf(mine).refs, "the click was refused").not.toContain(
+                    "refs/heads/develop ",
+                ),
+            { timeout: SWITCH_WAIT_MS },
+        );
+        expect(stateOf(theirs).refs, "the other one was selected").toContain("refs/heads/develop ");
+    });
+
+    it("control: works while its repository stays active", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        git(mine, "branch", "extra");
+        const before = stateOf(theirs);
+        const works = async (click: object, name: string, done: () => boolean): Promise<void> => {
+            await view.send(click);
+            await vi.waitFor(() => expect(done(), `${name} did nothing`).toBe(true), {
+                timeout: SWITCH_WAIT_MS,
+                interval: 200,
             });
-            const more = view.send({ type: "loadMore" });
-            await vi.waitFor(() => expect(asked).toBe(true));
-            const release = await focusWithoutRows(theirs);
-            if (back) await focus(view, mine);
-            const rows = view.rows.length;
-            answer();
-            await more;
-            await settle();
+        };
+        const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
 
-            expect(view.rows.slice(rows).filter((row) => row.append)).toEqual([]);
-            release();
-        });
-
-        it("loads more again after the other repository could not be read", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            const { Uri } = await import("vscode");
-            const read = vi
-                .spyOn(GitOps.prototype, "getBranches")
-                .mockRejectedValueOnce(new Error("unreadable"));
-            host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
-            await vi.waitFor(() => expect(read).toHaveBeenCalled());
-            await settle();
-            const rows = view.rows.length;
-            await view.send({ type: "loadMore" });
-            expect(view.rows.slice(rows), "commits of the other one were added").toEqual([]);
-
-            host.openEditor?.({ document: { uri: Uri.file(path.join(mine, "file.txt")) } });
-            // A page that replaces the list also ends the wait of the view for more commits.
-            await vi.waitFor(
-                () =>
-                    expect(
-                        view.rows.slice(rows).filter((row) => row.type === "loadCommits"),
-                    ).toEqual([expect.objectContaining({ append: false })]),
-                { timeout: SWITCH_WAIT_MS },
-            );
-            await view.send({ type: "loadMore" });
-            expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
-        });
-
-        it("control: works after the same repository was selected again during a refresh", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            const { held, release } = holdNextBranchRead(mine);
-            const refreshed = host.commands.get("intelligit.refresh")?.();
-            await held;
-            await host.commands.get("intelligit.selectRepository")?.();
-            release();
-            await refreshed;
-            await settle();
-
-            await view.send(rowClick(view, "branchAction", "deleteBranch", mine));
-            await vi.waitFor(
-                () =>
-                    expect(stateOf(mine).refs, "the click was refused").not.toContain(
-                        "refs/heads/develop ",
-                    ),
-                { timeout: SWITCH_WAIT_MS },
-            );
-            expect(stateOf(theirs).refs, "the other one was selected").toContain(
-                "refs/heads/develop ",
-            );
-        });
-
-        it("control: works while its repository stays active", async () => {
-            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
-            const [view] = views;
-            git(mine, "branch", "extra");
-            const before = stateOf(theirs);
-            const works = async (
-                click: object,
-                name: string,
-                done: () => boolean,
-            ): Promise<void> => {
-                await view.send(click);
-                await vi.waitFor(() => expect(done(), `${name} did nothing`).toBe(true), {
-                    timeout: SWITCH_WAIT_MS,
-                    interval: 200,
-                });
-            };
-            const has = (branch: string) => stateOf(mine).refs.includes(`refs/heads/${branch} `);
-
-            const rowsBeforeDelete = view.rows.length;
-            await works(
-                rowClick(view, "branchAction", "deleteBranch", mine, "extra"),
-                "branchAction on the first rows",
-                () => !has("extra"),
-            );
-            // The delete reloads the list. Asking for more before that page arrives races with it, and
-            // on a loaded runner the reload can land last and replace the page Load More added.
-            await vi.waitFor(
-                () =>
-                    expect(
-                        view.rows
-                            .slice(rowsBeforeDelete)
-                            .some((row) => row.type === "loadCommits" && !row.append),
-                    ).toBe(true),
-                { timeout: SWITCH_WAIT_MS },
-            );
-            await view.send({ type: "loadMore" });
-            expect(newest(view, "loadCommits")?.append, "no more commits were loaded").toBe(true);
-            // The rows a file watcher refresh brings must name their repository too.
-            git(mine, "branch", "watched");
-            refsChanged(mine);
-            await vi.waitFor(
-                () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("watched"),
-                { timeout: SWITCH_WAIT_MS },
-            );
-            await works(
-                rowClick(view, "branchAction", "deleteBranch", mine, "watched"),
-                "branchAction",
-                () => !has("watched"),
-            );
-            await works(
-                rowClick(view, "deleteBranches", "deleteBranches", mine),
-                "deleteBranches",
-                () => !has("develop"),
-            );
-            await works(
-                rowClick(view, "worktreeAction", "delete", mine),
-                "worktreeAction",
-                () => !stateOf(mine).worktrees.includes("-tree"),
-            );
-            await works(rowClick(view, "commitAction", "revertCommit", mine), "commitAction", () =>
-                git(mine, "log", "-1", "--format=%s").startsWith("Revert"),
-            );
-            expect(stateOf(theirs)).toEqual(before);
-        });
-    },
-);
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "extra"),
+            "branchAction on the first rows",
+            () => !has("extra"),
+        );
+        // The delete and the file watcher reload the list, and Load More waits while a reload is
+        // running, so ask again until a page is added, as scrolling to the end again would.
+        await vi.waitFor(
+            async () => {
+                const before = view.rows.length;
+                await view.send({ type: "loadMore" });
+                expect(
+                    view.rows.slice(before).some((row) => row.type === "loadCommits" && row.append),
+                    "no more commits were loaded",
+                ).toBe(true);
+            },
+            { timeout: SWITCH_WAIT_MS, interval: 200 },
+        );
+        // The rows a file watcher refresh brings must name their repository too.
+        git(mine, "branch", "watched");
+        refsChanged(mine);
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("watched"),
+            { timeout: SWITCH_WAIT_MS },
+        );
+        await works(
+            rowClick(view, "branchAction", "deleteBranch", mine, "watched"),
+            "branchAction",
+            () => !has("watched"),
+        );
+        await works(
+            rowClick(view, "deleteBranches", "deleteBranches", mine),
+            "deleteBranches",
+            () => !has("develop"),
+        );
+        await works(
+            rowClick(view, "worktreeAction", "delete", mine),
+            "worktreeAction",
+            () => !stateOf(mine).worktrees.includes("-tree"),
+        );
+        await works(rowClick(view, "commitAction", "revertCommit", mine), "commitAction", () =>
+            git(mine, "log", "-1", "--format=%s").startsWith("Revert"),
+        );
+        expect(stateOf(theirs)).toEqual(before);
+    });
+});
