@@ -44,9 +44,18 @@ export interface CommitFileDiffDeps {
 
 type BranchDeleteSelection = Array<Branch | string>;
 
-/** Extracts a branch name from current and legacy bulk-delete event payloads. */
-function getBranchSelectionName(branch: Branch | string): string {
-    return typeof branch === "string" ? branch : branch.name;
+/** A bulk-delete selection's name and, when the row carried it, its kind. */
+interface BranchSelection {
+    name: string;
+    isRemote?: boolean;
+}
+
+/** Reads current and legacy bulk-delete event payloads; legacy names carry no kind. */
+function readBranchSelection(branch: Branch | string): BranchSelection {
+    if (typeof branch === "string") return { name: branch };
+    return typeof branch.isRemote === "boolean"
+        ? { name: branch.name, isRemote: branch.isRemote }
+        : { name: branch.name };
 }
 
 /**
@@ -229,13 +238,26 @@ export function registerRepositoryViewEvents(
      * forged webview payloads are rejected before Git operations run.
      */
     const forwardDeleteBranches = (branches: BranchDeleteSelection): void => {
-        const requestedNames = Array.from(new Set(branches.map(getBranchSelectionName)));
-        const selected = requestedNames
-            .map((name) => getCurrentBranches().find((branch) => branch.name === name))
-            .filter((branch): branch is Branch => Boolean(branch));
-        if (selected.length !== requestedNames.length) {
-            const found = new Set(selected.map((branch) => branch.name));
-            const missing = requestedNames.filter((name) => !found.has(name));
+        const requested = Array.from(
+            new Map(
+                branches
+                    .map(readBranchSelection)
+                    .map((selection) => [`${selection.isRemote}:${selection.name}`, selection]),
+            ).values(),
+        );
+        // A row's kind keeps a local branch named like a remote branch (`origin/main`) apart.
+        const resolved = requested.map((selection) =>
+            getCurrentBranches().find(
+                (branch) =>
+                    branch.name === selection.name &&
+                    (selection.isRemote === undefined || branch.isRemote === selection.isRemote),
+            ),
+        );
+        const selected = resolved.filter((branch): branch is Branch => Boolean(branch));
+        if (selected.length !== requested.length) {
+            const missing = requested
+                .filter((_selection, index) => !resolved[index])
+                .map((selection) => selection.name);
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Cannot delete missing branch(es): {branches}", {
                     branches: missing.join(", "),

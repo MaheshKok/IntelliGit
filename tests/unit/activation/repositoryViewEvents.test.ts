@@ -393,6 +393,7 @@ describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
 describe("registerRepositoryViewEvents branch actions", () => {
     it("passes the branch kind on when a local branch shares a remote branch's name", async () => {
         const branchAction = fakeEmitter<unknown>();
+        const deleteBranches = fakeEmitter<unknown>();
         const fakeProvider = () => ({
             onCommitSelected: fakeEmitter<string>().event,
             onBranchFilterChanged: fakeEmitter<string | null>().event,
@@ -419,6 +420,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
             commitGraph: {
                 ...fakeProvider(),
                 onBranchAction: branchAction.event,
+                onDeleteBranches: deleteBranches.event,
             } as unknown as CommitGraphViewProvider,
             sidebarGraph: fakeProvider() as unknown as CommitGraphViewProvider,
             commitPanel: {
@@ -450,6 +452,9 @@ describe("registerRepositoryViewEvents branch actions", () => {
         });
         await Promise.resolve();
 
+        deleteBranches.fire([{ ...remote }]);
+        await Promise.resolve();
+
         // The command looks the branch up in Git again by name and kind.
         expect(vscodeMock.commands.executeCommand.mock.calls).toEqual([
             [
@@ -460,6 +465,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
                 "intelligit.renameBranch",
                 { branch: { name: "origin/feature", isRemote: false }, repositoryRoot: "/repo" },
             ],
+            ["intelligit.deleteBranches", { branches: [remote], repositoryRoot: "/repo" }],
         ]);
     });
 });

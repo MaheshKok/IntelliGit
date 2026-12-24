@@ -47,7 +47,7 @@ function renderWorktrees(): {
             filterNeedle=""
             locals={[]}
             remotes={[]}
-            selectedBranchNames={new Set()}
+            selectedBranchKeys={new Set()}
             onSelectBranch={vi.fn()}
             onClearSelectedBranches={vi.fn()}
             onToggleSection={vi.fn()}

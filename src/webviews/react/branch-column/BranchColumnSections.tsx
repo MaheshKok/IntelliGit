@@ -4,7 +4,7 @@
 
 import React from "react";
 import type { Branch, GitWorktree, ThemeFolderIconMap, ThemeTreeIcon } from "../../../types";
-import type { WorktreeAction } from "../../protocol/commitGraphTypes";
+import type { BranchRef, WorktreeAction } from "../../protocol/commitGraphTypes";
 import { renderHighlightedLabel } from "./highlight";
 import type { RemoteGroup, TreeNode } from "./types";
 import { BranchTreeNodeRow } from "./components/BranchTreeNodeRow";
@@ -41,7 +41,7 @@ export interface BranchColumnSectionsProps {
     filterNeedle: string;
     locals: Branch[];
     remotes: Branch[];
-    selectedBranchNames: Set<string>;
+    selectedBranchKeys: Set<string>;
     folderIcon?: ThemeTreeIcon;
     folderExpandedIcon?: ThemeTreeIcon;
     folderIconsByName?: ThemeFolderIconMap;
@@ -49,7 +49,7 @@ export interface BranchColumnSectionsProps {
     onClearSelectedBranches: () => void;
     onToggleSection: (key: string) => void;
     onToggleFolder: (key: string) => void;
-    onBranchClick: (event: React.MouseEvent, branchName: string) => void;
+    onBranchClick: (event: React.MouseEvent, branch: BranchRef) => void;
     onBranchContextMenu: (event: React.MouseEvent, branch: Branch) => void;
     onOpenBranchContextMenuFromRow: (row: HTMLElement, branch: Branch) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
@@ -70,7 +70,7 @@ export function BranchColumnSections({
     filterNeedle,
     locals,
     remotes,
-    selectedBranchNames,
+    selectedBranchKeys,
     folderIcon,
     folderExpandedIcon,
     folderIconsByName,
@@ -139,7 +139,7 @@ export function BranchColumnSections({
                                 node={node}
                                 depth={0}
                                 selectedBranch={selectedBranch}
-                                selectedBranchNames={selectedBranchNames}
+                                selectedBranchKeys={selectedBranchKeys}
                                 expandedFolders={expandedFolders}
                                 onSelectBranch={onSelectBranch}
                                 onBranchClick={onBranchClick}
@@ -191,7 +191,7 @@ export function BranchColumnSections({
                                                 node={node}
                                                 depth={1}
                                                 selectedBranch={selectedBranch}
-                                                selectedBranchNames={selectedBranchNames}
+                                                selectedBranchKeys={selectedBranchKeys}
                                                 expandedFolders={expandedFolders}
                                                 onSelectBranch={onSelectBranch}
                                                 onBranchClick={onBranchClick}

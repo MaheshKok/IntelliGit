@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The menu of a remote branch no longer shows **Update**, which did nothing when clicked.
 - For your current branch's own remote branch, the menu no longer offers **Checkout** and **Checkout and Rebase**, which only checked out the branch you were already on.
-- A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first.
+- A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first. Selecting several branches and deleting them keeps them apart too.
+- The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
 
 ## [0.43.69] - 2026-12-23
 
