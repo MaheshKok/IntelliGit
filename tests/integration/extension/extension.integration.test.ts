@@ -2856,7 +2856,7 @@ describe("extension integration", () => {
         await activate(context);
 
         executorRun.mockImplementation(async (args: string[]) => {
-            if (args[0] === "merge" && args[1] === "feature-local") {
+            if (args[0] === "merge" && args[1] === "refs/heads/feature-local") {
                 throw new Error("merge conflict");
             }
             return defaultExecutorRunImpl(args);
@@ -4806,10 +4806,12 @@ describe("extension integration", () => {
         executorRun.mockImplementation(async (args: string[]) => {
             if (args[0] === "checkout" && args[1] === "broken-branch")
                 throw new Error("checkout boom");
-            if (args[0] === "rebase" && args[1] === "fail-rebase") throw new Error("rebase boom");
-            if (args[0] === "merge" && args[1] === "fail-merge") throw new Error("merge boom");
+            if (args[0] === "rebase" && args[1] === "refs/heads/fail-rebase")
+                throw new Error("rebase boom");
+            if (args[0] === "merge" && args[1] === "refs/heads/fail-merge")
+                throw new Error("merge boom");
             if (args[0] === "fetch") throw new Error("fetch boom");
-            if (args[0] === "push" && args[2]?.startsWith("force-fail"))
+            if (args[0] === "push" && args[2]?.startsWith("refs/heads/force-fail"))
                 throw new Error("push boom");
             if (args[0] === "branch" && args[1] === "-m" && args[2] === "fail-rename") {
                 throw new Error("rename boom");
