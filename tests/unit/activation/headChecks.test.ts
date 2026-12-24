@@ -487,9 +487,10 @@ describe("registerHeadChecks commands", () => {
             for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
         }
 
-        /** Turns the event loop until `done` (the claim's folder writes are real disk I/O), at most 1000 turns. */
+        /** Turns the event loop until `done` (the claim's folder writes are real disk I/O), at most 10 seconds. */
         async function until(done: () => boolean): Promise<void> {
-            for (let i = 0; i < 1000 && !done(); i += 1) {
+            const end = Date.now() + 10_000;
+            while (Date.now() < end && !done()) {
                 await new Promise((r) => setImmediate(r));
             }
         }

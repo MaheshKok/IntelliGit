@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.70] - 2026-12-23
+
+### Fixed
+
+- Deleting several branches at once now asks first and lists every branch it would delete, those on the server as `origin/name`. Before, they were deleted right away, also on the server. You can delete up to 20 branches at once; with more, nothing is deleted and a message says so.
+
 ## [0.43.69] - 2026-12-23
 
 ### Fixed
