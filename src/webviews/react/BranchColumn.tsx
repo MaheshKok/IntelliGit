@@ -240,6 +240,10 @@ export function BranchColumn({
                 : undefined,
         [branchesByKey],
     );
+    const getLocalBranch = useCallback(
+        (name: string): Branch | undefined => branchesByKey.get(branchKey(name, false)),
+        [branchesByKey],
+    );
 
     const actualCurrent = useMemo(() => branches.find((b) => b.isCurrent), [branches]);
     const currentBranchName = actualCurrent?.name ?? "HEAD";
@@ -461,6 +465,7 @@ export function BranchColumn({
                             ? getBulkBranchMenuItems()
                             : getBranchMenuItems(contextMenu.branch, currentBranchName, {
                                   upstream: getUpstream(contextMenu.branch),
+                                  localBranch: getLocalBranch,
                               })
                     }
                     minWidth={310}

@@ -184,25 +184,20 @@ function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknow
         });
 }
 
-/** Fetches one remote branch into a private ref; `undefined` means the failure was reported. */
-async function fetchUpstream(
-    deps: BranchSyncDeps,
-    selected: Branch,
-    upstream: RemoteBranchTarget,
-): Promise<string | undefined> {
-    try {
-        return await runWithNotificationProgress(
-            vscode.l10n.t("Fetching {branch}...", { branch: upstream.trackingName }),
-            () =>
-                deps.gitOps.fetchRemoteBranch(
-                    assertValidRemoteName(upstream.remote),
-                    assertValidBranchName(upstream.remoteBranch, "remote branch name"),
-                ),
-        );
-    } catch (error) {
-        offerCheckoutOnly(deps, selected, error);
-        return undefined;
-    }
+/** Fetches one remote branch into a private ref and returns the fetched commit. */
+function fetchUpstream(deps: BranchSyncDeps, upstream: RemoteBranchTarget): Promise<string> {
+    return deps.gitOps.fetchRemoteBranch(
+        assertValidRemoteName(upstream.remote),
+        assertValidBranchName(upstream.remoteBranch, "remote branch name"),
+    );
+}
+
+/** One progress notification for the whole fetch-then-checkout, so toasts do not stack up. */
+function withCheckoutProgress<T>(branch: string, task: () => Promise<T>): Promise<T> {
+    return runWithNotificationProgress(
+        vscode.l10n.t("Checking out and updating {branch}...", { branch }),
+        task,
+    );
 }
 
 /** Reports the gated fast-forward and checkout, then integrates a diverged branch through Pull. */
@@ -211,24 +206,33 @@ async function updateAndCheckout(
     selected: Branch,
     plan: Extract<CheckoutUpdatePlan, { kind: "update" }>,
 ): Promise<void> {
-    const fetchedTip = await fetchUpstream(deps, selected, plan.upstream);
-    if (!fetchedTip) return;
     const values = { branch: plan.branch, upstream: plan.upstream.trackingName };
-    let result: FastForwardCheckoutResult;
-    try {
-        result = await runWithNotificationProgress(
-            vscode.l10n.t("Checking out {branch}...", values),
-            () => deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip),
-        );
-    } catch (error) {
-        result = { kind: "failed", phase: "fast-forward", fastForwarded: false, error };
+    const result = await withCheckoutProgress(
+        plan.branch,
+        async (): Promise<{ fetchError: unknown } | FastForwardCheckoutResult> => {
+            let fetchedTip: string;
+            try {
+                fetchedTip = await fetchUpstream(deps, plan.upstream);
+            } catch (fetchError) {
+                return { fetchError };
+            }
+            try {
+                return await deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip);
+            } catch (error) {
+                return { kind: "failed", phase: "fast-forward", fastForwarded: false, error };
+            }
+        },
+    );
+    if ("fetchError" in result) {
+        offerCheckoutOnly(deps, selected, result.fetchError);
+        return;
     }
     if (result.kind === "diverged") {
         // Pull refreshes once when it runs; a refused or cancelled Pull still leaves a new checkout.
-        const outcome = await pullFromPanel(pullDeps(deps, plan.upstream.trackingName), {
+        const pull = await pullFromPanel(pullDeps(deps, plan.upstream.trackingName), {
             source: { kind: "fetchedUpstream" },
         });
-        if (outcome === "not-started") await deps.refreshRepository();
+        if (pull === "not-started") await deps.refreshRepository();
         return;
     }
     if (result.kind === "checked-out") {
@@ -276,26 +280,48 @@ async function createAndCheckout(
     deps: BranchSyncDeps,
     plan: Extract<CheckoutUpdatePlan, { kind: "create" }>,
 ): Promise<void> {
-    const fetchedTip = await fetchUpstream(deps, plan.remoteRow, plan.upstream);
-    if (!fetchedTip) return;
-    try {
-        const result = await checkoutBranch(
-            plan.remoteRow,
-            deps.getCurrentBranches(),
-            deps.executor,
-        );
-        if (result.kind === "openWorktree") {
-            await deps.openWorktree(result.branch, result.path);
-            return;
-        }
-        showTimedInformationMessage(
-            vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-        );
-    } catch (error) {
+    const outcome = await withCheckoutProgress(
+        getLocalNameFromRemote(plan.remoteRow.name),
+        async (): Promise<
+            | { fetchError: unknown }
+            | { checkoutError: unknown }
+            | Awaited<ReturnType<typeof checkoutBranch>>
+        > => {
+            try {
+                await fetchUpstream(deps, plan.upstream);
+            } catch (fetchError) {
+                return { fetchError };
+            }
+            try {
+                return await checkoutBranch(
+                    plan.remoteRow,
+                    deps.getCurrentBranches(),
+                    deps.executor,
+                );
+            } catch (checkoutError) {
+                return { checkoutError };
+            }
+        },
+    );
+    if ("fetchError" in outcome) {
+        offerCheckoutOnly(deps, plan.remoteRow, outcome.fetchError);
+        return;
+    }
+    if ("checkoutError" in outcome) {
         void vscode.window.showErrorMessage(
-            vscode.l10n.t("Checkout failed: {message}", { message: getErrorMessage(error) }),
+            vscode.l10n.t("Checkout failed: {message}", {
+                message: getErrorMessage(outcome.checkoutError),
+            }),
+        );
+    } else if (outcome.kind === "openWorktree") {
+        await deps.openWorktree(outcome.branch, outcome.path);
+        return;
+    } else {
+        showTimedInformationMessage(
+            vscode.l10n.t("Checked out {branch}", { branch: outcome.branch }),
         );
     }
+    // The fetch already moved the remote-tracking branch.
     await deps.refreshRepository();
 }
 

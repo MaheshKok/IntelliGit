@@ -41,6 +41,11 @@ export function parseUpstreamBranchAction(action: string): BranchAction | undefi
 export interface BranchMenuOptions {
     /** Remote-tracking branch the selected local branch tracks, when it is in the branch list. */
     upstream?: Branch;
+    /**
+     * Looks up a local branch by name, so a remote branch's menu knows which local branch Checkout
+     * and Update would use. Without it, that row is offered and the host decides.
+     */
+    localBranch?: (name: string) => Branch | undefined;
     /** Platform used for shortcut labels and keys; defaults to the webview's platform. */
     isMac?: boolean;
 }
@@ -143,6 +148,11 @@ function composeGroups<A extends string>(groups: readonly MenuEntry<A>[][]): Men
     return items;
 }
 
+/** Whether a local branch is checked out in a worktree other than this window's. */
+function isCheckedOutElsewhere(branch: Branch): boolean {
+    return branch.isCheckedOutInWorktree === true && branch.isCurrentWorktree !== true;
+}
+
 /** The local name a remote branch checks out as, matching the host's checkout rule. */
 function remoteLocalName(remote: Branch): string {
     const prefix = remote.remote ? `${remote.remote}/` : undefined;
@@ -205,12 +215,20 @@ function getRemoteBranchMenuItems<A extends string>(
     currentBranchName: string,
     isMac: boolean,
     action: (value: BranchAction) => A,
+    localBranch?: BranchMenuOptions["localBranch"],
 ): MenuEntry<A>[] {
     const current = quoted(currentBranchName);
     const selected = quoted(remote.name);
     // Checkout resolves a remote branch to the local branch of the same name, so for the current
     // branch's own remote these rows would only check out what is already checked out.
     const checksOutCurrent = remoteLocalName(remote) === currentBranchName;
+    // Checkout and Update updates that same-name local branch from this remote branch, so it is
+    // offered only when the local branch is missing or tracks exactly this remote branch, and is
+    // not checked out in another worktree.
+    const local = localBranch?.(remoteLocalName(remote));
+    const canCheckoutAndUpdate =
+        !checksOutCurrent &&
+        (!local || (local.upstream === remote.name && !isCheckedOutElsewhere(local)));
     const checkoutGroup: MenuEntry<A>[] = [
         ...(checksOutCurrent
             ? []
@@ -227,6 +245,9 @@ function getRemoteBranchMenuItems<A extends string>(
                       action: action("checkoutAndRebase"),
                   },
               ]),
+        ...(canCheckoutAndUpdate
+            ? [{ label: t("branch.menu.checkoutAndUpdate"), action: action("checkoutAndUpdate") }]
+            : []),
     ];
     const compareGroup: MenuEntry<A>[] = [];
     const integrateGroup: MenuEntry<A>[] = [
@@ -245,7 +266,16 @@ function getRemoteBranchMenuItems<A extends string>(
             action: action("createWorktreeFromBranch"),
         },
     ];
-    const pullGroup: MenuEntry<A>[] = [];
+    const pullGroup: MenuEntry<A>[] = [
+        {
+            label: t("branch.menu.pullIntoUsingRebase", { branch: current }),
+            action: action("pullIntoCurrentWithRebase"),
+        },
+        {
+            label: t("branch.menu.pullIntoUsingMerge", { branch: current }),
+            action: action("pullIntoCurrentWithMerge"),
+        },
+    ];
     const deleteGroup: MenuEntry<A>[] = [
         {
             label: t("branch.menu.delete"),
@@ -283,7 +313,13 @@ export function getBranchMenuItems(
 ): BranchMenuItem[] {
     const isMac = options.isMac ?? isMacWebview;
     if (branch.isRemote) {
-        return getRemoteBranchMenuItems(branch, currentBranchName, isMac, (action) => action);
+        return getRemoteBranchMenuItems(
+            branch,
+            currentBranchName,
+            isMac,
+            (action) => action,
+            options.localBranch,
+        );
     }
 
     const current = quoted(currentBranchName);
@@ -299,6 +335,7 @@ export function getBranchMenuItems(
                       currentBranchName,
                       isMac,
                       (action): UpstreamBranchAction => `${UPSTREAM_ACTION_PREFIX}${action}`,
+                      options.localBranch,
                   ),
               },
           ]
@@ -332,10 +369,9 @@ export function getBranchMenuItems(
         ]);
     }
 
-    const isCheckedOutElsewhere =
-        branch.isCheckedOutInWorktree === true && branch.isCurrentWorktree !== true;
+    const checkedOutElsewhere = isCheckedOutElsewhere(branch);
     const worktreeGroup: BranchMenuItem[] =
-        isCheckedOutElsewhere && branch.worktreePath
+        checkedOutElsewhere && branch.worktreePath
             ? [{ label: t("branch.menu.openWorktree"), action: "openWorktree" }]
             : !branch.isCheckedOutInWorktree
               ? [
@@ -345,7 +381,7 @@ export function getBranchMenuItems(
                     },
                 ]
               : [];
-    const mutationGroup: BranchMenuItem[] = isCheckedOutElsewhere
+    const mutationGroup: BranchMenuItem[] = checkedOutElsewhere
         ? []
         : [
               renameItem,
@@ -363,6 +399,10 @@ export function getBranchMenuItems(
             label: t("branch.menu.checkoutAndRebase", { branch: current }),
             action: "checkoutAndRebase",
         },
+        // Updating needs the upstream ref, and a branch checked out elsewhere cannot be checked out.
+        ...(upstream && !checkedOutElsewhere
+            ? [{ label: t("branch.menu.checkoutAndUpdate"), action: "checkoutAndUpdate" as const }]
+            : []),
     ];
     const compareGroup: BranchMenuItem[] = [];
     const integrateGroup: BranchMenuItem[] = [
