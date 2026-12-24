@@ -8,6 +8,7 @@ import {
     isBranchAction,
     isWorktreeAction,
     type BranchAction,
+    type BranchActionTarget,
     type BranchRef,
     type WorktreeAction,
 } from "../protocol/commitGraphTypes";
@@ -36,8 +37,11 @@ interface Props {
     worktrees?: GitWorktree[];
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
-    /** Receives the branch's kind too: a local branch may share a remote branch's short name. */
-    onBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    /**
+     * Receives the branch's kind, since a local branch may share a remote branch's short name, and
+     * the commit its row showed.
+     */
+    onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
     folderIcon?: ThemeTreeIcon;

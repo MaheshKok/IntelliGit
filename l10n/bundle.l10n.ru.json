@@ -897,6 +897,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "Выбранный коммит не опубликован, но восстановить метаданные выбора не удалось. Проверьте выбор перед повторной попыткой.",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "Выбранные изменения не добавлены в индекс, но восстановить метаданные выбора не удалось. Проверьте выбор перед повторной попыткой.",
     "The requested repository is no longer available. Select it again before running branch actions.": "Запрошенный репозиторий больше недоступен. Выберите его снова перед операциями с ветками.",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "На сервере в этой ветке есть коммиты, которые вы, возможно, ещё не видели, поэтому она не удалена. Сначала получите и проверьте их.",
     "The selected branch is no longer available. Refresh the repository and try again.": "Выбранная ветка больше недоступна. Обновите репозиторий и повторите попытку.",
     "The selected worktree is no longer available. Refresh the repository and try again.": "Выбранный worktree больше недоступен. Обновите репозиторий и повторите попытку.",
     "Branch action failed: {message}": "Операция с веткой не удалась: {message}",

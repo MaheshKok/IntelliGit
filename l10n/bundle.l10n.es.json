@@ -897,6 +897,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "El commit seleccionado no se publicó, pero no se pudieron restaurar sus metadatos de selección. Revise la selección antes de volver a intentarlo.",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "Los cambios seleccionados no se añadieron al índice, pero no se pudieron restaurar sus metadatos de selección. Revise la selección antes de volver a intentarlo.",
     "The requested repository is no longer available. Select it again before running branch actions.": "El repositorio solicitado ya no está disponible. Vuelva a seleccionarlo antes de ejecutar acciones de rama.",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "La rama tiene en el servidor commits que quizá no haya visto, por lo que no se eliminó. Primero obténgalos y revíselos.",
     "The selected branch is no longer available. Refresh the repository and try again.": "La rama seleccionada ya no está disponible. Actualice el repositorio y vuelva a intentarlo.",
     "The selected worktree is no longer available. Refresh the repository and try again.": "El worktree seleccionado ya no está disponible. Actualice el repositorio y vuelva a intentarlo.",
     "Branch action failed: {message}": "Error en la acción de rama: {message}",

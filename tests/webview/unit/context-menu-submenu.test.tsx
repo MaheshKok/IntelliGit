@@ -219,6 +219,27 @@ describe("ContextMenu nested menus", () => {
         unmount(root, container);
     });
 
+    it("returns focus to the row when scrolling closes a keyboard-opened nested menu", () => {
+        const { root, container } = renderMenu({ focusFirstItem: true });
+        act(() => {
+            vi.runAllTimers();
+        });
+        row("Tracked Branch").focus();
+        key(row("Tracked Branch"), { key: "ArrowRight" });
+        act(() => {
+            vi.runAllTimers();
+        });
+        expect(document.activeElement).toBe(row("Pull"));
+
+        act(() => {
+            row("Checkout").parentElement?.dispatchEvent(new Event("scroll"));
+        });
+        expect(rows().some((candidate) => candidate.textContent === "Pull")).toBe(false);
+        expect(document.activeElement).toBe(row("Tracked Branch"));
+
+        unmount(root, container);
+    });
+
     it("runs a shortcut for the level that has focus", () => {
         const { root, container, onSelect } = renderMenu({ focusFirstItem: true });
         act(() => {

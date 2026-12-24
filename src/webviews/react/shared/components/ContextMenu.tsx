@@ -371,25 +371,31 @@ function MenuLevel({
         }
     }, []);
 
+    /**
+     * Replaces the open nested menu. Focus inside the one that closes goes back to its row, as
+     * Escape does, so the keys keep working.
+     */
+    const replaceOpen = useCallback((next: OpenSubmenu | null) => {
+        const active = document.activeElement;
+        if (
+            active &&
+            ref.current?.contains(active) &&
+            active.closest("[data-menu-level]") !== ref.current
+        ) {
+            openRow.current?.focus({ preventScroll: true });
+        }
+        setOpen(next);
+    }, []);
+
     const scheduleOpen = useCallback(
         (next: OpenSubmenu | null) => {
             clearHoverTimer();
             hoverTimer.current = setTimeout(() => {
                 hoverTimer.current = null;
-                // Focus inside the nested menu the pointer is closing goes back to its row, as
-                // Escape does, so the keys keep working.
-                const active = document.activeElement;
-                if (
-                    active &&
-                    ref.current?.contains(active) &&
-                    active.closest("[data-menu-level]") !== ref.current
-                ) {
-                    openRow.current?.focus();
-                }
-                setOpen(next);
+                replaceOpen(next);
             }, SUBMENU_HOVER_DELAY_MS);
         },
-        [clearHoverTimer],
+        [clearHoverTimer, replaceOpen],
     );
 
     const openNow = useCallback(
@@ -513,7 +519,7 @@ function MenuLevel({
             onKeyDown={handleKeyDown}
             onMouseEnter={onPointerEnterLevel}
             // The open nested menu hangs from a row that scrolling just moved.
-            onScroll={open ? () => setOpen(null) : undefined}
+            onScroll={open ? () => replaceOpen(null) : undefined}
         >
             {items.map((item, i) => {
                 if (item.separator) {

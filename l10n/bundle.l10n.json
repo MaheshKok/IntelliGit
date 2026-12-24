@@ -906,6 +906,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.",
     "The requested repository is no longer available. Select it again before running branch actions.": "The requested repository is no longer available. Select it again before running branch actions.",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.",
     "The selected branch is no longer available. Refresh the repository and try again.": "The selected branch is no longer available. Refresh the repository and try again.",
     "The selected worktree is no longer available. Refresh the repository and try again.": "The selected worktree is no longer available. Refresh the repository and try again.",
     "Branch action failed: {message}": "Branch action failed: {message}",

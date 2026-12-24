@@ -150,6 +150,8 @@ type GraphOutbound =
           branchName: string;
           /** Whether `branchName` names a remote-tracking branch rather than a local one. */
           isRemote: boolean;
+          /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+          seenHash?: string;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

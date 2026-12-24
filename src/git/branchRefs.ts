@@ -44,26 +44,31 @@ export function historyFilterRevision(
 export interface BranchSelection {
     name: string;
     isRemote?: boolean;
+    /** The commit the selected row showed. */
+    seenHash?: string;
 }
 
 /** Reads current and legacy bulk-delete event payloads; legacy names carry no kind. */
 export function toBranchSelection(branch: Branch | string): BranchSelection {
     if (typeof branch === "string") return { name: branch };
-    return typeof branch.isRemote === "boolean"
-        ? { name: branch.name, isRemote: branch.isRemote }
-        : { name: branch.name };
+    return {
+        name: branch.name,
+        ...(typeof branch.isRemote === "boolean" ? { isRemote: branch.isRemote } : {}),
+        ...(branch.seenHash === undefined ? {} : { seenHash: branch.seenHash }),
+    };
 }
 
 /**
- * Resolves selections to the host's trusted branch rows, once per branch. A selection with a
- * kind matches only that kind; a name-only selection from an older payload matches only when
- * no local and remote branch share the name. Unmatched selections are returned by name.
+ * Resolves selections to the host's trusted branch rows, once per branch, with the commit each
+ * selected row showed. A selection with a kind matches only that kind; a name-only selection from
+ * an older payload matches only when no local and remote branch share the name. Unmatched
+ * selections are returned by name.
  */
 export function resolveBranchSelections(
     branches: readonly Branch[],
     selections: readonly BranchSelection[],
 ): { selected: Branch[]; missing: string[] } {
-    const selected = new Set<Branch>();
+    const selected = new Map<Branch, Branch>();
     const missing: string[] = [];
     for (const selection of selections) {
         const matches = branches.filter(
@@ -71,8 +76,16 @@ export function resolveBranchSelections(
                 branch.name === selection.name &&
                 (selection.isRemote === undefined || branch.isRemote === selection.isRemote),
         );
-        if (matches.length === 1) selected.add(matches[0]);
-        else missing.push(selection.name);
+        const [match] = matches;
+        if (matches.length !== 1 || !match) missing.push(selection.name);
+        else if (!selected.has(match)) {
+            selected.set(
+                match,
+                selection.seenHash === undefined
+                    ? match
+                    : { ...match, seenHash: selection.seenHash },
+            );
+        }
     }
-    return { selected: [...selected], missing };
+    return { selected: [...selected.values()], missing };
 }

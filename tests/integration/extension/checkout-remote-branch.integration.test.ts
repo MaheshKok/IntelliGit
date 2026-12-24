@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 import { withWindowsHeadroom } from "../../setup/platformTimeouts";
+import type { Branch } from "../../../src/types";
 
 /**
  * For every wait on Git or on fresh rows: a repository keeps its write lock for seconds after it
@@ -1177,10 +1178,16 @@ function rowClick(
     // A page of more commits carries no name: it belongs to the list it is added to.
     const rows = view.rows.findLast((row) => row.type === list && !row.append);
     const click = { type, action, repositoryRoot: rows?.repoKey };
-    if (type === "deleteBranches") return { ...click, branches: [{ name: branch }] };
+    const row = (rows?.branches as Branch[] | undefined)?.find((item) => item.name === branch);
+    if (type === "deleteBranches") return { ...click, branches: [row] };
     if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
     if (type === "branchAction")
-        return { ...click, branchName: branch, isRemote: branch.startsWith("origin/") };
+        return {
+            ...click,
+            branchName: branch,
+            isRemote: branch.startsWith("origin/"),
+            seenHash: row?.hash,
+        };
     return { ...click, hash: git(repo, "rev-parse", TARGETS[action] ?? "main") };
 }
 
@@ -1748,7 +1755,12 @@ describe("Deleting the branches selected in the graph (#551)", () => {
         host.agree = answer === "Delete";
         await views[0].send({
             ...rowClick(views[0], "deleteBranches", "deleteBranches", mine),
-            branches: names.map((name) => ({ name })),
+            branches: names.map(
+                (name) =>
+                    (newest(views[0], "setBranches")?.branches as Branch[]).find(
+                        (row) => row.name === name,
+                    ) ?? { name },
+            ),
         });
         // The question is a notice too, so after a Delete only the final one says that it is done.
         const final =
@@ -1805,5 +1817,346 @@ describe("Deleting the branches selected in the graph (#551)", () => {
         expect(after).toEqual(before);
         expect(questions()).toEqual([]);
         expect(host.notices.join("\n")).toContain(refusal);
+    });
+});
+
+describe("Deleting a branch on the server (#563)", () => {
+    const UNSEEN =
+        "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.";
+
+    afterEach(() => {
+        host.agree = false;
+        host.reply = undefined;
+        vi.unstubAllEnvs();
+    });
+
+    /** Presses this button on the message about a deleted branch. */
+    const press = (name: string): void => {
+        host.reply = async (_message, buttons) => buttons.find((button) => button === name) ?? "";
+    };
+    /** A colleague adds a commit to `branch` on the server; returns that commit. */
+    const colleaguePushes = (theirs: string, branch: string): string => {
+        git(theirs, "fetch", "-q");
+        const tip = `origin/${branch}`;
+        const commit = git(theirs, "commit-tree", "-p", tip, "-m", "colleague", `${tip}^{tree}`);
+        git(theirs, "push", "-q", "origin", `${commit}:refs/heads/${branch}`);
+        return commit;
+    };
+    const onServer = (repo: string, branch: string): string =>
+        git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0];
+    /** Waits for the last word about a delete and returns it. */
+    const told = async (): Promise<string> => {
+        const last = () =>
+            host.notices.findLast((notice) => /^(error|info): (?!Deleted: )/.test(notice));
+        await vi.waitFor(() => expect(last(), "nothing was said").toBeDefined(), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        return (last() ?? "").replace("IntelliGit: ", "");
+    };
+
+    /** Names a tag like the short hash of `commit`; Git then reads that short hash as the tag. */
+    const hideBehindTag = (repo: string, commit: string, tip: string): string =>
+        git(repo, "tag", git(repo, "rev-parse", "--short", commit), tip);
+
+    it.each(["nobody has fetched", "a terminal has fetched", "a tag hides"])(
+        "keeps a colleague's new commit that %s",
+        async (state) => {
+            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+            const commit = colleaguePushes(theirs, "feature");
+            const seen = git(mine, "rev-parse", "origin/feature");
+            if (state !== "nobody has fetched") git(mine, "fetch", "-q");
+            if (state === "a tag hides") hideBehindTag(mine, seen, commit);
+
+            await views[0].send(
+                rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+            );
+
+            expect(await told()).toBe(`error: Delete failed: ${UNSEEN}`);
+            expect(onServer(mine, "feature")).toBe(commit);
+        },
+    );
+
+    it.each([
+        ["docked graph", "branchAction"],
+        ["docked graph", "deleteBranches"],
+        ["undocked tab", "branchAction"],
+        ["undocked tab", "deleteBranches"],
+    ])("goes by the row that was clicked, not by a newer list: %s, %s", async (place, type) => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const docked = place === "docked graph";
+        if (!docked) await openTab();
+        const lists = docked ? view.rows : host.posted;
+        const rowOf = (): Branch | undefined =>
+            (
+                lists.findLast((message) => message.type === "setBranches")?.branches as Branch[]
+            ).find((row) => row.name === "origin/feature");
+        const seen = rowOf();
+        const commit = colleaguePushes(theirs, "feature");
+        git(mine, "fetch", "-q");
+        refsChanged(mine);
+        await vi.waitFor(() => expect(commit.startsWith(rowOf()?.hash ?? "-")).toBe(true), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await settle();
+        host.notices.length = 0;
+
+        const click = {
+            ...rowClick(view, type, "deleteBranch", mine, "origin/feature"),
+            ...(type === "branchAction" ? { seenHash: seen?.hash } : { branches: [seen] }),
+        };
+        if (docked) await view.send(click);
+        else await host.receive?.({ ...click, repositoryRoot: mine });
+
+        expect(await told()).toContain(UNSEEN);
+        expect(onServer(mine, "feature")).toBe(commit);
+    });
+
+    it.each(["branchAction", "deleteBranches"])(
+        "deletes a branch that is as it was shown: %s",
+        async (type) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            await views[0].send(rowClick(views[0], type, "deleteBranch", mine, "origin/feature"));
+
+            expect(await told()).toMatch(/^info: Deleted/);
+            expect(onServer(mine, "feature")).toBe("");
+        },
+    );
+
+    it("deletes it also when Git is set to shorter hashes", async () => {
+        const { mine } = twins();
+        git(mine, "config", "core.abbrev", "4");
+        await start(mine);
+        const view = dock("intelligit.commitGraph");
+        await view.send({ type: "ready" });
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("origin/feature"),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        host.notices.length = 0;
+        host.agree = true;
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine, "origin/feature"));
+
+        expect(await told()).toBe("info: Deleted origin/feature");
+        expect(onServer(mine, "feature")).toBe("");
+    });
+
+    it.each(["first", "second"])(
+        "does not say that nothing was deleted when only the %s of two push addresses refuses",
+        async (moved) => {
+            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+            const origin = git(mine, "remote", "get-url", "origin");
+            const mirror = `${mine}-mirror.git`;
+            git(mine, "clone", "-q", "--bare", origin, mirror);
+            for (const address of moved === "first" ? [origin, mirror] : [mirror, origin])
+                git(mine, "remote", "set-url", "--add", "--push", "origin", address);
+            const commit = colleaguePushes(theirs, "feature");
+
+            await views[0].send(
+                rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+            );
+
+            const message = await told();
+            expect(message).not.toContain(UNSEEN);
+            expect(message).toMatch(/- \[deleted\] +feature/);
+            expect(message).toContain("(stale info)");
+            expect(onServer(mine, "feature")).toBe(commit);
+            expect(git(mine, "ls-remote", mirror, "refs/heads/feature"), "control").toBe("");
+        },
+    );
+
+    it("deletes several branches, each at its own commit", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const rows = newest(views[0], "setBranches")?.branches as Branch[];
+        await views[0].send({
+            ...rowClick(views[0], "deleteBranches", "deleteBranches", mine),
+            branches: ["origin/feature", "origin/develop"].map((name) =>
+                rows.find((row) => row.name === name),
+            ),
+        });
+
+        expect(await told()).toMatch(/^info: Deleted 2 /);
+        expect([onServer(mine, "feature"), onServer(mine, "develop")]).toEqual(["", ""]);
+    });
+
+    it("deletes the branch, not the tag that has the same name", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        git(mine, "push", "-q", "origin", "main:refs/tags/feature");
+        await views[0].send(
+            rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+        );
+
+        expect(await told()).toBe("info: Deleted origin/feature");
+        expect(onServer(mine, "feature")).toBe("");
+        expect(git(mine, "ls-remote", "origin", "refs/tags/feature")).not.toBe("");
+    });
+
+    it.each([undefined, "", "main", "--all", "ffffeeee1234"])(
+        "deletes nothing when the click does not say which commit was shown: %j",
+        async (seenHash) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const before = onServer(mine, "feature");
+            await views[0].send({
+                ...rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+                seenHash,
+            });
+
+            expect(await told()).toBe(`error: Delete failed: ${MISSING}`);
+            expect(onServer(mine, "feature")).toBe(before);
+        },
+    );
+
+    it.each([
+        ["docked graph", { branches: [{ name: "origin/feature" }] }],
+        ["docked graph", { branchNames: ["origin/feature"] }],
+        ["undocked tab", { branches: [{ name: "origin/feature" }] }],
+        ["undocked tab", { branchNames: ["origin/feature"] }],
+    ])(
+        "deletes no selected branch without the commit its row showed: %s, %j",
+        async (place, rows) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const before = onServer(mine, "feature");
+            const click = { type: "deleteBranches", repositoryRoot: mine, ...rows };
+            if (place === "docked graph") await views[0].send(click);
+            else {
+                await openTab();
+                host.notices.length = 0;
+                await host.receive?.(click);
+            }
+
+            expect(await told()).toBe(`error: failed to delete origin/feature: ${MISSING}`);
+            expect(onServer(mine, "feature")).toBe(before);
+        },
+    );
+
+    it.each([
+        ["Delete Tracked Branch", `error: Delete tracked branch failed: ${MISSING}`],
+        ["Restore", "info: Restored develop"],
+    ])("after a local delete without the commit its row showed: %s", async (button, answer) => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const before = onServer(mine, "develop");
+        press(button);
+        await views[0].send({
+            ...rowClick(views[0], "branchAction", "deleteBranch", mine),
+            seenHash: undefined,
+        });
+
+        expect(await told()).toBe(answer);
+        expect(onServer(mine, "develop")).toBe(before);
+    });
+
+    it("shows Git's own words when the server refuses for another reason", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        // The words Git uses for a moved branch, here only in the address of the server.
+        const server = path.join(path.dirname(mine), "(stale info).git");
+        git(mine, "clone", "-q", "--bare", path.join(path.dirname(mine), "origin.git"), server);
+        git(server, "config", "receive.denyDeletes", "true");
+        git(mine, "remote", "set-url", "--push", "origin", server);
+        const before = git(server, "rev-parse", "refs/heads/feature");
+        await views[0].send(
+            rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+        );
+
+        expect(await told()).toMatch(/^error: Delete failed: [^]*deletion prohibited/);
+        expect(git(server, "rev-parse", "refs/heads/feature")).toBe(before);
+    });
+
+    it("stops at the branch that moved, names it and shows what is left", async () => {
+        const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+        const [view] = views;
+        const develop = onServer(mine, "develop");
+        const rows = newest(view, "setBranches")?.branches as Branch[];
+        const commit = colleaguePushes(theirs, "feature");
+
+        await view.send({
+            ...rowClick(view, "deleteBranches", "deleteBranches", mine),
+            branches: ["develop", "origin/feature", "origin/develop"].map((name) =>
+                rows.find((row) => row.name === name),
+            ),
+        });
+
+        expect(await told()).toBe(
+            `error: partially deleted 1 branch(es), but failed to delete origin/feature: ${UNSEEN}`,
+        );
+        expect(stateOf(mine).refs).not.toContain("refs/heads/develop ");
+        expect(onServer(mine, "feature")).toBe(commit);
+        expect(onServer(mine, "develop")).toBe(develop);
+        const names = (newest(view, "setBranches")?.branches as Branch[]).map((row) => row.name);
+        expect(names, "the list was not refreshed").not.toContain("develop");
+        expect(names).toEqual(expect.arrayContaining(["origin/feature", "origin/develop"]));
+    });
+
+    it.each([
+        ["has commits the deleted branch never had", "ahead", false],
+        ["has such commits, but a tag hides them", "hidden", false],
+        ["has less than the deleted branch", "behind", true],
+        ["got a colleague's commit meanwhile", "moved", false],
+        ["got a colleague's commit that a terminal put in the deleted one too", "pulled", false],
+        ["has nothing more than the deleted branch", "same", true],
+    ])("Delete Tracked Branch, when it %s", async (_, state, deletes) => {
+        const { mine, theirs } = twins();
+        if (state === "hidden") hideBehindTag(mine, "develop", "origin/develop");
+        else if (state !== "ahead") git(mine, "branch", "-q", "-f", "develop", "origin/develop");
+        if (state === "behind") {
+            const tip = git(mine, "commit-tree", "-p", "develop", "-m", "mine", "develop^{tree}");
+            git(mine, "branch", "-q", "-f", "develop", tip);
+        }
+        await start(mine);
+        const view = dock("intelligit.commitGraph");
+        await view.send({ type: "ready" });
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("origin/develop"),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        if (state === "moved" || state === "pulled") colleaguePushes(theirs, "develop");
+        if (state === "pulled") git(mine, "fetch", "-q", "origin", "develop:develop");
+        const before = onServer(mine, "develop");
+        host.notices.length = 0;
+        host.agree = true;
+        press("Delete Tracked Branch");
+        await view.send(rowClick(view, "branchAction", "deleteBranch", mine, "develop"));
+
+        expect(await told()).toBe(
+            deletes
+                ? "info: Deleted tracked branch origin/develop"
+                : `error: Delete tracked branch failed: ${UNSEEN}`,
+        );
+        expect(onServer(mine, "develop")).toBe(deletes ? "" : before);
+        expect(stateOf(mine).refs).not.toContain("refs/heads/develop ");
+    });
+
+    it.each([
+        ["short", hideBehindTag],
+        ["full", (repo: string, commit: string, tip: string) => git(repo, "tag", commit, tip)],
+    ])(
+        "Restore brings the deleted commit back, not a tag named like its %s hash",
+        async (_, hide) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const deleted = git(mine, "rev-parse", "develop");
+            hide(mine, deleted, "main");
+            press("Restore");
+            await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+
+            expect(await told()).toBe("info: Restored develop");
+            expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
+        },
+    );
+
+    it("deletes on the server and restores in a repository with 64-digit hashes", async () => {
+        vi.stubEnv("GIT_DEFAULT_HASH", "sha256");
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const deleted = git(mine, "rev-parse", "develop");
+        expect(deleted, "control").toHaveLength(64);
+        await views[0].send(
+            rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+        );
+        expect(await told()).toBe("info: Deleted origin/feature");
+        expect(onServer(mine, "feature")).toBe("");
+
+        host.notices.length = 0;
+        press("Restore");
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+        expect(await told()).toBe("info: Restored develop");
+        expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
     });
 });

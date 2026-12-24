@@ -897,6 +897,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "選択したコミットは反映されていませんが、選択メタデータを復元できませんでした。再試行する前に選択内容を確認してください。",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "選択した変更はステージされていませんが、選択メタデータを復元できませんでした。再試行する前に選択内容を確認してください。",
     "The requested repository is no longer available. Select it again before running branch actions.": "要求されたリポジトリは利用できません。ブランチ操作の前に選択し直してください。",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "サーバー上のこのブランチには、まだ確認していない可能性のあるコミットがあるため、削除しませんでした。先にフェッチして確認してください。",
     "The selected branch is no longer available. Refresh the repository and try again.": "選択したブランチは利用できません。リポジトリを更新して再試行してください。",
     "The selected worktree is no longer available. Refresh the repository and try again.": "選択したワークツリーは利用できません。リポジトリを更新して再試行してください。",
     "Branch action failed: {message}": "ブランチ操作に失敗しました: {message}",

@@ -897,6 +897,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "Wybrany commit nie został opublikowany, ale nie udało się przywrócić metadanych wyboru. Sprawdź wybór przed ponowną próbą.",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "Wybrane zmiany nie zostały dodane do indeksu, ale nie udało się przywrócić metadanych wyboru. Sprawdź wybór przed ponowną próbą.",
     "The requested repository is no longer available. Select it again before running branch actions.": "Żądane repozytorium nie jest już dostępne. Wybierz je ponownie przed operacjami na gałęziach.",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "Gałąź zawiera na serwerze commity, których być może jeszcze nie widziano, dlatego nie została usunięta. Najpierw je pobierz i sprawdź.",
     "The selected branch is no longer available. Refresh the repository and try again.": "Wybrana gałąź nie jest już dostępna. Odśwież repozytorium i spróbuj ponownie.",
     "The selected worktree is no longer available. Refresh the repository and try again.": "Wybrany worktree nie jest już dostępny. Odśwież repozytorium i spróbuj ponownie.",
     "Branch action failed: {message}": "Operacja na gałęzi nie powiodła się: {message}",
