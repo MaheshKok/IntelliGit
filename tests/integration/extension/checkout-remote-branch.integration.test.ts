@@ -12,7 +12,8 @@ import type { Branch } from "../../../src/types";
  * is opened when the machine is busy. A test waits several times, so it gets longer than that.
  */
 const LONGEST_WAIT_MS = 30_000;
-vi.setConfig({ testTimeout: withWindowsHeadroom(4 * LONGEST_WAIT_MS) });
+const TEST_TIMEOUT_MS = withWindowsHeadroom(4 * LONGEST_WAIT_MS);
+vi.setConfig({ testTimeout: TEST_TIMEOUT_MS });
 
 const host = vi.hoisted(() => ({
     commands: new Map<string, (...args: unknown[]) => unknown>(),
@@ -481,7 +482,8 @@ afterEach(async () => {
 });
 
 // Not after each test: its extension may still read them and would tell the next test of errors.
-afterAll(() => removeScratchDirectories(...scratch));
+// On a busy machine, removing all of them takes longer than a hook normally gets.
+afterAll(() => removeScratchDirectories(...scratch), TEST_TIMEOUT_MS);
 
 describe("Checkout on a remote branch in the undocked tab (#480)", () => {
     it("checks out a branch that was there when the tab opened", async () => {
