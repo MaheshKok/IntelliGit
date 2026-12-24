@@ -1925,23 +1925,26 @@ export class ChangelistStore {
 
     /**
      * Ends an operation that nothing can finish. Only the record and the lease are needed, never its
-     * evidence, and neither Git nor a file is changed. The operation may have added changes to any of
-     * the changed files, `paths`, so what was chosen for a commit there must be chosen again.
+     * evidence, and neither Git nor a file is changed. The operation may have added changes to any
+     * known or changed file, `paths`, so what was chosen for a commit there must be chosen again.
      */
     async closeTargetOperation(
         lease: TargetOperationLease,
         expected: TargetOperationExpectedState,
-        paths?: readonly string[],
+        paths: readonly string[] = [],
     ): Promise<ChangelistState> {
         const root = this.targetOperationRoot(lease);
         const captured = structuredClone(expected);
+        // The lists can hold neither a name with a line break nor more files than this.
+        const changed = paths.filter((file) => !/[\r\n]/.test(file));
         return this.write(
             root,
             captured.revision,
             (state) => {
                 const pending = requireTargetOperation(state, captured);
                 this.removeUnchangedTargetDestination(state, pending);
-                for (const file of paths ?? Object.keys(state.files))
+                const files = new Set([...Object.keys(state.files), ...changed]);
+                for (const file of [...files].slice(0, MAX_FILES))
                     withdrawChoice(state, assertRepoRelativePath(file));
                 state.targetOperationReceipts ??= {};
                 state.targetOperationReceipts[pending.id] = {

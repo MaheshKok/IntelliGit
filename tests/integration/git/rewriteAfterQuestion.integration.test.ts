@@ -770,6 +770,18 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
+    it.each([
+        ["more changed files than the lists can hold", 20_001, "txt"],
+        ["a changed file with a line break in its name", 1, "\ntxt"],
+    ])("can be closed with %s (#581)", async (_, length, end) => {
+        await WAYS[1][1]();
+        await reopen();
+        const changed = Array.from({ length }, (_, i) => ({ path: `new/${i}.${end}` }));
+        vi.spyOn(GitOps.prototype, "getStatus").mockResolvedValue(changed as never);
+        await control("abort");
+        await expectFree();
+    });
+
     it("can be closed when the changed files cannot be read (#581)", async () => {
         await WAYS[1][1]();
         await reopen();
