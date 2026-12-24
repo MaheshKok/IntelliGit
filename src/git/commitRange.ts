@@ -260,7 +260,10 @@ async function fileExists(file: string): Promise<boolean> {
     }
 }
 
-/** Writes a commit-graph for every reachable commit; only ever run when the user asks for it. */
+/**
+ * Writes a commit-graph for every reachable commit; only ever run when the user asks for it.
+ * It holds the repository mutation gate, so it cannot overlap another IntelliGit Git mutation.
+ */
 export async function writeCommitGraph(executor: GitExecutor): Promise<void> {
-    await executor.run(["commit-graph", "write", "--reachable"]);
+    await executor.runWithinMutationGate((run) => run(["commit-graph", "write", "--reachable"]));
 }

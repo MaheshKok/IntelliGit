@@ -148,6 +148,7 @@
     "commit.compare.count": {
         "other": "커밋 {count}개"
     },
+    "commit.compare.none": "커밋 없음",
     "commit.compare.counting": "세는 중…",
     "commit.compare.overLimit": "세지 않음: {limit}개가 넘는 커밋이 다릅니다",
     "commit.compare.unavailable": "개수를 알 수 없음",

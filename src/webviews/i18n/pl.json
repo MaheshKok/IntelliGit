@@ -154,6 +154,7 @@
         "many": "{count} commitów",
         "other": "{count} commita"
     },
+    "commit.compare.none": "brak commitów",
     "commit.compare.counting": "Liczenie…",
     "commit.compare.overLimit": "Nie policzono: różni się ponad {limit} commitów",
     "commit.compare.unavailable": "Liczba niedostępna",

@@ -236,9 +236,8 @@ type GraphOutbound =
     | StartCiBisectMessage
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
-    | Exclude<CommitCompareOutbound, { type: "compareWithCurrent" }>
-    | (Extract<CommitCompareOutbound, { type: "compareWithCurrent" }> & {
-          /** Repository that supplied the rendered branch row. */
+    | (CommitCompareOutbound & {
+          /** Repository whose rows the comparison request came from. */
           repositoryRoot: string;
       })
     | {

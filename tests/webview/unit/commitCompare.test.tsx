@@ -94,6 +94,7 @@ describe("commit list comparison banner", () => {
     });
 
     it.each([
+        [{ kind: "counted", selected: 0, current: 3 } as const, "no commits"],
         [{ kind: "counting" } as const, "Counting…"],
         [{ kind: "overLimit", limit: 500000 } as const, "Not counted"],
         [{ kind: "unavailable" } as const, "Count unavailable"],
@@ -122,6 +123,20 @@ describe("commit list comparison banner", () => {
 });
 
 describe("comparison graph stubs", () => {
+    it("keeps a listed merge parent on its own lane when the first parent is a stub", () => {
+        const rows = computeGraph(
+            [commit("m", ["outside", "p2"]), commit("p2", [])],
+            undefined,
+            new Set(["outside"]),
+        );
+        expect(rows[0].connectionsDown).toEqual([
+            expect.objectContaining({ fromCol: 0, toCol: 0, stub: true }),
+            expect.objectContaining({ fromCol: 0, toCol: 1 }),
+        ]);
+        expect(rows[0].connectionsDown[1].stub).toBeUndefined();
+        expect(rows[1].column).toBe(1);
+    });
+
     it("draws a stub to a boundary parent instead of holding its lane", () => {
         const commits = [commit("c2", ["c1"]), commit("c1", ["base"]), commit("x1", ["base"])];
         const normal = computeGraph(commits);

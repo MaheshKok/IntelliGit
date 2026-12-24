@@ -1546,6 +1546,18 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             expect(loadedCommitHashes(posted)).toEqual(
                 rangeHashes(FIXTURE_REFS.feature, FIXTURE_REFS.main),
             );
+
+            // A late swap from another repository's view must not turn this comparison around.
+            showErrorMessage.mockClear();
+            await panel.receiveMessage({ type: "swapCompare", repositoryRoot: "/elsewhere" });
+            expect(showErrorMessage).toHaveBeenCalledTimes(1);
+            expect(
+                compareMessages(post.mock.calls.map(([message]) => message)).at(-1),
+            ).toMatchObject({ compare: { direction: "selected" } });
+            await panel.receiveMessage({ type: "swapCompare", repositoryRoot: workspace.root });
+            expect(
+                compareMessages(post.mock.calls.map(([message]) => message)).at(-1),
+            ).toMatchObject({ compare: { direction: "current" } });
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();

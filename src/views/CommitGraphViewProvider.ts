@@ -531,11 +531,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         this._onDeleteBranches.fire(this.assertBranchSelection(msg));
                         break;
                     case "compareWithCurrent":
-                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
-                        await this.compare.handleMessage(msg);
-                        break;
                     case "swapCompare":
                     case "closeCompare":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         await this.compare.handleMessage(msg);
                         break;
                     case "worktreeAction":
@@ -795,6 +793,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.branches = branches;
         this.worktrees = worktrees;
         this.branchesRepoKey = repoKey;
+        this.compare.branchesChanged();
         // Cache-only until a view exists. `sendBranches` is asynchronous and this call does not
         // await it, so without this guard a call made before `resolveWebviewView` still posts --
         // the await lets the view attach first, and the `ready` handler then posts the identical

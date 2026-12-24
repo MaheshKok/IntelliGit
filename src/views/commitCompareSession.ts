@@ -193,7 +193,7 @@ export class CommitCompareSession {
             selectedIsRemote: target.isRemote,
             current: this.options.currentLabel(),
             direction: this.direction,
-            count: countOf(outcome),
+            count: countOf(outcome, this.listLimit()),
             boundary: outcome?.kind === "listed" ? outcome.difference.boundary : [],
         };
     }
@@ -342,7 +342,7 @@ export class CommitCompareSession {
             done: git
                 .getSymmetricDifference(selected, current, {
                     signal: controller.signal,
-                    limit: this.options.listLimit ?? COMMIT_RANGE_LIST_LIMIT,
+                    limit: this.listLimit(),
                 })
                 .then(
                     (read): ListingOutcome => read,
@@ -382,6 +382,10 @@ export class CommitCompareSession {
         }
     }
 
+    private listLimit(): number {
+        return this.options.listLimit ?? COMMIT_RANGE_LIST_LIMIT;
+    }
+
     private stopCursor(): void {
         this.cursorSeq += 1;
         this.cursor?.controller.abort();
@@ -389,7 +393,7 @@ export class CommitCompareSession {
     }
 }
 
-function countOf(outcome: ListingOutcome | undefined): CommitCompareCount {
+function countOf(outcome: ListingOutcome | undefined, limit: number): CommitCompareCount {
     switch (outcome?.kind) {
         case undefined:
         case "aborted":
@@ -401,7 +405,7 @@ function countOf(outcome: ListingOutcome | undefined): CommitCompareCount {
                 current: outcome.difference.right.length,
             };
         case "overLimit":
-            return { kind: "overLimit", limit: COMMIT_RANGE_LIST_LIMIT };
+            return { kind: "overLimit", limit };
         case "failed":
             return { kind: "unavailable" };
     }
@@ -430,6 +434,8 @@ export interface CommitCompareHost {
  */
 export class CommitCompareController {
     private readonly session: CommitCompareSession;
+    /** The current-side label the webview last received. */
+    private postedCurrent?: string;
 
     /** Creates the controller for one graph host; it posts and reloads through `host`. */
     constructor(private readonly host: CommitCompareHost) {
@@ -516,6 +522,15 @@ export class CommitCompareController {
         if (this.session.isActive) this.post(true);
     }
 
+    /**
+     * Re-posts the banner when a new branch list renames the current side: a checkout to a
+     * branch at the same commit changes no tip, so no listing would update it.
+     */
+    branchesChanged(): void {
+        if (!this.session.isActive) return;
+        if (currentBranchLabel(this.host.branches()) !== this.postedCurrent) this.post(false);
+    }
+
     private async start(branchName: unknown, isRemote: unknown): Promise<void> {
         if (typeof branchName !== "string" || typeof isRemote !== "boolean") {
             throw new Error("Invalid comparison request received from webview.");
@@ -540,7 +555,9 @@ export class CommitCompareController {
     }
 
     private post(reloads: boolean): void {
-        this.host.post({ type: "setCompare", compare: this.session.view(), reloads });
+        const compare = this.session.view();
+        this.postedCurrent = compare?.current;
+        this.host.post({ type: "setCompare", compare, reloads });
     }
 }
 
@@ -558,9 +575,10 @@ export async function offerCommitGraphAfterSlowCompare(
     let offer: boolean;
     try {
         const { commonDir } = await git.getGitDirectories();
-        offer = !offeredCommitGraphDirectories.has(commonDir);
+        if (offeredCommitGraphDirectories.has(commonDir)) return;
+        offer = (await git.readCommitGraphState()) === "absent";
+        // Recorded only once the check succeeded, so a failed check can be retried later.
         offeredCommitGraphDirectories.add(commonDir);
-        offer &&= (await git.readCommitGraphState()) === "absent";
     } catch (error) {
         logGitOpsWarning("Could not check for a commit-graph file", error);
         return;

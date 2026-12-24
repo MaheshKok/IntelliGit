@@ -148,6 +148,7 @@
     "commit.compare.count": {
         "other": "{count} 件のコミット"
     },
+    "commit.compare.none": "コミットなし",
     "commit.compare.counting": "集計中…",
     "commit.compare.overLimit": "未集計: {limit} 件を超えるコミットが異なります",
     "commit.compare.unavailable": "件数を取得できません",

@@ -45,6 +45,8 @@ export interface UseUnifiedMessagesParams {
 type MessageContext = Omit<UseUnifiedMessagesParams, "selectedHash" | "selectedRepositoryRoot"> & {
     selectedHashRef: React.MutableRefObject<string | null>;
     selectedRepositoryRootRef: React.MutableRefObject<string | null>;
+    /** Set when a comparison opens, swaps or closes: its next replacing page selects row one. */
+    selectFirstOnNextLoadRef: React.MutableRefObject<boolean>;
 };
 
 type GraphInboundMessage = Extract<
@@ -159,8 +161,11 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
         case "loadCommits": {
             context.loadingMore.current = false;
             const previousSelectedHash = context.selectedHashRef.current;
+            const forceFirstCommit = !data.append && context.selectFirstOnNextLoadRef.current;
+            if (!data.append) context.selectFirstOnNextLoadRef.current = false;
             const nextSelectedHash =
                 !data.append &&
+                !forceFirstCommit &&
                 previousSelectedHash !== null &&
                 data.commits.some((commit) => commit.hash === previousSelectedHash)
                     ? previousSelectedHash
@@ -179,7 +184,7 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             if (
                 !data.append &&
                 nextSelectedHash !== null &&
-                nextSelectedHash !== previousSelectedHash
+                (forceFirstCommit || nextSelectedHash !== previousSelectedHash)
             ) {
                 vscode.postMessage({ type: "selectCommit", hash: nextSelectedHash });
             }
@@ -224,6 +229,9 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             context.onShowRebaseDialog(data);
             return;
         case "setCompare":
+            // Opening, swapping or closing replaces the rows, like a branch change; a count
+            // update alone keeps the selection.
+            if (data.reloads) context.selectFirstOnNextLoadRef.current = true;
             context.graphDispatch({ type: "setCompare", compare: data.compare });
             return;
         case "loadError":
@@ -382,6 +390,7 @@ export function useUnifiedMessages(params: UseUnifiedMessagesParams): void {
     } = params;
     const selectedHashRef = useRef<string | null>(selectedHash);
     const selectedRepositoryRootRef = useRef<string | null>(selectedRepositoryRoot);
+    const selectFirstOnNextLoadRef = useRef(false);
     useLayoutEffect(() => {
         selectedHashRef.current = selectedHash;
         selectedRepositoryRootRef.current = selectedRepositoryRoot;
@@ -404,6 +413,7 @@ export function useUnifiedMessages(params: UseUnifiedMessagesParams): void {
             onShowRebaseDialog,
             selectedHashRef,
             selectedRepositoryRootRef,
+            selectFirstOnNextLoadRef,
         };
         const handler = (event: MessageEvent<UnifiedInbound>) => {
             const data = event.data;

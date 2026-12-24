@@ -31,10 +31,13 @@ function countText(compare: CommitCompareView): string {
     switch (count.kind) {
         case "counting":
             return t("commit.compare.counting");
-        case "counted":
-            return t("commit.compare.count", {
-                count: compare.direction === "selected" ? count.selected : count.current,
-            });
+        case "counted": {
+            const listed = compare.direction === "selected" ? count.selected : count.current;
+            // Its own string: several locales' plural rules file 0 under "one" ("0 commit").
+            return listed === 0
+                ? t("commit.compare.none")
+                : t("commit.compare.count", { count: listed });
+        }
         case "overLimit":
             return t("commit.compare.overLimit", { limit: count.limit.toLocaleString() });
         case "unavailable":
@@ -62,16 +65,17 @@ export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactE
                 aria-hidden="true"
                 style={{ flexShrink: 0, color: "var(--vscode-icon-foreground)" }}
             />
-            <span style={COMPARE_BANNER_LABEL_STYLE} title={`${label} · ${count}`}>
+            {/* One live region, so a swap announces the new branch names, not only the count. */}
+            <span
+                aria-live="polite"
+                style={COMPARE_BANNER_LABEL_STYLE}
+                title={`${label} · ${count}`}
+            >
                 {label}
                 <span aria-hidden="true" style={COMPARE_BANNER_COUNT_STYLE}>
                     {" · "}
                 </span>
-                <span
-                    data-testid="commit-compare-count"
-                    aria-live="polite"
-                    style={COMPARE_BANNER_COUNT_STYLE}
-                >
+                <span data-testid="commit-compare-count" style={COMPARE_BANNER_COUNT_STYLE}>
                     {count}
                 </span>
             </span>

@@ -150,6 +150,7 @@
         "one": "{count} Commit",
         "other": "{count} Commits"
     },
+    "commit.compare.none": "keine Commits",
     "commit.compare.counting": "Wird gezählt…",
     "commit.compare.overLimit": "Nicht gezählt: über {limit} Commits unterscheiden sich",
     "commit.compare.unavailable": "Anzahl nicht verfügbar",

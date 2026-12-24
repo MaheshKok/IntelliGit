@@ -154,6 +154,7 @@
         "many": "{count} коммитов",
         "other": "{count} коммита"
     },
+    "commit.compare.none": "нет коммитов",
     "commit.compare.counting": "Подсчёт…",
     "commit.compare.overLimit": "Не подсчитано: различаются более {limit} коммитов",
     "commit.compare.unavailable": "Количество недоступно",

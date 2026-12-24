@@ -152,6 +152,7 @@
         "many": "{count} commits",
         "other": "{count} commits"
     },
+    "commit.compare.none": "ningún commit",
     "commit.compare.counting": "Contando…",
     "commit.compare.overLimit": "Sin contar: difieren más de {limit} commits",
     "commit.compare.unavailable": "Recuento no disponible",

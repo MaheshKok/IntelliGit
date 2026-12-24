@@ -299,6 +299,7 @@
         "one": "{count} commit",
         "other": "{count} commits"
     },
+    "commit.compare.none": "no commits",
     "commit.compare.counting": "Counting…",
     "commit.compare.overLimit": "Not counted: over {limit} commits differ",
     "commit.compare.unavailable": "Count unavailable",

@@ -44,10 +44,14 @@ export type CommitCompareOutbound =
     | {
           /** Shows the other side's own commits. */
           type: "swapCompare";
+          /** `repoKey` of the compared rows; the host refuses another repository. */
+          repositoryRoot?: string;
       }
     | {
           /** Leaves the comparison and restores the graph's previous branch filter. */
           type: "closeCompare";
+          /** `repoKey` of the compared rows; the host refuses another repository. */
+          repositoryRoot?: string;
       };
 
 /** Comparison state a host posts to its graph webview. */

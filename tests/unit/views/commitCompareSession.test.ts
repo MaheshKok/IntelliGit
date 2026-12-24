@@ -137,7 +137,10 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
     };
 }
 
-function createSession(fake: ReturnType<typeof createGit>, extra: { now?: () => number } = {}) {
+function createSession(
+    fake: ReturnType<typeof createGit>,
+    extra: { now?: () => number; listLimit?: number } = {},
+) {
     const onViewChanged = vi.fn();
     const onSlowFirstPage = vi.fn();
     const log = vi.fn();
@@ -168,9 +171,10 @@ describe("CommitCompareSession", () => {
         expect(first.hasMore).toBe(true);
         expect(session.view()?.count).toEqual({ kind: "counting" });
 
+        onViewChanged.mockClear();
         fake.finishListing();
         await flush();
-        expect(onViewChanged).toHaveBeenCalled();
+        expect(onViewChanged).toHaveBeenCalledTimes(1);
         expect(session.view()).toMatchObject({
             selected: "feature",
             current: "main",
@@ -288,12 +292,17 @@ describe("CommitCompareSession", () => {
 
     it("falls back to --skip without a total when the listing is over its limit", async () => {
         const fake = createGit({ left: LEFT, right: RIGHT });
-        const { session } = createSession(fake);
+        const { session } = createSession(fake, { listLimit: 1234 });
         await session.page(0, 3, "");
+        expect(fake.mocks.getSymmetricDifference).toHaveBeenCalledWith(
+            SELECTED,
+            CURRENT,
+            expect.objectContaining({ limit: 1234 }),
+        );
         fake.finishListing({ kind: "overLimit" });
         await session.page(3, 3, "");
         expect(fake.mocks.getRangeLog).toHaveBeenCalledTimes(2);
-        expect(session.view()?.count).toMatchObject({ kind: "overLimit" });
+        expect(session.view()?.count).toEqual({ kind: "overLimit", limit: 1234 });
     });
 
     it("logs a failed listing, shows no count and lists again on the next first page", async () => {
@@ -444,6 +453,31 @@ describe("CommitCompareController", () => {
         );
     });
 
+    it("re-posts the banner only when a new branch list renames the current side", async () => {
+        const branches = [branch("main", { isCurrent: true }), branch("feature")];
+        const { controller, posted } = createController(branches);
+        await controller.handleMessage({
+            type: "compareWithCurrent",
+            branchName: "feature",
+            isRemote: false,
+        });
+        const before = posted.length;
+        controller.branchesChanged();
+        expect(posted).toHaveLength(before);
+
+        // A checkout to a branch at the same commit moves no tip, only the label.
+        branches.splice(
+            0,
+            branches.length,
+            branch("main"),
+            branch("feature"),
+            branch("other", { isCurrent: true }),
+        );
+        controller.branchesChanged();
+        expect(posted).toHaveLength(before + 1);
+        expect(posted.at(-1)).toMatchObject({ reloads: false, compare: { current: "other" } });
+    });
+
     it("resets quietly when nothing is open and posts a clear when something is", async () => {
         const { controller, posted } = createController([
             branch("main", { isCurrent: true }),
@@ -492,6 +526,15 @@ describe("offerCommitGraphAfterSlowCompare", () => {
         vscodeMock.showInformationMessage.mockResolvedValueOnce(undefined);
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(git.writeCommitGraph).not.toHaveBeenCalled();
+    });
+
+    it("offers again after a failed commit-graph check", async () => {
+        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
+        mocks.readCommitGraphState.mockRejectedValueOnce(new Error("config broke"));
+        await offerCommitGraphAfterSlowCompare(git, 2_000);
+        expect(vscodeMock.showInformationMessage).not.toHaveBeenCalled();
+        await offerCommitGraphAfterSlowCompare(git, 2_000);
+        expect(vscodeMock.showInformationMessage).toHaveBeenCalledTimes(1);
     });
 
     it("reports a failed write", async () => {

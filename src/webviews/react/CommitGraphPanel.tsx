@@ -491,13 +491,13 @@ export function CommitGraphPanel({
 
     const handleSwapCompare = useCallback(() => {
         loadingMore.current = false;
-        vscode.postMessage({ type: "swapCompare" });
-    }, [vscode]);
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: pageRepoKey });
+    }, [vscode, pageRepoKey]);
 
     const handleCloseCompare = useCallback(() => {
         loadingMore.current = false;
-        vscode.postMessage({ type: "closeCompare" });
-    }, [vscode]);
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: pageRepoKey });
+    }, [vscode, pageRepoKey]);
 
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchRef) => {

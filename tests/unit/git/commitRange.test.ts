@@ -129,6 +129,13 @@ describe("commit range reads with real Git", () => {
             filterText: "THREE",
         });
         expect(found.map((commit) => commit.hash)).toEqual([tips.feature3]);
+        // As a regular expression this would match every feature commit; as literal text, none.
+        const literal = await readRangeLog(executor, tips.feature3, tips.main1, {
+            maxCount: 10,
+            skip: 0,
+            filterText: "feature.*",
+        });
+        expect(literal).toEqual([]);
         const swapped = await readRangeLog(executor, tips.main1, tips.feature3, {
             maxCount: 10,
             skip: 0,

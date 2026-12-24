@@ -221,6 +221,16 @@ describe("useCommitGraphMessages", () => {
                 expect(dispatch).toHaveBeenCalledWith(
                     expect.objectContaining({ type: "loadCommits", selectedHash: expected }),
                 );
+                if (reloads) {
+                    expect(postMessage).toHaveBeenCalledWith({
+                        type: "selectCommit",
+                        hash: "aa11",
+                    });
+                } else {
+                    expect(postMessage).not.toHaveBeenCalledWith(
+                        expect.objectContaining({ type: "selectCommit" }),
+                    );
+                }
             } finally {
                 await act(async () => {
                     root.unmount();

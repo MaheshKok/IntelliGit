@@ -148,6 +148,7 @@
     "commit.compare.count": {
         "other": "{count} 個提交"
     },
+    "commit.compare.none": "沒有提交",
     "commit.compare.counting": "正在計數…",
     "commit.compare.overLimit": "未計數：差異超過 {limit} 個提交",
     "commit.compare.unavailable": "無法計數",

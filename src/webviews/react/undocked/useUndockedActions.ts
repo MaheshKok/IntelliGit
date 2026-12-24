@@ -153,16 +153,16 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     );
 
     const handleSwapCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
         loadingMore.current = false;
-        vscode.postMessage({ type: "swapCompare" });
-        // react-doctor-disable-next-line react-doctor/exhaustive-deps
-    }, []);
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [selectedRepositoryRoot]);
 
     const handleCloseCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
         loadingMore.current = false;
-        vscode.postMessage({ type: "closeCompare" });
-        // react-doctor-disable-next-line react-doctor/exhaustive-deps
-    }, []);
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [selectedRepositoryRoot]);
 
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchRef) => {
