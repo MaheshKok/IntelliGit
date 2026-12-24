@@ -1431,7 +1431,12 @@ describe("Deleting the branches selected in the graph (#551)", () => {
             ...rowClick(views[0], "deleteBranches", "deleteBranches", mine),
             branches: names.map((name) => ({ name })),
         });
-        await vi.waitFor(() => expect(host.notices).not.toEqual([]), { timeout: 10_000 });
+        // The question is a notice too, so after a Delete only the final one says that it is done.
+        const final =
+            answer === "Delete" ? /Deleted \d+ branch|Cannot delete|at most/ : /^question: /;
+        await vi.waitFor(() => expect(host.notices.join("\n")).toMatch(final), {
+            timeout: 20_000,
+        });
         await settle();
         return { before, after: branches() };
     }
