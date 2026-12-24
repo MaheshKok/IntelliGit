@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
 - A branch that has a tag of the same name is listed under its own name, and merge, rebase, push, new branches and its history use the branch rather than the tag. Before, it was listed as `heads/name`, and Checkout left you on a detached HEAD.
 
+## [0.43.72] - 2026-12-24
+
+### Fixed
+
+- Deleting a branch on the server no longer deletes commits you have not seen. Before, when someone had pushed to the branch after your list was loaded, their commits were deleted with it. Now the branch stays and a message tells you why. This covers deleting one branch, several at once, and Delete Tracked Branch after a local delete. The same can happen after you push from a terminal: refresh the list and delete again.
+- When a remote pushes to several servers and only some of them delete the branch, the message now shows what happened on each server.
+- Restore after a local delete brings back the right commit, also when a tag has the same name as the short hash of that commit.
+
 ## [0.43.71] - 2026-12-24
 
 ### Fixed

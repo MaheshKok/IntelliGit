@@ -918,6 +918,19 @@ describe("diffService", () => {
         );
     });
 
+    it("shows the commit of a branch in its short form", async () => {
+        const gitOps = makeGitOps();
+        const [main] = await gitOps.getBranches();
+        vi.mocked(gitOps.getBranches).mockResolvedValueOnce([
+            { ...main, hash: "abcdef1234567890abcdef1234567890abcdef12" },
+        ]);
+
+        await compareEditorFileWithBranch(mocks.FakeUri.file("/repo/src/a.ts"), "/repo", gitOps);
+
+        const [picks] = mocks.showQuickPick.mock.calls[0] as [{ detail: string }[]];
+        expect(picks[0].detail).toBe("abcdef1");
+    });
+
     it("handles compare-with-revision picks, blank manual input, unavailable files, and errors", async () => {
         const gitOps = makeGitOps();
 

@@ -116,7 +116,12 @@ export interface BranchActionRequest {
     action: BranchAction;
     branchName: string;
     isRemote: boolean;
+    /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+    seenHash?: string;
 }
+
+/** The branch row a menu action or key acts on, with the commit the row showed. */
+export type BranchActionTarget = Pick<Branch, "name" | "isRemote" | "hash">;
 
 /** Action value sent by commit context menus and accepted by host commit routing. */
 export type CommitAction = (typeof COMMIT_ACTION_VALUES)[number];
@@ -189,6 +194,8 @@ export type CommitGraphOutbound =
           branchName: string;
           /** Whether `branchName` names a remote-tracking branch rather than a local one. */
           isRemote: boolean;
+          /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+          seenHash?: string;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

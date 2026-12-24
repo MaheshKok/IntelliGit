@@ -889,6 +889,7 @@
     "Selected commit was not published, but its selection metadata could not be restored. Review the selection before retrying.": "所选更改尚未提交，但无法恢复选择元数据。请先检查选择内容再重试。",
     "Selected changes were not staged, but their selection metadata could not be restored. Review the selection before retrying.": "所选更改尚未暂存，但无法恢复选择元数据。请先检查选择内容再重试。",
     "The requested repository is no longer available. Select it again before running branch actions.": "请求的仓库已不可用。请重新选择仓库后再执行分支操作。",
+    "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.": "服务器上的该分支包含您可能尚未看到的提交，因此未删除。请先获取并检查这些提交。",
     "The selected branch is no longer available. Refresh the repository and try again.": "所选分支已不可用。请刷新仓库后重试。",
     "The selected worktree is no longer available. Refresh the repository and try again.": "所选 Worktree 已不可用。请刷新仓库后重试。",
     "Branch action failed: {message}": "分支操作失败：{message}",
