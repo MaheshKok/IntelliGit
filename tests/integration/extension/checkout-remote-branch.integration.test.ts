@@ -1525,6 +1525,30 @@ describe("A docked action after another repository became active (#544)", () => 
         },
     );
 
+    it.each(["abort", "continue"])(
+        "%s of a rebase runs in the repository that was clicked, although another one is active (#560)",
+        async (action) => {
+            const { mine, theirs, views } = await viewsOnMine(
+                "intelligit.commitGraph",
+                "intelligit.commitPanel",
+            );
+            const [graph, panel] = views;
+            for (const repo of [mine, theirs]) pauseRebase(repo, action === "continue");
+            await focus(graph, theirs);
+            const checkLocks = onlyLocks(mine);
+
+            void panel.send({ type: `${action}Rebase`, repositoryRoot: mine });
+            await vi.waitFor(
+                () => expect(isPaused(mine) && isPaused(theirs), "nothing happened").toBe(false),
+                { timeout: 10_000 },
+            );
+
+            expect(isPaused(theirs), "it ran in the other repository").toBe(true);
+            expect(isPaused(mine), "it did not run in its own repository").toBe(false);
+            checkLocks();
+        },
+    );
+
     it("an interactive rebase stays in its repository while another one becomes active (#560)", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
