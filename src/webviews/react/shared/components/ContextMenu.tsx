@@ -593,6 +593,13 @@ export function ContextMenu({
         };
     }, [focusFirstItem]);
 
+    // The document listeners read the newest rows and callback without re-subscribing whenever
+    // a caller rebuilds its item array.
+    const latest = useRef({ items, onSelect });
+    useLayoutEffect(() => {
+        latest.current = { items, onSelect };
+    });
+
     useEffect(() => {
         const handleClick = (e: MouseEvent) => {
             if (ref.current && !ref.current.contains(e.target as Node)) {
@@ -607,7 +614,7 @@ export function ContextMenu({
             // Keys pressed inside the menu are handled by their level; this covers a menu
             // opened with the mouse, whose focus is still on the row that opened it.
             if (ref.current?.contains(document.activeElement)) return;
-            const match = items.find(
+            const match = latest.current.items.find(
                 (item) =>
                     !item.separator &&
                     !item.disabled &&
@@ -618,7 +625,7 @@ export function ContextMenu({
             if (!match) return;
             e.preventDefault();
             e.stopPropagation();
-            onSelect(match.action);
+            latest.current.onSelect(match.action);
             onClose();
         };
         const handleBlur = () => onClose();
@@ -630,7 +637,7 @@ export function ContextMenu({
             document.removeEventListener("keydown", handleKey);
             window.removeEventListener("blur", handleBlur);
         };
-    }, [items, onClose, onSelect]);
+    }, [onClose]);
 
     return createPortal(
         <MenuLevel

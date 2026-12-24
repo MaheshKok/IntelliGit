@@ -17,7 +17,7 @@ type SeparatorAction = `sep-${string}`;
 /** Row action that only opens the tracked-branch submenu; it is never selected itself. */
 const TRACKED_BRANCH_ACTION = "trackedBranch";
 /** Tracked-branch submenu actions, which act on the selected local branch's upstream. */
-export type UpstreamBranchAction = `upstream:${BranchAction}`;
+type UpstreamBranchAction = `upstream:${BranchAction}`;
 /** Menu entry whose executable actions are limited to `A`, with typed separators and submenu rows. */
 type MenuEntry<A extends string> = Omit<MenuItem, "action" | "children"> & {
     action: A | SeparatorAction;
