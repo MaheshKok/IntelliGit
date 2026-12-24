@@ -1079,24 +1079,26 @@ async function holdWrite(view: ReturnType<typeof dock>, repo: string): Promise<(
     const go = path.join(host.scratch, "go");
     git(repo, "branch", "extra");
     // Git runs this before it changes a branch, on every platform with its own `sh`.
-    const posix = (file: string) => `"${file.replaceAll("\\", "/")}"`;
+    const posix = (file: string) => `'${file.replaceAll("\\", "/")}'`;
     const hook = [
         "#!/bin/sh",
         "grep -q refs/heads/extra || exit 0",
         `: > ${posix(started)}`,
-        // It ends with the test's folder too, so a failed test leaves no shell behind.
-        `while [ -e ${posix(started)} ] && [ ! -e ${posix(go)} ]; do sleep 0.1; done`,
+        `while [ ! -e ${posix(go)} ]; do sleep 0.1; done`,
     ];
     writeFileSync(
         path.join(repo, ".git", "hooks", "reference-transaction"),
         `${hook.join("\n")}\n`,
         { mode: 0o755 },
     );
+    const release = (): void => writeFileSync(go, "");
+    // Also after a failed test, or the hook would run on beside the next one.
+    onTestFinished(release);
     void view.send(rowClick(view, "branchAction", "deleteBranch", repo, "extra"));
     await vi.waitFor(() => expect(existsSync(started), "the write did not start").toBe(true), {
         timeout: 10_000,
     });
-    return () => writeFileSync(go, "");
+    return release;
 }
 
 /** Opens the rebase dialog for the last two commits; returns the answer that drops `dropped`. */
@@ -1125,16 +1127,16 @@ async function dropCommit(
     };
 }
 
-/** Folders the extension locks for `repo` from now on. */
-function locksFor(repo: string): () => string[] {
+/** Checks that the extension locked `repo` from now on, and nothing else. */
+function onlyLocks(repo: string): () => void {
     const gate = vi.spyOn(RepositoryMutationGate.prototype, "run");
-    return () => [
-        ...new Set(
-            gate.mock.calls
-                .filter(([root]) => path.resolve(root) === repo)
-                .map(([, folder]) => path.resolve(folder)),
-        ),
-    ];
+    return () => {
+        const locked = gate.mock.calls.flatMap(([root, folder]) => [root, folder]);
+        expect([...new Set(locked.map((file) => path.resolve(file)))], "what it locked").toEqual([
+            repo,
+            path.join(repo, ".git"),
+        ]);
+    };
 }
 
 const subjects = (repo: string): string[] =>
@@ -1512,9 +1514,14 @@ describe("A docked action after another repository became active (#544)", () => 
 
             expect(isPaused(theirs), "it ran in the other repository").toBe(true);
             expect(isPaused(mine), "it did not run in its own repository").toBe(false);
-            expect(git(mine, "show", "right:clash.txt"), `it did not ${action}`).toBe(
-                action === "continue" ? "both" : "right",
-            );
+            expect(
+                [
+                    git(mine, "show", "right:clash.txt"),
+                    git(mine, "rev-parse", "--abbrev-ref", "HEAD"),
+                    git(mine, "status", "--porcelain", "-uno"),
+                ],
+                `it did not ${action}`,
+            ).toEqual([action === "continue" ? "both" : "right", "right", ""]);
         },
     );
 
@@ -1562,7 +1569,7 @@ describe("A docked action after another repository became active (#544)", () => 
                 if (!release && asked[0][0] === first) await (release = focusWithoutRows(theirs));
                 return run.apply(this, asked);
             });
-            const locks = locksFor(mine);
+            const checkLocks = onlyLocks(mine);
 
             if (answer) void graph.send(answer);
             else void panel.send({ type: "abortRebase", repositoryRoot: mine });
@@ -1573,8 +1580,9 @@ describe("A docked action after another repository became active (#544)", () => 
                         : expect(isPaused(mine), "still in a rebase").toBe(false),
                 { timeout: 10_000 },
             );
+            expect(release, "the other one never became active").toBeDefined();
             (await release)?.();
-            expect(locks(), "it locked the other repository").toEqual([path.join(mine, ".git")]);
+            checkLocks();
         },
     );
 
@@ -1588,7 +1596,7 @@ describe("A docked action after another repository became active (#544)", () => 
             const [graph, panel] = views;
             git(mine, "push", "-q", "origin", "main");
             const before = stateOf(theirs);
-            const locks = locksFor(mine);
+            const checkLocks = onlyLocks(mine);
             host.reply = async (_message, [forcePush]) => {
                 if (forcePush !== "Force Push") return "";
                 await focus(graph, theirs);
@@ -1615,7 +1623,7 @@ describe("A docked action after another repository became active (#544)", () => 
                 git(mine, "rev-parse", "main"),
             );
             expect(stateOf(theirs)).toEqual(before);
-            expect(locks(), "it locked the other repository").toEqual([path.join(mine, ".git")]);
+            checkLocks();
         },
     );
 
