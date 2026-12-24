@@ -1461,19 +1461,20 @@ describe("A docked action after another repository became active (#544)", () => 
             conflict(mine, "mine-1.txt", "mine-2.txt");
             if (own === "1 merge conflict") conflict(theirs, "theirs.txt");
             const tree = host.trees.get("intelligit.mergeConflicts");
+            // Windows can spell the folder in another way, so it is compared as a repository.
+            const nameIn = (repo: string, file: string): string =>
+                areSameRepositoryRoot(path.dirname(file), repo) ? path.basename(file) : file;
             const shownConflicts = () => ({
                 files: tree
                     ?.rows()
-                    .map(
-                        (row) =>
-                            (row.command.arguments[0] as { uri: { fsPath: string } }).uri.fsPath,
-                    ),
+                    .map((row) => (row.command.arguments[0] as { uri: { fsPath: string } }).uri)
+                    .map((uri) => nameIn(theirs, uri.fsPath)),
                 count: tree?.description,
                 context: host.contexts.get("intelligit.hasMergeConflicts"),
             });
             const ofTheirs =
                 own === "1 merge conflict"
-                    ? { files: [`${theirs}/theirs.txt`], count: "1", context: true }
+                    ? { files: ["theirs.txt"], count: "1", context: true }
                     : { files: [], count: "", context: false };
             const { freeSlots, answer, unread } = holdAnswers(
                 "getConflictedFiles",

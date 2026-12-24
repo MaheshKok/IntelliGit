@@ -66,6 +66,15 @@ describe("MergeConflictsTreeProvider when another repository is selected (#542)"
         expect(files()).toEqual([]);
     });
 
+    it("shows no file of the old one while the new one is still being read", async () => {
+        getConflictedFiles.mockResolvedValueOnce(["a1"]);
+        await tree.refresh();
+        expect(files(), "control").toEqual(["/a/a1"]);
+
+        select("/b");
+        expect(files()).toEqual([]);
+    });
+
     it("control: a failed read of the current one empties the list", async () => {
         getConflictedFiles.mockResolvedValueOnce(["a1"]).mockRejectedValueOnce(new Error("Git"));
 
