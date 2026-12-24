@@ -33,6 +33,11 @@ const host = vi.hoisted(() => ({
     openEditor: undefined as ((editor: unknown) => unknown) | undefined,
     changeTheme: undefined as (() => void) | undefined,
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
+    trees: new Map<
+        string,
+        { rows(): { command: { arguments: unknown[] } }[]; description?: string }
+    >(),
+    contexts: new Map<string, unknown>(),
 }));
 
 vi.mock("vscode", () => {
@@ -142,6 +147,17 @@ vi.mock("vscode", () => {
                 host.openEditor = listener;
                 return disposable();
             },
+            createTreeView: (
+                id: string,
+                options: { treeDataProvider: { getChildren(): never } },
+            ) => {
+                const view = {
+                    ...disposable(),
+                    rows: () => options.treeDataProvider.getChildren(),
+                };
+                host.trees.set(id, view);
+                return view;
+            },
             registerWebviewViewProvider: (id: string, provider: never) => {
                 host.views.set(id, provider);
                 return disposable();
@@ -176,6 +192,7 @@ vi.mock("vscode", () => {
             },
             executeCommand: async (id: string, ...args: unknown[]) => {
                 if (!host.commands.has(id)) host.ran.push(`${id} ${args[0]}`);
+                if (id === "setContext") host.contexts.set(String(args[0]), args[1]);
                 return host.commands.get(id)?.(...args);
             },
         },
@@ -457,6 +474,8 @@ afterEach(async () => {
     for (const subscription of subscriptions.splice(0)) await subscription.dispose();
     host.commands.clear();
     host.views.clear();
+    host.trees.clear();
+    host.contexts.clear();
     host.posted.length = 0;
     host.notices.length = 0;
 });
@@ -1077,6 +1096,15 @@ async function loadsMore(view: ReturnType<typeof dock>): Promise<void> {
     );
 }
 
+/** Puts files with a merge conflict into the index. */
+function conflict(repo: string, ...files: string[]): void {
+    const blob = git(repo, "rev-parse", "HEAD:file.txt");
+    const stages = files.flatMap((file) =>
+        [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${file}\n`),
+    );
+    execFileSync("git", ["update-index", "--index-info"], { cwd: repo, input: stages.join("") });
+}
+
 const isPaused = (repo: string): boolean => existsSync(path.join(repo, ".git", "rebase-merge"));
 
 /** Leaves `repo` in a rebase that stopped at a conflict, already solved if `solved`. */
@@ -1387,6 +1415,90 @@ describe("A docked action after another repository became active (#544)", () => 
         },
     );
 
+    /**
+     * Holds the answers to the first of these Git commands, which `read` asks for. In the state
+     * "waited for its turn" Git starts them only after `freeSlots`.
+     */
+    function holdAnswers(
+        read: "getBranches" | "getConflictedFiles",
+        gitCommands: string[],
+        state: string,
+    ) {
+        let freeSlots = (): void => undefined;
+        const slotsFree = new Promise<void>((resolve) => (freeSlots = resolve));
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const unread = new Set(gitCommands);
+        const runBinary = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+            this: GitExecutor,
+            ...asked
+        ) {
+            if (asked[0][0] === "version") await slotsFree;
+            const late = unread.delete(asked[0].slice(0, 2).join(" "));
+            const result = await runBinary.apply(this, asked);
+            if (late) await answered;
+            return result;
+        });
+        const ask = GitOps.prototype[read] as (this: GitOps) => Promise<never>;
+        vi.spyOn(GitOps.prototype, read).mockImplementationOnce(function (this: GitOps) {
+            const { executor } = this as unknown as { executor: GitExecutor };
+            if (state === "waited for its turn")
+                for (let slot = 0; slot < 6; slot++) void executor.run(["version"]);
+            return ask.call(this);
+        });
+        return { freeSlots, answer, unread };
+    }
+
+    it.each([
+        ["1 merge conflict", "waited for its turn"],
+        ["1 merge conflict", "had started"],
+        ["no merge conflict", "had started"],
+    ])(
+        "keeps %s of the new repository when a read of the old one %s (#542)",
+        async (own, state) => {
+            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+            conflict(mine, "mine-1.txt", "mine-2.txt");
+            if (own === "1 merge conflict") conflict(theirs, "theirs.txt");
+            const tree = host.trees.get("intelligit.mergeConflicts");
+            const shownConflicts = () => ({
+                files: tree
+                    ?.rows()
+                    .map(
+                        (row) =>
+                            (row.command.arguments[0] as { uri: { fsPath: string } }).uri.fsPath,
+                    ),
+                count: tree?.description,
+                context: host.contexts.get("intelligit.hasMergeConflicts"),
+            });
+            const ofTheirs =
+                own === "1 merge conflict"
+                    ? { files: [`${theirs}/theirs.txt`], count: "1", context: true }
+                    : { files: [], count: "", context: false };
+            const { freeSlots, answer, unread } = holdAnswers(
+                "getConflictedFiles",
+                ["diff --name-only"],
+                state,
+            );
+
+            const refreshed = host.commands.get("intelligit.refresh")?.();
+            await settle();
+            const { Uri } = await import("vscode");
+            host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+            freeSlots();
+            await focus(views[0], theirs);
+            await vi.waitFor(() => expect(shownConflicts()).toEqual(ofTheirs), {
+                timeout: LONGEST_WAIT_MS,
+            });
+            answer();
+            await refreshed;
+            await settle();
+
+            expect(unread, "no late read").toEqual(new Set());
+            expect(shownConflicts()).toEqual(ofTheirs);
+        },
+    );
+
     // The lists of the repository that was left, asked for just before, are the last to arrive.
     it.each(["waited for its turn", "had started"])(
         "keeps the lists of the new repository when a read of the old one %s (#542)",
@@ -1398,30 +1510,8 @@ describe("A docked action after another repository became active (#544)", () => 
             ];
             const { mine, theirs, views } = await viewsOnMine(...ids);
             git(mine, "branch", "only-here");
-            let freeSlots = (): void => undefined;
-            const slotsFree = new Promise<void>((resolve) => (freeSlots = resolve));
-            let answer = (): void => undefined;
-            const answered = new Promise<void>((resolve) => (answer = resolve));
-            const lists = new Set(["branch -a", "worktree list"]);
-            const runBinary = GitExecutor.prototype.runBinary;
-            vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
-                this: GitExecutor,
-                ...asked
-            ) {
-                if (asked[0][0] === "version") await slotsFree;
-                const late = lists.delete(asked[0].slice(0, 2).join(" "));
-                const result = await runBinary.apply(this, asked);
-                if (late) await answered;
-                return result;
-            });
-            vi.spyOn(GitOps.prototype, "getBranches").mockImplementationOnce(function (
-                this: GitOps,
-            ) {
-                const { executor } = this as unknown as { executor: GitExecutor };
-                if (state === "waited for its turn")
-                    for (let slot = 0; slot < 6; slot++) void executor.run(["version"]);
-                return readBranches.call(this);
-            });
+            const lists = ["branch -a", "worktree list"];
+            const { freeSlots, answer, unread } = holdAnswers("getBranches", lists, state);
             const worktrees = vi.spyOn(WorktreeService.prototype, "refresh");
 
             const refreshed = host.commands.get("intelligit.refresh")?.();
@@ -1434,7 +1524,7 @@ describe("A docked action after another repository became active (#544)", () => 
             await refreshed;
             await settle();
 
-            expect(lists, "no late read").toEqual(new Set());
+            expect(unread, "no late read").toEqual(new Set());
             for (const [index, view] of views.entries())
                 expect
                     .soft(JSON.stringify(newest(view, "setBranches")), ids[index])
