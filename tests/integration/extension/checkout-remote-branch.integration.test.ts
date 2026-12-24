@@ -231,6 +231,7 @@ import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
+import { ShelfService } from "../../../src/services/shelfService";
 import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
 import {
     BRANCH_ACTION_VALUES,
@@ -304,6 +305,10 @@ async function start(...folders: string[]): Promise<void> {
     }));
     const storage = mkdtempSync(path.join(tmpdir(), "ig-480-store-"));
     scratch.push(storage);
+    const opening = [
+        vi.spyOn(ShelfService.prototype, "resumePendingRecovery"),
+        vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts"),
+    ];
     await activate({
         subscriptions,
         extensionUri: vscode.Uri.file(process.cwd()),
@@ -318,6 +323,17 @@ async function start(...folders: string[]): Promise<void> {
         secrets: { get: async () => undefined, onDidChange: () => ({ dispose: () => undefined }) },
         asAbsolutePath: (value: string) => path.join(process.cwd(), value),
     } as never);
+    // They lock each repository; a click during that time may only be told to try again.
+    await vi.waitFor(
+        () => {
+            for (const { mock } of opening)
+                expect(
+                    mock.settledResults.filter(({ type }) => type === "fulfilled"),
+                    "a repository is still being opened",
+                ).toHaveLength(folders.length);
+        },
+        { timeout: LONGEST_WAIT_MS },
+    );
 }
 
 /** Opens the undocked tab of the running extension. */
