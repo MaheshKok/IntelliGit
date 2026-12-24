@@ -230,6 +230,7 @@ import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
 import { activate } from "../../../src/extension";
 import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
+import { WorktreeService } from "../../../src/services/worktreeService";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
 import { ShelfService } from "../../../src/services/shelfService";
@@ -1380,6 +1381,66 @@ describe("A docked action after another repository became active (#544)", () => 
         await settle();
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
     });
+
+    // The lists of the repository that was left, asked for just before, are the last to arrive.
+    it.each(["waited for its turn", "had started"])(
+        "keeps the lists of the new repository when a read of the old one %s (#542)",
+        async (state) => {
+            const ids = [
+                "intelligit.commitGraph",
+                "intelligit.sidebarGraph",
+                "intelligit.commitPanel",
+            ];
+            const { mine, theirs, views } = await viewsOnMine(...ids);
+            git(mine, "branch", "only-here");
+            let freeSlots = (): void => undefined;
+            const slotsFree = new Promise<void>((resolve) => (freeSlots = resolve));
+            let answer = (): void => undefined;
+            const answered = new Promise<void>((resolve) => (answer = resolve));
+            const lists = new Set(["branch -a", "worktree list"]);
+            const runBinary = GitExecutor.prototype.runBinary;
+            vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+                this: GitExecutor,
+                ...asked
+            ) {
+                if (asked[0][0] === "version") await slotsFree;
+                const late = lists.delete(asked[0].slice(0, 2).join(" "));
+                const result = await runBinary.apply(this, asked);
+                if (late) await answered;
+                return result;
+            });
+            vi.spyOn(GitOps.prototype, "getBranches").mockImplementationOnce(function (
+                this: GitOps,
+            ) {
+                const { executor } = this as unknown as { executor: GitExecutor };
+                if (state === "waited for its turn")
+                    for (let slot = 0; slot < 6; slot++) void executor.run(["version"]);
+                return readBranches.call(this);
+            });
+            const worktrees = vi.spyOn(WorktreeService.prototype, "refresh");
+
+            const refreshed = host.commands.get("intelligit.refresh")?.();
+            await settle();
+            const { Uri } = await import("vscode");
+            host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+            freeSlots();
+            await focus(views[0], theirs);
+            answer();
+            await refreshed;
+            await settle();
+
+            expect(lists, "no late read").toEqual(new Set());
+            for (const [index, view] of views.entries())
+                expect
+                    .soft(JSON.stringify(newest(view, "setBranches")), ids[index])
+                    .not.toContain("only-here");
+            expect(
+                (await worktrees.mock.contexts[0].listWorktrees()).map((tree) =>
+                    path.basename(tree.path),
+                ),
+            ).toEqual([path.basename(theirs), `${path.basename(theirs)}-tree`]);
+        },
+    );
 
     it("keeps the rows of a repository that was left and opened again usable", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
