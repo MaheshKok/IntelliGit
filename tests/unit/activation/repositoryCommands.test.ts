@@ -726,7 +726,7 @@ describe("registerRepositoryCommands", () => {
         const gitOps = makeGitOps();
         const scoped = makeGitOps();
         const deps = makeDeps(gitOps);
-        let active = "/repo";
+        let active = "/first";
         deps.getRepoRoot = () => active;
         vi.mocked(gitOps.deriveFor).mockReturnValue(scoped);
         scoped.getConflictFilesDetailed = vi.fn(async () => {

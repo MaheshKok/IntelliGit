@@ -169,6 +169,7 @@ describe("WorktreeService", () => {
             const { service, answers, older, newer, emitted } = start();
             answers[0].resolve(porcelain("older"));
             await older;
+            expect(emitted, "the older list was dropped").toEqual(["older"]);
             expect((await service.listWorktrees())[0].branch).toBe("older");
             answers[1].resolve(porcelain("newer"));
             await newer;
@@ -178,12 +179,13 @@ describe("WorktreeService", () => {
         });
 
         it("keeps the older list when the newer read fails", async () => {
-            const { service, answers, older, newer, run } = start();
+            const { service, answers, older, newer, emitted, run } = start();
             answers[1].reject(new Error("cannot read"));
             await expect(newer).rejects.toThrow("cannot read");
             answers[0].resolve(porcelain("older"));
             await older;
 
+            expect(emitted, "the older list was dropped").toEqual(["older"]);
             expect((await service.listWorktrees())[0].branch).toBe("older");
             expect(run).toHaveBeenCalledTimes(2);
         });
