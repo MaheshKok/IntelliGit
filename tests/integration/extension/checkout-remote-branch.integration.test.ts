@@ -1969,6 +1969,45 @@ describe("Deleting a branch on the server (#563)", () => {
         },
     );
 
+    it.each([
+        ["docked graph", { branches: [{ name: "origin/feature" }] }],
+        ["docked graph", { branchNames: ["origin/feature"] }],
+        ["undocked tab", { branches: [{ name: "origin/feature" }] }],
+        ["undocked tab", { branchNames: ["origin/feature"] }],
+    ])(
+        "deletes no selected branch without the commit its row showed: %s, %j",
+        async (place, rows) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const before = onServer(mine, "feature");
+            const click = { type: "deleteBranches", repositoryRoot: mine, ...rows };
+            if (place === "docked graph") await views[0].send(click);
+            else {
+                await openTab();
+                host.notices.length = 0;
+                await host.receive?.(click);
+            }
+
+            expect(await told()).toBe(`error: failed to delete origin/feature: ${MISSING}`);
+            expect(onServer(mine, "feature")).toBe(before);
+        },
+    );
+
+    it.each([
+        ["Delete Tracked Branch", `error: Delete tracked branch failed: ${MISSING}`],
+        ["Restore", "info: Restored develop"],
+    ])("after a local delete without the commit its row showed: %s", async (button, answer) => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const before = onServer(mine, "develop");
+        press(button);
+        await views[0].send({
+            ...rowClick(views[0], "branchAction", "deleteBranch", mine),
+            seenHash: undefined,
+        });
+
+        expect(await told()).toBe(answer);
+        expect(onServer(mine, "develop")).toBe(before);
+    });
+
     it("shows Git's own words when the server refuses for another reason", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         // The words Git uses for a moved branch, here only in the address of the server.
@@ -2015,6 +2054,7 @@ describe("Deleting a branch on the server (#563)", () => {
         ["has such commits, but a tag hides them", "hidden", false],
         ["has less than the deleted branch", "behind", true],
         ["got a colleague's commit meanwhile", "moved", false],
+        ["got a colleague's commit that a terminal put in the deleted one too", "pulled", false],
         ["has nothing more than the deleted branch", "same", true],
     ])("Delete Tracked Branch, when it %s", async (_, state, deletes) => {
         const { mine, theirs } = twins();
@@ -2031,7 +2071,8 @@ describe("Deleting a branch on the server (#563)", () => {
             () => expect(JSON.stringify(newest(view, "setBranches"))).toContain("origin/develop"),
             { timeout: LONGEST_WAIT_MS },
         );
-        if (state === "moved") colleaguePushes(theirs, "develop");
+        if (state === "moved" || state === "pulled") colleaguePushes(theirs, "develop");
+        if (state === "pulled") git(mine, "fetch", "-q", "origin", "develop:develop");
         const before = onServer(mine, "develop");
         host.notices.length = 0;
         host.agree = true;
