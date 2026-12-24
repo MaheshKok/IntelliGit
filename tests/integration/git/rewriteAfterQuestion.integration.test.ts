@@ -22,6 +22,8 @@ const messages = vi.hoisted(() => [] as string[]);
 const questions = vi.hoisted(() => [] as string[]);
 /** What happens, once, while a question of this kind is open: a confirmation, a text or a list. */
 const during = vi.hoisted(() => ({}) as Record<string, (() => void) | undefined>);
+/** The entry chosen from a list that has it; otherwise the first one is taken. */
+const choice = vi.hoisted(() => ({ label: "" }));
 
 vi.mock("vscode", () => {
     const ask = <T>(kind: string, answer: T): T => {
@@ -46,7 +48,8 @@ vi.mock("vscode", () => {
                 return ask("confirm", yes);
             },
             showInputBox: async () => ask("text", "new text"),
-            showQuickPick: async (items: unknown[]) => ask("list", items[0]),
+            showQuickPick: async (items: { label: string }[]) =>
+                ask("list", items.find((item) => item.label === choice.label) ?? items[0]),
             showErrorMessage: (message: string) => void messages.push(message),
             createTerminal: () => ({ show: () => void messages.push("terminal") }),
         },
@@ -130,6 +133,7 @@ beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
     questions.length = 0;
+    choice.label = "";
     for (const kind of Object.keys(during)) during[kind] = undefined;
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-556-")));
     scratch.push(folder);
@@ -766,6 +770,14 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
+    it("can be closed when the changed files cannot be read (#581)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        vi.spyOn(GitOps.prototype, "getStatus").mockRejectedValue(new Error("no status"));
+        await control("abort");
+        await expectFree();
+    });
+
     it("can be closed when its branch has no commit any more (#582)", async () => {
         await conflicted(cherryPickToChangelist);
         git("symbolic-ref", "HEAD", "refs/heads/gone");
@@ -868,9 +880,11 @@ describe("an operation that nobody can finish any more", () => {
     });
 
     it("removes a list that the operation made and nobody used (#581)", async () => {
-        await WAYS[0][1]();
+        choice.label = "Create New Changelist…";
+        await conflicted(cherryPickToChangelist);
         const { destinationId, createdDestination } = pending()!;
         expect(createdDestination, "control: the list was there before").toBe(true);
+        git("commit", "-q", "--amend", "--only", "-m", "by hand");
         await control("abort");
         expect(store.get(repo).lists.map((list) => list.id)).not.toContain(destinationId);
     });

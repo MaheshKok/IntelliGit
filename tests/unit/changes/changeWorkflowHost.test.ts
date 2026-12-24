@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, writeFileSync } from "node:fs";
 import {
     mkdtemp,
     readFile,
@@ -69,7 +69,7 @@ vi.mock("vscode", () => {
     return double;
 });
 import { ChangeWorkflowHost } from "../../../src/views/ChangeWorkflowHost";
-import { ChangelistStore } from "../../../src/changes/changelistStore";
+import { ChangelistStore, PendingTargetOperationError } from "../../../src/changes/changelistStore";
 import { ChangelistPersistence } from "../../../src/changes/changelistPersistence";
 import { ChangeRangeTracker } from "../../../src/changes/changeRangeTracker";
 import { PartialChanges } from "../../../src/git/partialChanges";
@@ -4415,7 +4415,7 @@ describe("what was chosen for a commit before an unfinished operation was closed
     }
 
     /** What the panel sends for a checked file, whatever it showed when it was checked. */
-    async function commitChecked(listId: string): Promise<string[]> {
+    async function commitChecked(listId: string, file = "file.txt"): Promise<string[]> {
         posted.length = 0;
         const head = git(["rev-parse", "HEAD"]);
         await host.handle({
@@ -4423,7 +4423,7 @@ describe("what was chosen for a commit before an unfinished operation was closed
             repositoryRoot: root,
             revision: store.revision(root),
             listId,
-            paths: ["file.txt"],
+            paths: [file],
             message: "mine",
             amend: false,
             push: false,
@@ -4478,6 +4478,14 @@ describe("what was chosen for a commit before an unfinished operation was closed
         });
     });
 
+    it("also withdraws a file that was changed while the operation was unfinished", async () => {
+        const [name, conflict, during] = WAYS[0];
+        const later = () => writeFileSync(path.join(root, "other.txt"), "later\n");
+        await closeStuck([name, conflict, during, later], undefined);
+        expect(await commitChecked(own(), "other.txt")).toEqual([]);
+        expect(refusals()).toMatch(/needs? review/);
+    });
+
     it("forgets a file once it was committed in the terminal", async () => {
         await closeStuck(WAYS[0], undefined);
         await observe();
@@ -4491,4 +4499,22 @@ describe("what was chosen for a commit before an unfinished operation was closed
         const { files, changes } = store.get(root);
         expect([Object.keys(files), Object.keys(changes)]).toEqual([[], []]);
     });
+});
+
+it("says how to end the unfinished operation that blocks a draft (#581)", async () => {
+    vi.spyOn(store, "saveDraft").mockRejectedValue(new PendingTargetOperationError());
+    await host.handle({
+        type: "changelistDraft",
+        action: "save",
+        repositoryRoot: root,
+        listId: "all",
+        requestId: "1",
+        expected: "",
+        message: "text",
+    });
+    const clear = expect.stringContaining('run the command "Complete Uncommitted History Action"');
+    expect(posted).toContainEqual(
+        expect.objectContaining({ type: "changelistDraftResult", error: clear }),
+    );
+    expect(posted).toContainEqual(expect.objectContaining({ type: "error", message: clear }));
 });
