@@ -554,6 +554,7 @@ describe("squashCommits", () => {
             ["stash", "push", "--include-untracked", "-m", "IntelliGit automatic squash stash"],
             ["rev-parse", "--verify", "--quiet", "refs/stash^{commit}"],
             ["status", "--porcelain"],
+            ["branch", "--show-current"],
             ["rev-parse", "HEAD"],
             ["rev-list", "--max-count=1", HASH_A, "--not", "--remotes"],
             ["reset", "--soft", `${HASH_A}^`],
@@ -700,6 +701,7 @@ describe("undoCommit", () => {
             if (args[0] === "rev-list") return "1\n";
             if (args[0] === "rev-parse") return `${HASH_B}\n`;
             if (args[0] === "log") return "undone message\n";
+            if (args[0] === "branch") return "main\n";
             return "";
         });
         const applyTargetHistory = vi.fn(
@@ -747,7 +749,11 @@ describe("undoCommit", () => {
         routes.mockResolvedValue({ route: "plainReset", path: "affected", reason: "localChanges" });
         const f = undoContext();
         await undoCommit(f.context);
-        expect(routes).toHaveBeenCalledWith(f.context, { commit: HASH_A, head: HASH_B });
+        expect(routes).toHaveBeenCalledWith(f.context, {
+            commit: HASH_A,
+            head: HASH_B,
+            branch: "main",
+        });
         expect(picker, "the fallback never offers a destination list").not.toHaveBeenCalled();
         expect(
             f.applyTargetHistory,

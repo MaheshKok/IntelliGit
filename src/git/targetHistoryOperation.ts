@@ -46,6 +46,8 @@ export interface TargetHistoryRequest {
     readonly kind: "cherryPick" | "revert" | "undoCommit";
     readonly commit: string;
     readonly head: string;
+    /** Undo only: the branch checked out together with `head`, empty for none. It is never saved. */
+    readonly branch?: string;
     readonly target: ChangelistTarget;
     readonly mainline?: number;
     /** Explicit copy consent, guarded by the destination draft captured with the prompt. */
@@ -343,7 +345,7 @@ export async function preflightUndoCommit(
     executor: GitExecutor,
     persistence: ChangelistPersistence,
     store: ChangelistStore,
-    request: Pick<TargetHistoryRequest, "commit" | "head">,
+    request: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
 ): Promise<UndoCommitPreflight> {
     const git = executor.deriveFor(persistence.root);
     let lease: TargetOperationLease | undefined;
@@ -395,6 +397,15 @@ export async function preflightUndoCommit(
 /** The error message of an undo that was refused because its commit is already on a remote. */
 export const COMMIT_PUSHED = "The commit has already been pushed.";
 
+/** The error message of an undo that was refused because another branch is checked out now. */
+export const BRANCH_CHANGED = "Another branch was checked out.";
+
+/** The exact name of the branch checked out; empty when there is none. */
+export async function currentBranch(run: (args: string[]) => Promise<string>): Promise<string> {
+    // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
+    return (await run(["branch", "--show-current"])).replace(/\n$/, "");
+}
+
 /** The rule of `GitOps.getUnpushedCommitHashes` for one commit: does a remote-tracking ref have it? */
 export async function isCommitPushed(
     run: (args: string[]) => Promise<string>,
@@ -407,12 +418,13 @@ export async function isCommitPushed(
  * `reset --soft` to `parent` that moves HEAD only while it still names `head`, so a commit another
  * Git process made after HEAD was read is never dropped from the branch. False means Git finished
  * and refused because another process moved HEAD somewhere other than `parent`. Rejects with
- * `COMMIT_PUSHED` when `commit`, the oldest one it would undo, was pushed meanwhile.
+ * `BRANCH_CHANGED` when `branch` is not checked out any more, and with `COMMIT_PUSHED` when
+ * `commit`, the oldest one it would undo, was pushed meanwhile.
  */
 async function softResetFrom(
     git: GitExecutor,
     gitDir: string,
-    { commit, head }: Pick<TargetHistoryRequest, "commit" | "head">,
+    { commit, head, branch }: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
     parent: string,
 ): Promise<boolean> {
     // reset --soft refuses on unmerged stages or MERGE_HEAD, read just before the move as Git does.
@@ -422,7 +434,10 @@ async function softResetFrom(
         () => false,
     );
     if (unmerged || merging) throw new Error("Cannot do a soft reset in the middle of a merge.");
-    if (await isCommitPushed((args) => git.run(args), commit)) throw new Error(COMMIT_PUSHED);
+    const run = (args: string[]) => git.run(args);
+    if (branch !== undefined && (await currentBranch(run)) !== branch)
+        throw new Error(BRANCH_CHANGED);
+    if (await isCommitPushed(run, commit)) throw new Error(COMMIT_PUSHED);
     // One transaction, so ORIG_HEAD changes only together with HEAD. Only a Git that finished with
     // 128 can have refused; a killed or failed run may have moved HEAD, so its error propagates.
     const { exitCode, stderr } = await git.runBinary(
@@ -459,10 +474,10 @@ async function observeNative(
         return { nativeError: false, actual: immediate };
     assertSameObservation(before, immediate);
     const nativeError = await runHistoryCommand(git, persistence.gitDir, run, intent, parent);
-    return {
-        nativeError,
-        actual: await captureTargetNativeEvidence(git, persistence, intent.id, paths),
-    };
+    const actual = await captureTargetNativeEvidence(git, persistence, intent.id, paths);
+    // Both refusals come before Undo's own move, so another process moved HEAD.
+    const refused = nativeError === COMMIT_PUSHED || nativeError === BRANCH_CHANGED;
+    return { nativeError: refused && actual.head !== before.head ? false : nativeError, actual };
 }
 
 /**
