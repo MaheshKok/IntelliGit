@@ -87,6 +87,7 @@ import type { CommitChecksProvider, HostMap } from "../services/commitChecks/typ
 import { runGitOperationFromPanel, type CommitPanelGitOperation } from "./commitPanelActions";
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
 import { CommitCompareController } from "./commitCompareSession";
+import { startAsync } from "../utils/concurrency";
 
 /**
  * Hosts the commit graph webview used by the bottom panel and sidebar graph views.
@@ -996,7 +997,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         try {
             const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
                 this.readPage(0),
-                this.gitOps.getUnpushedCommitHashes(),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId === this.requestSeq && shouldContinue()) {
                 this.offset = commits.length;
@@ -1037,7 +1038,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         try {
             const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
                 this.readPage(this.offset),
-                this.gitOps.getUnpushedCommitHashes(),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId === this.requestSeq) {
                 this.offset += commits.length;

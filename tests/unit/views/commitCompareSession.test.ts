@@ -39,6 +39,7 @@ import {
     type CommitCompareHostGit,
 } from "../../../src/views/commitCompareSession";
 import type { CommitCompareInbound } from "../../../src/webviews/protocol/commitCompare";
+import { startAsync } from "../../../src/utils/concurrency";
 
 const SELECTED = "1".repeat(40);
 const CURRENT = "2".repeat(40);
@@ -545,5 +546,86 @@ describe("offerCommitGraphAfterSlowCompare", () => {
         expect(vscodeMock.showErrorMessage).toHaveBeenCalledWith(
             "Writing the commit-graph failed: lock exists",
         );
+    });
+});
+
+describe("comparison read failures stay handled", () => {
+    /** Collects unhandled rejections raised while `run` and the next few turns execute. */
+    async function unhandledDuring(run: () => Promise<void>): Promise<unknown[]> {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+        process.on("unhandledRejection", onUnhandled);
+        try {
+            await run();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+        return unhandled;
+    }
+
+    it("turns a synchronous throw into a rejection with startAsync", async () => {
+        await expect(
+            startAsync(() => {
+                throw new TypeError("thrown");
+            }),
+        ).rejects.toThrow("thrown");
+        await expect(startAsync(() => 42)).resolves.toBe(42);
+    });
+
+    it("rejects readPage, and nothing else, when the log read throws or rejects", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const controller = new CommitCompareController({
+            git: () => fake.git,
+            branches: () => [],
+            post: () => undefined,
+            reload: async () => undefined,
+            invalidateDemand: () => undefined,
+        });
+        const unhandled = await unhandledDuring(async () => {
+            await expect(
+                controller.readPage(0, 5, "", () => {
+                    throw new TypeError("getLog is not a function");
+                }),
+            ).rejects.toThrow("getLog is not a function");
+            await expect(
+                controller.readPage(0, 5, "", () => Promise.reject(new Error("git log failed"))),
+            ).rejects.toThrow("git log failed");
+            // The providers' pattern: a second read that throws while the reads are started.
+            await expect(
+                Promise.all([
+                    controller.readPage(0, 5, "", () => {
+                        throw new TypeError("getLog is not a function");
+                    }),
+                    startAsync(() => {
+                        throw new TypeError("getUnpushedCommitHashes is not a function");
+                    }),
+                ]),
+            ).rejects.toThrow(TypeError);
+        });
+        expect(unhandled).toEqual([]);
+    });
+
+    it("records a listing that throws synchronously as failed", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        fake.mocks.getSymmetricDifference.mockImplementationOnce(() => {
+            throw new TypeError("getSymmetricDifference is not a function");
+        });
+        const { session, log } = createSession(fake);
+        const unhandled = await unhandledDuring(async () => {
+            await session.page(0, 3, "");
+        });
+        expect(unhandled).toEqual([]);
+        expect(session.view()?.count).toEqual({ kind: "unavailable" });
+        expect(log).toHaveBeenCalledWith("Comparison listing failed", expect.any(TypeError));
+    });
+
+    it("never rejects the commit-graph offer, even when the prompt fails", async () => {
+        resetCommitGraphOffersForTests();
+        const { git } = createGit({ left: LEFT, right: RIGHT });
+        vscodeMock.showInformationMessage.mockRejectedValueOnce(new Error("prompt failed"));
+        await expect(offerCommitGraphAfterSlowCompare(git, 2_000)).resolves.toBeUndefined();
     });
 });

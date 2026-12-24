@@ -134,6 +134,7 @@ import {
 import { abortMergeWithConfirmation } from "./mergeAbort";
 import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
 import { CommitCompareController } from "./commitCompareSession";
+import { startAsync } from "../utils/concurrency";
 import {
     NativeCommitInputBridge,
     type NativeCommitInputBridgeOptions,
@@ -1932,7 +1933,7 @@ export class UndockedViewProvider {
             // react-doctor-disable-next-line react-doctor/async-defer-await
             const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
                 this.readPage(0),
-                this.gitOps.getUnpushedCommitHashes(),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq || !shouldContinue()) return;
             this.offset = commits.length;
@@ -1963,7 +1964,7 @@ export class UndockedViewProvider {
             // react-doctor-disable-next-line react-doctor/async-defer-await
             const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
                 this.readPage(this.offset),
-                this.gitOps.getUnpushedCommitHashes(),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq) return;
             this.offset += commits.length;

@@ -13,6 +13,7 @@ import type { SymmetricDifferenceRead } from "../git/commitRange";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
 import type { Branch, Commit } from "../types";
+import { startAsync } from "../utils/concurrency";
 import { getErrorMessage } from "../utils/errors";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
 import type {
@@ -217,8 +218,8 @@ export class CommitCompareSession {
         const seq = this.cursorSeq;
         const git = this.options.git();
         const [selected, current] = await Promise.all([
-            git.resolveCommitObjectId(fullRefName(target)),
-            git.resolveCommitObjectId("HEAD"),
+            startAsync(() => git.resolveCommitObjectId(fullRefName(target))),
+            startAsync(() => git.resolveCommitObjectId("HEAD")),
         ]);
         if (seq !== this.cursorSeq) throw supersededError();
         if (!selected) throw new CompareTargetMissingError(target);
@@ -339,11 +340,14 @@ export class CommitCompareSession {
         const controller = new AbortController();
         const listing: Listing = {
             controller,
-            done: git
-                .getSymmetricDifference(selected, current, {
+            // Started through `startAsync` so even a synchronous throw ends as a "failed"
+            // outcome: nothing awaits this promise until a later page needs the listing.
+            done: startAsync(() =>
+                git.getSymmetricDifference(selected, current, {
                     signal: controller.signal,
                     limit: this.listLimit(),
-                })
+                }),
+            )
                 .then(
                     (read): ListingOutcome => read,
                     (error: unknown): ListingOutcome => {
@@ -566,9 +570,21 @@ const offeredCommitGraphDirectories = new Set<string>();
 
 /**
  * After a slow comparison, offers once per repository to write Git's commit-graph file when the
- * repository has none. Nothing is written unless the user picks the button.
+ * repository has none. Nothing is written unless the user picks the button. Callers do not await
+ * the offer, so it never rejects: an unexpected failure is logged.
  */
 export async function offerCommitGraphAfterSlowCompare(
+    git: Pick<GitOps, "getGitDirectories" | "readCommitGraphState" | "writeCommitGraph">,
+    elapsedMs: number,
+): Promise<void> {
+    try {
+        await offerCommitGraph(git, elapsedMs);
+    } catch (error) {
+        logGitOpsWarning("Commit-graph offer failed", error);
+    }
+}
+
+async function offerCommitGraph(
     git: Pick<GitOps, "getGitDirectories" | "readCommitGraphState" | "writeCommitGraph">,
     elapsedMs: number,
 ): Promise<void> {

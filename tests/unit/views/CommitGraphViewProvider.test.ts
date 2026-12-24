@@ -1564,6 +1564,46 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         }
     });
 
+    it("reports a log read that throws without leaving an unhandled rejection", async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+        process.on("unhandledRejection", onUnhandled);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        // Both page reads throw synchronously, as a Git facade without them would: the first
+        // read's rejection must still reach the provider's error handling.
+        const brokenGitOps = {
+            getLog: () => {
+                throw new TypeError("getLog is not available");
+            },
+            getUnpushedCommitHashes: () => {
+                throw new TypeError("getUnpushedCommitHashes is not available");
+            },
+        } as unknown as GitOps;
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            brokenGitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const { webviewView, posted, receiveMessage } =
+            createInspectableFakeCommitGraphWebviewView();
+        try {
+            provider.resolveWebviewView(webviewView, INERT_CONTEXT, INERT_TOKEN);
+            await receiveMessage({ type: "ready" });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(posted).toContainEqual(expect.objectContaining({ type: "loadError" }));
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
     it("refuses a branch the branch list does not have, without leaving the current view", async () => {
         const { provider, posted, receiveMessage } = await resolveCardGraph();
         const showErrorMessage = vi
