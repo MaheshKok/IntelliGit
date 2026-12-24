@@ -949,7 +949,7 @@ describe("an operation that nobody can finish any more", () => {
             await store.connect(repo, path.join(repo, ".git"));
             expect(pending(), "control: it is there already").toBeUndefined();
             during[question] = () => {
-                rmSync(folder, { recursive: true });
+                renameSync(folder, path.join(repo, ".git/empty"));
                 renameSync(aside, folder);
             };
 
