@@ -323,7 +323,7 @@ describe("runCheckoutAndUpdate", () => {
         expect(executor.run).toHaveBeenCalledExactlyOnceWith([
             "checkout",
             "--track",
-            "origin/fresh/work",
+            "refs/remotes/origin/fresh/work",
         ]);
         expect(gitOps.fastForwardAndCheckout).not.toHaveBeenCalled();
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
