@@ -6988,7 +6988,9 @@ describe("view providers integration", () => {
                 behind: 0,
             },
         ];
-        provider.setBranches(branchRows);
+        // A local branch spelled like the remote one is a different branch.
+        const localNamesake = { ...branchRows[1], isRemote: false, remote: undefined };
+        provider.setBranches([...branchRows, localNamesake]);
         provider.resolveWebviewView(
             webview.view as unknown as object,
             {} as unknown as object,
@@ -6997,7 +6999,7 @@ describe("view providers integration", () => {
 
         await webview.send({
             type: "deleteBranches",
-            branches: [{ name: "feature-one" }, { name: "origin/feature-two", isRemote: false }],
+            branches: [{ name: "feature-one" }, { name: "origin/feature-two", isRemote: true }],
         });
 
         expect(deleteBranches).toHaveBeenCalledWith(branchRows);
@@ -7040,6 +7042,10 @@ describe("view providers integration", () => {
 
         await webview.send({ type: "deleteBranches", branches: [{ name: "feature-one" }, {}] });
         await webview.send({ type: "deleteBranches", branches: [] });
+        await webview.send({
+            type: "deleteBranches",
+            branches: [{ name: "feature-one", isRemote: true }],
+        });
 
         expect(deleteBranches).not.toHaveBeenCalled();
         expect(showErrorMessage).toHaveBeenCalledWith(

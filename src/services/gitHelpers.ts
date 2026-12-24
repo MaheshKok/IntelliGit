@@ -5,6 +5,7 @@
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
+import { branchRevision } from "../git/branchRefs";
 import type { Branch } from "../types";
 import { getErrorMessage } from "../utils/errors";
 import { EMPTY_TREE_HASH } from "../utils/constants";
@@ -388,7 +389,7 @@ export async function checkoutBranch(
         return { kind: "checkedOut", branch: existingLocal.name };
     }
 
-    await executor.run(["checkout", "--track", branch.name]);
+    await executor.run(["checkout", "--track", branchRevision(branch)]);
     return { kind: "checkedOut", branch: localName };
 }
 

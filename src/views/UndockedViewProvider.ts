@@ -15,6 +15,7 @@ import { ChangeWorkflowHost, isChangeWorkflowCommand } from "./ChangeWorkflowHos
 import { captureWebview } from "../e2e/webviewCapture";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
+import { isBranchHistoryFilter, resolveBranchSelections } from "../git/branchRefs";
 import {
     type CommitMessageGenerationHost,
     CommitMessageGenerationCoordinator,
@@ -104,6 +105,7 @@ import {
     assertShelfId,
     assertString,
     readBranchActionRequest,
+    readBranchSelection,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -1899,7 +1901,7 @@ export class UndockedViewProvider {
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
-        if (this.currentBranch && !this.branches.some((b) => b.name === this.currentBranch)) {
+        if (this.currentBranch && !isBranchHistoryFilter(this.branches, this.currentBranch)) {
             this.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
         }
@@ -2112,44 +2114,22 @@ export class UndockedViewProvider {
     /**
      * Validates bulk branch-delete selections from the undocked webview before host dispatch.
      *
-     * Branch names are resolved through the latest host-owned snapshot so forged webview
+     * Branch names and row kinds are resolved through the latest host-owned snapshot so forged webview
      * payloads cannot alter local/remote metadata before command dispatch.
      */
     private assertBranchSelection(msg: { branches?: unknown; branchNames?: unknown }): Branch[] {
         const field = Array.isArray(msg.branches) ? "branches" : "branchNames";
-        const names = Array.isArray(msg.branches)
-            ? msg.branches.map((item, index) =>
-                  this.assertBranchObjectName(item, `branches[${index}]`),
-              )
-            : this.assertBranchNames(msg.branchNames, "branchNames");
-        return this.resolveBranchSelection(names, field);
-    }
-
-    /** Resolves validated branch names to the provider's latest trusted branch rows. */
-    private resolveBranchSelection(names: string[], field: string): Branch[] {
-        if (names.length === 0) {
+        const selections = Array.isArray(msg.branches)
+            ? msg.branches.map((item, index) => readBranchSelection(item, `branches[${index}]`))
+            : this.assertBranchNames(msg.branchNames, "branchNames").map((name) => ({ name }));
+        if (selections.length === 0) {
             throw new Error(`Expected at least one branch for '${field}'.`);
         }
-        const branchesByName = new Map(this.branches.map((branch) => [branch.name, branch]));
-        const selected = names
-            .map((name) => branchesByName.get(name))
-            .filter((branch): branch is Branch => Boolean(branch));
-        if (selected.length !== names.length) {
-            const found = new Set(selected.map((branch) => branch.name));
-            const missing = names.filter((name) => !found.has(name));
+        const { selected, missing } = resolveBranchSelections(this.branches, selections);
+        if (missing.length > 0) {
             throw new Error(`Unknown branch name(s) for '${field}': ${missing.join(", ")}`);
         }
         return selected;
-    }
-
-    /** Reads and validates only the selector name from an untrusted webview branch row. */
-    private assertBranchObjectName(value: unknown, field: string): string {
-        if (!value || typeof value !== "object") {
-            throw new Error(`Expected branch object for '${field}'.`);
-        }
-        const name = assertString((value as { name?: unknown }).name, `${field}.name`);
-        assertValidBranchName(name);
-        return name;
     }
 
     private assertBranchNames(value: unknown, field: string): string[] {

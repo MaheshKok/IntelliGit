@@ -114,6 +114,7 @@ type BranchRow = [
     head: string,
     symref: string,
     committerDateRaw: string,
+    upstreamShort: string,
 ];
 
 type BranchRowFormat = [
@@ -125,6 +126,7 @@ type BranchRowFormat = [
     head: "%(HEAD)",
     symref: "%(symref:short)",
     committerDateRaw: "%(committerdate:unix)",
+    upstreamShort: "%(upstream:short)",
 ];
 
 /** The whole-index Git operation currently controlling continue and abort behavior. */
@@ -139,6 +141,7 @@ const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(HEAD)",
     "%(symref:short)",
     "%(committerdate:unix)",
+    "%(upstream:short)",
 ];
 
 type DefaultBranchRefs = {
@@ -219,8 +222,19 @@ function parseBranchRows(result: string): BranchRow[] {
                 head = "",
                 symref = "",
                 committerDateRaw = "",
+                upstreamShort = "",
             ] = line.split("\t");
-            return [refname, name, hash, upstream, track, head, symref, committerDateRaw];
+            return [
+                refname,
+                name,
+                hash,
+                upstream,
+                track,
+                head,
+                symref,
+                committerDateRaw,
+                upstreamShort,
+            ];
         });
 }
 
@@ -309,11 +323,22 @@ function branchShortName(ref: string): string | undefined {
     return undefined;
 }
 
+/**
+ * Names a remote-tracking upstream from its full ref, like a remote branch row. An upstream that
+ * is a local branch keeps Git's short name, which stays `heads/origin/main` when a remote branch
+ * is spelled the same, so it is never taken for that remote branch.
+ */
+function upstreamName(ref: string, shortName: string): string {
+    if (ref.startsWith("refs/remotes/")) return ref.slice("refs/remotes/".length);
+    return ref.startsWith("refs/heads/") ? shortName : ref;
+}
+
 /** Builds one public branch record or discards symbolic and invalid branch rows. */
 function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefined {
-    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw] = row;
+    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw, upstreamShort] =
+        row;
     const name = branchShortName(refname) ?? shortName;
-    const upstream = branchShortName(upstreamRef) ?? upstreamRef;
+    const upstream = upstreamName(upstreamRef, upstreamShort);
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");

@@ -206,6 +206,9 @@ describe("GitOps", () => {
                     ["branch", "work"],
                     ["config", "branch.work.remote", "origin"],
                     ["config", "branch.work.merge", "refs/heads/feature"],
+                    ["branch", "tracks-local"],
+                    ["config", "branch.tracks-local.remote", "."],
+                    ["config", "branch.tracks-local.merge", "refs/heads/origin/feature"],
                     ["remote", "add", "origin", "https://example.invalid/repo.git"],
                 ]) {
                     await execFileAsync("git", args, { cwd: repo });
@@ -218,6 +221,10 @@ describe("GitOps", () => {
                 expect(remote).toMatchObject({ name: "origin/feature", remote: "origin" });
                 expect(branches.find((branch) => branch.name === "work")?.upstream).toBe(
                     "origin/feature",
+                );
+                // An upstream that is the local `origin/feature` must not read as the remote one.
+                expect(branches.find((branch) => branch.name === "tracks-local")?.upstream).toBe(
+                    "heads/origin/feature",
                 );
                 expect(
                     branches.some((branch) => !branch.isRemote && branch.name === "origin/feature"),
