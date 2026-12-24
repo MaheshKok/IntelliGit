@@ -49,6 +49,8 @@ export class MergeConflictsTreeProvider implements vscode.TreeDataProvider<Merge
     readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
     private conflicts: string[] = [];
+    /** Raised by every selection of a repository, so a return to the first one counts too. */
+    private selection = 0;
 
     /**
      * Creates a conflict tree bound to one active repository root.
@@ -65,25 +67,25 @@ export class MergeConflictsTreeProvider implements vscode.TreeDataProvider<Merge
      * Switches the tree to a new active workspace root and clears stale conflict rows.
      */
     setWorkspaceRoot(workspaceRoot: vscode.Uri): void {
+        this.selection += 1;
         this.workspaceRoot = workspaceRoot;
         this.conflicts = [];
         this._onDidChangeTreeData.fire();
     }
 
     /**
-     * Reloads conflicted files and emits a tree change event for badge/context updates.
+     * Reloads conflicted files and emits a tree change event for badge/context updates. An answer
+     * that was asked for before another repository was selected is dropped.
      *
      * @returns The number of conflicts currently cached after the refresh completes.
      */
     async refresh(): Promise<number> {
-        try {
-            this.conflicts = await this.gitOps.getConflictedFiles();
-        } catch {
-            this.conflicts = [];
+        const { selection } = this;
+        const conflicts = await this.gitOps.getConflictedFiles().catch(() => []);
+        if (selection === this.selection) {
+            this.conflicts = conflicts;
             this._onDidChangeTreeData.fire();
-            return 0;
         }
-        this._onDidChangeTreeData.fire();
         return this.conflicts.length;
     }
 
