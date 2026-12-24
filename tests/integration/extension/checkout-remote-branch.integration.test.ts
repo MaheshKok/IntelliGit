@@ -1096,7 +1096,7 @@ async function holdWrite(view: ReturnType<typeof dock>, repo: string): Promise<(
     onTestFinished(release);
     void view.send(rowClick(view, "branchAction", "deleteBranch", repo, "extra"));
     await vi.waitFor(() => expect(existsSync(started), "the write did not start").toBe(true), {
-        timeout: 10_000,
+        timeout: LONGEST_WAIT_MS,
     });
     return release;
 }
@@ -1111,7 +1111,7 @@ async function dropCommit(
     void view.send(rowClick(view, "commitAction", "interactiveRebaseFromHere", repo));
     await vi.waitFor(
         () => expect(newest(view, "showRebaseDialog"), "no rebase dialog").toBeDefined(),
-        { timeout: 10_000 },
+        { timeout: LONGEST_WAIT_MS },
     );
     const { requestId, commits } = newest(view, "showRebaseDialog") as {
         requestId: string;
@@ -1509,7 +1509,7 @@ describe("A docked action after another repository became active (#544)", () => 
             release();
             await vi.waitFor(
                 () => expect(isPaused(mine) && isPaused(theirs), "nothing happened").toBe(false),
-                { timeout: 10_000 },
+                { timeout: LONGEST_WAIT_MS },
             );
 
             expect(isPaused(theirs), "it ran in the other repository").toBe(true);
@@ -1540,7 +1540,7 @@ describe("A docked action after another repository became active (#544)", () => 
             void panel.send({ type: `${action}Rebase`, repositoryRoot: mine });
             await vi.waitFor(
                 () => expect(isPaused(mine) && isPaused(theirs), "nothing happened").toBe(false),
-                { timeout: 10_000 },
+                { timeout: LONGEST_WAIT_MS },
             );
 
             expect(isPaused(theirs), "it ran in the other repository").toBe(true);
@@ -1564,7 +1564,7 @@ describe("A docked action after another repository became active (#544)", () => 
                     ["third", "second"],
                     ["third", "second"],
                 ]),
-            { timeout: 10_000 },
+            { timeout: LONGEST_WAIT_MS },
         );
 
         expect(subjects(theirs), "it ran in the other repository").toEqual(["third", "second"]);
@@ -1602,7 +1602,7 @@ describe("A docked action after another repository became active (#544)", () => 
                     answer
                         ? expect(subjects(mine), "no rebase").toEqual(["second", "first"])
                         : expect(isPaused(mine), "still in a rebase").toBe(false),
-                { timeout: 10_000 },
+                { timeout: LONGEST_WAIT_MS },
             );
             expect(release, "the other one never became active").toBeDefined();
             (await release)?.();
@@ -1631,7 +1631,7 @@ describe("A docked action after another repository became active (#544)", () => 
             void graph.send(await dropCommit(graph, mine, action === "start" ? "main" : "main~1"));
             if (action === "continue") {
                 await vi.waitFor(() => expect(host.notices.join("\n")).toMatch(/conflict/i), {
-                    timeout: 10_000,
+                    timeout: LONGEST_WAIT_MS,
                 });
                 writeFileSync(path.join(mine, "more.txt"), "solved\n");
                 git(mine, "add", ".");
@@ -1639,7 +1639,7 @@ describe("A docked action after another repository became active (#544)", () => 
             }
             await vi.waitFor(
                 () => expect(host.notices.join("\n")).toMatch(/Force push|push manually/),
-                { timeout: 10_000 },
+                { timeout: LONGEST_WAIT_MS },
             );
 
             expect(host.notices.at(-1)).toBe("info: Force push completed.");
