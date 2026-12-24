@@ -427,6 +427,24 @@ function holdNextBranchRead(
     return { held, release };
 }
 
+/** Holds the answer to the next worktree read until `release`. */
+function holdNextWorktreeRead(): { held: Promise<void>; release: () => void } {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const read = WorktreeService.prototype.refresh;
+    const held = new Promise<void>((caught) => {
+        vi.spyOn(WorktreeService.prototype, "refresh").mockImplementationOnce(async function (
+            this: WorktreeService,
+        ) {
+            const worktrees = await read.call(this);
+            caught();
+            await released;
+            return worktrees;
+        });
+    });
+    return { held, release };
+}
+
 /** Time for a released or refused refresh to reach the tab, had it been going to. */
 function settle(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -1044,20 +1062,6 @@ const TARGETS: Record<string, string> = {
     interactiveRebaseFromHere: "main~1",
 };
 
-/** Waits for the rows with the branch `only-here`; rows of a later refresh may follow at once. */
-async function slowRows(
-    view: ReturnType<typeof dock>,
-): Promise<Record<string, unknown> | undefined> {
-    const find = () =>
-        view.rows.findLast(
-            (row) => row.type === "setBranches" && JSON.stringify(row).includes("only-here"),
-        );
-    await vi.waitFor(() => expect(find(), "the slow rows did not arrive").toBeDefined(), {
-        timeout: LONGEST_WAIT_MS,
-    });
-    return find();
-}
-
 /** Asks for more commits until some come: a refresh that is still running rightly drops them. */
 async function loadsMore(view: ReturnType<typeof dock>): Promise<void> {
     const rows = view.rows.length;
@@ -1330,57 +1334,58 @@ describe("A docked action after another repository became active (#544)", () => 
         expect(ran(), "it ran in the other repository").toEqual([]);
     });
 
-    it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
+    /** The rows of `repo` are still there, without those of the slow read, and clicks work. */
+    const expectRowsOf = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
+        const rows = newest(view, "setBranches");
+        expect(areSameRepositoryRoot(String(rows?.repoKey), repo), "other rows").toBe(true);
+        expect(JSON.stringify(rows)).not.toContain("only-here");
+        const open = { type: "worktreeAction", action: "open", repositoryRoot: rows?.repoKey };
+        await view.send({ ...open, path: `${repo}-tree` });
+        await vi.waitFor(() =>
+            expect(host.notices.at(-1), "worktree").toBe("pick: Open worktree for treed"),
+        );
+        await view.send(rowClick(view, "branchAction", "deleteBranch", repo));
+        await vi.waitFor(
+            () => expect(stateOf(repo).refs, "stuck").not.toContain("refs/heads/develop "),
+            { timeout: LONGEST_WAIT_MS },
+        );
+    };
+
+    it("keeps the rows of the new repository, and they work, when a slow refresh ends", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
         git(mine, "branch", "only-here");
         const { held, release } = holdNextBranchRead(mine);
-        void host.commands.get("intelligit.refresh")?.();
+        const refreshed = host.commands.get("intelligit.refresh")?.();
         await held;
         await focus(view, theirs);
         release();
-        const { repoKey } = (await slowRows(view)) ?? {};
-        const before = stateOf(theirs);
-
-        const old = {
-            ...rowClick(view, "branchAction", "deleteBranch", mine),
-            repositoryRoot: repoKey,
-        };
-        await expectRefused(view, old, "a row of the slow refresh");
+        await refreshed;
         await settle();
-        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
 
-        await host.commands.get("intelligit.refresh")?.();
-        await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
-        await vi.waitFor(
-            () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
-            { timeout: LONGEST_WAIT_MS },
-        );
+        await expectRowsOf(view, theirs);
     });
 
-    it("does not reach it from the rows of a slow start", async () => {
-        const { mine, theirs } = twins();
-        git(mine, "branch", "only-here");
-        const { held, release } = holdNextBranchRead(mine);
-        const started = start(mine, theirs);
-        await held;
-        const view = dock("intelligit.commitGraph");
-        await view.send({ type: "ready" });
-        await focus(view, theirs);
-        release();
-        await started;
-        const { repoKey } = (await slowRows(view)) ?? {};
-        const before = stateOf(theirs);
-        host.agree = true;
+    it.each(["branches", "worktrees"])(
+        "keeps the rows of the new repository, and they work, when a start with slow %s ends",
+        async (slow) => {
+            const { mine, theirs } = twins();
+            git(mine, "branch", "only-here");
+            const { held, release } =
+                slow === "branches" ? holdNextBranchRead(mine) : holdNextWorktreeRead();
+            const started = start(mine, theirs);
+            await held;
+            const view = dock("intelligit.commitGraph");
+            await view.send({ type: "ready" });
+            await focus(view, theirs);
+            release();
+            await started;
+            await settle();
+            host.agree = true;
 
-        const old = {
-            ...rowClick(view, "branchAction", "deleteBranch", mine),
-            repositoryRoot: repoKey,
-        };
-        await expectRefused(view, old, "a row of the slow start");
-        await settle();
-        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
-    });
+            await expectRowsOf(view, theirs);
+        },
+    );
 
     // The lists of the repository that was left, asked for just before, are the last to arrive.
     it.each(["waited for its turn", "had started"])(
@@ -1465,28 +1470,14 @@ describe("A docked action after another repository became active (#544)", () => 
         // The file watcher also refreshes after the delete; its newer rows would hide the old ones.
         onTestFinished(holdNextBranchRead(mine, { all: true }).release);
         await settle();
-        // This read may have seen either repository, although the first one is active again. It is
-        // older than the delete, so its rows still have the branch.
+        // This read is older than the delete, so its rows still have the branch.
         const rows = view.rows.length;
         release();
-        const old = () =>
-            view.rows
-                .slice(rows)
-                .find(
-                    (row) =>
-                        row.type === "setBranches" && JSON.stringify(row).includes('"develop"'),
-                );
-        await vi.waitFor(() => expect(old(), "the old rows did not arrive").toBeDefined(), {
-            timeout: LONGEST_WAIT_MS,
-        });
-        await expectRefused(
-            view,
-            {
-                ...rowClick(view, "branchAction", "deleteBranch", mine, "feature"),
-                repositoryRoot: old()?.repoKey,
-            },
-            "a row read across two changes",
-        );
+        await settle();
+        expect(
+            view.rows.slice(rows).filter((row) => row.type === "setBranches"),
+            "the rows read across two changes replaced the newer ones",
+        ).toEqual([]);
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
     });
 

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - With several repositories open, a Git command that has to wait now stays in the repository you started it in. Before, when you opened a file of another repository while the command waited, it could run there instead: a view could show the wrong branches or commits for a moment, and a change could land in the other repository.
+- Branches and worktrees that were still loading when you opened a file of another repository no longer replace the lists of that repository in the docked views.
 
 ## [0.43.72] - 2026-12-24
 

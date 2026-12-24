@@ -115,6 +115,27 @@ describe("WorktreeService", () => {
         expect(listener).toHaveBeenCalledWith([expect.objectContaining({ branch: "feature/x" })]);
     });
 
+    it.each(["listWorktrees", "refresh"] as const)(
+        "%s forgets a list that arrives after another repository was selected (#542)",
+        async (read) => {
+            let root = "/old";
+            let answer = (_list: string): void => undefined;
+            const run = vi
+                .fn(async () => porcelain("new"))
+                .mockReturnValueOnce(new Promise<string>((resolve) => (answer = resolve)));
+            const service = new WorktreeService({ run } as unknown as GitExecutor, () => root);
+            const emitted = vi.fn();
+            service.onDidChangeWorktrees(emitted);
+            const late = service[read]();
+            root = "/new";
+            answer(porcelain("old"));
+
+            expect((await late)[0].branch).toBe("old");
+            expect(emitted).not.toHaveBeenCalled();
+            expect((await service.listWorktrees())[0].branch).toBe("new");
+        },
+    );
+
     it("decorates matching local branches without mutating the source list", async () => {
         const executor = createExecutor([
             porcelainRecords([

@@ -719,14 +719,21 @@ export async function activateRepositoryMode(
     };
 
     /**
-     * Shows the current branches in the docked views. When the repository changed since `readSeq` the
-     * shared Git runner may have read either one: such rows carry no name, so a click is refused.
+     * Stores the lists and shows them in the docked views. Lists asked for before the repository
+     * changed (`readSeq`) are dropped, because the change loads its own. Returns whether they were kept.
      */
-    const showCurrentBranches = (readSeq: number): void => {
-        const root = readSeq === repositoryChangeSeq ? repoRoot : undefined;
-        commitGraph.setBranches(currentBranches, currentWorktrees, root);
-        sidebarGraph.setBranches(currentBranches, currentWorktrees, root);
+    const showRepositoryData = (
+        readSeq: number,
+        branches: Branch[],
+        worktrees: GitWorktree[],
+    ): boolean => {
+        if (readSeq !== repositoryChangeSeq) return false;
+        currentWorktrees = worktrees;
+        currentBranches = worktreeService.decorateBranches(branches);
+        commitGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
+        sidebarGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
         commitPanel.setBranches(currentBranches);
+        return true;
     };
 
     /**
@@ -752,10 +759,8 @@ export async function activateRepositoryMode(
             }),
         ]);
         if (!shouldContinue()) return false;
-        currentWorktrees = refreshedWorktrees;
-        currentBranches = worktreeService.decorateBranches(branches);
+        if (!showRepositoryData(readSeq, branches, refreshedWorktrees)) return false;
         const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
-        showCurrentBranches(readSeq);
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {
             if (!shouldContinue()) return false;
@@ -1750,13 +1755,13 @@ export async function activateRepositoryMode(
     });
 
     const initialReadSeq = repositoryChangeSeq;
+    let initialWorktrees: GitWorktree[] = [];
     try {
-        currentWorktrees = await worktreeService.refresh();
+        initialWorktrees = await worktreeService.refresh();
     } catch (err) {
         console.error("Initial worktrees refresh failed:", err);
     }
-    currentBranches = worktreeService.decorateBranches(await gitOps.getBranches());
-    showCurrentBranches(initialReadSeq);
+    showRepositoryData(initialReadSeq, await gitOps.getBranches(), initialWorktrees);
     void headChecks?.onRepositoryChanged();
 
     commitPanel.refreshSilent().catch((err) => {

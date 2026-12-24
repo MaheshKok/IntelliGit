@@ -51,16 +51,19 @@ export class WorktreeService implements vscode.Disposable {
 
     /** Return cached worktrees, loading them from Git on first use. */
     async listWorktrees(): Promise<GitWorktree[]> {
-        this.cache ??= await readWorktrees(this.executor, this.getCurrentRoot());
-        return this.cache;
+        return this.cache ?? (await this.refresh());
     }
 
     /** Reload worktrees from Git and notify native views. */
     async refresh(): Promise<GitWorktree[]> {
         this.cache = undefined;
-        this.cache = await readWorktrees(this.executor, this.getCurrentRoot());
-        this._onDidChangeWorktrees.fire(this.cache);
-        return this.cache;
+        const root = this.getCurrentRoot();
+        const worktrees = await readWorktrees(this.executor, root);
+        // Another repository was selected meanwhile: its own list must stay.
+        if (root !== this.getCurrentRoot()) return worktrees;
+        this.cache = worktrees;
+        this._onDidChangeWorktrees.fire(worktrees);
+        return worktrees;
     }
 
     /**
