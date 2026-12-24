@@ -117,6 +117,25 @@ describe("ContextMenu nested menus", () => {
         unmount(root, container);
     });
 
+    it("closes a hover-opened nested menu when the pointer moves to a disabled row", () => {
+        const { root, container } = renderMenu({
+            items: [...ITEMS, { label: "Unavailable", action: "unavailable", disabled: true }],
+        });
+        act(() => {
+            row("Tracked Branch").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            vi.advanceTimersByTime(200);
+        });
+        expect(rows().some((candidate) => candidate.textContent === "Pull")).toBe(true);
+
+        act(() => {
+            row("Unavailable").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+            vi.advanceTimersByTime(200);
+        });
+        expect(rows().some((candidate) => candidate.textContent === "Pull")).toBe(false);
+
+        unmount(root, container);
+    });
+
     it("moves with the arrow keys, enters with ArrowRight and leaves with Escape", () => {
         const { root, container, onClose, onSelect } = renderMenu({ focusFirstItem: true });
         act(() => {
