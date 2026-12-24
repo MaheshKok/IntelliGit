@@ -350,16 +350,15 @@ export class BranchWorkingTreeDiffPanel {
         await this.iconTheme.initIconThemeData();
         // Renamed rows also carry their branch-side icon, shown when the sides are swapped.
         const renamed = result.entries.filter((entry) => entry.oldPath !== undefined);
-        const decorated = await this.iconTheme.decorateFilePaths<{
-            path: string;
-            icon?: ThemeTreeIcon;
-        }>([
-            ...result.entries.map((entry) => ({ path: entry.path })),
-            ...renamed.map((entry) => ({ path: entry.oldPath as string })),
-        ]);
-        const folderIconsByName = await this.iconTheme.getFolderIconsByPaths([
+        const paths = [
             ...result.entries.map((entry) => entry.path),
             ...renamed.map((entry) => entry.oldPath as string),
+        ];
+        const [decorated, folderIconsByName] = await Promise.all([
+            this.iconTheme.decorateFilePaths<{ path: string; icon?: ThemeTreeIcon }>(
+                paths.map((path) => ({ path })),
+            ),
+            this.iconTheme.getFolderIconsByPaths(paths),
         ]);
         if (generation !== this.generation || result !== this.result || this.closed) return;
         const icons: ThemeTreeIcon[] = [];

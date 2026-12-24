@@ -35,6 +35,8 @@ const STATS_REQUEST_PATHS = 512;
 interface ViewState {
     list: WorkingTreeDiffState | null;
     files: WorkingTreeDiffFile[];
+    /** `files` as shown in the current direction; rows keep their identity until they change. */
+    display: DisplayFile[];
     refreshing: boolean;
     error: string | null;
     swapped: boolean;
@@ -53,6 +55,16 @@ type ViewAction =
     | { type: "select"; id: string }
     | { type: "toggleDir"; path: string };
 
+/** Shows every file in one direction; used when the list, its icons or the direction change. */
+function displayAll(
+    files: readonly WorkingTreeDiffFile[],
+    swapped: boolean,
+    list: WorkingTreeDiffState | null,
+): DisplayFile[] {
+    const icons = list?.icons ?? [];
+    return files.map((file) => toDisplayFile(file, swapped, icons));
+}
+
 function reducer(state: ViewState, action: ViewAction): ViewState {
     switch (action.type) {
         case "list":
@@ -60,6 +72,7 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                 ...state,
                 list: action.state,
                 files: action.state.files,
+                display: displayAll(action.state.files, state.swapped, action.state),
                 error: null,
                 selected:
                     state.selected &&
@@ -67,15 +80,28 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                         ? state.selected
                         : null,
             };
-        case "worktreeDiffStatsResult":
+        case "worktreeDiffStatsResult": {
             if (action.generation !== state.list?.generation) return state;
-            return { ...state, files: applyStats(state.files, action.stats) };
+            const files = applyStats(state.files, action.stats);
+            const icons = state.list.icons;
+            // Only counted rows get new objects, so unchanged rows skip re-rendering.
+            const display = files.map((file, index) =>
+                file === state.files[index]
+                    ? state.display[index]
+                    : toDisplayFile(file, state.swapped, icons),
+            );
+            return { ...state, files, display };
+        }
         case "refreshing":
             return { ...state, refreshing: action.refreshing };
         case "error":
             return { ...state, error: action.message };
         case "swap":
-            return { ...state, swapped: !state.swapped };
+            return {
+                ...state,
+                swapped: !state.swapped,
+                display: displayAll(state.files, !state.swapped, state.list),
+            };
         case "groupByDir":
             return { ...state, groupByDir: !state.groupByDir };
         case "select":
@@ -94,6 +120,7 @@ function initialState(): ViewState {
     return {
         list: null,
         files: [],
+        display: [],
         refreshing: false,
         error: null,
         swapped: persisted?.swapped === true,
@@ -112,7 +139,10 @@ function useVisibleStats(generation: number | undefined): (file: DisplayFile) =>
     const queued = useRef<{ generation: number; paths: Set<string> } | undefined>(undefined);
     const latest = useRef(generation);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    latest.current = generation;
+    // Effects run before the flush timer fires, so the flush always compares the newest list.
+    useEffect(() => {
+        latest.current = generation;
+    }, [generation]);
     useEffect(
         () => () => {
             if (timer.current !== undefined) clearTimeout(timer.current);
@@ -152,13 +182,7 @@ const NOTICE_STYLE: React.CSSProperties = {
 
 export function App(): React.ReactElement {
     const [state, dispatch] = useReducer(reducer, undefined, initialState);
-    const { list, files, swapped, groupByDir, selected, collapsed } = state;
-    // Rows keep their identity across line-count updates, so only changed rows re-render.
-    const displayCache = useRef<{
-        swapped: boolean;
-        icons: WorkingTreeDiffState["icons"] | undefined;
-        rows: WeakMap<WorkingTreeDiffFile, DisplayFile>;
-    }>({ swapped, icons: undefined, rows: new WeakMap() });
+    const { list, files, display, swapped, groupByDir, selected, collapsed } = state;
 
     useEffect(() => {
         const handler = (event: MessageEvent<WorkingTreeDiffInbound>): void => {
@@ -179,19 +203,6 @@ export function App(): React.ReactElement {
         vscode.setState({ swapped, groupByDir });
     }, [swapped, groupByDir]);
 
-    const display = useMemo(() => {
-        const icons = list?.icons;
-        if (displayCache.current.swapped !== swapped || displayCache.current.icons !== icons)
-            displayCache.current = { swapped, icons, rows: new WeakMap() };
-        const { rows } = displayCache.current;
-        return files.map((file) => {
-            const cached = rows.get(file);
-            if (cached) return cached;
-            const next = toDisplayFile(file, swapped, icons ?? []);
-            rows.set(file, next);
-            return next;
-        });
-    }, [files, swapped, list?.icons]);
     const tree = useMemo<TreeEntry<DisplayFile>[]>(
         () =>
             groupByDir
