@@ -125,8 +125,10 @@ export function VirtualFileTreeRows<F extends TreeRowFile>({
             if (entry?.type === "folder") props.onToggleDirectory(entry.path);
             else if (entry?.type === "file") {
                 const wiring = props.fileWiring(entry.file, rows[current].depth);
-                if (event.key === " ") wiring.onToggleCheck?.(entry.file.path);
-                else (wiring.onActivate ?? wiring.onSelect)();
+                if (event.key !== " ") (wiring.onActivate ?? wiring.onSelect)();
+                else if (wiring.onToggleCheck) wiring.onToggleCheck(entry.file.path);
+                // A row without a checkbox selects on Space, as the row itself does.
+                else wiring.onSelect();
             }
             return;
         }

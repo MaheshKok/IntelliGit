@@ -18,9 +18,12 @@ const mocks = vi.hoisted(() => ({
     }>,
     listeners: [] as Listener[],
     openDiff: vi.fn(async () => undefined),
-    revisionIndexReads: vi.fn(),
+    /** Runs before each branch ↔ index read; a test can make one wait. */
+    revisionIndexReads: vi.fn(async () => undefined),
     /** Runs before each full line count; a test can make one fail or wait. */
     beforeFullCount: vi.fn(async () => undefined),
+    /** Runs before each index-side line count; a test can make one fail. */
+    beforeIndexSideCount: vi.fn(async () => undefined),
 }));
 
 vi.mock("vscode", () => ({
@@ -104,9 +107,15 @@ vi.mock("../../../src/git/branchWorkingTreeDiff", async () => {
     );
     return {
         ...actual,
-        readRevisionIndexDiff: (...args: Parameters<typeof actual.readRevisionIndexDiff>) => {
-            mocks.revisionIndexReads();
+        readRevisionIndexDiff: async (...args: Parameters<typeof actual.readRevisionIndexDiff>) => {
+            await mocks.revisionIndexReads();
             return actual.readRevisionIndexDiff(...args);
+        },
+        readIndexSideDiffStats: async (
+            ...args: Parameters<typeof actual.readIndexSideDiffStats>
+        ) => {
+            await mocks.beforeIndexSideCount();
+            return actual.readIndexSideDiffStats(...args);
         },
         readAllWorkingTreeDiffStats: async (
             ...args: Parameters<typeof actual.readAllWorkingTreeDiffStats>
@@ -123,8 +132,14 @@ const execFileAsync = promisify(execFile);
 const directories: string[] = [];
 
 afterEach(async () => {
-    mocks.beforeFullCount.mockReset();
-    mocks.beforeFullCount.mockImplementation(async () => undefined);
+    for (const hook of [
+        mocks.revisionIndexReads,
+        mocks.beforeFullCount,
+        mocks.beforeIndexSideCount,
+    ]) {
+        hook.mockReset();
+        hook.mockImplementation(async () => undefined);
+    }
     mocks.panels.forEach((panel) => panel.close());
     mocks.panels.length = 0;
     mocks.listeners.length = 0;
@@ -167,6 +182,15 @@ function statsResults(panel: (typeof mocks.panels)[number]) {
         generation: number;
         stats: Array<[string, number, number]>;
     }>;
+}
+
+/** Makes the next call of `hook` wait until the returned function is called. */
+function holdNext(hook: ReturnType<typeof vi.fn>): () => void {
+    let release: () => void = () => undefined;
+    hook.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => (release = () => resolve(undefined))),
+    );
+    return () => release();
 }
 
 async function until(check: () => boolean, label: string): Promise<void> {
@@ -235,6 +259,41 @@ describe("branch ↔ working-tree panel host", () => {
         expect(mocks.revisionIndexReads).toHaveBeenCalledTimes(2);
     });
 
+    it("still re-reads branch ↔ index when a working-tree edit supersedes an index refresh", async () => {
+        const root = await repository();
+        const panel = await openReady(root);
+        const release = holdNext(mocks.revisionIndexReads);
+        await writeFile(path.join(root, "b.txt"), "two\nstaged\n");
+        await git(root, ["add", "b.txt"]);
+        mocks.listeners.forEach((listener) => listener({ repoRoot: root, source: "git-index" }));
+        await until(() => mocks.revisionIndexReads.mock.calls.length === 2, "the index refresh");
+        mocks.listeners.forEach((listener) =>
+            listener({ repoRoot: root, source: "workspace-file" }),
+        );
+        await until(() => lists(panel).length === 2, "the superseding refresh");
+        release();
+        expect(lists(panel)[1].state.files.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
+        expect(mocks.revisionIndexReads).toHaveBeenCalledTimes(3);
+    });
+
+    it("opens files at the listed revision while a moved branch is re-read", async () => {
+        const root = await repository();
+        const panel = await openReady(root);
+        const listed = (await git(root, ["rev-parse", "feature"])).trim();
+        await git(root, ["commit", "-q", "--allow-empty", "-m", "moved"]);
+        await git(root, ["branch", "-f", "feature"]);
+        const release = holdNext(mocks.revisionIndexReads);
+        await panel.receive({ type: "worktreeDiffRefresh" });
+        await until(() => mocks.revisionIndexReads.mock.calls.length === 2, "the re-read");
+        await panel.receive({ type: "worktreeDiffOpen", path: "a.txt", swapped: false });
+        expect(mocks.openDiff).toHaveBeenCalledWith(
+            expect.objectContaining({ oid: listed }),
+            expect.anything(),
+        );
+        release();
+        await until(() => lists(panel).length === 2, "the moved branch's list");
+    });
+
     it("ignores unsaved edits and waits while hidden", async () => {
         const root = await repository();
         const panel = await openReady(root);
@@ -281,11 +340,36 @@ describe("branch ↔ working-tree panel host", () => {
             () => panel.messages.some((message) => message.type === "worktreeDiffError"),
             "the failed count",
         );
+        expect(panel.messages.find((m) => m.type === "worktreeDiffError")).toEqual({
+            type: "worktreeDiffError",
+            message: "count failed",
+            stats: true,
+        });
         const generation = lists(panel).at(-1)!.state.generation;
         await panel.receive({ type: "worktreeDiffStats", generation, paths: ["bulk-1.txt"] });
         await until(() => statsResults(panel).length > 0, "the retried count");
         expect(mocks.beforeFullCount).toHaveBeenCalledTimes(2);
         expect(statsResults(panel)[0].stats).toContainEqual(["bulk-1.txt", 1, 0]);
+    });
+
+    it("retries a failed index-side line count on the next request for its rows", async () => {
+        const root = await repository();
+        await git(root, ["add", "a.txt"]);
+        mocks.beforeIndexSideCount.mockRejectedValueOnce(new Error("count failed"));
+        const panel = await openReady(root);
+        await until(
+            () => panel.messages.some((message) => message.type === "worktreeDiffError"),
+            "the failed count",
+        );
+        expect(panel.messages.find((m) => m.type === "worktreeDiffError")).toEqual({
+            type: "worktreeDiffError",
+            message: "count failed",
+            stats: true,
+        });
+        const generation = lists(panel).at(-1)!.state.generation;
+        await panel.receive({ type: "worktreeDiffStats", generation, paths: ["a.txt"] });
+        await until(() => statsResults(panel).length > 0, "the retried count");
+        expect(statsResults(panel)[0].stats).toEqual([["a.txt", 1, 0]]);
     });
 
     it("opens only listed files, with the side order the webview shows", async () => {

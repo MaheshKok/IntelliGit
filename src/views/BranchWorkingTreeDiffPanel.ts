@@ -108,6 +108,8 @@ export class BranchWorkingTreeDiffPanel {
     private stats = new Map<string, WorkingTreeDiffStat>();
     private generation = 0;
     private stale = Staleness.Revision;
+    /** Staleness taken by refreshes that have not committed yet; a superseding refresh keeps it. */
+    private uncommitted = Staleness.None;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private refreshController: AbortController | undefined;
     private refreshSequence = 0;
@@ -229,7 +231,8 @@ export class BranchWorkingTreeDiffPanel {
 
     /** Re-reads what the recorded staleness requires; a newer refresh supersedes this one. */
     private async refresh(): Promise<void> {
-        const level = this.stale;
+        const level = this.stale > this.uncommitted ? this.stale : this.uncommitted;
+        this.uncommitted = level;
         this.stale = Staleness.None;
         this.refreshController?.abort();
         const controller = new AbortController();
@@ -243,16 +246,19 @@ export class BranchWorkingTreeDiffPanel {
                     ? await this.resolveRevision(signal)
                     : this.oid;
             if (sequence !== this.refreshSequence) return;
-            if (oid !== this.oid) {
+            const cached = this.result
+                ? undefined
+                : BranchWorkingTreeDiffPanel.lists.get(this.cacheKey(oid));
+            if (cached) {
                 this.oid = oid;
                 this.revisionIndex = undefined;
-                const cached = BranchWorkingTreeDiffPanel.lists.get(this.cacheKey(oid));
-                if (cached && !this.result) {
-                    this.apply(cached, true);
-                    await this.publish(false);
-                }
+                this.apply(cached, true);
+                await this.publish(false);
             }
-            const rereadIndex = level >= Staleness.Index || this.revisionIndex === undefined;
+            // The revision is committed together with its list, so a file opened meanwhile is
+            // still read at the revision its row was listed for.
+            const rereadIndex =
+                oid !== this.oid || level >= Staleness.Index || this.revisionIndex === undefined;
             const [revisionIndex, changed] = await Promise.all([
                 rereadIndex || this.revisionIndex === undefined
                     ? readRevisionIndexDiff(this.executor, oid, signal)
@@ -267,6 +273,8 @@ export class BranchWorkingTreeDiffPanel {
                 signal,
             );
             if (sequence !== this.refreshSequence || this.closed) return;
+            this.uncommitted = Staleness.None;
+            this.oid = oid;
             this.revisionIndex = revisionIndex;
             this.apply(result, rereadIndex);
             this.remember(oid, result);
@@ -441,7 +449,7 @@ export class BranchWorkingTreeDiffPanel {
             this.post({ type: "worktreeDiffStatsResult", generation: this.generation, stats });
         } catch (error) {
             if (signal.aborted) return;
-            this.post({ type: "worktreeDiffError", message: describeError(error) });
+            this.post({ type: "worktreeDiffError", message: describeError(error), stats: true });
         } finally {
             // A newer list has its own run; a failed run leaves room for the next request.
             if (!signal.aborted && result === this.result) this.fullStatsRunning = false;
@@ -517,11 +525,13 @@ export class BranchWorkingTreeDiffPanel {
                     });
                 } catch (error) {
                     if (signal.aborted) continue;
+                    // A later request for these rows reads them again.
+                    for (const entry of batch) this.statsQueued.delete(statKey(entry));
                     throw error;
                 }
             }
         } catch (error) {
-            this.post({ type: "worktreeDiffError", message: describeError(error) });
+            this.post({ type: "worktreeDiffError", message: describeError(error), stats: true });
         } finally {
             this.statsRunning = false;
         }

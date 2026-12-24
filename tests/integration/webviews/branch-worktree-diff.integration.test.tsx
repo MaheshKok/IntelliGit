@@ -190,6 +190,24 @@ describe("branch ↔ working-tree comparison webview", () => {
         expect(document.querySelector('[role="alert"]')).toBeNull();
     });
 
+    it("clears a line-count error once counts arrive, but keeps any other error", () => {
+        message({ type: "worktreeDiffState", state: list() });
+        const counts = (additions: number) =>
+            message({
+                type: "worktreeDiffStatsResult",
+                generation: 1,
+                stats: [["src/changed.ts", additions, 0]],
+            });
+        message({ type: "worktreeDiffError", message: "fatal: open failed" });
+        counts(1);
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe("fatal: open failed");
+        message({ type: "worktreeDiffError", message: "fatal: count failed", stats: true });
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe("fatal: count failed");
+        counts(2);
+        expect(document.querySelector('[role="alert"]')).toBeNull();
+        expect(rowFor("src/changed.ts").textContent).toContain("+2");
+    });
+
     it("windows a large list instead of rendering every row", () => {
         const files = Array.from({ length: 5_000 }, (_, index) => ({
             path: `dir-${index % 10}/file-${index}.ts`,
@@ -199,5 +217,29 @@ describe("branch ↔ working-tree comparison webview", () => {
         expect(document.querySelector('[data-testid="worktree-diff-tree"]')).not.toBeNull();
         expect(rows().length).toBeGreaterThan(0);
         expect(rows().length).toBeLessThan(100);
+    });
+
+    it("selects a windowed file row on Space, so Cmd/Ctrl+D can open it", () => {
+        const files = Array.from({ length: 300 }, (_, index) => ({
+            path: `file-${index}.ts`,
+            status: "M" as const,
+        }));
+        message({ type: "worktreeDiffState", state: list({ files }) });
+        const wrapper = rowFor("file-0.ts").closest<HTMLElement>("[data-virtual-row-index]")!;
+        act(() => wrapper.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
+        const isMac = /mac/i.test(navigator.userAgent + navigator.platform);
+        act(() =>
+            wrapper.dispatchEvent(
+                new KeyboardEvent("keydown", {
+                    key: "d",
+                    bubbles: true,
+                    metaKey: isMac,
+                    ctrlKey: !isMac,
+                }),
+            ),
+        );
+        expect(posted("worktreeDiffOpen")).toEqual([
+            { type: "worktreeDiffOpen", path: "file-0.ts", swapped: false },
+        ]);
     });
 });

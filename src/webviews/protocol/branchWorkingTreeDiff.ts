@@ -56,4 +56,5 @@ export type WorkingTreeDiffInbound =
     | { type: "worktreeDiffState"; state: WorkingTreeDiffState }
     | { type: "worktreeDiffRefreshing"; refreshing: boolean }
     | { type: "worktreeDiffStatsResult"; generation: number; stats: WorkingTreeDiffStatTuple[] }
-    | { type: "worktreeDiffError"; message: string };
+    /** `stats` marks a failed line count, which a later successful count clears. */
+    | { type: "worktreeDiffError"; message: string; stats?: boolean };

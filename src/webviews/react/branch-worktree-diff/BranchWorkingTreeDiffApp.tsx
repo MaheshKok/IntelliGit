@@ -39,6 +39,8 @@ interface ViewState {
     display: DisplayFile[];
     refreshing: boolean;
     error: string | null;
+    /** The error is a failed line count, so the next counts that arrive clear it. */
+    statsError: boolean;
     swapped: boolean;
     groupByDir: boolean;
     selected: string | null;
@@ -49,7 +51,7 @@ type ViewAction =
     | { type: "list"; state: WorkingTreeDiffState }
     | Extract<WorkingTreeDiffInbound, { type: "worktreeDiffStatsResult" }>
     | { type: "refreshing"; refreshing: boolean }
-    | { type: "error"; message: string }
+    | { type: "error"; message: string; stats: boolean }
     | { type: "swap" }
     | { type: "groupByDir" }
     | { type: "select"; id: string }
@@ -74,6 +76,7 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                 files: action.state.files,
                 display: displayAll(action.state.files, state.swapped, action.state),
                 error: null,
+                statsError: false,
                 selected:
                     state.selected &&
                     action.state.files.some((file) => file.path === state.selected)
@@ -90,12 +93,14 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                     ? state.display[index]
                     : toDisplayFile(file, state.swapped, icons),
             );
-            return { ...state, files, display };
+            return state.statsError
+                ? { ...state, files, display, error: null, statsError: false }
+                : { ...state, files, display };
         }
         case "refreshing":
             return { ...state, refreshing: action.refreshing };
         case "error":
-            return { ...state, error: action.message };
+            return { ...state, error: action.message, statsError: action.stats };
         case "swap":
             return {
                 ...state,
@@ -123,6 +128,7 @@ function initialState(): ViewState {
         display: [],
         refreshing: false,
         error: null,
+        statsError: false,
         swapped: persisted?.swapped === true,
         groupByDir: persisted?.groupByDir !== false,
         selected: null,
@@ -193,7 +199,11 @@ export function App(): React.ReactElement {
             else if (message.type === "worktreeDiffRefreshing")
                 dispatch({ type: "refreshing", refreshing: message.refreshing });
             else if (message.type === "worktreeDiffError")
-                dispatch({ type: "error", message: message.message });
+                dispatch({
+                    type: "error",
+                    message: message.message,
+                    stats: message.stats === true,
+                });
         };
         window.addEventListener("message", handler);
         vscode.postMessage({ type: "worktreeDiffReady" });
