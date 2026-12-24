@@ -2074,6 +2074,7 @@ describe("extension integration", () => {
                 {
                     name: "feature-local",
                     hash: FULL_HASH,
+                    seenHash: FULL_HASH,
                     isRemote: false,
                     isCurrent: false,
                     upstream: "origin/feature-local",
@@ -2962,6 +2963,7 @@ describe("extension integration", () => {
             branch: {
                 name: "feature-local",
                 hash: FULL_HASH,
+                seenHash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
