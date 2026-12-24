@@ -1048,7 +1048,7 @@ export async function compareEditorFileWithBranch(
             .map((branch) => ({
                 label: branch.isCurrent ? `${branch.name} (current)` : branch.name,
                 description: branch.isRemote ? "remote branch" : "local branch",
-                detail: branch.hash,
+                detail: branch.hash.slice(0, 7),
                 refName: branch.isRemote
                     ? `refs/remotes/${branch.name}`
                     : `refs/heads/${branch.name}`,

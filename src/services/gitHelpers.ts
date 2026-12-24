@@ -477,8 +477,8 @@ export async function deleteOnServer(
     { remote, remoteBranch }: { remote: string; remoteBranch: string },
     seenHash: string | undefined,
 ): Promise<void> {
-    // The branch list has short hashes, and Git can be set to make them as short as 4 digits.
-    if (!seenHash || !/^[0-9a-f]{4,64}$/i.test(seenHash)) {
+    // Only a full hash: Git reads a short one as a tag or branch of that name, if there is one.
+    if (!seenHash || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(seenHash)) {
         throw new Error(
             vscode.l10n.t(
                 "The selected branch is no longer available. Refresh the repository and try again.",
@@ -487,10 +487,10 @@ export async function deleteOnServer(
     }
     const lease = `--force-with-lease=refs/heads/${remoteBranch}:${seenHash}`;
     try {
-        await executor.run(["push", lease, remote, "--delete", remoteBranch]);
+        await executor.run(["push", lease, remote, "--delete", `refs/heads/${remoteBranch}`]);
     } catch (error) {
-        // Git never translates these two words.
-        if (getErrorMessage(error).includes("stale info")) throw unseenCommitsError();
+        // Git never translates these two words. With the brackets they are not from an address.
+        if (getErrorMessage(error).includes("(stale info)")) throw unseenCommitsError();
         throw error;
     }
 }
