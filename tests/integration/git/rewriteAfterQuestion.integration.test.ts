@@ -5,11 +5,13 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+    mkdirSync,
     mkdtempSync,
     readdirSync,
     readFileSync,
     realpathSync,
     renameSync,
+    rmdirSync,
     rmSync,
     writeFileSync,
 } from "node:fs";
@@ -824,6 +826,151 @@ describe("an operation that nobody can finish any more", () => {
         });
         await lease.release();
     }
+
+    /** Lets call number `call` of a step fail, after it was written down or before. */
+    function stopAt(
+        step: "prepareTargetOperation" | "checkpointTargetOperation" | "checkpointTargetAbort",
+        call: number,
+        written: boolean,
+    ): void {
+        const real = ChangelistStore.prototype[step] as (...args: unknown[]) => Promise<unknown>;
+        let calls = 0;
+        vi.spyOn(ChangelistStore.prototype, step).mockImplementation(async function (
+            this: ChangelistStore,
+            ...args: unknown[]
+        ) {
+            calls++;
+            if (calls < call) return (await real.apply(this, args)) as never;
+            if (calls === call && written) await real.apply(this, args);
+            throw new Error("closed");
+        });
+    }
+
+    /** A change into a changelist without a conflict, in one.txt. */
+    async function applied(command: Command): Promise<void> {
+        write("one.txt", "a\nb\nc\n");
+        git("commit", "-qam", "lines");
+        git("switch", "-qc", "side");
+        write("one.txt", "a\nB\nc\n");
+        git("commit", "-qam", "side");
+        if (command === cherryPickToChangelist) git("switch", "-q", "main");
+        await run(command, "side");
+    }
+
+    /** A Discard that stops at step `call`, as when VS Code is closed at that moment. */
+    async function halfDiscarded(command: Command, call: number, written: boolean): Promise<void> {
+        await conflicted(command);
+        stopAt("checkpointTargetAbort", call, written);
+        await control("abort");
+        expect(pending()?.phase, "control: the discard did not begin").toMatch(/^abort/);
+    }
+
+    const edit = (file: string) => () => write(file, "edited later\n");
+    const STUCK: [string, "continue" | "abort", () => Promise<void>, () => void][] = [
+        [
+            "a Discard stopped halfway, then the file is edited",
+            "abort",
+            () => halfDiscarded(cherryPickToChangelist, 4, true),
+            edit("four.txt"),
+        ],
+        [
+            "a Discard stopped halfway, then the file is staged",
+            "abort",
+            () => halfDiscarded(cherryPickToChangelist, 3, true),
+            () => git("add", "four.txt"),
+        ],
+        [
+            "a Discard stopped at its last step, then the file is edited",
+            "abort",
+            () => halfDiscarded(cherryPickToChangelist, 9, true),
+            edit("four.txt"),
+        ],
+        [
+            "a Discard of a Revert stopped after Git had cleaned up",
+            "abort",
+            () => halfDiscarded(revertToChangelist, 9, false),
+            () => undefined,
+        ],
+        [
+            "a Cherry-pick stopped before Git ran",
+            "abort",
+            async () => {
+                stopAt("prepareTargetOperation", 1, true);
+                await applied(cherryPickToChangelist);
+            },
+            () => undefined,
+        ],
+        [
+            "a Revert stopped right after Git ran",
+            "abort",
+            async () => {
+                stopAt("checkpointTargetOperation", 1, false);
+                await applied(revertToChangelist);
+            },
+            () => undefined,
+        ],
+        [
+            "a Cherry-pick stopped after Git ran, then the file is edited",
+            "continue",
+            async () => {
+                closedAt("publishTargetOwnership");
+                await applied(cherryPickToChangelist);
+            },
+            edit("one.txt"),
+        ],
+        [
+            "a Cherry-pick stopped at its last step, then another file is staged",
+            "continue",
+            async () => {
+                closedAt("finishTargetOperation");
+                await applied(cherryPickToChangelist);
+            },
+            () => {
+                write("new.txt", "new\n");
+                git("add", "new.txt");
+            },
+        ],
+        [
+            "a Revert with a conflict, then git reset --hard",
+            "continue",
+            () => conflicted(revertToChangelist),
+            () => git("reset", "-q", "--hard"),
+        ],
+    ];
+
+    it.each(STUCK)("can be closed after %s (#581)", async (_, action, stick, change) => {
+        await stick();
+        await reopen();
+        expect(pending(), "control: nothing is open").toBeDefined();
+        change();
+
+        await control(action);
+
+        expect(closings(), "nobody was asked").toHaveLength(1);
+        await expectFree();
+    });
+
+    it.each([
+        ["a rebase", "rebase-merge/x"],
+        ["a merge", "MERGE_HEAD"],
+        ["another Git command", "index.lock"],
+    ])("is not offered for closing while %s goes on (#581)", async (_, file) => {
+        await halfDiscarded(cherryPickToChangelist, 3, true);
+        await reopen();
+        const target = path.join(repo, ".git", file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, `${git("rev-parse", "main")}\n`);
+
+        await control("abort");
+
+        expect(closings()).toEqual([]);
+        expect(pending(), "it was closed").toBeDefined();
+        rmSync(target);
+        if (file.startsWith("rebase")) rmdirSync(path.dirname(target));
+        await control("abort");
+        expect(closings(), "the discard was not finished").toEqual([]);
+        await expectFree();
+    });
 
     it("is offered for closing when it needs review and the action was refused (#581)", async () => {
         await conflicted(cherryPickToChangelist);
