@@ -285,7 +285,12 @@ describe("branch ↔ working-tree panel host", () => {
         const release = holdNext(mocks.revisionIndexReads);
         await panel.receive({ type: "worktreeDiffRefresh" });
         await until(() => mocks.revisionIndexReads.mock.calls.length === 2, "the re-read");
-        await panel.receive({ type: "worktreeDiffOpen", path: "a.txt", swapped: false });
+        await panel.receive({
+            type: "worktreeDiffOpen",
+            generation: lists(panel)[0].state.generation,
+            path: "a.txt",
+            swapped: false,
+        });
         expect(mocks.openDiff).toHaveBeenCalledWith(
             expect.objectContaining({ oid: listed }),
             expect.anything(),
@@ -343,7 +348,7 @@ describe("branch ↔ working-tree panel host", () => {
         expect(panel.messages.find((m) => m.type === "worktreeDiffError")).toEqual({
             type: "worktreeDiffError",
             message: "count failed",
-            stats: true,
+            read: "full",
         });
         const generation = lists(panel).at(-1)!.state.generation;
         await panel.receive({ type: "worktreeDiffStats", generation, paths: ["bulk-1.txt"] });
@@ -352,9 +357,10 @@ describe("branch ↔ working-tree panel host", () => {
         expect(statsResults(panel)[0].stats).toContainEqual(["bulk-1.txt", 1, 0]);
     });
 
-    it("retries a failed index-side line count on the next request for its rows", async () => {
+    it("retries a failed index-side batch before the next rows requested", async () => {
         const root = await repository();
-        await git(root, ["add", "a.txt"]);
+        await writeFile(path.join(root, "b.txt"), "two\nstaged\n");
+        await git(root, ["add", "a.txt", "b.txt"]);
         mocks.beforeIndexSideCount.mockRejectedValueOnce(new Error("count failed"));
         const panel = await openReady(root);
         await until(
@@ -364,20 +370,28 @@ describe("branch ↔ working-tree panel host", () => {
         expect(panel.messages.find((m) => m.type === "worktreeDiffError")).toEqual({
             type: "worktreeDiffError",
             message: "count failed",
-            stats: true,
+            read: "index",
         });
         const generation = lists(panel).at(-1)!.state.generation;
-        await panel.receive({ type: "worktreeDiffStats", generation, paths: ["a.txt"] });
+        await panel.receive({ type: "worktreeDiffStats", generation, paths: ["b.txt"] });
         await until(() => statsResults(panel).length > 0, "the retried count");
-        expect(statsResults(panel)[0].stats).toEqual([["a.txt", 1, 0]]);
+        expect(statsResults(panel)[0]).toMatchObject({
+            read: "index",
+            stats: [
+                ["a.txt", 1, 0],
+                ["b.txt", 1, 0],
+            ],
+        });
     });
 
     it("opens only listed files, with the side order the webview shows", async () => {
         const root = await repository();
         const panel = await openReady(root);
         const oid = (await git(root, ["rev-parse", "feature"])).trim();
+        const generation = lists(panel)[0].state.generation;
         await panel.receive({
             type: "worktreeDiffOpen",
+            generation,
             path: "a.txt",
             swapped: true,
         });
@@ -393,6 +407,7 @@ describe("branch ↔ working-tree panel host", () => {
         );
         await panel.receive({
             type: "worktreeDiffOpen",
+            generation,
             path: "b.txt",
             swapped: false,
         });
@@ -401,6 +416,27 @@ describe("branch ↔ working-tree panel host", () => {
             type: "worktreeDiffError",
             message: "The file list changed. Select the file again.",
         });
+    });
+
+    it("refuses a file opened from a list the host has since replaced", async () => {
+        const root = await repository();
+        const panel = await openReady(root);
+        const shown = lists(panel)[0].state.generation;
+        await writeFile(path.join(root, "b.txt"), "two\nedited\n");
+        mocks.listeners.forEach((listener) =>
+            listener({ repoRoot: root, source: "workspace-file" }),
+        );
+        await until(() => lists(panel).length === 2, "the replacing list");
+        await panel.receive({
+            type: "worktreeDiffOpen",
+            generation: shown,
+            path: "a.txt",
+            swapped: false,
+        });
+        expect(mocks.openDiff).not.toHaveBeenCalled();
+        expect(panel.messages.filter((m) => m.type === "worktreeDiffError")).toEqual([
+            { type: "worktreeDiffError", message: "The file list changed. Select the file again." },
+        ]);
     });
 
     it("refuses line-count requests for unlisted paths and ignores stale generations", async () => {

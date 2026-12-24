@@ -43,18 +43,29 @@ export interface WorkingTreeDiffState {
 /** Line counts `[path, additions, deletions]` for listed files of one generation. */
 export type WorkingTreeDiffStatTuple = [path: string, additions: number, deletions: number];
 
+/**
+ * Which read produced line counts: `full` counts every listed file at once, `index` counts a
+ * batch of files whose working tree equals the index.
+ */
+export type WorkingTreeDiffStatsRead = "full" | "index";
+
 /** Messages the comparison panel sends to its host. */
 export type WorkingTreeDiffOutbound =
     | { type: "worktreeDiffReady" }
     | { type: "worktreeDiffRefresh" }
     | { type: "worktreeDiffStats"; generation: number; paths: string[] }
-    /** Opens `path` against the host's current list, whichever generation the click saw. */
-    | { type: "worktreeDiffOpen"; path: string; swapped: boolean };
+    /** Opens `path` from the list of `generation`; a list the host has replaced is refused. */
+    | { type: "worktreeDiffOpen"; generation: number; path: string; swapped: boolean };
 
 /** Messages the host sends to the comparison panel. */
 export type WorkingTreeDiffInbound =
     | { type: "worktreeDiffState"; state: WorkingTreeDiffState }
     | { type: "worktreeDiffRefreshing"; refreshing: boolean }
-    | { type: "worktreeDiffStatsResult"; generation: number; stats: WorkingTreeDiffStatTuple[] }
-    /** `stats` marks a failed line count, which a later successful count clears. */
-    | { type: "worktreeDiffError"; message: string; stats?: boolean };
+    | {
+          type: "worktreeDiffStatsResult";
+          generation: number;
+          read: WorkingTreeDiffStatsRead;
+          stats: WorkingTreeDiffStatTuple[];
+      }
+    /** `read` names a failed line-count read; that read's next success clears the error. */
+    | { type: "worktreeDiffError"; message: string; read?: WorkingTreeDiffStatsRead };

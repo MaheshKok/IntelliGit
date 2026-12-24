@@ -10,6 +10,7 @@ import type {
     WorkingTreeDiffInbound,
     WorkingTreeDiffOutbound,
     WorkingTreeDiffState,
+    WorkingTreeDiffStatsRead,
 } from "../../protocol/branchWorkingTreeDiff";
 import theme from "../commit-panel/theme";
 import { ThemeIconFontFaces } from "../shared/components/ThemeIconFontFaces";
@@ -39,8 +40,8 @@ interface ViewState {
     display: DisplayFile[];
     refreshing: boolean;
     error: string | null;
-    /** The error is a failed line count, so the next counts that arrive clear it. */
-    statsError: boolean;
+    /** The line-count read the error reports; counts from that read clear it. */
+    statsError: WorkingTreeDiffStatsRead | null;
     swapped: boolean;
     groupByDir: boolean;
     selected: string | null;
@@ -51,7 +52,7 @@ type ViewAction =
     | { type: "list"; state: WorkingTreeDiffState }
     | Extract<WorkingTreeDiffInbound, { type: "worktreeDiffStatsResult" }>
     | { type: "refreshing"; refreshing: boolean }
-    | { type: "error"; message: string; stats: boolean }
+    | { type: "error"; message: string; read: WorkingTreeDiffStatsRead | null }
     | { type: "swap" }
     | { type: "groupByDir" }
     | { type: "select"; id: string }
@@ -76,7 +77,7 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                 files: action.state.files,
                 display: displayAll(action.state.files, state.swapped, action.state),
                 error: null,
-                statsError: false,
+                statsError: null,
                 selected:
                     state.selected &&
                     action.state.files.some((file) => file.path === state.selected)
@@ -93,14 +94,18 @@ function reducer(state: ViewState, action: ViewAction): ViewState {
                     ? state.display[index]
                     : toDisplayFile(file, state.swapped, icons),
             );
-            return state.statsError
-                ? { ...state, files, display, error: null, statsError: false }
+            // A full count covers every file, so it also answers a failed index-side batch.
+            const recovered =
+                state.statsError !== null &&
+                (action.read === "full" || action.read === state.statsError);
+            return recovered
+                ? { ...state, files, display, error: null, statsError: null }
                 : { ...state, files, display };
         }
         case "refreshing":
             return { ...state, refreshing: action.refreshing };
         case "error":
-            return { ...state, error: action.message, statsError: action.stats };
+            return { ...state, error: action.message, statsError: action.read };
         case "swap":
             return {
                 ...state,
@@ -128,7 +133,7 @@ function initialState(): ViewState {
         display: [],
         refreshing: false,
         error: null,
-        statsError: false,
+        statsError: null,
         swapped: persisted?.swapped === true,
         groupByDir: persisted?.groupByDir !== false,
         selected: null,
@@ -202,7 +207,7 @@ export function App(): React.ReactElement {
                 dispatch({
                     type: "error",
                     message: message.message,
-                    stats: message.stats === true,
+                    read: message.read ?? null,
                 });
         };
         window.addEventListener("message", handler);
@@ -224,7 +229,12 @@ export function App(): React.ReactElement {
     const open = useCallback(
         (id: string) => {
             if (!list) return;
-            vscode.postMessage({ type: "worktreeDiffOpen", path: id, swapped });
+            vscode.postMessage({
+                type: "worktreeDiffOpen",
+                generation: list.generation,
+                path: id,
+                swapped,
+            });
         },
         [list, swapped],
     );

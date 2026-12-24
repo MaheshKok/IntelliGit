@@ -193,7 +193,7 @@ export class BranchWorkingTreeDiffPanel {
             } else if (message.type === "worktreeDiffStats") {
                 this.requestStats(message.generation, message.paths);
             } else if (message.type === "worktreeDiffOpen") {
-                await this.openFile(message.path, message.swapped);
+                await this.openFile(message.generation, message.path, message.swapped);
             }
         } catch (error) {
             this.post({ type: "worktreeDiffError", message: describeError(error) });
@@ -446,10 +446,15 @@ export class BranchWorkingTreeDiffPanel {
                 this.stats.set(key, stat);
                 stats.push([entry.path, stat.additions, stat.deletions]);
             }
-            this.post({ type: "worktreeDiffStatsResult", generation: this.generation, stats });
+            this.post({
+                type: "worktreeDiffStatsResult",
+                generation: this.generation,
+                read: "full",
+                stats,
+            });
         } catch (error) {
             if (signal.aborted) return;
-            this.post({ type: "worktreeDiffError", message: describeError(error), stats: true });
+            this.post({ type: "worktreeDiffError", message: describeError(error), read: "full" });
         } finally {
             // A newer list has its own run; a failed run leaves room for the next request.
             if (!signal.aborted && result === this.result) this.fullStatsRunning = false;
@@ -521,27 +526,32 @@ export class BranchWorkingTreeDiffPanel {
                     this.post({
                         type: "worktreeDiffStatsResult",
                         generation: this.generation,
+                        read: "index",
                         stats,
                     });
                 } catch (error) {
                     if (signal.aborted) continue;
-                    // A later request for these rows reads them again.
-                    for (const entry of batch) this.statsQueued.delete(statKey(entry));
+                    // The next request for any rows retries this batch first, so a later
+                    // index-side result means it recovered.
+                    this.statsQueue.unshift(...batch);
                     throw error;
                 }
             }
         } catch (error) {
-            this.post({ type: "worktreeDiffError", message: describeError(error), stats: true });
+            this.post({ type: "worktreeDiffError", message: describeError(error), read: "index" });
         } finally {
             this.statsRunning = false;
         }
     }
 
-    /** Opens one listed file; a path the current list does not hold is refused. */
-    private async openFile(path: unknown, swapped: unknown): Promise<void> {
+    /**
+     * Opens one file of the list the webview shows; a path that list does not hold, or a list
+     * the host has replaced since, is refused.
+     */
+    private async openFile(generation: unknown, path: unknown, swapped: unknown): Promise<void> {
         if (typeof path !== "string" || typeof swapped !== "boolean")
             throw new Error("Invalid file request from the comparison panel.");
-        const entry = this.files.get(path);
+        const entry = generation === this.generation ? this.files.get(path) : undefined;
         if (!entry || !this.oid)
             throw new Error(vscode.l10n.t("The file list changed. Select the file again."));
         await openRevisionWorkingTreeFileDiff(

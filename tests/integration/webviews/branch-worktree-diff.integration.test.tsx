@@ -118,6 +118,7 @@ describe("branch ↔ working-tree comparison webview", () => {
         );
         expect(posted("worktreeDiffOpen").at(-1)).toEqual({
             type: "worktreeDiffOpen",
+            generation: 1,
             path: "src/changed.ts",
             swapped: false,
         });
@@ -162,12 +163,14 @@ describe("branch ↔ working-tree comparison webview", () => {
         message({
             type: "worktreeDiffStatsResult",
             generation: 0,
+            read: "index",
             stats: [["src/changed.ts", 9, 9]],
         });
         expect(rowFor("src/changed.ts").textContent).not.toContain("+9");
         message({
             type: "worktreeDiffStatsResult",
             generation: 1,
+            read: "index",
             stats: [["src/changed.ts", 3, 1]],
         });
         expect(rowFor("src/changed.ts").textContent).toContain("+3");
@@ -190,22 +193,28 @@ describe("branch ↔ working-tree comparison webview", () => {
         expect(document.querySelector('[role="alert"]')).toBeNull();
     });
 
-    it("clears a line-count error once counts arrive, but keeps any other error", () => {
+    it("clears a line-count error only once the read that failed succeeds", () => {
         message({ type: "worktreeDiffState", state: list() });
-        const counts = (additions: number) =>
+        const alert = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+        const counts = (read: "full" | "index", additions: number) =>
             message({
                 type: "worktreeDiffStatsResult",
                 generation: 1,
+                read,
                 stats: [["src/changed.ts", additions, 0]],
             });
         message({ type: "worktreeDiffError", message: "fatal: open failed" });
-        counts(1);
-        expect(document.querySelector('[role="alert"]')?.textContent).toBe("fatal: open failed");
-        message({ type: "worktreeDiffError", message: "fatal: count failed", stats: true });
-        expect(document.querySelector('[role="alert"]')?.textContent).toBe("fatal: count failed");
-        counts(2);
-        expect(document.querySelector('[role="alert"]')).toBeNull();
-        expect(rowFor("src/changed.ts").textContent).toContain("+2");
+        counts("full", 1);
+        expect(alert()).toBe("fatal: open failed");
+        message({ type: "worktreeDiffError", message: "fatal: full failed", read: "full" });
+        counts("index", 2);
+        expect(alert()).toBe("fatal: full failed");
+        counts("full", 3);
+        expect(alert()).toBeNull();
+        expect(rowFor("src/changed.ts").textContent).toContain("+3");
+        message({ type: "worktreeDiffError", message: "fatal: batch failed", read: "index" });
+        counts("index", 4);
+        expect(alert()).toBeNull();
     });
 
     it("windows a large list instead of rendering every row", () => {
@@ -239,7 +248,7 @@ describe("branch ↔ working-tree comparison webview", () => {
             ),
         );
         expect(posted("worktreeDiffOpen")).toEqual([
-            { type: "worktreeDiffOpen", path: "file-0.ts", swapped: false },
+            { type: "worktreeDiffOpen", generation: 1, path: "file-0.ts", swapped: false },
         ]);
     });
 });
