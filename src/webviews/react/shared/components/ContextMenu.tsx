@@ -515,8 +515,8 @@ function MenuLevel({
                                 : (event) => activate(item, i, event.currentTarget, false)
                         }
                         onMouseEnter={(event) => {
-                            if (item.disabled) return;
-                            if (item.children) {
+                            // Any other row, disabled or not, takes the pointer off the open one.
+                            if (item.children && !item.disabled) {
                                 if (openIndex === i) clearHoverTimer();
                                 else
                                     scheduleOpen({
@@ -524,7 +524,7 @@ function MenuLevel({
                                         row: event.currentTarget,
                                         focusFirstItem: false,
                                     });
-                            } else if (openIndex !== null) {
+                            } else if (openIndex !== null && openIndex !== i) {
                                 scheduleOpen(null);
                             }
                         }}
