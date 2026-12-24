@@ -117,7 +117,7 @@ beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
     for (const kind of Object.keys(during)) during[kind] = undefined;
-    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "ig-556-")));
+    const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-556-")));
     scratch.push(folder);
     repo = folder;
     git("init", "-q", "--bare", "origin.git");
