@@ -644,6 +644,7 @@ function App(): React.ReactElement {
                 handleSelectBranch={actions.handleSelectBranch}
                 handleBranchAction={actions.handleBranchAction}
                 compare={compare}
+                handleCompareWithCurrent={actions.handleCompareWithCurrent}
                 handleSwapCompare={actions.handleSwapCompare}
                 handleCloseCompare={actions.handleCloseCompare}
                 handleDeleteBranches={actions.handleDeleteBranches}

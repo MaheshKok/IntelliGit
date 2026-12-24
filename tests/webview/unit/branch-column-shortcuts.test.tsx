@@ -51,6 +51,7 @@ const BRANCHES: Branch[] = [
 
 function renderColumn() {
     const onBranchAction = vi.fn();
+    const onCompareWithCurrent = vi.fn();
     const onDeleteBranches = vi.fn();
     const mounted = mount(
         <BranchColumn
@@ -58,10 +59,11 @@ function renderColumn() {
             selectedBranch={null}
             onSelectBranch={vi.fn()}
             onBranchAction={onBranchAction}
+            onCompareWithCurrent={onCompareWithCurrent}
             onDeleteBranches={onDeleteBranches}
         />,
     );
-    return { ...mounted, onBranchAction, onDeleteBranches };
+    return { ...mounted, onBranchAction, onCompareWithCurrent, onDeleteBranches };
 }
 
 function row(container: HTMLElement, name: string, isRemote: boolean): HTMLElement {
@@ -189,6 +191,64 @@ describe("BranchColumn tracked-branch submenu", () => {
                 "deleteBranch",
                 expect.objectContaining({ name: "origin/feature", isRemote: true }),
             );
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe("BranchColumn Compare with Current", () => {
+    function openMenu(target: HTMLElement): void {
+        press(target, { key: "ContextMenu" });
+        act(() => {
+            vi.runAllTimers();
+        });
+    }
+
+    function click(label: string, which: "first" | "last" = "first"): void {
+        const rows = menuRows().filter((item) => item.textContent === label);
+        const target = which === "first" ? rows[0] : rows.at(-1);
+        expect(target, `menu row ${label}`).toBeTruthy();
+        act(() => {
+            target?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+    }
+
+    it("hands the compare row to the graph host instead of a branch command", () => {
+        vi.useFakeTimers();
+        try {
+            const { root, container, onBranchAction, onCompareWithCurrent } = renderColumn();
+            openMenu(row(container, "origin/feature", false));
+            click("Compare with 'main'");
+            openMenu(row(container, "origin/feature", true));
+            click("Compare with 'main'");
+
+            expect(onCompareWithCurrent.mock.calls).toEqual([
+                [expect.objectContaining({ name: "origin/feature", isRemote: false })],
+                [expect.objectContaining({ name: "origin/feature", isRemote: true })],
+            ]);
+            expect(onBranchAction).not.toHaveBeenCalled();
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("compares the upstream from the current branch's tracked-branch submenu", () => {
+        vi.useFakeTimers();
+        try {
+            const { root, container, onBranchAction, onCompareWithCurrent } = renderColumn();
+            openMenu(row(container, "main", false));
+            // The current branch itself has no compare row; its upstream does.
+            expect(menuRows().map((item) => item.textContent)).not.toContain("Compare with 'main'");
+            click("Tracked Branch 'origin/main'");
+            click("Compare with 'main'", "last");
+
+            expect(onCompareWithCurrent).toHaveBeenCalledWith(
+                expect.objectContaining({ name: "origin/main", isRemote: true }),
+            );
+            expect(onBranchAction).not.toHaveBeenCalled();
             unmount(root, container);
         } finally {
             vi.useRealTimers();

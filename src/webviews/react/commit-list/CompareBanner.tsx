@@ -1,6 +1,6 @@
 // The commit list's banner while "Compare with Current" is open: which side's own commits are
-// listed, how many there are, and the swap and close buttons. It takes the place of the
-// branch-scope label in the filter bar, because the comparison replaces the branch filter.
+// listed, how many there are, and the swap and close buttons. It sits on its own row under the
+// filter bar, whose branch-scope label it replaces because the comparison replaces the filter.
 
 import React from "react";
 import { LuArrowLeftRight, LuGitCompareArrows, LuX } from "react-icons/lu";
@@ -57,16 +57,23 @@ export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactE
             style={COMPARE_BANNER_STYLE}
         >
             <style>{COMPARE_BANNER_CSS}</style>
-            <LuGitCompareArrows size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <LuGitCompareArrows
+                size={14}
+                aria-hidden="true"
+                style={{ flexShrink: 0, color: "var(--vscode-icon-foreground)" }}
+            />
             <span style={COMPARE_BANNER_LABEL_STYLE} title={`${label} · ${count}`}>
                 {label}
-            </span>
-            <span
-                data-testid="commit-compare-count"
-                aria-live="polite"
-                style={COMPARE_BANNER_COUNT_STYLE}
-            >
-                {count}
+                <span aria-hidden="true" style={COMPARE_BANNER_COUNT_STYLE}>
+                    {" · "}
+                </span>
+                <span
+                    data-testid="commit-compare-count"
+                    aria-live="polite"
+                    style={COMPARE_BANNER_COUNT_STYLE}
+                >
+                    {count}
+                </span>
             </span>
             <button
                 type="button"

@@ -240,33 +240,33 @@ export const BRANCH_SCOPE_STYLE: CSSProperties = {
     minWidth: 0,
 };
 
-/** The "Compare with Current" banner that replaces the branch-scope label in the filter bar. */
+/** The "Compare with Current" banner: a full-width row under the filter bar. */
 export const COMPARE_BANNER_STYLE: CSSProperties = {
     display: "flex",
     alignItems: "center",
-    gap: 4,
-    // Shrinks before the search field does, like the branch-scope label it replaces.
-    minWidth: 0,
-    maxWidth: "60%",
-    height: 22,
-    padding: "0 2px 0 6px",
-    border: `1px solid ${JETBRAINS_UI.color.inputBorder}`,
-    borderRadius: JETBRAINS_UI.size.badgeRadius,
+    gap: 6,
+    minHeight: 26,
+    padding: "0 4px 0 10px",
+    borderBottom: `1px solid ${JETBRAINS_UI.color.border}`,
+    background: JETBRAINS_UI.color.toolbar,
     color: JETBRAINS_UI.color.foreground,
-    fontSize: "11px",
+    fontSize: "12px",
+    flexShrink: 0,
 };
 
 export const COMPARE_BANNER_LABEL_STYLE: CSSProperties = {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    flex: 1,
     minWidth: 0,
+    // Wraps instead of truncating: the two branch names are the point of the label, and a
+    // narrow list would otherwise cut them off first.
+    overflowWrap: "anywhere",
+    lineHeight: "16px",
+    padding: "4px 0",
 };
 
 export const COMPARE_BANNER_COUNT_STYLE: CSSProperties = {
     color: JETBRAINS_UI.color.muted,
     whiteSpace: "nowrap",
-    flexShrink: 0,
 };
 
 export const COMPARE_BANNER_BUTTON_CLASS = "commit-compare-button";

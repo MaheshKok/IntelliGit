@@ -195,6 +195,7 @@
     "branch.menu.rename": "Переименовать…",
     "branch.menu.checkout": "Извлечь",
     "branch.menu.checkoutAndRebase": "Извлечь и перебазировать на {branch}",
+    "branch.menu.compareWith": "Сравнить с {branch}",
     "branch.menu.rebaseOnto": "Перебазировать {current} на {selected}",
     "branch.menu.mergeInto": "Объединить {selected} в {current}",
     "branch.menu.delete": "Удалить",

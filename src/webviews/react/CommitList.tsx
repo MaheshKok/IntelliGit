@@ -86,26 +86,37 @@ function useCompareStubParents(
     return useMemo(() => (boundary?.length ? new Set(boundary) : undefined), [boundary]);
 }
 
-/** The filter bar's right end: the comparison banner while comparing, else the branch scope. */
-function FilterBarScope({
-    branchScopeLabel,
+/** The filter bar's branch scope; hidden while comparing, which replaces the branch filter. */
+function BranchScopeLabel({
+    label,
+    comparing,
+}: {
+    label: string;
+    comparing: boolean;
+}): React.ReactElement | null {
+    if (comparing) return null;
+    return (
+        <span data-testid="commit-branch-scope" style={BRANCH_SCOPE_STYLE} title={label}>
+            {label}
+        </span>
+    );
+}
+
+/**
+ * The comparison banner, on its own full-width row under the filter bar: a narrow list squeezes
+ * the filter bar's right end to nothing, and the banner holds the only way out of the comparison.
+ */
+function CompareRow({
     compare,
     onSwapCompare,
     onCloseCompare,
 }: {
-    branchScopeLabel: string;
     compare: CommitCompareView | null | undefined;
     onSwapCompare: (() => void) | undefined;
     onCloseCompare: (() => void) | undefined;
-}): React.ReactElement {
-    if (compare && onSwapCompare && onCloseCompare) {
-        return <CompareBanner compare={compare} onSwap={onSwapCompare} onClose={onCloseCompare} />;
-    }
-    return (
-        <span data-testid="commit-branch-scope" style={BRANCH_SCOPE_STYLE} title={branchScopeLabel}>
-            {branchScopeLabel}
-        </span>
-    );
+}): React.ReactElement | null {
+    if (!compare || !onSwapCompare || !onCloseCompare) return null;
+    return <CompareBanner compare={compare} onSwap={onSwapCompare} onClose={onCloseCompare} />;
 }
 
 interface Props {
@@ -758,14 +769,14 @@ export function CommitList({
                             </button>
                         )}
                     </div>
-                    <FilterBarScope
-                        branchScopeLabel={branchScopeLabel}
-                        compare={compare}
-                        onSwapCompare={onSwapCompare}
-                        onCloseCompare={onCloseCompare}
-                    />
+                    <BranchScopeLabel label={branchScopeLabel} comparing={compare != null} />
                 </div>
             ) : null}
+            <CompareRow
+                compare={compare}
+                onSwapCompare={onSwapCompare}
+                onCloseCompare={onCloseCompare}
+            />
 
             <div style={LIST_BODY_STYLE}>
                 {resizingColumn !== null && resizeGuideRight !== null ? (

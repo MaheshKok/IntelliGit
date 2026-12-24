@@ -58,6 +58,7 @@ export interface UndockedActions {
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
@@ -136,6 +137,20 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         vscode.postMessage({ type: "filterBranch", branch: name });
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
+
+    const handleCompareWithCurrent = useCallback(
+        (branch: BranchRef) => {
+            if (!selectedRepositoryRoot) return;
+            loadingMore.current = false;
+            vscode.postMessage({
+                type: "compareWithCurrent",
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+                repositoryRoot: selectedRepositoryRoot,
+            });
+        },
+        [selectedRepositoryRoot],
+    );
 
     const handleSwapCompare = useCallback(() => {
         loadingMore.current = false;
@@ -364,6 +379,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleCompareWithCurrent,
         handleSwapCompare,
         handleCloseCompare,
         handleDeleteBranches,

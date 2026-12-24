@@ -183,6 +183,7 @@
     "branch.menu.rename": "이름을 바꾸다…",
     "branch.menu.checkout": "체크아웃",
     "branch.menu.checkoutAndRebase": "체크아웃 후 {branch}에 리베이스",
+    "branch.menu.compareWith": "{branch}와(과) 비교",
     "branch.menu.rebaseOnto": "{current}를 {selected}에 리베이스합니다.",
     "branch.menu.mergeInto": "{selected} 항목을 {current} 항목에 병합합니다.",
     "branch.menu.delete": "삭제",

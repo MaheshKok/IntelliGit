@@ -472,6 +472,18 @@ export function CommitGraphPanel({
         [vscode],
     );
 
+    const handleCompareWithCurrent = useCallback(
+        (branch: BranchRef) => {
+            loadingMore.current = false;
+            vscode.postMessage({
+                type: "compareWithCurrent",
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+            });
+        },
+        [vscode],
+    );
+
     const handleSwapCompare = useCallback(() => {
         loadingMore.current = false;
         vscode.postMessage({ type: "swapCompare" });
@@ -578,6 +590,7 @@ export function CommitGraphPanel({
                             selectedBranch={selectedBranch}
                             onSelectBranch={handleSelectBranch}
                             onBranchAction={handleBranchAction}
+                            onCompareWithCurrent={handleCompareWithCurrent}
                             onDeleteBranches={handleDeleteBranches}
                             onWorktreeAction={handleWorktreeAction}
                             folderIcon={branchFolderIcon}

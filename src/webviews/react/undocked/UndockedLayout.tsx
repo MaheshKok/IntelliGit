@@ -106,6 +106,7 @@ export interface UndockedLayoutProps {
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
@@ -204,6 +205,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleCompareWithCurrent,
         handleSwapCompare,
         handleCloseCompare,
         handleDeleteBranches,
@@ -342,6 +344,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         selectedBranch={selectedBranch}
                                         onSelectBranch={handleSelectBranch}
                                         onBranchAction={handleBranchAction}
+                                        onCompareWithCurrent={handleCompareWithCurrent}
                                         onDeleteBranches={handleDeleteBranches}
                                         onWorktreeAction={handleWorktreeAction}
                                         folderIcon={branchFolderIcon}

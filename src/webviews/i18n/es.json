@@ -191,6 +191,7 @@
     "branch.menu.rename": "Rebautizar…",
     "branch.menu.checkout": "Checkout",
     "branch.menu.checkoutAndRebase": "Checkout y rebase sobre {branch}",
+    "branch.menu.compareWith": "Comparar con {branch}",
     "branch.menu.rebaseOnto": "Rebase {current} sobre {selected}",
     "branch.menu.mergeInto": "Combinar {selected} en {current}",
     "branch.menu.delete": "Borrar",

@@ -183,6 +183,7 @@
     "branch.menu.rename": "重命名…",
     "branch.menu.checkout": "检出",
     "branch.menu.checkoutAndRebase": "检出并变基到 {branch}",
+    "branch.menu.compareWith": "与 {branch} 比较",
     "branch.menu.rebaseOnto": "将 {current} 变基到 {selected}",
     "branch.menu.mergeInto": "将 {selected} 合并到 {current}",
     "branch.menu.delete": "删除",

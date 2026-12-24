@@ -329,6 +329,7 @@ describe("low coverage components", () => {
                 selectedBranch={null}
                 onSelectBranch={vi.fn()}
                 onBranchAction={onBranchAction}
+                onCompareWithCurrent={vi.fn()}
             />,
         );
         const localHeader = Array.from(container.querySelectorAll("button")).find(
@@ -429,6 +430,7 @@ describe("low coverage components", () => {
                     selectedBranch={null}
                     onSelectBranch={vi.fn()}
                     onBranchAction={vi.fn()}
+                    onCompareWithCurrent={vi.fn()}
                 />,
             );
             await flush();
@@ -477,6 +479,7 @@ describe("low coverage components", () => {
                 selectedBranch={null}
                 onSelectBranch={vi.fn()}
                 onBranchAction={vi.fn()}
+                onCompareWithCurrent={vi.fn()}
             />,
         );
 
