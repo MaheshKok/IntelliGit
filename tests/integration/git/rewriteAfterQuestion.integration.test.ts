@@ -378,43 +378,89 @@ it("Squash Commits puts local changes back when another branch was checked out (
     expect(readFileSync(path.join(repo, "new.txt"), "utf8")).toBe("new\n");
 });
 
-describe("Undo Commit into a changelist, right before HEAD moves", () => {
-    it.each<[string, () => void]>([
-        ["a branch with the same commits is checked out", () => void git("switch", "-q", "twin")],
-        ["a branch with one more commit is checked out", () => void git("switch", "-q", "ahead")],
-        [
-            "a terminal commits and pushes",
-            () => {
-                commit("theirs");
-                git("push", "-q", "origin", "main");
-            },
-        ],
-    ])("changes nothing and leaves nothing open when %s (#579)", async (_, happen) => {
-        git("branch", "twin");
-        git("switch", "-q", "-c", "ahead");
-        commit("extra");
-        git("switch", "-q", "main");
-        let after = "";
-        beforeLastChecks(() => {
-            happen();
-            after = state();
+describe.each(["Undo Commit", "Undo Commit into a changelist"])(
+    "%s, right before HEAD moves",
+    (name) => {
+        const push = () => void git("push", "-q", "origin", "main");
+        it.each<[string, () => void, boolean]>([
+            [
+                "a branch with the same commits is checked out",
+                () => void git("switch", "-q", "twin"),
+                false,
+            ],
+            [
+                "a branch with one more commit is checked out",
+                () => void git("switch", "-q", "ahead"),
+                false,
+            ],
+            ["the commit is pushed", push, true],
+            [
+                "a terminal commits and pushes",
+                () => {
+                    commit("theirs");
+                    push();
+                },
+                // With a changelist, the moved HEAD is noticed first.
+                name === "Undo Commit",
+            ],
+        ])("changes nothing and leaves nothing open when %s (#579)", async (_, happen, pushed) => {
+            git("branch", "twin");
+            git("switch", "-q", "-c", "ahead");
+            commit("extra");
+            git("switch", "-q", "main");
+            prepare(name);
+            let after = "";
+            beforeLastChecks(() => {
+                happen();
+                after = state();
+            });
+            const refused = pushed ? only("Undo Commit") : changed("main~1");
+
+            const told = await run(undoCommit, "main~1");
+
+            expect(after, "control: nothing happened").not.toBe("");
+            expect(state(), "a branch was rewritten").toBe(after);
+            expect(told).toBe(refused);
+            await expectNothingLeft();
         });
-        const refused = changed("main~1");
+    },
+);
 
-        const told = await run(undoCommit, "main~1");
+describe("Undo Commit into a changelist, with a file staged by someone else", () => {
+    const stage = () => {
+        write("three.txt", "theirs\n");
+        git("add", "three.txt");
+    };
 
-        expect(after, "control: nothing happened").not.toBe("");
-        expect(state(), "a branch was rewritten").toBe(after);
-        expect(told).toBe(refused);
-        await expectNothingLeft();
-    });
+    it.each(["with the push", "when Undo looks for conflicts"])(
+        "is refused before it starts when the commit was pushed during the question, staged %s (#556)",
+        async (when) => {
+            let after = "";
+            during.list = () => {
+                git("push", "-q", "origin", "main");
+                if (when === "with the push") stage();
+                after = state();
+            };
+            if (when !== "with the push")
+                beforeLastChecks(() => {
+                    stage();
+                    after = state();
+                });
 
-    it("asks for a review when the commit was pushed and a file was staged meanwhile (#556)", async () => {
+            const told = await run(undoCommit, "main~1");
+
+            expect(after, "control: the push did not happen").not.toBe("");
+            expect(told).toBe(only("Undo Commit"));
+            expect(state(), "a commit or the staged file was changed").toBe(after);
+            await expectNothingLeft();
+        },
+    );
+
+    it("asks for a review when both happen right before HEAD moves (#556)", async () => {
         const head = git("rev-parse", "main");
-        during.list = () => void git("push", "-q", "origin", "main");
         beforeLastChecks(() => {
-            write("three.txt", "theirs\n");
-            git("add", "three.txt");
+            git("push", "-q", "origin", "main");
+            stage();
         });
 
         const told = await run(undoCommit, "main~1");
@@ -425,7 +471,9 @@ describe("Undo Commit into a changelist, right before HEAD moves", () => {
         );
         expect(store.get(repo).pendingTargetOperation?.phase).toBe("reviewRequired");
     });
+});
 
+describe("Undo Commit into a changelist", () => {
     it("saves the checked-out commit but not the branch (#579)", async () => {
         git("switch", "-q", "-c", "zebra");
         const head = git("rev-parse", "HEAD");
@@ -508,4 +556,42 @@ it.each([
     expect(subjects()[0]).toBe("new text");
     expect(git("rev-parse", "main^{tree}"), "the commit has other files now").toBe(tree);
     expect(git("diff", "--cached", "--name-status")).toBe(staged);
+});
+
+it.each<[string, () => void]>([
+    [
+        "cherry-pick",
+        () => {
+            git("switch", "-q", "-c", "side", "main~1");
+            write("four.txt", "side\n");
+            git("add", "four.txt");
+            git("commit", "-qm", "side");
+            git("switch", "-q", "main");
+            git("cherry-pick", "--no-commit", "side");
+        },
+    ],
+    [
+        "stash pop",
+        () => {
+            write("four.txt", "mine\n");
+            git("stash", "-q");
+            write("four.txt", "changed\n");
+            git("commit", "-qam", "five");
+            git("stash", "pop");
+        },
+    ],
+])("Edit Commit Message changes nothing while a %s has conflicts (#576)", async (_, conflict) => {
+    expect(conflict).toThrow();
+    const everything = () => [
+        state(),
+        git("ls-files", "-u"),
+        readFileSync(path.join(repo, "four.txt"), "utf8"),
+    ];
+    const before = everything();
+    expect(before[1], "control: there are no conflicts").not.toBe("");
+
+    const told = await run(editCommitMessage, "main");
+
+    expect(everything(), "the commit was rewritten").toEqual(before);
+    expect(told).toBe("Resolve the conflicts first, then edit the message.");
 });
