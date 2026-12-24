@@ -773,7 +773,8 @@ export class GitOps {
             args.push(`--grep=${filterText}`, "-i", "--fixed-strings");
         }
         if (branch) {
-            if (!isValidBranchName(branch)) {
+            // A branch may come as its full ref; the namespace does not count against its name.
+            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
             args.push("--end-of-options", branch);
