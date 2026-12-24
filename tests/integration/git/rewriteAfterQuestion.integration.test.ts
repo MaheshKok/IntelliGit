@@ -498,7 +498,7 @@ describe("Undo Commit into a changelist, with a file staged by someone else", ()
 
         expect(git("rev-parse", "main")).toBe(head);
         expect(told, "the review is not mentioned").toMatch(
-            /^Git changed files for \w{8}, but the changelist update needs review: The commit has already been pushed\.$/,
+            /^Git changed files for \w{8}, but the changelist update needs review: The commit has already been pushed\. \[Review\]$/,
         );
         expect(store.get(repo).pendingTargetOperation?.phase).toBe("reviewRequired");
     });
@@ -798,11 +798,6 @@ describe("an operation that nobody can finish any more", () => {
         git("symbolic-ref", "HEAD", "refs/heads/gone");
         await control("continue");
         await expectFree();
-    });
-
-    it("leads from the message that it needs review to the question (#581)", async () => {
-        await WAYS[0][1]();
-        expect(messages.join()).toMatch(/needs review: .*\[Review\]/s);
     });
 
     it("is not offered for closing while it can still be finished (#581)", async () => {
