@@ -1907,10 +1907,18 @@ describe("extension integration", () => {
         await activateExtensionForCommandTests();
         executorRun.mockClear();
 
-        latestCommitGraphProvider!.emitDeleteBranches([{ name: "origin/feature-remote" }]);
+        latestCommitGraphProvider!.emitDeleteBranches([
+            { name: "origin/feature-remote", seenHash: "a1b2c3d4" },
+        ]);
         await waitForAsync();
 
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-remote"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            "--force-with-lease=refs/heads/feature-remote:a1b2c3d4",
+            "origin",
+            "--delete",
+            "feature-remote",
+        ]);
         expect(executorRun).not.toHaveBeenCalledWith(["branch", "-d", "origin/feature-remote"]);
     });
 
@@ -2001,11 +2009,18 @@ describe("extension integration", () => {
                     isRemote: true,
                     isCurrent: false,
                     remote: "origin",
+                    seenHash: "a1b2c3d4",
                 },
             ],
         });
 
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-remote"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            "--force-with-lease=refs/heads/feature-remote:a1b2c3d4",
+            "origin",
+            "--delete",
+            "feature-remote",
+        ]);
         expect(executorRun).not.toHaveBeenCalledWith([
             "branch",
             "-d",
@@ -2065,7 +2080,13 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-local"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            "--force-with-lease=refs/heads/feature-local:a1b2c3d4",
+            "origin",
+            "--delete",
+            "feature-local",
+        ]);
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",
@@ -2912,6 +2933,16 @@ describe("extension integration", () => {
     });
 
     it("supports delete tracked branch action after deleting local branch", async () => {
+        gitOpsState.getBranches.mockResolvedValue([
+            {
+                name: "origin/feature-local",
+                hash: "a1b2c3d4",
+                isRemote: true,
+                isCurrent: false,
+                ahead: 0,
+                behind: 0,
+            },
+        ]);
         const { activate } = await import("../../../src/extension");
         const context = {
             extensionUri: { fsPath: "/ext", path: "/ext" },
@@ -2937,7 +2968,13 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith(["push", "origin", "--delete", "feature-local"]);
+        expect(executorRun).toHaveBeenCalledWith([
+            "push",
+            "--force-with-lease=refs/heads/feature-local:a1b2c3d4",
+            "origin",
+            "--delete",
+            "feature-local",
+        ]);
         expect(withProgress).toHaveBeenCalledWith(
             expect.objectContaining({
                 location: 15,
@@ -2964,11 +3001,13 @@ describe("extension integration", () => {
             branch: {
                 name: "origin/feature-fallback",
                 isRemote: true,
+                seenHash: "a1b2c3d4",
             },
         });
 
         expect(executorRun).toHaveBeenCalledWith([
             "push",
+            "--force-with-lease=refs/heads/feature-fallback:a1b2c3d4",
             "origin",
             "--delete",
             "feature-fallback",

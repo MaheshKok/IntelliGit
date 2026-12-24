@@ -28,7 +28,7 @@ interface Props {
     worktrees?: GitWorktree[];
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
-    onBranchAction: (action: BranchAction, branchName: string) => void;
+    onBranchAction: (action: BranchAction, branchName: string, seenHash: string) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
     folderIcon?: ThemeTreeIcon;
@@ -350,7 +350,7 @@ export function BranchColumn({
                 return;
             }
             if (!isBranchAction(action)) return;
-            onBranchAction(action, contextMenu.branch.name);
+            onBranchAction(action, contextMenu.branch.name, contextMenu.branch.hash);
         },
         [contextMenu, onBranchAction, onDeleteBranches],
     );

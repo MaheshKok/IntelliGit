@@ -200,7 +200,7 @@ describe("BranchColumn integration", () => {
         act(() => {
             renameItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
-        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main");
+        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main", "abc1234");
 
         unmount(root, container);
     });

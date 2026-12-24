@@ -148,6 +148,8 @@ type GraphOutbound =
           action: BranchAction;
           /** Branch name from the latest graph branch snapshot. */
           branchName: string;
+          /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+          seenHash?: string;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

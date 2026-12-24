@@ -802,7 +802,7 @@ async function runScopedBranchCommand(
                         "The selected branch is no longer available. Refresh the repository and try again.",
                     ),
                 );
-            return branch;
+            return typeof value === "string" ? branch : { ...branch, seenHash: value.seenHash };
         };
         const validated = {
             ...(payload.branch ? { branch: resolveBranch(payload.branch) } : {}),

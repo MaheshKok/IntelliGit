@@ -1936,6 +1936,18 @@ describe("Deleting a branch on the server (#563)", () => {
         },
     );
 
+    it("shows Git's own words when the server refuses for another reason", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        git(path.join(path.dirname(mine), "origin.git"), "config", "receive.denyDeletes", "true");
+        const before = onServer(mine, "feature");
+        await views[0].send(
+            rowClick(views[0], "branchAction", "deleteBranch", mine, "origin/feature"),
+        );
+
+        expect(await told()).toMatch(/^error: Delete failed: [^]*deletion prohibited/);
+        expect(onServer(mine, "feature")).toBe(before);
+    });
+
     it("stops at the branch that moved, names it and shows what is left", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;

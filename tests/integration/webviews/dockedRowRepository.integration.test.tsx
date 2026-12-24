@@ -19,8 +19,8 @@ function receive(data: Record<string, unknown>): void {
     });
 }
 
-function showBranches(repoKey?: string): void {
-    const branch = { hash: HASH, isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
+function showBranches(repoKey?: string, hash = HASH): void {
+    const branch = { hash, isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
     receive({
         type: "setBranches",
         repoKey,
@@ -198,6 +198,25 @@ describe("A click in the docked graph names the repository of its row (#544)", (
         pick("Delete");
         expect(named("deleteBranches")).toEqual(["/A"]);
     });
+
+    it.each([
+        ["branchAction", []],
+        ["deleteBranches", ["develop", "feature"]],
+    ])(
+        "%s names the commit its row showed, although a newer list came (#563)",
+        async (type, names) => {
+            for (const name of names) select(name, BRANCH_ROW);
+            openMenu("develop", BRANCH_ROW);
+            showBranches("/A", "b".repeat(40));
+            await flush();
+            pick("Delete");
+            const click = postMessage.mock.calls
+                .map(([message]) => message)
+                .find((m) => m.type === type);
+            const branches = names.map((name) => expect.objectContaining({ name, hash: HASH }));
+            expect(click).toMatchObject(names.length > 0 ? { branches } : { seenHash: HASH });
+        },
+    );
 
     it("keeps selection, scroll position and menu over a refresh of the same repository", async () => {
         for (const name of ["develop", "feature"]) select(name, BRANCH_ROW);

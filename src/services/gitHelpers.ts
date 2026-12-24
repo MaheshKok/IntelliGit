@@ -460,11 +460,47 @@ export async function getLocalBranchMergeStatusForDelete(
     }
 }
 
+function unseenCommitsError(): Error {
+    return new Error(
+        vscode.l10n.t(
+            "The branch has commits on the server that you may not have seen, so it was not deleted. Fetch and check them first.",
+        ),
+    );
+}
+
+/**
+ * Deletes a branch on the server, but only while it is still at `seenHash`, the commit the user
+ * saw. Git checks that with the server, so commits pushed since then are never deleted.
+ */
+export async function deleteOnServer(
+    executor: GitExecutor,
+    { remote, remoteBranch }: { remote: string; remoteBranch: string },
+    seenHash: string | undefined,
+): Promise<void> {
+    // The branch list has short hashes, and Git can be set to make them as short as 4 digits.
+    if (!seenHash || !/^[0-9a-f]{4,64}$/i.test(seenHash)) {
+        throw new Error(
+            vscode.l10n.t(
+                "The selected branch is no longer available. Refresh the repository and try again.",
+            ),
+        );
+    }
+    const lease = `--force-with-lease=refs/heads/${remoteBranch}:${seenHash}`;
+    try {
+        await executor.run(["push", lease, remote, "--delete", remoteBranch]);
+    } catch (error) {
+        // Git never translates these two words.
+        if (getErrorMessage(error).includes("stale info")) throw unseenCommitsError();
+        throw error;
+    }
+}
+
 /**
  * Shows restore and tracked-branch cleanup actions for a branch marked as deleted.
  *
  * Restore creates a local branch at the recorded commit hash. Deleting a tracked
- * branch prompts modally and runs `git push --delete`. All Git failures are
+ * branch prompts modally and is refused when the server branch has commits that the
+ * deleted branch did not have. All Git failures are
  * displayed to the user, and successful mutations request an IntelliGit refresh.
  */
 export async function showDeletedBranchActions(
@@ -533,7 +569,15 @@ export async function showDeletedBranchActions(
                     remoteBranch: tracked.remoteBranch,
                 }),
                 async () => {
-                    await executor.run(["push", tracked.remote, "--delete", tracked.remoteBranch]);
+                    const name = `${tracked.remote}/${tracked.remoteBranch}`;
+                    const known = currentBranches.find(
+                        (item) => item.isRemote && item.name === name,
+                    )?.hash;
+                    const unseen =
+                        known &&
+                        (await executor.run(["rev-list", "-n", "1", known, `^${branch.hash}`]));
+                    if (unseen?.trim()) throw unseenCommitsError();
+                    await deleteOnServer(executor, tracked, known);
                 },
             );
             showTimedInformationMessage(

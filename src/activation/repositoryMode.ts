@@ -84,6 +84,7 @@ import {
     showInteractiveRebaseControlResult,
     showInteractiveRebaseSubmissionRejection,
     showInteractiveRebaseSubmissionRunResult,
+    seenHashIn,
 } from "./repositoryViewEvents";
 import { runWithNotificationProgress, showTimedWarningMessage } from "../utils/notifications";
 
@@ -1157,11 +1158,12 @@ export async function activateRepositoryMode(
                     );
                 }
             }),
-            undocked.onBranchAction(({ action, branchName }) => {
-                // Only the name: the command looks the branch up in Git and reports a missing one.
+            undocked.onBranchAction(({ action, branchName, seenHash }) => {
+                // Only what the row showed: the command looks the branch up in Git and reports a
+                // missing one.
                 void vscode.commands
                     .executeCommand(`intelligit.${action}`, {
-                        branch: { name: branchName },
+                        branch: { name: branchName, seenHash },
                         repositoryRoot: getUndockedSelectedRepositoryRoot(),
                     })
                     .then(undefined, (error) => {
@@ -1204,7 +1206,11 @@ export async function activateRepositoryMode(
                 );
                 const branches = requestedNames
                     .map((name) => undockedBranches.find((branch) => branch.name === name))
-                    .filter((branch): branch is Branch => Boolean(branch));
+                    .filter((branch): branch is Branch => Boolean(branch))
+                    .map((branch) => ({
+                        ...branch,
+                        seenHash: seenHashIn(branchSelection, branch.name),
+                    }));
                 if (branches.length !== requestedNames.length) {
                     const found = new Set(branches.map((branch) => branch.name));
                     const missing = requestedNames.filter((name) => !found.has(name));

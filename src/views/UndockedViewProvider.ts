@@ -107,6 +107,7 @@ import {
     assertRowRepository,
     assertShelfId,
     assertString,
+    clickedHash,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -312,6 +313,7 @@ export class UndockedViewProvider {
     private readonly _onBranchAction = new vscode.EventEmitter<{
         action: BranchAction;
         branchName: string;
+        seenHash?: string;
     }>();
     readonly onBranchAction = this._onBranchAction.event;
 
@@ -1284,6 +1286,7 @@ export class UndockedViewProvider {
                 this._onBranchAction.fire({
                     action: msg.action,
                     branchName: assertString(msg.branchName, "branchName"),
+                    seenHash: clickedHash(msg.seenHash),
                 });
                 break;
             case "deleteBranches":
@@ -2134,7 +2137,12 @@ export class UndockedViewProvider {
                   this.assertBranchObjectName(item, `branches[${index}]`),
               )
             : this.assertBranchNames(msg.branchNames, "branchNames");
-        return this.resolveBranchSelection(names, field);
+        return this.resolveBranchSelection(names, field).map((branch, index) => ({
+            ...branch,
+            seenHash: clickedHash(
+                (msg.branches as { hash?: unknown }[] | undefined)?.[index]?.hash,
+            ),
+        }));
     }
 
     /** Resolves validated branch names to the provider's latest trusted branch rows. */

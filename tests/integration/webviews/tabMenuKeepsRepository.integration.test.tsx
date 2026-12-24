@@ -113,14 +113,14 @@ beforeEach(async () => {
     await flush();
 });
 
-function showBranches(): void {
-    const branch = { isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
+function showBranches(hash = HASH): void {
+    const branch = { hash, isRemote: false, isCurrent: false, ahead: 0, behind: 0 };
     receive({
         type: "setBranches",
         branches: [
-            { ...branch, name: "main", hash: HASH, isCurrent: true },
-            { ...branch, name: "develop", hash: HASH },
-            { ...branch, name: "feature", hash: HASH },
+            { ...branch, name: "main", isCurrent: true },
+            { ...branch, name: "develop" },
+            { ...branch, name: "feature" },
         ],
         worktrees: [
             { path: "/A", branch: "main", head: HASH, isMain: true, isCurrent: true },
@@ -156,6 +156,31 @@ describe("Branches selected in one repository of the tab (#544)", () => {
 });
 
 describe("An open menu of the tab (#544)", () => {
+    it.each([
+        ["branchAction", []],
+        ["deleteBranches", ["develop", "feature"]],
+    ])(
+        "%s names the commit its row showed, although a newer list came (#563)",
+        async (type, names) => {
+            const event = (name: string, kind: string) =>
+                act(() => {
+                    rowWith(name, ".branch-row").dispatchEvent(
+                        new MouseEvent(kind, { bubbles: true, cancelable: true, ctrlKey: true }),
+                    );
+                });
+            for (const name of names) event(name, "click");
+            event("develop", "contextmenu");
+            showBranches("b".repeat(40));
+            await flush();
+            act(() => rowWith("Delete", ".intelligit-context-item").click());
+            const click = postMessage.mock.calls
+                .map(([message]) => message)
+                .find((m) => m.type === type);
+            const branches = names.map((name) => expect.objectContaining({ name, hash: HASH }));
+            expect(click).toMatchObject(names.length > 0 ? { branches } : { seenHash: HASH });
+        },
+    );
+
     it.each([
         ["branch", "develop", ".branch-row", "Rename"],
         ["worktree", "A-tree", ".branch-row", "Lock"],
