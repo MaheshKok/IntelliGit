@@ -173,6 +173,60 @@ describe("GitOps", () => {
             expect(branches[2].remote).toBe("origin");
         });
 
+        it("names branches from the full ref when Git shortens an ambiguous name", async () => {
+            // A local branch spelled `origin/feature` makes Git shorten the remote-tracking ref
+            // and the upstream to `remotes/origin/feature`; the branch still belongs to `origin`.
+            const output = [
+                "refs/heads/origin/feature\theads/origin/feature\tabc1234\t\t\t ",
+                "refs/heads/work\twork\tabc1234\trefs/remotes/origin/feature\t\t*",
+                "refs/remotes/origin/feature\tremotes/origin/feature\tabc1234\t\t\t ",
+            ].join("\n");
+            const ops = new GitOps(createMockExecutor({ branch: output }));
+            const branches = await ops.getBranches();
+
+            expect(branches.map((branch) => [branch.name, branch.isRemote, branch.remote])).toEqual(
+                [
+                    ["origin/feature", false, undefined],
+                    ["work", false, "origin"],
+                    ["origin/feature", true, "origin"],
+                ],
+            );
+            expect(branches[1]?.upstream).toBe("origin/feature");
+        });
+
+        it("reads the ambiguous names from a real repository", async () => {
+            const repo = await createTempGitRepo();
+            try {
+                const head = (
+                    await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repo })
+                ).stdout.trim();
+                for (const args of [
+                    ["update-ref", "refs/remotes/origin/feature", head],
+                    ["branch", "origin/feature"],
+                    ["branch", "work"],
+                    ["config", "branch.work.remote", "origin"],
+                    ["config", "branch.work.merge", "refs/heads/feature"],
+                    ["remote", "add", "origin", "https://example.invalid/repo.git"],
+                ]) {
+                    await execFileAsync("git", args, { cwd: repo });
+                }
+                const branches = await new GitOps(
+                    new RealGitExecutor(repo) as unknown as GitExecutor,
+                ).getBranches();
+
+                const remote = branches.find((branch) => branch.isRemote);
+                expect(remote).toMatchObject({ name: "origin/feature", remote: "origin" });
+                expect(branches.find((branch) => branch.name === "work")?.upstream).toBe(
+                    "origin/feature",
+                );
+                expect(
+                    branches.some((branch) => !branch.isRemote && branch.name === "origin/feature"),
+                ).toBe(true);
+            } finally {
+                await removeScratchDirectories(repo);
+            }
+        });
+
         it("skips symbolic HEAD refs", async () => {
             const output = "refs/remotes/origin/HEAD\torigin\tabc1234\t\t\t \n";
             const executor = createMockExecutor({ branch: output });

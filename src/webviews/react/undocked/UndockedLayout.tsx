@@ -338,7 +338,9 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         overflow: "hidden",
                                     }}
                                 >
+                                    {/* Keyed: nothing selected or opened in one repository outlives its rows. */}
                                     <BranchColumn
+                                        key={repositoryRoot}
                                         branches={branches}
                                         worktrees={worktrees}
                                         selectedBranch={selectedBranch}
@@ -388,6 +390,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                     }}
                                 >
                                     <CommitList
+                                        key={repositoryRoot}
                                         commits={commits}
                                         selectedHash={selectedHash}
                                         filterText={filterText}

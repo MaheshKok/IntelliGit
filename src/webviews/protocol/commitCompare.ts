@@ -34,6 +34,8 @@ export type CommitCompareOutbound =
     | {
           /** Starts comparing a branch from the branch list with the current branch. */
           type: "compareWithCurrent";
+          /** `repoKey` of the message that brought the row; the host refuses another repository. */
+          repositoryRoot?: string;
           /** `Branch.name` from the latest branch list; the host looks it up again. */
           branchName: string;
           /** Keeps a local `origin/x` apart from the remote-tracking `origin/x`. */

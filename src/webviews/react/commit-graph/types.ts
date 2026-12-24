@@ -30,6 +30,7 @@ export type CommitGraphPanelAction =
           type: "setBranches";
           branches: Branch[];
           worktrees?: GitWorktree[];
+          repoKey?: string;
           folderIcon?: ThemeTreeIcon;
           folderExpandedIcon?: ThemeTreeIcon;
           folderIconsByName?: ThemeFolderIconMap;

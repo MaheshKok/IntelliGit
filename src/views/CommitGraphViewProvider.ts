@@ -32,7 +32,6 @@ import {
     type ReviewPromptResult,
 } from "../services/reviewPromptHost";
 import { getErrorMessage } from "../utils/errors";
-import { readBranchActionRequest } from "./messageValidation";
 import { IconThemeService } from "./shared/IconThemeService";
 import { isRedundantPost, serializeWebviewPayload } from "./shared/postedPayload";
 import { registerThemeChangeListeners, disposeAll } from "./shared/themeListeners";
@@ -65,6 +64,7 @@ import {
     type CommitCiDetailSource,
 } from "./ciDetailHandler";
 import { answerCiLogMessage } from "./ciLogHandler";
+import { assertRowRepository, readBranchActionRequest } from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
 import { answerCiActionMessage, ciActionAccess, type CiActionOptions } from "./ciActionHandler";
@@ -127,6 +127,10 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
+    /** The repository `branches` and `worktrees` were read from; absent when that is not certain. */
+    private branchesRepoKey: string | undefined;
+    /** The repository of the commit page shown. */
+    private pageRepoKey: string | undefined;
     private selectedCommitDetail: CommitDetail | null = null;
     private commitDetailLoading = false;
     private readonly commitChecks: CommitChecksCoordinator;
@@ -519,12 +523,17 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         await this.loadInitial();
                         break;
                     case "branchAction":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onBranchAction.fire(readBranchActionRequest(msg));
                         break;
                     case "deleteBranches":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onDeleteBranches.fire(this.assertBranchSelection(msg));
                         break;
                     case "compareWithCurrent":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
+                        await this.compare.handleMessage(msg);
+                        break;
                     case "swapCompare":
                     case "closeCompare":
                         await this.compare.handleMessage(msg);
@@ -533,6 +542,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
                             throw new Error("Invalid worktree action received from webview.");
                         }
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onWorktreeAction.fire({
                             action: msg.action,
                             path: this.assertString(msg.path, "path"),
@@ -542,6 +552,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         if (!isCommitAction(this.assertString(msg.action, "action"))) {
                             throw new Error("Invalid commit action received from webview.");
                         }
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onCommitAction.fire({
                             action: msg.action,
                             hash: this.assertGitHash(msg.hash, "hash"),
@@ -780,9 +791,10 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      * Folder-icon lookup is asynchronous and can fail independently of branch discovery, so
      * failures are reported without mutating the already cached branch array.
      */
-    setBranches(branches: Branch[], worktrees: GitWorktree[] = []): void {
+    setBranches(branches: Branch[], worktrees: GitWorktree[] = [], repoKey?: string): void {
         this.branches = branches;
         this.worktrees = worktrees;
+        this.branchesRepoKey = repoKey;
         // Cache-only until a view exists. `sendBranches` is asynchronous and this call does not
         // await it, so without this guard a call made before `resolveWebviewView` still posts --
         // the await lets the view attach first, and the `ready` handler then posts the identical
@@ -905,6 +917,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.postCommitDetailState();
     }
 
+    /** The active repository, as rows name it and a click on one must; absent in unit tests. */
+    private rowsRepoKey(): string | undefined {
+        return (this.options.relayRepoKey ?? this.options.ciRepoKey)?.();
+    }
+
     /**
      * Sends cached branches with folder icon data derived from branch path segments.
      *
@@ -919,6 +936,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             type: "setBranches",
             branches: this.branches,
             worktrees: this.worktrees,
+            ...(this.branchesRepoKey !== undefined && { repoKey: this.branchesRepoKey }),
             folderIcon: folderIcons.folderIcon,
             folderExpandedIcon: folderIcons.folderExpandedIcon,
             folderIconsByName: this.branchFolderIconsByName,
@@ -975,7 +993,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
         // The page names the repository its log is read from: a "Find where CI broke" menu takes
         // it from the rows it opened on, not from the commit detail, which arrives separately.
-        const pageRepoKey = (this.options.relayRepoKey ?? this.options.ciRepoKey)?.();
+        const pageRepoKey = this.rowsRepoKey();
         try {
             const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
                 this.readPage(0),
@@ -983,6 +1001,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             ]);
             if (requestId === this.requestSeq && shouldContinue()) {
                 this.offset = commits.length;
+                this.pageRepoKey = pageRepoKey;
                 this.replaceCommitCheckHashScope(commits, unpushedHashes);
                 this.postToWebview({
                     type: "loadCommits",
@@ -1009,10 +1028,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      *
      * The loading guard prevents duplicate webview `loadMore` messages from racing the same
      * offset, while `requestSeq` still discards results that lose to a full reload or filter
-     * change before they complete.
+     * change before they complete. Nothing is added to the page of another repository, which stays
+     * shown until the rows of the new one arrive.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore) return;
+        if (this.loadingMore || this.pageRepoKey !== this.rowsRepoKey()) return;
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {
@@ -1382,7 +1402,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 folderExpandedIcon: folderIcons.folderExpandedIcon,
                 folderIconsByName: this.folderIconsByName,
                 iconFonts,
-                ciRepoKey: this.options.ciRepoKey?.(),
+                ciRepoKey: this.rowsRepoKey(),
             };
             const serialized = serializeWebviewPayload(payload);
             if (isRedundantPost(serialized, this.lastPostedPayload)) return;

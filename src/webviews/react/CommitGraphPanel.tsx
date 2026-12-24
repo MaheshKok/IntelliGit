@@ -150,6 +150,8 @@ interface CommitGraphPanelState {
     ciRepoKey?: string;
     /** The repository the shown rows came from; it can differ from `ciRepoKey` mid-switch. */
     pageRepoKey?: string;
+    /** The same for the branch and worktree rows, which arrive in a message of their own. */
+    branchesRepoKey?: string;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
 }
@@ -191,6 +193,7 @@ function commitGraphPanelReducer(
                 ...state,
                 branches: action.branches,
                 worktrees: action.worktrees ?? [],
+                branchesRepoKey: action.repoKey,
                 branchFolderIcon: action.folderIcon,
                 branchFolderExpandedIcon: action.folderExpandedIcon,
                 branchFolderIconsByName: action.folderIconsByName,
@@ -293,6 +296,7 @@ export function CommitGraphPanel({
         showCiColumn,
         ciRepoKey,
         pageRepoKey,
+        branchesRepoKey,
         compare,
     } = state;
     const [branchWidth, setBranchWidth] = useState(() => {
@@ -479,9 +483,10 @@ export function CommitGraphPanel({
                 type: "compareWithCurrent",
                 branchName: branch.name,
                 isRemote: branch.isRemote,
+                repositoryRoot: branchesRepoKey,
             });
         },
-        [vscode],
+        [vscode, branchesRepoKey],
     );
 
     const handleSwapCompare = useCallback(() => {
@@ -501,30 +506,45 @@ export function CommitGraphPanel({
                 action,
                 branchName: branch.name,
                 isRemote: branch.isRemote,
+                repositoryRoot: branchesRepoKey,
             });
         },
-        [vscode],
+        [vscode, branchesRepoKey],
     );
 
     const handleDeleteBranches = useCallback(
         (branches: Branch[]) => {
-            vscode.postMessage({ type: "deleteBranches", branches });
+            vscode.postMessage({
+                type: "deleteBranches",
+                branches,
+                repositoryRoot: branchesRepoKey,
+            });
         },
-        [vscode],
+        [vscode, branchesRepoKey],
     );
 
     const handleWorktreeAction = useCallback(
         (action: WorktreeAction, path: string) => {
-            vscode.postMessage({ type: "worktreeAction", action, path });
+            vscode.postMessage({
+                type: "worktreeAction",
+                action,
+                path,
+                repositoryRoot: branchesRepoKey,
+            });
         },
-        [vscode],
+        [vscode, branchesRepoKey],
     );
 
     const handleCommitAction = useCallback(
         (action: CommitAction, hash: string) => {
-            vscode.postMessage({ type: "commitAction", action, hash });
+            vscode.postMessage({
+                type: "commitAction",
+                action,
+                hash,
+                repositoryRoot: pageRepoKey,
+            });
         },
-        [vscode],
+        [vscode, pageRepoKey],
     );
 
     const handleOpenDiff = useCallback(
@@ -584,7 +604,9 @@ export function CommitGraphPanel({
                             overflow: "hidden",
                         }}
                     >
+                        {/* Keyed: nothing selected or opened in one repository outlives its rows. */}
                         <BranchColumn
+                            key={branchesRepoKey}
                             branches={branches}
                             worktrees={worktrees}
                             selectedBranch={selectedBranch}
@@ -628,6 +650,7 @@ export function CommitGraphPanel({
                     }}
                 >
                     <CommitList
+                        key={pageRepoKey}
                         commits={commits}
                         selectedHash={selectedHash}
                         filterText={filterText}

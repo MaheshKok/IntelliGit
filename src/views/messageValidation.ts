@@ -1,3 +1,4 @@
+import * as vscode from "vscode";
 import { isValidGitHash } from "../services/gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { isBranchAction, type BranchActionRequest } from "../webviews/protocol/commitGraphTypes";
@@ -101,6 +102,16 @@ export function assertNumber(value: unknown, field: string): number {
         throw new Error(`Expected number for '${field}', got ${typeof value}`);
     }
     return value;
+}
+
+/** Refuses a click on a row that came from another repository than `expected`, or from none. */
+export function assertRowRepository(rowRepository: unknown, expected: string | undefined): void {
+    if (rowRepository === expected) return;
+    throw new Error(
+        vscode.l10n.t(
+            "The requested repository is no longer available. Select it again before running branch actions.",
+        ),
+    );
 }
 
 /** Validates a host-generated shelf identifier without accepting path-like values. */

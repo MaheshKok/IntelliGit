@@ -9,6 +9,7 @@ import { retireCiBisect } from "../commit-info/checks/ciBisect";
 import { openChecksTab } from "../commit-info/checks/checksTabState";
 import type { CommitGraphPanelAction } from "./types";
 import type { VsCodeApi } from "../shared/vscodeApi";
+import { selectsFirstCommit } from "./commitSelection";
 
 /**
  * Subscribes to extension-host commit graph messages and dispatches panel state updates.
@@ -44,6 +45,8 @@ export function useCommitGraphMessages(params: {
     // or cleared detail, whose repository decides whether it applies (as in CommitInfoApp).
     const heldChecksRef = useRef<{ repoKey: string; hash: string } | undefined>(undefined);
     const selectFirstOnNextLoadRef = useRef(false);
+    /** The repository the selected commit was chosen in. */
+    const selectionRepoKeyRef = useRef<string | undefined>(undefined);
     useLayoutEffect(() => {
         selectedHashRef.current = selectedHash;
         ciRepoKeyRef.current = ciRepoKey;
@@ -92,17 +95,23 @@ export function useCommitGraphMessages(params: {
             switch (data.type) {
                 case "loadCommits": {
                     loadingMore.current = false;
-                    const forceFirstCommit = !data.append && selectFirstOnNextLoadRef.current;
+                    const forceFirstCommit = selectsFirstCommit(
+                        data,
+                        selectFirstOnNextLoadRef.current,
+                        selectionRepoKeyRef.current,
+                    );
                     const previousSelectedHash = selectedHashRef.current;
                     const firstCommitHash = data.commits[0]?.hash ?? null;
-                    // Only a branch change may move the selection on its own: a refresh keeps the
-                    // hash already selected, even when this page no longer lists it (#246).
+                    // Only a change of branch or repository may move the selection on its own: a
+                    // refresh keeps the hash already selected, even when this page no longer lists
+                    // it (#246).
                     const nextSelectedHash = forceFirstCommit
                         ? firstCommitHash
                         : (previousSelectedHash ??
                           (!data.append ? firstCommitHash : previousSelectedHash));
                     if (!data.append) {
                         selectFirstOnNextLoadRef.current = false;
+                        selectionRepoKeyRef.current = data.repoKey;
                     }
                     selectedHashRef.current = nextSelectedHash;
                     dispatch({
@@ -131,6 +140,7 @@ export function useCommitGraphMessages(params: {
                         type: "setBranches",
                         branches: data.branches,
                         worktrees: data.worktrees,
+                        repoKey: data.repoKey,
                         folderIcon: data.folderIcon,
                         folderExpandedIcon: data.folderExpandedIcon,
                         folderIconsByName: data.folderIconsByName,
@@ -155,6 +165,7 @@ export function useCommitGraphMessages(params: {
                 case "setCommitDetail":
                     // Every commit list receives the detail another list selected; ring that row.
                     selectedHashRef.current = data.detail.hash;
+                    selectionRepoKeyRef.current = data.ciRepoKey;
                     dispatch({ type: "selectCommit", hash: data.detail.hash });
                     dispatch({
                         type: "setCommitDetail",

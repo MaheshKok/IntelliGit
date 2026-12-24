@@ -189,6 +189,21 @@ export function matchesMenuShortcut(
     );
 }
 
+/** Index of the enabled, selectable row whose shortcut is exactly this key chord, or -1. */
+function findShortcutIndex(
+    items: readonly MenuItem[],
+    event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+): number {
+    return items.findIndex(
+        (item) =>
+            !item.separator &&
+            !item.disabled &&
+            !item.children &&
+            item.shortcut !== undefined &&
+            matchesMenuShortcut(event, item.shortcut, isMacWebview),
+    );
+}
+
 /** The enabled item rows of exactly one menu level, in display order. */
 function enabledRows(level: HTMLElement): HTMLElement[] {
     return Array.from(level.children).filter(
@@ -263,6 +278,11 @@ interface MenuLevelProps {
     onCloseLevel?: () => void;
     /** Tells the parent level the pointer arrived, cancelling a pending close on the way here. */
     onPointerEnterLevel?: () => void;
+    /**
+     * Reports the rows of the innermost open nested level below this one, or `null` when this
+     * level is the innermost, so shortcuts typed outside the menu act on the level in view.
+     */
+    onInnermostChange?: (items: MenuItem[] | null) => void;
 }
 
 /**
@@ -280,6 +300,7 @@ function MenuLevel({
     onClose,
     onCloseLevel,
     onPointerEnterLevel,
+    onInnermostChange,
 }: MenuLevelProps): React.ReactElement {
     const ref = useRef<HTMLDivElement | null>(null);
     const [pos, setPos] = useState(() =>
@@ -437,13 +458,7 @@ function MenuLevel({
                 default:
                     break;
             }
-            const shortcutIndex = items.findIndex(
-                (candidate) =>
-                    !candidate.separator &&
-                    !candidate.disabled &&
-                    candidate.shortcut !== undefined &&
-                    matchesMenuShortcut(event, candidate.shortcut, isMacWebview),
-            );
+            const shortcutIndex = event.repeat ? -1 : findShortcutIndex(items, event);
             const shortcutItem = items[shortcutIndex];
             const shortcutRow = level.querySelector<HTMLElement>(
                 `:scope > [data-menu-index="${shortcutIndex}"]`,
@@ -457,6 +472,14 @@ function MenuLevel({
     );
 
     const openItem = open ? items[open.index] : undefined;
+    const openChildren = openItem?.children;
+    useEffect(() => {
+        onInnermostChange?.(openChildren ?? null);
+    }, [onInnermostChange, openChildren]);
+    const reportFromChild = useCallback(
+        (innermost: MenuItem[] | null) => onInnermostChange?.(innermost ?? openChildren ?? null),
+        [onInnermostChange, openChildren],
+    );
 
     return (
         <div
@@ -536,6 +559,7 @@ function MenuLevel({
                     onClose={onClose}
                     onCloseLevel={closeChild}
                     onPointerEnterLevel={clearHoverTimer}
+                    onInnermostChange={reportFromChild}
                 />
             )}
         </div>
@@ -596,6 +620,11 @@ export function ContextMenu({
     // The document listeners read the newest rows and callback without re-subscribing whenever
     // a caller rebuilds its item array.
     const latest = useRef({ items, onSelect });
+    /** Rows of the innermost open nested level; `null` while only the root is open. */
+    const innermost = useRef<MenuItem[] | null>(null);
+    const setInnermost = useCallback((items: MenuItem[] | null) => {
+        innermost.current = items;
+    }, []);
     useLayoutEffect(() => {
         latest.current = { items, onSelect };
     });
@@ -612,16 +641,13 @@ export function ContextMenu({
                 return;
             }
             // Keys pressed inside the menu are handled by their level; this covers a menu
-            // opened with the mouse, whose focus is still on the row that opened it.
-            if (ref.current?.contains(document.activeElement)) return;
-            const match = latest.current.items.find(
-                (item) =>
-                    !item.separator &&
-                    !item.disabled &&
-                    !item.children &&
-                    item.shortcut !== undefined &&
-                    matchesMenuShortcut(e, item.shortcut, isMacWebview),
-            );
+            // opened with the mouse, whose focus is still on the row that opened it. Typing in
+            // a field keeps its own keys, and a held key never repeats an action.
+            if (e.repeat || ref.current?.contains(document.activeElement)) return;
+            const target = e.target instanceof HTMLElement ? e.target : null;
+            if (target?.isContentEditable || target?.closest("input, textarea, select")) return;
+            const rows = innermost.current ?? latest.current.items;
+            const match = rows[findShortcutIndex(rows, e)];
             if (!match) return;
             e.preventDefault();
             e.stopPropagation();
@@ -648,6 +674,7 @@ export function ContextMenu({
             focusFirstItem={focusFirstItem}
             onSelect={onSelect}
             onClose={onClose}
+            onInnermostChange={setInnermost}
         />,
         document.body,
     );

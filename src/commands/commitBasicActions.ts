@@ -113,7 +113,8 @@ export async function checkoutRevision(ctx: CommitActionContext): Promise<void> 
     );
     if (confirm !== checkoutLabel) return;
     try {
-        await ctx.executor.run(["checkout", ctx.validatedHash]);
+        // With "--" the hash is never a file: a commit that is gone must not restore one.
+        await ctx.executor.run(["checkout", ctx.validatedHash, "--"]);
         showTimedInformationMessage(
             vscode.l10n.t("Checked out revision {short}.", { short: ctx.short }),
         );
