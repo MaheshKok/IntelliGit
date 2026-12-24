@@ -770,7 +770,7 @@ export async function activateRepositoryMode(
             refreshService.refreshMergeConflicts(shouldContinue),
         ];
         const panel = undocked;
-        // After a switch the shared Git runner may have read the new repository.
+        // After a switch `repoRoot` is the new repository, but these rows are from the one before.
         if (
             panel &&
             switchSeq === repositorySwitchSeq &&
