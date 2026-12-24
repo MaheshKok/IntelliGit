@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.1] - 2026-12-24
+
+### Added
+
+- **Checkout and Update** in the branch menu, like JetBrains IDEs. It fetches only that branch's upstream, then checks the branch out already up to date: a branch that is behind is fast-forwarded before the checkout, so your files change once instead of twice. A branch with its own commits is checked out and then rebased or merged following **intelligit.updateStrategy**, with the same local-changes backup and conflict handling as Pull. On a remote branch it checks out the local branch that tracks it, or creates one. If the fetch fails nothing changes, and the error offers **Checkout Only**.
+- **Pull into 'branch' Using Rebase** and **Pull into 'branch' Using Merge** in the menu of a remote branch and in the Tracked Branch submenu. They fetch only that remote branch and rebase your current branch onto it or merge it in, whatever **intelligit.updateStrategy** says. Your current branch does not need an upstream for this.
+
+### Changed
+
+- Pull on a branch whose upstream was deleted on the remote now says so before changing anything, instead of failing with Git's "ambiguous argument '@{upstream}'" error.
+
 ## [0.44.0] - 2026-12-24
 
 ### Added
