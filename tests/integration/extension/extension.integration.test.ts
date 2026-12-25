@@ -1419,9 +1419,8 @@ describe("extension integration", () => {
     });
 
     it("asks about an unfinished operation in the repository whose message was clicked (#581)", async () => {
-        workspaceFolders = ["/repo", "/second"].map((root) => ({
-            uri: { fsPath: root, path: root },
-        }));
+        const [repo, second] = ["/repo", "/second"].map((root) => path.resolve(root));
+        workspaceFolders = [repo, second].map((root) => ({ uri: { fsPath: root, path: root } }));
         gitOpsState.getRepositoryRoot.mockImplementation(async (root: string) => root);
         const { activate } = await import("../../../src/extension");
         await activate({
@@ -1429,11 +1428,11 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext);
 
-        await registeredCommands.get("intelligit.completeTargetedHistory")?.("/second");
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.(second);
         await registeredCommands.get("intelligit.completeTargetedHistory")?.();
 
         const roots = gitOpsState.controlTargetHistory.mock.calls.map(([root]) => root as string);
-        expect(roots).toEqual(["/second", "/repo"]);
+        expect(roots).toEqual([second, repo]);
     });
 
     it("does not ask in a folder that is none of the open repositories (#581)", async () => {
@@ -1443,7 +1442,8 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext);
 
-        await registeredCommands.get("intelligit.completeTargetedHistory")?.("/elsewhere");
+        const elsewhere = path.resolve("/elsewhere");
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.(elsewhere);
 
         expect(gitOpsState.controlTargetHistory).not.toHaveBeenCalled();
         expect(showErrorMessage).toHaveBeenCalledWith(
