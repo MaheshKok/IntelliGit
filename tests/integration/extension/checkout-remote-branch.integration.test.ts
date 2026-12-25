@@ -217,7 +217,8 @@ vi.mock("vscode", () => {
                 message.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? `{${key}}`)),
         },
         Uri: {
-            file: (value: string) => uri(value),
+            // Like the real one, this writes a Windows drive letter small.
+            file: (value: string) => uri(value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase())),
             parse: (value: string) => uri(value, value.split(":")[0]),
             from: ({ scheme, path: value }: { scheme: string; path: string }) => uri(value, scheme),
             joinPath: (base: { fsPath: string }, ...parts: string[]) =>

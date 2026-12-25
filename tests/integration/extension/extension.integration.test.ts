@@ -743,7 +743,11 @@ vi.mock("vscode", () => ({
     // that comparison doesn't throw.
     ExtensionMode: { Production: 1, Development: 2, Test: 3 },
     Uri: {
-        file: (value: string) => ({ fsPath: value, path: value }),
+        // Like the real one, this writes a Windows drive letter small.
+        file: (value: string) => ({
+            fsPath: value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase()),
+            path: value,
+        }),
         parse: (value: string) => ({
             fsPath: value,
             path: value,

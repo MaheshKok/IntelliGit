@@ -59,6 +59,7 @@ import {
     subscribeToRepositoryWorkingTreeChanges,
     type RepositoryWorkingTreeChange,
 } from "../services/repositoryChangeEvents";
+import { areSameRepositoryRoot } from "../utils/repositoryRoot";
 import {
     assertGitHash,
     assertMessage,
@@ -376,8 +377,12 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
      * so the webview receives a fresh draft restore message after the root changes.
      */
     setRepositoryRootUri(repoRootUri: vscode.Uri): void {
-        if (this.repositories.some((repository) => repository.root === repoRootUri.fsPath)) {
-            this.setRepositoriesInternal(this.repositories, repoRootUri.fsPath, undefined, {
+        // A Uri writes a Windows drive letter small; the runtimes are keyed by the root in the list.
+        const known = this.repositories.find((repository) =>
+            areSameRepositoryRoot(repository.root, repoRootUri.fsPath),
+        );
+        if (known) {
+            this.setRepositoriesInternal(this.repositories, known.root, undefined, {
                 resetActiveState: true,
             });
             return;

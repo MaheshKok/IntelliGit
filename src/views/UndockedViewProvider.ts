@@ -258,6 +258,7 @@ export class UndockedViewProvider {
     private shelfService?: ShelfService;
     private readonly shelfRewriteSubscriptions = new Map<ShelfService, () => void>();
     private readonly iconTheme: IconThemeService;
+    /** For file paths only: `fsPath` writes a Windows drive letter small, unlike the selected root. */
     private repoRootUri: vscode.Uri;
     private repositoryLabel = "";
     private repositories: RepositoryViewIdentity[] = [];
@@ -1191,7 +1192,7 @@ export class UndockedViewProvider {
             { type: "generateCommitMessage" | "cancelCommitMessageGeneration" }
         >,
     ): Promise<void> {
-        const commitRepositoryRoot = this.repoRootUri.fsPath;
+        const commitRepositoryRoot = this.selectedRepositoryRoot;
         const rootUri = this.repoRootUri;
         const requestSequence = this.repositorySwitchSeq;
         const canRefresh = () =>
@@ -1220,7 +1221,7 @@ export class UndockedViewProvider {
             refreshData: actionDeps.refreshData,
             fireWorkingTreeChanged: actionDeps.fireWorkingTreeChanged,
         };
-        const publishBranch = () => publishBranchFromPanel(fileActionDeps);
+        const publishBranch = () => publishBranchFromPanel(fileActionDeps, commitRepositoryRoot);
         switch (msg.type) {
             case "requestWorkingFileStats":
                 await this.fileStats.request(
@@ -1350,13 +1351,13 @@ export class UndockedViewProvider {
             case "continueRebase":
                 this._onRebaseControl.fire({
                     action: "continue",
-                    repositoryRoot: this.repoRootUri.fsPath,
+                    repositoryRoot: this.selectedRepositoryRoot,
                 });
                 break;
             case "abortRebase":
                 this._onRebaseControl.fire({
                     action: "abort",
-                    repositoryRoot: this.repoRootUri.fsPath,
+                    repositoryRoot: this.selectedRepositoryRoot,
                 });
                 break;
             case "openCommitFileDiff":
@@ -1594,7 +1595,7 @@ export class UndockedViewProvider {
                 );
                 break;
             case "publishBranch":
-                await publishBranchFromPanel(fileActionDeps);
+                await publishBranch();
                 break;
             case "getLastCommitMessage": {
                 await this.handleGetLastCommitMessage();
@@ -1749,7 +1750,7 @@ export class UndockedViewProvider {
             }
         }
         if (clearCommitMessage) this.mirrorAggregateText(root, "");
-        if (this.repoRootUri.fsPath !== root) return;
+        if (this.selectedRepositoryRoot !== root) return;
         this.postToWebview({ type: "committed", repositoryRoot: root, clearCommitMessage });
     }
 
@@ -1781,7 +1782,7 @@ export class UndockedViewProvider {
         const previous = this.changeWorkflows.get(root);
         if (previous) return previous;
         const gitOps = this.gitOps.deriveFor(root);
-        const current = () => this.repoRootUri.fsPath === root;
+        const current = () => this.selectedRepositoryRoot === root;
         const expectedDraft = this.getStoredCommitDraft(root);
         const workflow = new ChangeWorkflowHost({
             root,
@@ -2264,12 +2265,12 @@ export class UndockedViewProvider {
             if (!canUpdate()) return;
             this.files = this.fileStats.reset(files, statsBasis);
             void this.changeWorkflows
-                .get(this.repoRootUri.fsPath)
+                .get(this.selectedRepositoryRoot)
                 ?.reconcile(files)
                 .catch((error: unknown) => {
                     this.postToWebview({
                         type: "error",
-                        repositoryRoot: this.repoRootUri.fsPath,
+                        repositoryRoot: this.selectedRepositoryRoot,
                         message: getErrorMessage(error),
                     });
                 });
@@ -2454,11 +2455,11 @@ export class UndockedViewProvider {
     /**
      * Builds the repository-scoped workspace-state key for the undocked commit draft.
      */
-    private getCommitDraftStorageKey(repositoryRoot = this.repoRootUri.fsPath): string {
+    private getCommitDraftStorageKey(repositoryRoot = this.selectedRepositoryRoot): string {
         return `${UndockedViewProvider.COMMIT_DRAFT_KEY_PREFIX}${repositoryRoot}`;
     }
     /** Restores the explicit All draft for the requested repository, with a bounded legacy fallback when metadata is refused. */
-    private getStoredCommitDraft(repositoryRoot = this.repoRootUri.fsPath): string {
+    private getStoredCommitDraft(repositoryRoot = this.selectedRepositoryRoot): string {
         return readAggregateDraft(
             this.workspaceState,
             this.getCommitDraftStorageKey(repositoryRoot),

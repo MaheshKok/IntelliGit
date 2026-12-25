@@ -28,3 +28,12 @@ export function areSameRepositoryRoot(left: string, right: string): boolean {
     }
     return path.resolve(left) === path.resolve(right);
 }
+
+/** Whether a file is the root or lies below it, by the same spelling rules as {@link areSameRepositoryRoot}. */
+export function isInsideRepositoryRoot(root: string, filePath: string): boolean {
+    const rules = isWindowsRepositoryRoot(root) ? path.win32 : path;
+    const relative = rules.relative(root, filePath);
+    return (
+        relative !== ".." && !relative.startsWith(`..${rules.sep}`) && !rules.isAbsolute(relative)
+    );
+}

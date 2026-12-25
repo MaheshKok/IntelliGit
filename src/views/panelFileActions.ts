@@ -139,8 +139,10 @@ export async function trackUnversionedFilesFromPanel(
  * validation stay centralized, then performs a visible refresh because the branch/upstream state may
  * have changed and notifies listeners that working-tree metadata should be re-read.
  */
-export async function publishBranchFromPanel(deps: PanelFileActionDeps): Promise<void> {
-    const root = deps.getWorkspaceRoot().fsPath;
+export async function publishBranchFromPanel(
+    deps: PanelFileActionDeps,
+    root = deps.getWorkspaceRoot().fsPath,
+): Promise<void> {
     await vscode.commands.executeCommand("intelligit.publishBranch", root);
     await deps.refreshData();
     deps.fireWorkingTreeChanged();

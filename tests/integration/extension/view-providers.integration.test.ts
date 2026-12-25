@@ -238,10 +238,11 @@ const vscodeMock = {
     },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
     Uri: {
+        // Like the real one, this writes a Windows drive letter small.
         file: (
             value: string,
         ): { fsPath: string; path: string; scheme: string; toString: () => string } => ({
-            fsPath: value,
+            fsPath: value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase()),
             path: value,
             scheme: "file",
             toString: () => value,
@@ -3821,6 +3822,244 @@ describe("view providers integration", () => {
             expect.objectContaining({ type: "committed" }),
         );
         provider.dispose();
+    });
+
+    describe("a Windows root, whose drive letter VS Code writes small in a Uri (#597)", () => {
+        const repoA = "D:\\work\\Alpha";
+        const repoB = "D:\\work\\Beta";
+        const repositories = [
+            { root: repoA, label: "Alpha" },
+            { root: repoB, label: "Beta" },
+        ];
+
+        /** The IntelliGit tab on repository A. */
+        async function openTab(known = repositories, memento = createMemento()) {
+            const { UndockedViewProvider } =
+                await import("../../../src/views/UndockedViewProvider");
+            const gitOps = Object.assign(makeGitOpsMock(repoA), {
+                partialChangesFor: () => ({}),
+            });
+            const provider = createTestUndockedViewProvider(
+                UndockedViewProvider,
+                vscodeMock.Uri.file("/ext") as never,
+                gitOps as never,
+                vscodeMock.Uri.file(repoA) as never,
+                makeCredentialStore() as never,
+                memento as never,
+                {},
+                undefined,
+                { repositories: known, selectedRepositoryRoot: repoA } as never,
+            );
+            const host = provider as unknown as {
+                panel: unknown;
+                files: unknown[];
+                handleMessage(message: unknown): Promise<void>;
+                refreshCommitPanelData(): Promise<void>;
+                changeWorkflow(root: string): {
+                    deps: { files(): unknown[] };
+                    reconcile(files: unknown[]): Promise<void>;
+                };
+            };
+            host.panel = { webview: { postMessage: postMessageSpy }, dispose: vi.fn() };
+            return { provider, host, gitOps };
+        }
+
+        it("commits and pushes from the tab when the window has one repository", async () => {
+            const { provider, host, gitOps } = await openTab([repositories[0]]);
+
+            await host.handleMessage({
+                type: "commitSelected",
+                repositoryRoot: repoA,
+                message: "feat: x",
+                amend: false,
+                push: false,
+                paths: ["src/a.ts"],
+            });
+            await host.handleMessage({ type: "push", repositoryRoot: repoA });
+
+            expect(postMessageSpy).toHaveBeenCalledWith(
+                expect.objectContaining({ type: "committed", repositoryRoot: repoA }),
+            );
+            expect(gitOps.push).toHaveBeenCalledOnce();
+            provider.dispose();
+        });
+
+        it("neither shows nor touches a message an old version saved under the small letter", async () => {
+            const oldKey = "commitDraft:d:\\work\\Alpha";
+            const memento = createMemento({ [oldKey]: "old text" });
+            const { CommitPanelViewProvider } =
+                await import("../../../src/views/CommitPanelViewProvider");
+            const commitPanel = new CommitPanelViewProvider(
+                vscodeMock.Uri.file("/ext") as never,
+                makeGitOpsMock(repoA) as never,
+                vscodeMock.Uri.file(repoA) as never,
+                memento as never,
+            );
+            commitPanel.setRepositories(repositories as never, repoA);
+            commitPanel.setRepositoryRootUri(vscodeMock.Uri.file(repoB) as never);
+            commitPanel.setRepositoryRootUri(vscodeMock.Uri.file(repoA) as never);
+            const { provider, host } = await openTab(repositories, memento);
+
+            await host.handleMessage({ type: "ready" });
+            await host.handleMessage({
+                type: "saveCommitDraft",
+                repositoryRoot: repoA,
+                message: "feat: x",
+            });
+            await host.handleMessage({ type: "commit", message: "feat: x", amend: false });
+
+            expect(postMessageSpy).not.toHaveBeenCalledWith(
+                expect.objectContaining({ message: "old text" }),
+            );
+            expect(memento.get(oldKey)).toBe("old text");
+            expect(memento.update).not.toHaveBeenCalledWith(oldKey, expect.anything());
+            provider.dispose();
+            commitPanel.dispose();
+        });
+
+        it("switches to the repository of the file that is opened", async () => {
+            const { activateRepositoryMode } =
+                await import("../../../src/activation/repositoryMode");
+            await activateRepositoryMode(
+                {
+                    extensionUri: vscodeMock.Uri.file("/ext"),
+                    subscriptions: [],
+                    workspaceState: createMemento(),
+                    secrets: {},
+                } as never,
+                repositories as never,
+                {} as never,
+            );
+            gitExecutorSetRoot.mockClear();
+
+            activeTextEditorListeners.forEach((listener) =>
+                listener({
+                    document: { uri: vscodeMock.Uri.file(`${repoB}\\src\\file.ts`) },
+                }),
+            );
+            await flushMicrotasks();
+
+            expect(gitExecutorSetRoot).toHaveBeenCalledWith(repoB);
+        });
+
+        it("keeps every repository in the Commit panel after a switch", async () => {
+            const { CommitPanelViewProvider } =
+                await import("../../../src/views/CommitPanelViewProvider");
+            const provider = new CommitPanelViewProvider(
+                vscodeMock.Uri.file("/ext") as never,
+                makeGitOpsMock(repoA) as never,
+                vscodeMock.Uri.file(repoA) as never,
+                createMemento() as never,
+            );
+            provider.setRepositories(repositories as never, repoA);
+
+            provider.setRepositoryRootUri(vscodeMock.Uri.file(repoB) as never);
+
+            const shown = provider as unknown as {
+                repositories: { root: string }[];
+                activeRepositoryRoot: string | null;
+            };
+            expect(shown.repositories.map(({ root }) => root)).toEqual([repoA, repoB]);
+            expect(shown.activeRepositoryRoot).toBe(repoB);
+            provider.dispose();
+        });
+
+        it("runs a branch action of the tab in the tab's own repository", async () => {
+            const { provider, host } = await openTab();
+            const action = vi.fn();
+            provider.onBranchAction(action);
+
+            await host.handleMessage({
+                type: "branchAction",
+                repositoryRoot: repoA,
+                action: "checkout",
+                branchName: "topic",
+                isRemote: false,
+            });
+
+            expect(action).toHaveBeenCalledOnce();
+            provider.dispose();
+        });
+
+        it("publishes from the tab under the root the command knows", async () => {
+            const { provider, host } = await openTab();
+
+            await host.handleMessage({ type: "publishBranch" });
+
+            expect(executeCommand).toHaveBeenCalledWith("intelligit.publishBranch", repoA);
+            provider.dispose();
+        });
+
+        it("tells the tab about a commit and reads its files again", async () => {
+            const { provider, host } = await openTab();
+            const refresh = vi.spyOn(host, "refreshCommitPanelData").mockResolvedValue(undefined);
+            await host.handleMessage({
+                type: "saveCommitDraft",
+                repositoryRoot: repoA,
+                message: "feat: x",
+            });
+
+            await host.handleMessage({ type: "commit", message: "feat: x", amend: false });
+
+            expect(postMessageSpy).toHaveBeenCalledWith({
+                type: "committed",
+                repositoryRoot: repoA,
+                clearCommitMessage: true,
+            });
+            expect(refresh).toHaveBeenCalled();
+            provider.dispose();
+        });
+
+        it("restores the saved message of the tab when the tab loads again", async () => {
+            const { provider, host } = await openTab();
+            await host.handleMessage({
+                type: "saveCommitDraft",
+                repositoryRoot: repoA,
+                message: "my message",
+            });
+
+            await host.handleMessage({ type: "ready" });
+
+            expect(postMessageSpy).toHaveBeenCalledWith({
+                type: "restoreCommitDraft",
+                repositoryRoot: repoA,
+                message: "my message",
+            });
+            provider.dispose();
+        });
+
+        it.each([
+            ["continueRebase", "continue"],
+            ["abortRebase", "abort"],
+        ])("sends %s from the tab with the root from the list", async (type, action) => {
+            const { provider, host } = await openTab();
+            const control = vi.fn();
+            provider.onRebaseControl(control);
+
+            await host.handleMessage({ type });
+
+            expect(control).toHaveBeenCalledWith({ action, repositoryRoot: repoA });
+            provider.dispose();
+        });
+
+        it("gives the tab's changelists the files of its repository", async () => {
+            const { provider, host } = await openTab();
+            const workflow = host.changeWorkflow(repoA);
+            const reconcile = vi.spyOn(workflow, "reconcile").mockRejectedValue(new Error("late"));
+
+            await host.refreshCommitPanelData();
+            await flushMicrotasks();
+
+            const files = [expect.objectContaining({ path: "src/a.ts" })];
+            expect(workflow.deps.files()).toEqual(files);
+            expect(reconcile).toHaveBeenCalledWith(files);
+            expect(postMessageSpy).toHaveBeenCalledWith({
+                type: "error",
+                repositoryRoot: repoA,
+                message: "late",
+            });
+            provider.dispose();
+        });
     });
 
     it("UndockedViewProvider rejects a stale branch row after selecting another known root", async () => {
