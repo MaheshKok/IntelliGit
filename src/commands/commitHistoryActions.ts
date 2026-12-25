@@ -13,6 +13,12 @@ import { isLowerCaseFullObjectId } from "../git/interactiveRebase/objectId";
 import { evaluateInteractiveRebaseGuards } from "../git/interactiveRebase/guards";
 import { notifyGitSuccessSafely } from "../git/executor";
 import {
+    BRANCH_CHANGED,
+    COMMIT_PUSHED,
+    currentBranch,
+    isCommitPushed,
+} from "../git/targetHistoryOperation";
+import {
     loadInteractiveRebaseRange,
     MAX_INTERACTIVE_REBASE_RANGE_COMMITS,
 } from "../git/interactiveRebase/range";
@@ -35,17 +41,13 @@ import {
  * in a chosen changelist (optionally copying the commit message to its draft), shows Git failures in
  * VS Code, and refreshes views after the reset attempt. Cancelling the destination changes nothing.
  * When an undone file has local edits or belongs to a list, the previous release's plain soft reset
- * runs instead, without a destination prompt. A pending target operation blocks both paths.
+ * runs instead, without a destination prompt. A pending target operation blocks both paths, and so
+ * does a branch switched or a commit pushed before `HEAD` moves.
  */
 export async function undoCommit(ctx: CommitActionContext): Promise<void> {
-    if (
-        !(await ensureUnpushed(
-            ctx,
-            vscode.l10n.t("Undo Commit is available only for unpushed commits."),
-        ))
-    ) {
-        return;
-    }
+    const position = await readPosition((args) => ctx.executor.run(args));
+    const pushed = vscode.l10n.t("Undo Commit is available only for unpushed commits.");
+    if (!(await ensureUnpushed(ctx, pushed))) return;
     if (
         await rejectMergeCommit(
             ctx,
@@ -53,7 +55,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         )
     )
         return;
-    if (!(await ensureInCurrentBranchHistory(ctx))) return;
+    if (!(await ensureInCurrentBranchHistory(ctx, position.head))) return;
 
     const undoParents = await getCommitParentHashes(ctx.validatedHash, ctx.executor);
     if (undoParents.length === 0) {
@@ -63,8 +65,6 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         return;
     }
     const undoCount = await getUndoCommitCount(ctx.validatedHash, ctx.executor);
-    // HEAD and message are captured before any prompt; the adapter refuses if HEAD moved meanwhile.
-    const head = (await ctx.executor.run(["rev-parse", "--verify", "HEAD"])).trim();
     const message = (
         await ctx.executor.run(["log", "-1", "--format=%B", ctx.validatedHash])
     ).trim();
@@ -82,9 +82,16 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         count: undoCount,
         short: ctx.short,
     });
+    const refusals: Record<string, string> = {
+        [COMMIT_PUSHED]: pushed,
+        [BRANCH_CHANGED]: vscode.l10n.t(
+            "The repository or changelists changed. Nothing was applied for {short}; try again.",
+            { short: ctx.short },
+        ),
+    };
     try {
         // Typed route, decided after consent and before any destination prompt.
-        const route = await undoCommitRoute(ctx, { commit: ctx.validatedHash, head });
+        const route = await undoCommitRoute(ctx, { commit: ctx.validatedHash, ...position });
         if (route.route === "busy") {
             showTargetHistoryResult(ctx.short, "undoCommit", { outcome: "busy" });
             return;
@@ -96,7 +103,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         }
         const result = await applyHistoryToChangelist(
             ctx,
-            { kind: "undoCommit", commit: ctx.validatedHash, head },
+            { kind: "undoCommit", commit: ctx.validatedHash, ...position },
             message
                 ? [
                       {
@@ -107,11 +114,15 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
                   ]
                 : [],
         );
+        const refusal = result?.outcome === "notApplied" && refusals[result.reason ?? ""];
         if (result?.outcome === "applied") showTimedInformationMessage(undone);
+        else if (refusal) vscode.window.showErrorMessage(refusal);
         else if (result) showTargetHistoryResult(ctx.short, "undoCommit", result);
     } catch (err) {
         const message = getErrorMessage(err);
-        vscode.window.showErrorMessage(vscode.l10n.t("Undo Commit failed: {message}", { message }));
+        vscode.window.showErrorMessage(
+            refusals[message] ?? vscode.l10n.t("Undo Commit failed: {message}", { message }),
+        );
         await ctx.refreshAll();
     }
 }
@@ -120,18 +131,14 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
  * Edits the message for an unpushed non-merge commit from the commit graph menu.
  *
  * When the selected commit is `HEAD`, the handler amends it after a VS Code input prompt and refreshes
- * views. Older commits open an interactive rebase terminal and leave refresh/recovery to the user-run
- * rebase process; guard failures are shown as VS Code errors.
+ * views, unless the commit was pushed or `HEAD` moved meanwhile. Older commits open an interactive
+ * rebase terminal and leave refresh/recovery to the user-run rebase process; guard failures are shown
+ * as VS Code errors.
  */
 export async function editCommitMessage(ctx: CommitActionContext): Promise<void> {
-    if (
-        !(await ensureUnpushed(
-            ctx,
-            vscode.l10n.t("Edit Commit Message is available only for unpushed commits."),
-        ))
-    ) {
-        return;
-    }
+    const position = await readPosition((args) => ctx.executor.run(args));
+    const pushed = vscode.l10n.t("Edit Commit Message is available only for unpushed commits.");
+    if (!(await ensureUnpushed(ctx, pushed))) return;
     if (
         await rejectMergeCommit(
             ctx,
@@ -140,9 +147,8 @@ export async function editCommitMessage(ctx: CommitActionContext): Promise<void>
     )
         return;
 
-    const headHash = (await ctx.executor.run(["rev-parse", "HEAD"])).trim();
-    if (isHashMatch(ctx.validatedHash, headHash)) {
-        await amendHeadCommitMessage(ctx);
+    if (isHashMatch(ctx.validatedHash, position.head)) {
+        await amendHeadCommitMessage(ctx, position, pushed);
         return;
     }
 
@@ -166,9 +172,25 @@ export async function editCommitMessage(ctx: CommitActionContext): Promise<void>
  *
  * The handler requires a non-merge selected commit, a non-merge range, and all commits in range to be
  * unpushed. After the message and confirmation prompts, it automatically preserves a dirty working
- * tree, performs a soft reset plus commit, restores preserved changes, and refreshes views.
+ * tree, performs a soft reset plus commit, restores preserved changes, and refreshes views. Nothing
+ * is squashed when another commit or branch is checked out by then than before the first check.
  */
 export async function squashCommits(ctx: CommitActionContext): Promise<void> {
+    let position: Position;
+    try {
+        position = await readPosition((args) => ctx.executor.run(args));
+    } catch {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Squash Commits could not resolve the current HEAD."),
+        );
+        return;
+    }
+    if (!isLowerCaseFullObjectId(position.head)) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Squash Commits received an invalid HEAD object ID."),
+        );
+        return;
+    }
     if (
         !(await ensureUnpushed(
             ctx,
@@ -184,7 +206,7 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
         )
     )
         return;
-    if (!(await ensureInCurrentBranchHistory(ctx))) return;
+    if (!(await ensureInCurrentBranchHistory(ctx, position.head))) return;
 
     const squashParents = await getCommitParentHashes(ctx.validatedHash, ctx.executor);
     if (squashParents.length === 0) {
@@ -194,23 +216,7 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
         return;
     }
 
-    let expectedHead: string;
-    try {
-        expectedHead = (await ctx.executor.run(["rev-parse", "HEAD"])).trim();
-    } catch {
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Squash Commits could not resolve the current HEAD."),
-        );
-        return;
-    }
-    if (!isLowerCaseFullObjectId(expectedHead)) {
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Squash Commits received an invalid HEAD object ID."),
-        );
-        return;
-    }
-
-    const range = `${ctx.validatedHash}^..${expectedHead}`;
+    const range = `${ctx.validatedHash}^..${position.head}`;
     const rangeLines = await getCommitRangeLines(ctx, range);
     const rangeHashes = rangeLines.map((line) => line.split(/\s+/)[0]);
     if (!validateSquashRange(rangeLines, rangeHashes)) return;
@@ -230,17 +236,34 @@ export async function squashCommits(ctx: CommitActionContext): Promise<void> {
     );
     if (confirm !== squashLabel) return;
 
-    await performSquash(ctx, rangeHashes.length, squashMessage, expectedHead);
+    await performSquash(ctx, rangeHashes.length, squashMessage, position);
+}
+
+interface Position {
+    head: string;
+    branch: string;
 }
 
 /** The commit and the exact name of the branch checked out; the name is empty when there is none. */
-async function readPosition(
-    run: CommitActionContext["executor"]["run"],
-): Promise<{ head: string; branch: string }> {
-    // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
-    const branch = (await run(["branch", "--show-current"])).replace(/\n$/, "");
+async function readPosition(run: (args: string[]) => Promise<string>): Promise<Position> {
+    const branch = await currentBranch(run);
     // Read last, so that a commit made on the branch in between is noticed.
     return { branch, head: (await run(["rev-parse", "HEAD"])).trim() };
+}
+
+/**
+ * Why `commit` may not be rewritten any more, read under the lock right before the change: another
+ * position is checked out than when the checks began, or the commit was pushed meanwhile.
+ */
+async function refusalNow(
+    run: (args: string[]) => Promise<string>,
+    position: Position,
+    commit: string,
+    texts: { moved: string; pushed: string },
+): Promise<string | undefined> {
+    const now = await readPosition(run);
+    if (now.head !== position.head || now.branch !== position.branch) return texts.moved;
+    return (await isCommitPushed(run, commit)) ? texts.pushed : undefined;
 }
 
 /**
@@ -249,18 +272,13 @@ async function readPosition(
  * The selected commit must be reachable from `HEAD` and cannot be the initial commit. A merge after it
  * is refused, because the rebase would leave the merge out. Every check uses the position noted first,
  * so a branch switched meanwhile cannot mislead one. A confirmed drop rewrites that branch with
- * `git rebase --onto`, unless `HEAD` moved; failures are surfaced with recovery guidance and views
- * refresh after the rebase attempt.
+ * `git rebase --onto`, unless `HEAD` moved or the commit was pushed meanwhile; failures are surfaced
+ * with recovery guidance and views refresh after the rebase attempt.
  */
 export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     const position = await readPosition((args) => ctx.executor.run(args));
-    if (
-        !(await ensureUnpushed(
-            ctx,
-            vscode.l10n.t("Drop Commit is available only for unpushed commits."),
-        ))
-    )
-        return;
+    const pushed = vscode.l10n.t("Drop Commit is available only for unpushed commits.");
+    if (!(await ensureUnpushed(ctx, pushed))) return;
     if (
         await rejectMergeCommit(
             ctx,
@@ -292,20 +310,21 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     );
     if (confirm !== dropLabel) return;
     try {
-        const dropped = await ctx.executor.runWithinMutationGate(async (run) => {
-            const now = await readPosition(run);
-            if (now.head !== position.head || now.branch !== position.branch) return false;
+        const refusal = await ctx.executor.runWithinMutationGate(async (run) => {
+            const refused = await refusalNow(run, position, ctx.validatedHash, {
+                moved: vscode.l10n.t("HEAD changed before the rebase started."),
+                pushed,
+            });
+            if (refused) return refused;
             const args = ["--no-autostash", "--onto", `${ctx.validatedHash}^`, ctx.validatedHash];
             // Named, so that a branch checked out in a terminal right now is not rewritten instead.
             // `^0` is always the commit, never a branch named like its hash.
             const target = position.branch || `${position.head}^0`;
             await run(["rebase", ...args, "--end-of-options", target]);
-            return true;
+            return undefined;
         });
-        if (!dropped) {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("HEAD changed before the rebase started."),
-            );
+        if (refusal) {
+            vscode.window.showErrorMessage(refusal);
             return;
         }
         showTimedInformationMessage(
@@ -569,10 +588,15 @@ async function ensureInCurrentBranchHistory(
 /**
  * Prompts for a replacement `HEAD` commit message and amends the current commit.
  *
- * This path rewrites only the tip commit, catches amend failures for VS Code UI, and refreshes views
- * after the amend attempt.
+ * This path rewrites only the message of the tip commit, and only while `position` is still checked
+ * out, the commit is not pushed and no file has conflicts. It catches amend failures for VS Code UI,
+ * and refreshes views after the amend attempt.
  */
-async function amendHeadCommitMessage(ctx: CommitActionContext): Promise<void> {
+async function amendHeadCommitMessage(
+    ctx: CommitActionContext,
+    position: Position,
+    pushed: string,
+): Promise<void> {
     const currentMessage = (await ctx.executor.run(["log", "-1", "--format=%B"])).trim();
     const nextMessage = await vscode.window.showInputBox({
         prompt: vscode.l10n.t("Edit commit message"),
@@ -580,8 +604,23 @@ async function amendHeadCommitMessage(ctx: CommitActionContext): Promise<void> {
     });
     if (!nextMessage) return;
     try {
-        await ctx.executor.run(["commit", "--amend", "-m", nextMessage]);
-        showTimedInformationMessage(vscode.l10n.t("Commit message updated."));
+        const refusal = await ctx.executor.runWithinMutationGate(async (run) => {
+            const refused = await refusalNow(run, position, ctx.validatedHash, {
+                moved: vscode.l10n.t(
+                    "HEAD changed while you were editing the message, so nothing was changed.",
+                ),
+                pushed,
+            });
+            if (refused) return refused;
+            // Without `--only`, Git refuses this itself.
+            if (await run(["ls-files", "-u"]))
+                return vscode.l10n.t("Resolve the conflicts first, then edit the message.");
+            // `--only` without files leaves staged files out of the commit.
+            await run(["commit", "--amend", "--only", "-m", nextMessage]);
+            return undefined;
+        });
+        if (refusal) vscode.window.showErrorMessage(refusal);
+        else showTimedInformationMessage(vscode.l10n.t("Commit message updated."));
     } catch (err) {
         const message = getErrorMessage(err);
         vscode.window.showErrorMessage(
@@ -701,14 +740,15 @@ async function promptSquashMessage(
  * Performs the destructive squash sequence after all guards and confirmations have passed.
  *
  * The function rechecks dirty state after confirmation, stashes tracked and untracked changes when
- * needed, verifies the pinned `HEAD`, soft-resets to the selected commit's parent, and commits the
- * staged result. A successful squash is reported only after the exact automatic stash is restored.
+ * needed, verifies that `position` is still checked out and nothing was pushed, soft-resets to the
+ * selected commit's parent, and commits the staged result. A successful squash is reported only after
+ * the exact automatic stash is restored.
  */
 async function performSquash(
     ctx: CommitActionContext,
     count: number,
     squashMessage: string,
-    expectedHead: string,
+    position: Position,
 ): Promise<void> {
     try {
         const rawCommonDir = await runSquashGit(ctx, ["rev-parse", "--git-common-dir"]);
@@ -734,12 +774,21 @@ async function performSquash(
                 await runWithNotificationProgress(
                     vscode.l10n.t("Squashing {count} commits...", { count }),
                     async () => {
-                        const currentHead = (await runSquashGit(ctx, ["rev-parse", "HEAD"])).trim();
-                        if (currentHead !== expectedHead) {
-                            throw new Error(
-                                vscode.l10n.t("HEAD moved before Squash Commits could reset it."),
-                            );
-                        }
+                        // The oldest commit is enough: a remote that has a newer one has it too.
+                        const refusal = await refusalNow(
+                            (args) => runSquashGit(ctx, args),
+                            position,
+                            ctx.validatedHash,
+                            {
+                                moved: vscode.l10n.t(
+                                    "HEAD moved before Squash Commits could reset it.",
+                                ),
+                                pushed: vscode.l10n.t(
+                                    "Squash Commits is available only for unpushed commits.",
+                                ),
+                            },
+                        );
+                        if (refusal) throw new Error(refusal);
                         await runSquashGit(ctx, ["reset", "--soft", `${ctx.validatedHash}^`]);
                         softResetApplied = true;
                         const commitArgs = ["commit", "-m", squashMessage];
@@ -776,14 +825,14 @@ async function performSquash(
                         ctx,
                         err,
                         softResetApplied,
-                        expectedHead,
+                        position.head,
                         automaticStashOid,
                     );
                 }
             }
         });
     } catch (err) {
-        await showSquashError(ctx, err, false, expectedHead);
+        await showSquashError(ctx, err, false, position.head);
     } finally {
         await ctx.refreshAll();
     }

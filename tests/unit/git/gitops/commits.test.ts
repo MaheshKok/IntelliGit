@@ -180,6 +180,7 @@ describe("GitOps", () => {
             expect(call).not.toContain("--all");
             expect(call.indexOf("--grep=fix bug")).toBeLessThan(call.indexOf("--end-of-options"));
             expect(call.indexOf("--end-of-options")).toBeLessThan(call.indexOf("feature/test"));
+            expect(call.at(-1)).toBe("--");
         });
 
         it("rejects unsafe branch filter arguments before invoking git", async () => {

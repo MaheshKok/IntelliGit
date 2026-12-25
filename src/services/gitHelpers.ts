@@ -584,7 +584,7 @@ export async function showDeletedBranchActions(
                     const known = currentBranches.find(
                         (item) => item.isRemote && item.name === name,
                     )?.hash;
-                    // Not `branch.hash`: that is read after the click and can have newer commits.
+                    // Not `branch.hash`: the deleted branch can have had commits the user never saw.
                     const seen = requireSeenHash(branch.seenHash);
                     const unseen =
                         known && (await executor.run(["rev-list", "-n", "1", known, `^${seen}`]));

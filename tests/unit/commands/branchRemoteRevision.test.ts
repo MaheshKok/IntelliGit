@@ -46,7 +46,11 @@ const LOCAL: Branch = {
 const REMOTE: Branch = { ...LOCAL, hash: "b".repeat(40), isRemote: true, remote: "origin" };
 
 function handlers() {
-    const executor = { run: vi.fn(async (_args: string[]) => "") };
+    const run = vi.fn(async (_args: string[]) => "");
+    const executor = {
+        run,
+        runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) => task(run),
+    };
     const entries = createBranchCommands({
         executor,
         gitOps: { getConflictFilesDetailed: vi.fn(async () => []) },
@@ -57,12 +61,12 @@ function handlers() {
         refreshConflictUi: vi.fn(async () => undefined),
         refreshRepository: vi.fn(async () => undefined),
     } as any);
-    const run = (id: string, payload: unknown) => {
+    const invoke = (id: string, payload: unknown) => {
         const entry = entries.find((candidate) => candidate.id === id);
         if (!entry) throw new Error(`${id} is no longer registered`);
         return entry.handler(payload as any);
     };
-    return { executor, run };
+    return { executor, run: invoke };
 }
 
 // A local branch can be spelled like a remote branch; Git resolves the bare name to the local one.

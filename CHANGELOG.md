@@ -35,6 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
 - A branch that has a tag of the same name is listed under its own name, and merge, rebase, push, new branches and its history use the branch rather than the tag. Before, it was listed as `heads/name`, and Checkout left you on a detached HEAD.
 
+## [0.43.74] - 2026-12-24
+
+### Fixed
+
+- Drop Commit, Undo Commit, Edit Commit Message and Squash Commits check again after you confirm. If the commit was pushed while the question was open, nothing changes and IntelliGit tells you so. Before, it rewrote the commit although others could already have it.
+- Edit Commit Message no longer changes a different commit or branch when something else gets checked out or committed in a terminal while you type.
+- Undo Commit and Squash Commits no longer change a different branch when you switch to it in a terminal while the question is open.
+- Edit Commit Message only changes the message. Files you have staged stay staged. Before, they were added to the commit.
+- Restore after deleting a local branch brings back the commit the branch really had. Before, it could bring back an older one when the branch moved while the question was open.
+
 ## [0.43.73] - 2026-12-24
 
 ### Fixed
