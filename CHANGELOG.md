@@ -39,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
 - A branch that has a tag of the same name is listed under its own name, and merge, rebase, push, new branches and its history use the branch rather than the tag. Before, it was listed as `heads/name`, and Checkout left you on a detached HEAD.
 
+## [0.43.73] - 2026-12-24
+
+### Fixed
+
+- With several repositories open, a Git command that has to wait now stays in the repository you started it in. Before, when you opened a file of another repository while the command waited, it could run there instead: a view could show the wrong branches or commits for a moment, and a change could land in the other repository.
+- Branches and worktrees that were still loading when you opened a file of another repository no longer replace the lists of that repository in the docked views.
+- The Merge Conflicts list no longer shows files of the repository you left. Clicking such a file could open the wrong file.
+- Open Conflict Session opens the conflicts of the repository you started it in, also when you open a file of another repository right after.
+
 ## [0.43.72] - 2026-12-24
 
 ### Fixed

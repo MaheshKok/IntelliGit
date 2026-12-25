@@ -12,7 +12,8 @@ import type { Branch } from "../../../src/types";
  * is opened when the machine is busy. A test waits several times, so it gets longer than that.
  */
 const LONGEST_WAIT_MS = 30_000;
-vi.setConfig({ testTimeout: withWindowsHeadroom(4 * LONGEST_WAIT_MS) });
+const TEST_TIMEOUT_MS = withWindowsHeadroom(4 * LONGEST_WAIT_MS);
+vi.setConfig({ testTimeout: TEST_TIMEOUT_MS });
 
 const host = vi.hoisted(() => ({
     commands: new Map<string, (...args: unknown[]) => unknown>(),
@@ -33,6 +34,11 @@ const host = vi.hoisted(() => ({
     openEditor: undefined as ((editor: unknown) => unknown) | undefined,
     changeTheme: undefined as (() => void) | undefined,
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
+    trees: new Map<
+        string,
+        { rows(): { command: { arguments: unknown[] } }[]; description?: string }
+    >(),
+    contexts: new Map<string, unknown>(),
 }));
 
 vi.mock("vscode", () => {
@@ -142,6 +148,17 @@ vi.mock("vscode", () => {
                 host.openEditor = listener;
                 return disposable();
             },
+            createTreeView: (
+                id: string,
+                options: { treeDataProvider: { getChildren(): never } },
+            ) => {
+                const view = {
+                    ...disposable(),
+                    rows: () => options.treeDataProvider.getChildren(),
+                };
+                host.trees.set(id, view);
+                return view;
+            },
             registerWebviewViewProvider: (id: string, provider: never) => {
                 host.views.set(id, provider);
                 return disposable();
@@ -176,6 +193,7 @@ vi.mock("vscode", () => {
             },
             executeCommand: async (id: string, ...args: unknown[]) => {
                 if (!host.commands.has(id)) host.ran.push(`${id} ${args[0]}`);
+                if (id === "setContext") host.contexts.set(String(args[0]), args[1]);
                 return host.commands.get(id)?.(...args);
             },
         },
@@ -230,6 +248,7 @@ import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
 import { activate } from "../../../src/extension";
 import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
+import { WorktreeService } from "../../../src/services/worktreeService";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
 import { ShelfService } from "../../../src/services/shelfService";
@@ -432,6 +451,24 @@ function holdNextBranchRead(
     return { held, release };
 }
 
+/** Holds the answer to the next worktree read until `release`. */
+function holdNextWorktreeRead(): { held: Promise<void>; release: () => void } {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const read = WorktreeService.prototype.refresh;
+    const held = new Promise<void>((caught) => {
+        vi.spyOn(WorktreeService.prototype, "refresh").mockImplementationOnce(async function (
+            this: WorktreeService,
+        ) {
+            const worktrees = await read.call(this);
+            caught();
+            await released;
+            return worktrees;
+        });
+    });
+    return { held, release };
+}
+
 /** Time for a released or refused refresh to reach the tab, had it been going to. */
 function settle(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -444,12 +481,15 @@ afterEach(async () => {
     for (const subscription of subscriptions.splice(0)) await subscription.dispose();
     host.commands.clear();
     host.views.clear();
+    host.trees.clear();
+    host.contexts.clear();
     host.posted.length = 0;
     host.notices.length = 0;
 });
 
 // Not after each test: its extension may still read them and would tell the next test of errors.
-afterAll(() => removeScratchDirectories(...scratch));
+// On a busy machine, removing all of them takes longer than a hook normally gets.
+afterAll(() => removeScratchDirectories(...scratch), TEST_TIMEOUT_MS);
 
 describe("Checkout on a remote branch in the undocked tab (#480)", () => {
     it("checks out a branch that was there when the tab opened", async () => {
@@ -1050,20 +1090,6 @@ const TARGETS: Record<string, string> = {
     interactiveRebaseFromHere: "main~1",
 };
 
-/** Waits for the rows with the branch `only-here`; rows of a later refresh may follow at once. */
-async function slowRows(
-    view: ReturnType<typeof dock>,
-): Promise<Record<string, unknown> | undefined> {
-    const find = () =>
-        view.rows.findLast(
-            (row) => row.type === "setBranches" && JSON.stringify(row).includes("only-here"),
-        );
-    await vi.waitFor(() => expect(find(), "the slow rows did not arrive").toBeDefined(), {
-        timeout: LONGEST_WAIT_MS,
-    });
-    return find();
-}
-
 /** Asks for more commits until some come: a refresh that is still running rightly drops them. */
 async function loadsMore(view: ReturnType<typeof dock>): Promise<void> {
     const rows = view.rows.length;
@@ -1077,6 +1103,15 @@ async function loadsMore(view: ReturnType<typeof dock>): Promise<void> {
         },
         { timeout: LONGEST_WAIT_MS },
     );
+}
+
+/** Puts files with a merge conflict into the index. */
+function conflict(repo: string, ...files: string[]): void {
+    const blob = git(repo, "rev-parse", "HEAD:file.txt");
+    const stages = files.flatMap((file) =>
+        [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${file}\n`),
+    );
+    execFileSync("git", ["update-index", "--index-info"], { cwd: repo, input: stages.join("") });
 }
 
 const isPaused = (repo: string): boolean => existsSync(path.join(repo, ".git", "rebase-merge"));
@@ -1342,57 +1377,181 @@ describe("A docked action after another repository became active (#544)", () => 
         expect(ran(), "it ran in the other repository").toEqual([]);
     });
 
-    it("does not reach it from rows a slow refresh brought back, until the next refresh", async () => {
+    /** The rows of `repo` are still there, without those of the slow read, and clicks work. */
+    const expectRowsOf = async (view: ReturnType<typeof dock>, repo: string): Promise<void> => {
+        const rows = newest(view, "setBranches");
+        expect(areSameRepositoryRoot(String(rows?.repoKey), repo), "other rows").toBe(true);
+        expect(JSON.stringify(rows)).not.toContain("only-here");
+        const open = { type: "worktreeAction", action: "open", repositoryRoot: rows?.repoKey };
+        await view.send({ ...open, path: `${repo}-tree` });
+        await vi.waitFor(() =>
+            expect(host.notices.at(-1), "worktree").toBe("pick: Open worktree for treed"),
+        );
+        await view.send(rowClick(view, "branchAction", "deleteBranch", repo));
+        await vi.waitFor(
+            () => expect(stateOf(repo).refs, "stuck").not.toContain("refs/heads/develop "),
+            { timeout: LONGEST_WAIT_MS },
+        );
+    };
+
+    it("keeps the rows of the new repository, and they work, when a slow refresh ends", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
         const [view] = views;
         git(mine, "branch", "only-here");
         const { held, release } = holdNextBranchRead(mine);
-        void host.commands.get("intelligit.refresh")?.();
+        const refreshed = host.commands.get("intelligit.refresh")?.();
         await held;
         await focus(view, theirs);
         release();
-        const { repoKey } = (await slowRows(view)) ?? {};
-        const before = stateOf(theirs);
-
-        const old = {
-            ...rowClick(view, "branchAction", "deleteBranch", mine),
-            repositoryRoot: repoKey,
-        };
-        await expectRefused(view, old, "a row of the slow refresh");
+        await refreshed;
         await settle();
-        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
 
-        await host.commands.get("intelligit.refresh")?.();
-        await view.send(rowClick(view, "branchAction", "deleteBranch", theirs));
-        await vi.waitFor(
-            () => expect(stateOf(theirs).refs, "stuck").not.toContain("refs/heads/develop"),
-            { timeout: LONGEST_WAIT_MS },
-        );
+        await expectRowsOf(view, theirs);
     });
 
-    it("does not reach it from the rows of a slow start", async () => {
-        const { mine, theirs } = twins();
-        git(mine, "branch", "only-here");
-        const { held, release } = holdNextBranchRead(mine);
-        const started = start(mine, theirs);
-        await held;
-        const view = dock("intelligit.commitGraph");
-        await view.send({ type: "ready" });
-        await focus(view, theirs);
-        release();
-        await started;
-        const { repoKey } = (await slowRows(view)) ?? {};
-        const before = stateOf(theirs);
-        host.agree = true;
+    it.each(["branches", "worktrees"])(
+        "keeps the rows of the new repository, and they work, when a start with slow %s ends",
+        async (slow) => {
+            const { mine, theirs } = twins();
+            git(mine, "branch", "only-here");
+            const { held, release } =
+                slow === "branches" ? holdNextBranchRead(mine) : holdNextWorktreeRead();
+            const started = start(mine, theirs);
+            await held;
+            const view = dock("intelligit.commitGraph");
+            await view.send({ type: "ready" });
+            await focus(view, theirs);
+            release();
+            await started;
+            await settle();
+            host.agree = true;
 
-        const old = {
-            ...rowClick(view, "branchAction", "deleteBranch", mine),
-            repositoryRoot: repoKey,
-        };
-        await expectRefused(view, old, "a row of the slow start");
-        await settle();
-        expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
-    });
+            await expectRowsOf(view, theirs);
+        },
+    );
+
+    /**
+     * Holds the answers to the first of these Git commands, which `read` asks for. In the state
+     * "waited for its turn" Git starts them only after `freeSlots`.
+     */
+    function holdAnswers(
+        read: "getBranches" | "getConflictedFiles",
+        gitCommands: string[],
+        state: string,
+    ) {
+        let freeSlots = (): void => undefined;
+        const slotsFree = new Promise<void>((resolve) => (freeSlots = resolve));
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const unread = new Set(gitCommands);
+        const runBinary = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+            this: GitExecutor,
+            ...asked
+        ) {
+            if (asked[0][0] === "version") await slotsFree;
+            const late = unread.delete(asked[0].slice(0, 2).join(" "));
+            const result = await runBinary.apply(this, asked);
+            if (late) await answered;
+            return result;
+        });
+        const ask = GitOps.prototype[read] as (this: GitOps) => Promise<never>;
+        vi.spyOn(GitOps.prototype, read).mockImplementationOnce(function (this: GitOps) {
+            const { executor } = this as unknown as { executor: GitExecutor };
+            if (state === "waited for its turn")
+                for (let slot = 0; slot < 6; slot++) void executor.run(["version"]);
+            return ask.call(this);
+        });
+        return { freeSlots, answer, unread };
+    }
+
+    it.each([
+        ["1 merge conflict", "waited for its turn"],
+        ["1 merge conflict", "had started"],
+        ["no merge conflict", "had started"],
+    ])(
+        "keeps %s of the new repository when a read of the old one %s (#542)",
+        async (own, state) => {
+            const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
+            conflict(mine, "mine-1.txt", "mine-2.txt");
+            if (own === "1 merge conflict") conflict(theirs, "theirs.txt");
+            const tree = host.trees.get("intelligit.mergeConflicts");
+            // Windows can spell the folder in another way, so it is compared as a repository.
+            const nameIn = (repo: string, file: string): string =>
+                areSameRepositoryRoot(path.dirname(file), repo) ? path.basename(file) : file;
+            const shownConflicts = () => ({
+                files: tree
+                    ?.rows()
+                    .map((row) => (row.command.arguments[0] as { uri: { fsPath: string } }).uri)
+                    .map((uri) => nameIn(theirs, uri.fsPath)),
+                count: tree?.description,
+                context: host.contexts.get("intelligit.hasMergeConflicts"),
+            });
+            const ofTheirs =
+                own === "1 merge conflict"
+                    ? { files: ["theirs.txt"], count: "1", context: true }
+                    : { files: [], count: "", context: false };
+            const { freeSlots, answer, unread } = holdAnswers(
+                "getConflictedFiles",
+                ["diff --name-only"],
+                state,
+            );
+
+            const refreshed = host.commands.get("intelligit.refresh")?.();
+            await settle();
+            const { Uri } = await import("vscode");
+            host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+            freeSlots();
+            await focus(views[0], theirs);
+            await vi.waitFor(() => expect(shownConflicts()).toEqual(ofTheirs), {
+                timeout: LONGEST_WAIT_MS,
+            });
+            answer();
+            await refreshed;
+            await settle();
+
+            expect(unread, "no late read").toEqual(new Set());
+            expect(shownConflicts()).toEqual(ofTheirs);
+        },
+    );
+
+    // The lists of the repository that was left, asked for just before, are the last to arrive.
+    it.each(["waited for its turn", "had started"])(
+        "keeps the lists of the new repository when a read of the old one %s (#542)",
+        async (state) => {
+            const ids = [
+                "intelligit.commitGraph",
+                "intelligit.sidebarGraph",
+                "intelligit.commitPanel",
+            ];
+            const { mine, theirs, views } = await viewsOnMine(...ids);
+            git(mine, "branch", "only-here");
+            const lists = ["branch -a", "worktree list"];
+            const { freeSlots, answer, unread } = holdAnswers("getBranches", lists, state);
+            const worktrees = vi.spyOn(WorktreeService.prototype, "refresh");
+
+            const refreshed = host.commands.get("intelligit.refresh")?.();
+            await settle();
+            const { Uri } = await import("vscode");
+            host.openEditor?.({ document: { uri: Uri.file(path.join(theirs, "file.txt")) } });
+            freeSlots();
+            await focus(views[0], theirs);
+            answer();
+            await refreshed;
+            await settle();
+
+            expect(unread, "no late read").toEqual(new Set());
+            for (const [index, view] of views.entries())
+                expect
+                    .soft(JSON.stringify(newest(view, "setBranches")), ids[index])
+                    .not.toContain("only-here");
+            expect(
+                (await worktrees.mock.contexts[0].listWorktrees()).map((tree) =>
+                    path.basename(tree.path),
+                ),
+            ).toEqual([path.basename(theirs), `${path.basename(theirs)}-tree`]);
+        },
+    );
 
     it("keeps the rows of a repository that was left and opened again usable", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitGraph");
@@ -1417,28 +1576,14 @@ describe("A docked action after another repository became active (#544)", () => 
         // The file watcher also refreshes after the delete; its newer rows would hide the old ones.
         onTestFinished(holdNextBranchRead(mine, { all: true }).release);
         await settle();
-        // This read may have seen either repository, although the first one is active again. It is
-        // older than the delete, so its rows still have the branch.
+        // This read is older than the delete, so its rows still have the branch.
         const rows = view.rows.length;
         release();
-        const old = () =>
-            view.rows
-                .slice(rows)
-                .find(
-                    (row) =>
-                        row.type === "setBranches" && JSON.stringify(row).includes('"develop"'),
-                );
-        await vi.waitFor(() => expect(old(), "the old rows did not arrive").toBeDefined(), {
-            timeout: LONGEST_WAIT_MS,
-        });
-        await expectRefused(
-            view,
-            {
-                ...rowClick(view, "branchAction", "deleteBranch", mine, "feature"),
-                repositoryRoot: old()?.repoKey,
-            },
-            "a row read across two changes",
-        );
+        await settle();
+        expect(
+            view.rows.slice(rows).filter((row) => row.type === "setBranches"),
+            "the rows read across two changes replaced the newer ones",
+        ).toEqual([]);
         expect(stateOf(theirs), "it ran in the other repository").toEqual(before);
     });
 
