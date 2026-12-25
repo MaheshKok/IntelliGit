@@ -288,6 +288,8 @@ describe("Checkout and Update's new tracking branch using real Git", () => {
         commit(author, "base.txt", "base\n", "base");
         git(author, "push", "-u", "origin", "main");
         git(parent, "clone", origin, local);
+        git(local, "config", "user.name", "Fixture");
+        git(local, "config", "user.email", "fixture@example.test");
         git(author, "checkout", "-b", "fresh/work");
         commit(author, "work.txt", "work\n", "work");
         git(author, "push", "origin", "fresh/work");
