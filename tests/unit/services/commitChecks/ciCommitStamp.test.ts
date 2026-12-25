@@ -1405,6 +1405,9 @@ describe("commit stamps: review round (#425)", () => {
                           .then((shown) => shown.outcome);
             await flush();
             await rerunInWindow(a);
+            // The re-run's end has landed before the clock jumps: a write the jump puts past its
+            // deadline gives up, and the cleanup skips the stamp it still holds the lock of.
+            await stampsSettled();
             // Two days on, a second commit's action deletes the first commit's stamp.
             now = 2 * PERSISTED_MAX_AGE_MS + HOUR_MS;
             await a.fences.begin({ ...start(), hash: OTHER_HASH });
