@@ -543,13 +543,7 @@ function registerWindowAndRepositoryCommands(deps: RepositoryCommandsDeps): void
  * extension context.
  */
 function registerMergeCommands(deps: RepositoryCommandsDeps): void {
-    const {
-        context,
-        gitOps,
-        openMergeConflictForFile,
-        openConflictSession,
-        openVsCodeMergeEditorForFile,
-    } = deps;
+    const { context, gitOps, openMergeConflictForFile, openVsCodeMergeEditorForFile } = deps;
 
     context.subscriptions.push(
         vscode.commands.registerCommand("intelligit.openMergeConflict", async (ctx: unknown) => {
@@ -576,31 +570,29 @@ function registerMergeCommands(deps: RepositoryCommandsDeps): void {
             },
         ),
         vscode.commands.registerCommand("intelligit.openConflictSession", async (ctx?: unknown) => {
+            // Read once, so that the check and the window stay in one repository.
+            let root = deps.getRepoRoot();
             // Explicit roots can arrive from a webview-backed Pull. Reject invalid payloads;
             // never silently redirect a captured-repository request into the active repository.
             if (ctx !== undefined) {
-                const root =
+                const explicitRoot =
                     ctx && typeof ctx === "object" && "repositoryRoot" in ctx
                         ? ctx.repositoryRoot
                         : undefined;
-                if (typeof root !== "string" || !deps.isKnownRepositoryRoot(root)) {
+                if (typeof explicitRoot !== "string" || !deps.isKnownRepositoryRoot(explicitRoot)) {
                     throw new Error(
                         vscode.l10n.t(
                             "The requested repository is no longer available. Select it again before opening conflicts.",
                         ),
                     );
                 }
-                const scoped = gitOps.deriveFor(root);
-                const conflicts = await scoped.getConflictFilesDetailed();
-                if (conflicts.length) await deps.openConflictSessionForRepository(scoped, root, {});
-                return;
+                root = explicitRoot;
             }
-            const conflicts = await gitOps.getConflictFilesDetailed();
-            if (conflicts.length === 0) {
+            const scoped = gitOps.deriveFor(root);
+            const conflicts = await scoped.getConflictFilesDetailed();
+            if (conflicts.length) await deps.openConflictSessionForRepository(scoped, root, {});
+            else if (ctx === undefined)
                 showTimedInformationMessage(vscode.l10n.t("No unresolved merge conflicts found."));
-                return;
-            }
-            await openConflictSession();
         }),
         vscode.commands.registerCommand(
             "intelligit.openMergeConflictInVsCode",
