@@ -43,6 +43,21 @@ For an untracked-path collision, the incoming file stays in the worktree and the
 
 If Pull fails without leaving an active operation and the repository is safe, IntelliGit attempts one indexed restoration and reports the original pull failure. If saving fails or the repository changes unexpectedly, it stops and identifies the retained backup or its unique name when available. It never retries an application automatically or falls back to discarding staging information.
 
+## Checkout and Update, and Pull into the current branch
+
+Both branch-menu actions fetch only the selected branch, not the whole remote, and refresh the views once when they finish.
+
+**Checkout and Update** on a local branch with an upstream, or on its remote branch:
+
+1. IntelliGit fetches that upstream branch. If the fetch fails, nothing changes; the error offers **Checkout Only**.
+2. If the local branch is behind, it is fast-forwarded first, then checked out. The working tree is switched once, straight to the updated commit.
+3. If the branch is already up to date or ahead, it is only checked out.
+4. If the branch has diverged, it is checked out and then rebased or merged onto the fetched upstream following `intelligit.updateStrategy`, through the same steps as Pull: consent before saving local changes, a named backup, and the Conflicts view when needed. It does not fetch a second time.
+
+A remote branch without a local branch is fetched and checked out as a new tracking branch. A same-name local branch that tracks a different branch is refused; use **New Branch from** instead. If checkout fails after the fast-forward, for example because local changes would be overwritten, the branch stays fast-forwarded and you are told so; the fast-forward only moved the branch to a commit that already contains it.
+
+**Pull into the current branch Using Rebase / Using Merge** on a remote branch fetches that branch and rebases the current branch onto it, or merges it in, through the Pull steps above. The menu item decides rebase or merge; `intelligit.updateStrategy` is not read, and the current branch does not need an upstream.
+
 ## Boundaries of this version
 
 - **Sync** still refuses local changes. This workflow does not push or create a commit.

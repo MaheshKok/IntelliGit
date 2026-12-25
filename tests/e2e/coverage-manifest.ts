@@ -143,6 +143,24 @@ const COMMAND_ENTRIES = [
     },
     {
         kind: "command",
+        id: "intelligit.checkoutAndUpdate",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchCheckoutAndUpdate.spec.ts",
+    },
+    {
+        kind: "command",
+        id: "intelligit.pullIntoCurrentWithRebase",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchPullIntoCurrent.spec.ts",
+    },
+    {
+        kind: "command",
+        id: "intelligit.pullIntoCurrentWithMerge",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchPullIntoCurrent.spec.ts",
+    },
+    {
+        kind: "command",
         id: "intelligit.rebaseCurrentOnto",
         mutating: true,
         notCovered: COMMAND_NOT_COVERED,

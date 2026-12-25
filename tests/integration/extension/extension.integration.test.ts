@@ -164,6 +164,7 @@ const defaultExecutorRunImpl = async (args: string[]) => {
     if (args[0] === "bisect") throw new Error("not bisecting");
     if (args[0] === "symbolic-ref") return "refs/heads/main";
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return "main";
+    if (args[1] === "--abbrev-ref=strict") return args[2].replace(/^refs\/(heads|remotes)\//, "");
     if (args[0] === "rev-parse" && args[2]?.startsWith("refs/heads/")) return FULL_HASH;
     if (args[0] === "rev-parse" && args[1] === "--verify") return PARENT_OID;
     if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD_OID;
@@ -2885,7 +2886,7 @@ describe("extension integration", () => {
         await activate(context);
 
         executorRun.mockImplementation(async (args: string[]) => {
-            if (args[0] === "merge" && args[1] === "refs/heads/feature-local") {
+            if (args[0] === "merge" && args[1] === "feature-local") {
                 throw new Error("merge conflict");
             }
             return defaultExecutorRunImpl(args);
@@ -4860,8 +4861,7 @@ describe("extension integration", () => {
                 throw new Error("checkout boom");
             if (args[0] === "rebase" && args[1] === "refs/heads/fail-rebase")
                 throw new Error("rebase boom");
-            if (args[0] === "merge" && args[1] === "refs/heads/fail-merge")
-                throw new Error("merge boom");
+            if (args[0] === "merge" && args[1] === "fail-merge") throw new Error("merge boom");
             if (args[0] === "fetch") throw new Error("fetch boom");
             if (args[0] === "push" && args[2]?.startsWith("refs/heads/force-fail"))
                 throw new Error("push boom");

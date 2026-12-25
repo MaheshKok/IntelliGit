@@ -7,14 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.44.2] - 2026-12-24
+## [0.44.2] - 2026-12-25
 
 ### Added
 
 - **Compare with 'main'** in a branch's menu (local branches, remote branches and the Tracked Branch submenu) switches the Git log to the commits that branch has and your current branch lacks, like JetBrains IDEs. A bar above the list names both branches and counts the commits; **Swap Branches** lists your current branch's own commits instead, and **Close Comparison** brings back the branch filter you had. Commit details, search, the commit menu and CI checks work on the listed commits, and cherry-pick is offered on the compared branch's commits. Where a branch's own history stops, the graph draws a short stub instead of a lane that runs to the bottom. Works in the bottom Git log and the undocked view.
 - Comparing stays quick on long-diverged branches. The first page appears while IntelliGit lists both branches once in the background; every later page and the swapped view then take about 20 ms instead of repeating Git's whole walk. If a comparison takes a second or more and the repository has no commit-graph file, IntelliGit offers once to write one, which makes Git about 10 times faster here. Nothing is written unless you click.
 
-## [0.44.0] - 2026-12-24
+## [0.44.1] - 2026-12-25
+
+### Added
+
+- **Checkout and Update** in the branch menu, like JetBrains IDEs. It fetches only that branch's upstream, then checks the branch out already up to date: a branch that is behind is fast-forwarded before the checkout, so your files change once instead of twice. A branch with its own commits is checked out and then rebased or merged following **intelligit.updateStrategy**, with the same local-changes backup and conflict handling as Pull. On a remote branch it checks out the local branch that tracks it, or creates one. If the fetch fails nothing changes, and the error offers **Checkout Only**.
+- **Pull into 'branch' Using Rebase** and **Pull into 'branch' Using Merge** in the menu of a remote branch and in the Tracked Branch submenu. They fetch only that remote branch and rebase your current branch onto it or merge it in, whatever **intelligit.updateStrategy** says. Your current branch does not need an upstream for this.
+
+### Changed
+
+- Pull on a branch whose upstream was deleted on the remote now says so before changing anything, instead of failing with Git's "ambiguous argument '@{upstream}'" error.
+
+## [0.44.0] - 2026-12-25
 
 ### Added
 
