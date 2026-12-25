@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import {
     preparePullUpdate,
     pullUpdateWithinGate,
     type PullUpdateContext,
+    type PullUpdateSource,
 } from "../../../src/git/updateWithLocalChanges";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
@@ -17,8 +18,12 @@ describe("pull with local changes contract", () => {
     let stashName: string;
     let stashes: string;
     let applyCalls: number;
+    let upstreamHeaders: string;
+    let upstreamTip: string;
     const owned = "a".repeat(40);
     const other = "b".repeat(40);
+    const fetched = "d".repeat(40);
+    const fetchedSource = { kind: "fetchedUpstream", branch: "main", tip: fetched } as const;
     let intercept: (args: string[]) => Promise<string | undefined>;
     let run: ReturnType<typeof vi.fn<(args: string[]) => Promise<string>>>;
 
@@ -36,16 +41,20 @@ describe("pull with local changes contract", () => {
         stashName = "";
         stashes = "";
         applyCalls = 0;
+        upstreamHeaders = "# branch.upstream origin/main\0# branch.ab +0 -1\0";
+        upstreamTip = fetched;
         intercept = async () => undefined;
         run = vi.fn(async (args: string[]): Promise<string> => {
             const overridden = await intercept(args);
             if (overridden !== undefined) return overridden;
             if (args[0] === "rev-parse") {
                 if (args[1] === "--show-toplevel" || args[1] === "--absolute-git-dir") return root;
+                if (args[1] === "--verify") return `${upstreamTip}\n`;
                 return expected.upstream;
             }
             if (args[0] === "status")
-                return `# branch.oid ${expected.head}\0# branch.head ${branch}\0# branch.upstream origin/main\0${dirty ? "1 .M N... 100644 100644 100644 a b local.txt\0" : ""}`;
+                return `# branch.oid ${expected.head}\0# branch.head ${branch}\0${upstreamHeaders}${dirty ? "1 .M N... 100644 100644 100644 a b local.txt\0" : ""}`;
+            if (args[0] === "fmt-merge-msg") return "Merge remote-tracking branch 'origin/main'\n";
             if (args[0] === "stash" && args[1] === "list") return stashes;
             if (args[0] === "stash" && args[1] === "push") {
                 stashName = args[4];
@@ -63,8 +72,17 @@ describe("pull with local changes contract", () => {
     afterEach(() => removeScratchDirectoriesSync(root));
 
     /** Runs the approved transaction and checks the permanent no-deletion boundary on every case. */
-    async function update(saveLocalChanges = true, strategy: "rebase" | "merge" = "rebase") {
-        const result = await pullUpdateWithinGate(run, { expected, saveLocalChanges, strategy });
+    async function update(
+        saveLocalChanges = true,
+        strategy: "rebase" | "merge" = "rebase",
+        source?: PullUpdateSource,
+    ) {
+        const result = await pullUpdateWithinGate(run, {
+            expected,
+            saveLocalChanges,
+            strategy,
+            ...(source ? { source } : {}),
+        });
         expect(
             run.mock.calls.some(
                 ([args]) => args[0] === "stash" && ["drop", "pop", "clear"].includes(args[1]),
@@ -292,5 +310,206 @@ describe("pull with local changes contract", () => {
         });
         expect(await update()).toEqual({ kind: "refused", reason: "active-operation" });
         expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
+    });
+
+    it.each([
+        ["rebase", ["pull", "--rebase", "--no-autostash", "origin", "refs/heads/release/1.2"]],
+        [
+            "merge",
+            [
+                "pull",
+                "--no-rebase",
+                "--no-autostash",
+                "--no-edit",
+                "--ff",
+                "origin",
+                "refs/heads/release/1.2",
+            ],
+        ],
+    ] as const)("a remote branch source pulls only that branch with %s", async (strategy, args) => {
+        const source = { kind: "remoteBranch", remote: "origin", branch: "release/1.2" } as const;
+        expect(await update(true, strategy, source)).toMatchObject({ kind: "complete" });
+        expect(run.mock.calls.filter(([call]) => call[0] === "pull")).toEqual([[[...args]]]);
+        expect(applyCalls, "local work is still restored exactly once").toBe(1);
+    });
+
+    it.each([
+        ["rebase", ["rebase", "--no-autostash", "--onto", fetched, fetched]],
+        [
+            "merge",
+            [
+                "merge",
+                "-m",
+                "Merge remote-tracking branch 'origin/main'",
+                "--no-autostash",
+                "--no-edit",
+                "--ff",
+                "--no-log",
+                fetched,
+            ],
+        ],
+    ] as const)(
+        "an already fetched upstream integrates with %s and never fetches again",
+        async (strategy, args) => {
+            expect(await update(true, strategy, fetchedSource)).toMatchObject({
+                kind: "complete",
+            });
+            expect(run).toHaveBeenCalledWith([...args]);
+            expect(run.mock.calls.some(([call]) => ["pull", "fetch"].includes(call[0]))).toBe(
+                false,
+            );
+        },
+    );
+
+    it("rebases from the fork point the caller read before its fetch", async () => {
+        const forkPoint = "e".repeat(40);
+        intercept = async (args) =>
+            args[0] === "merge-base" && args[1] === "HEAD" ? `${forkPoint}\n` : undefined;
+        expect(await update(true, "rebase", { ...fetchedSource, forkPoint })).toMatchObject({
+            kind: "complete",
+        });
+        expect(run).toHaveBeenCalledWith([
+            "rebase",
+            "--no-autostash",
+            "--onto",
+            fetched,
+            forkPoint,
+        ]);
+    });
+
+    it("rejects a fork point that is not a full object id before running Git", async () => {
+        const source = { ...fetchedSource, forkPoint: "HEAD" };
+        expect(await update(true, "rebase", source)).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
+    });
+
+    it("the current branch's Pull is refused once another branch is checked out", async () => {
+        const source = { kind: "upstream", branch: "feature" } as const;
+        expect(await preparePullUpdate(run, source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(await update(true, "rebase", source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(await update(true, "rebase", { kind: "upstream", branch: "main" })).toMatchObject({
+            kind: "complete",
+        });
+    });
+
+    it.each([
+        ["another branch was checked out", { ...fetchedSource, branch: "feature" }],
+        ["another fetch moved the upstream", { ...fetchedSource, tip: other }],
+    ] as const)(
+        "an already fetched upstream is refused before saving when %s",
+        async (_name, source) => {
+            expect(await preparePullUpdate(run, source)).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+            expect(await update(true, "rebase", source)).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+            expect(
+                run.mock.calls.some(([args]) => ["stash", "rebase", "merge"].includes(args[0])),
+            ).toBe(false);
+        },
+    );
+
+    it.each([
+        ["the upstream", undefined],
+        ["an already fetched upstream", fetchedSource],
+    ])("Pull from %s is refused once the branch tracks another branch", async (_name, source) => {
+        intercept = async (args) =>
+            args[1] === "--symbolic-full-name" ? "refs/remotes/origin/other\n" : undefined;
+        expect(await update(true, "rebase", source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
+    });
+
+    it("asks Git for the upstream merge message and removes the file it used", async () => {
+        let file = "";
+        let line = "";
+        intercept = async (args) => {
+            if (args[0] !== "fmt-merge-msg") return undefined;
+            file = args[2];
+            line = readFileSync(file, "utf8");
+            return undefined;
+        };
+        expect(await update(true, "merge", fetchedSource)).toMatchObject({ kind: "complete" });
+        expect(line).toBe(`${fetched}\t\tremote-tracking branch 'origin/main' of .\n`);
+        expect(existsSync(file)).toBe(false);
+    });
+
+    it("an already fetched upstream that moves while local changes are saved stops with the backup", async () => {
+        intercept = async (args) => {
+            if (args[0] === "stash" && args[1] === "push") upstreamTip = other;
+            return undefined;
+        };
+        expect(await update(true, "merge", fetchedSource)).toMatchObject({
+            kind: "failed",
+            phase: "save",
+            backup: { oid: owned },
+        });
+        expect(run.mock.calls.some(([args]) => ["rebase", "merge"].includes(args[0]))).toBe(false);
+    });
+
+    it("an invalid fetched commit fails before any Git call", async () => {
+        expect(await update(true, "rebase", { ...fetchedSource, tip: "HEAD" })).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
+    });
+
+    it("a remote branch source needs no upstream, while the plain Pull still refuses", async () => {
+        upstreamHeaders = "";
+        expected = { ...expected, upstream: "" };
+        expect(await preparePullUpdate(run)).toEqual({ kind: "refused", reason: "no-upstream" });
+        expect(await update(true, "rebase", fetchedSource)).toEqual({
+            kind: "refused",
+            reason: "no-upstream",
+        });
+        const source = { kind: "remoteBranch", remote: "origin", branch: "main" } as const;
+        expect(await preparePullUpdate(run, source)).toMatchObject({
+            kind: "ready",
+            context: { upstream: "" },
+        });
+        expect(await update(true, "merge", source)).toMatchObject({ kind: "complete" });
+    });
+
+    it("a gone upstream is refused by name without resolving it, unless another source is used", async () => {
+        upstreamHeaders = "# branch.upstream origin/deleted\0";
+        expected = { ...expected, upstream: "" };
+        expect(await preparePullUpdate(run)).toEqual({ kind: "refused", reason: "upstream-gone" });
+        expect(
+            run.mock.calls.some(([args]) => args.includes("@{upstream}")),
+            "a gone upstream cannot be resolved, so it must not be read",
+        ).toBe(false);
+        const source = { kind: "remoteBranch", remote: "origin", branch: "main" } as const;
+        expect(await update(true, "rebase", source)).toMatchObject({ kind: "complete" });
+    });
+
+    it("an invalid remote branch source fails before any mutation", async () => {
+        const result = await update(true, "rebase", {
+            kind: "remoteBranch",
+            remote: "origin",
+            branch: "--upload-pack=evil",
+        });
+        expect(result).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
     });
 });

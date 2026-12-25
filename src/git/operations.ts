@@ -103,7 +103,14 @@ import {
     type PullUpdateOptions,
     type PullUpdatePreparation,
     type PullUpdateResult,
+    type PullUpdateSource,
 } from "./updateWithLocalChanges";
+import {
+    createTrackingBranchWithinGate,
+    fastForwardAndCheckoutWithinGate,
+    type CreateTrackingBranchResult,
+    type FastForwardCheckoutResult,
+} from "./checkoutAndUpdate";
 
 type BranchRow = [
     refname: string,
@@ -1470,9 +1477,12 @@ export class GitOps {
         return this.executor.run(["pull", "--rebase"]);
     }
 
-    /** Captures read-only repository ownership and prerequisites before asking to save local work. */
-    async preparePullWithLocalChanges(): Promise<PullUpdatePreparation> {
-        return preparePullUpdate((args) => this.executor.run(args));
+    /**
+     * Captures read-only repository ownership and prerequisites before asking to save local work.
+     * A source other than the upstream lets a branch without one pass the preflight.
+     */
+    async preparePullWithLocalChanges(source?: PullUpdateSource): Promise<PullUpdatePreparation> {
+        return preparePullUpdate((args) => this.executor.run(args), source);
     }
 
     /**
@@ -1481,6 +1491,35 @@ export class GitOps {
      */
     async pullPreservingLocalChanges(options: PullUpdateOptions): Promise<PullUpdateResult> {
         return this.executor.runWithinMutationGate((run) => pullUpdateWithinGate(run, options));
+    }
+
+    /**
+     * Fast-forwards a local branch that is checked out nowhere to an already fetched tip, then
+     * checks it out, all under one mutation gate so the working tree is rewritten only once.
+     * A diverged or ahead branch is checked out unchanged and its relation is returned.
+     */
+    async fastForwardAndCheckout(
+        branch: string,
+        fetchedTip: string,
+    ): Promise<FastForwardCheckoutResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            fastForwardAndCheckoutWithinGate(run, { branch, fetchedTip }),
+        );
+    }
+
+    /**
+     * Creates a local branch at an already fetched tip, sets it to track `remote`/`remoteBranch`,
+     * and checks it out, all under one mutation gate.
+     */
+    async createTrackingBranch(request: {
+        branch: string;
+        fetchedTip: string;
+        remote: string;
+        remoteBranch: string;
+    }): Promise<CreateTrackingBranchResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            createTrackingBranchWithinGate(run, request),
+        );
     }
 
     /**
@@ -1495,6 +1534,24 @@ export class GitOps {
      */
     async fetch(): Promise<string> {
         return this.executor.run(["fetch"]);
+    }
+
+    /**
+     * Reads the commit a local branch forked from its remote-tracking branch at, or `undefined` when
+     * Git knows none or either ref is missing. Read it before a fetch: without a reflog, only the
+     * old remote-tracking branch still shows which commits the remote has since removed.
+     */
+    async readForkPoint(branch: string, trackingBranch: string): Promise<string | undefined> {
+        const { stdout } = await this.executor.runBinary(
+            [
+                "merge-base",
+                "--fork-point",
+                `refs/remotes/${assertValidBranchName(trackingBranch)}`,
+                `refs/heads/${assertValidBranchName(branch)}`,
+            ],
+            { expectedExitCodes: [0, 1, 128] },
+        );
+        return stdout.toString("utf8").trim() || undefined;
     }
 
     /** Fetches a branch into a unique ref so another fetch cannot replace its approved commit. */

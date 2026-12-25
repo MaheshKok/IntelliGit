@@ -1299,6 +1299,9 @@ describe("registerRepositoryCommands", () => {
         expect(FENCED_BRANCH_COMMAND_IDS).toEqual([
             "intelligit.checkout",
             "intelligit.checkoutAndRebase",
+            "intelligit.checkoutAndUpdate",
+            "intelligit.pullIntoCurrentWithRebase",
+            "intelligit.pullIntoCurrentWithMerge",
             "intelligit.rebaseCurrentOnto",
             "intelligit.mergeIntoCurrent",
             "intelligit.updateBranch",
