@@ -11,6 +11,8 @@ import { FIND_CI_BREAK_ACTION, getCommitMenuItems } from "./commit-list/commitMe
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
+import { CompareBanner } from "./commit-list/CompareBanner";
+import type { CommitCompareView } from "../protocol/commitCompare";
 import type { CommitSelectionModifiers } from "./commit-list/CommitRow";
 import {
     ColumnResizeHandle,
@@ -63,6 +65,60 @@ export function canCherryPickFromBranchScope(
     return selectedBranch !== null && (!currentBranchName || selectedBranch !== currentBranchName);
 }
 
+/**
+ * A comparison lists either the compared branch's own commits, which cherry-pick onto the
+ * current branch, or the current branch's own commits, which are already on it.
+ */
+function canCherryPickListedRows(
+    compare: CommitCompareView | null | undefined,
+    selectedBranch: string | null,
+    currentBranchName: string | null | undefined,
+): boolean {
+    if (compare) return compare.direction === "selected";
+    return canCherryPickFromBranchScope(selectedBranch, currentBranchName);
+}
+
+/** Parents where a compared side's history stops, as a set the graph can look up. */
+function useCompareStubParents(
+    compare: CommitCompareView | null | undefined,
+): ReadonlySet<string> | undefined {
+    const boundary = compare?.boundary;
+    return useMemo(() => (boundary?.length ? new Set(boundary) : undefined), [boundary]);
+}
+
+/** The filter bar's branch scope; hidden while comparing, which replaces the branch filter. */
+function BranchScopeLabel({
+    label,
+    comparing,
+}: {
+    label: string;
+    comparing: boolean;
+}): React.ReactElement | null {
+    if (comparing) return null;
+    return (
+        <span data-testid="commit-branch-scope" style={BRANCH_SCOPE_STYLE} title={label}>
+            {label}
+        </span>
+    );
+}
+
+/**
+ * The comparison banner, on its own full-width row under the filter bar: a narrow list squeezes
+ * the filter bar's right end to nothing, and the banner holds the only way out of the comparison.
+ */
+function CompareRow({
+    compare,
+    onSwapCompare,
+    onCloseCompare,
+}: {
+    compare: CommitCompareView | null | undefined;
+    onSwapCompare: (() => void) | undefined;
+    onCloseCompare: (() => void) | undefined;
+}): React.ReactElement | null {
+    if (!compare || !onSwapCompare || !onCloseCompare) return null;
+    return <CompareBanner compare={compare} onSwap={onSwapCompare} onClose={onCloseCompare} />;
+}
+
 interface Props {
     commits: Commit[];
     selectedHash: string | null;
@@ -105,6 +161,14 @@ interface Props {
      * hidden). Hosts forward real `WebviewView`/`WebviewPanel` visibility.
      */
     isViewVisible?: boolean;
+    /**
+     * "Compare with Current": the open comparison, shown in place of the branch-scope label.
+     * The list then holds one side's own commits; parents where that side's history stops are
+     * drawn as stubs.
+     */
+    compare?: CommitCompareView | null;
+    onSwapCompare?: () => void;
+    onCloseCompare?: () => void;
 }
 
 type RetryAttempt = {
@@ -212,6 +276,9 @@ export function CommitList({
     showCiColumn,
     headerLabel,
     isViewVisible = true,
+    compare,
+    onSwapCompare,
+    onCloseCompare,
 }: Props): React.ReactElement {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -235,7 +302,11 @@ export function CommitList({
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
-    const graphRows = useMemo(() => computeGraph(commits, lanePalette), [commits, lanePalette]);
+    const stubParents = useCompareStubParents(compare);
+    const graphRows = useMemo(
+        () => computeGraph(commits, lanePalette, stubParents),
+        [commits, lanePalette, stubParents],
+    );
     const maxCols = useMemo(
         () => graphRows.reduce((max, row) => Math.max(max, row.numColumns), 1),
         [graphRows],
@@ -663,7 +734,8 @@ export function CommitList({
     const branchScopeLabel = selectedBranch
         ? t("commit.scope.branch", { branch: selectedBranch })
         : t("commit.scope.allBranches");
-    const canCherryPickFromSelectedScope = canCherryPickFromBranchScope(
+    const canCherryPickFromSelectedScope = canCherryPickListedRows(
+        compare,
         selectedBranch,
         currentBranchName,
     );
@@ -697,15 +769,14 @@ export function CommitList({
                             </button>
                         )}
                     </div>
-                    <span
-                        data-testid="commit-branch-scope"
-                        style={BRANCH_SCOPE_STYLE}
-                        title={branchScopeLabel}
-                    >
-                        {branchScopeLabel}
-                    </span>
+                    <BranchScopeLabel label={branchScopeLabel} comparing={compare != null} />
                 </div>
             ) : null}
+            <CompareRow
+                compare={compare}
+                onSwapCompare={onSwapCompare}
+                onCloseCompare={onCloseCompare}
+            />
 
             <div style={LIST_BODY_STYLE}>
                 {resizingColumn !== null && resizeGuideRight !== null ? (

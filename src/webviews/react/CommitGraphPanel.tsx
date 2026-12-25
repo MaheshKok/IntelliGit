@@ -22,12 +22,14 @@ import type {
 import type {
     BranchAction,
     BranchActionTarget,
+    BranchRef,
     CommitAction,
     CommitGraphInbound,
     CommitGraphOutbound,
     WorktreeAction,
 } from "../protocol/commitGraphTypes";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
+import type { CommitCompareView } from "../protocol/commitCompare";
 import type { VsCodeApi } from "./shared/vscodeApi";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
@@ -151,6 +153,8 @@ interface CommitGraphPanelState {
     pageRepoKey?: string;
     /** The same for the branch and worktree rows, which arrive in a message of their own. */
     branchesRepoKey?: string;
+    /** The open "Compare with Current", or `null`. */
+    compare: CommitCompareView | null;
 }
 
 const initialCommitGraphPanelState: CommitGraphPanelState = {
@@ -168,6 +172,7 @@ const initialCommitGraphPanelState: CommitGraphPanelState = {
     unpushedHashes: new Set(),
     commitChecksEnabled: true,
     showCiColumn: false,
+    compare: null,
 };
 
 function commitGraphPanelReducer(
@@ -245,6 +250,8 @@ function commitGraphPanelReducer(
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
+        case "setCompare":
+            return { ...state, compare: action.compare };
         default: {
             const exhaustive: never = action;
             return exhaustive;
@@ -291,6 +298,7 @@ export function CommitGraphPanel({
         ciRepoKey,
         pageRepoKey,
         branchesRepoKey,
+        compare,
     } = state;
     const [branchWidth, setBranchWidth] = useState(() => {
         try {
@@ -469,6 +477,29 @@ export function CommitGraphPanel({
         [vscode],
     );
 
+    const handleCompareWithCurrent = useCallback(
+        (branch: BranchRef) => {
+            loadingMore.current = false;
+            vscode.postMessage({
+                type: "compareWithCurrent",
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+                repositoryRoot: branchesRepoKey,
+            });
+        },
+        [vscode, branchesRepoKey],
+    );
+
+    const handleSwapCompare = useCallback(() => {
+        loadingMore.current = false;
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: pageRepoKey });
+    }, [vscode, pageRepoKey]);
+
+    const handleCloseCompare = useCallback(() => {
+        loadingMore.current = false;
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: pageRepoKey });
+    }, [vscode, pageRepoKey]);
+
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget) => {
             vscode.postMessage({
@@ -583,6 +614,7 @@ export function CommitGraphPanel({
                             selectedBranch={selectedBranch}
                             onSelectBranch={handleSelectBranch}
                             onBranchAction={handleBranchAction}
+                            onCompareWithCurrent={handleCompareWithCurrent}
                             onDeleteBranches={handleDeleteBranches}
                             onWorktreeAction={handleWorktreeAction}
                             folderIcon={branchFolderIcon}
@@ -648,6 +680,9 @@ export function CommitGraphPanel({
                         findCiBreakScope={pageRepoKey}
                         showCiColumn={showCiColumn}
                         isViewVisible={viewVisible}
+                        compare={compare}
+                        onSwapCompare={handleSwapCompare}
+                        onCloseCompare={handleCloseCompare}
                     />
                 </div>
 

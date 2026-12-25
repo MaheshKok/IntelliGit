@@ -1032,5 +1032,14 @@
     "Re-run failed": "Volver a ejecutar los fallidos",
     "Your sign-in cannot re-run this CI run.": "Tu inicio de sesión no puede volver a ejecutar esta ejecución de CI.",
     "CI unavailable": "CI no disponible",
-    "GitHub returned a page of checks that could not be read.": "GitHub devolvió una página de comprobaciones que no se pudo leer."
+    "GitHub returned a page of checks that could not be read.": "GitHub devolvió una página de comprobaciones que no se pudo leer.",
+    "There is no current commit to compare with.": "No hay ningún commit actual con el que comparar.",
+    "Write Commit-Graph": "Escribir commit-graph",
+    "Comparing these branches took {seconds} s. Git reads history about 10 times faster with a commit-graph file, and this repository has none.": "Comparar estas ramas tardó {seconds} s. Git lee el historial unas 10 veces más rápido con un archivo commit-graph, y este repositorio no tiene ninguno.",
+    "Writing commit-graph...": "Escribiendo commit-graph...",
+    "Wrote the commit-graph file.": "Se escribió el archivo commit-graph.",
+    "Writing the commit-graph failed: {message}": "No se pudo escribir el commit-graph: {message}",
+    "Comparison closed: {branch} no longer exists.": "Comparación cerrada: {branch} ya no existe.",
+    "Cannot compare {branch}: it is not in the branch list.": "No se puede comparar {branch}: no está en la lista de ramas.",
+    "Cannot compare the current branch with itself.": "No se puede comparar la rama actual consigo misma."
 }

@@ -139,6 +139,8 @@ import {
 } from "./panelFileActions";
 import { abortMergeWithConfirmation } from "./mergeAbort";
 import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
+import { CommitCompareController } from "./commitCompareSession";
+import { startAsync } from "../utils/concurrency";
 import {
     NativeCommitInputBridge,
     type NativeCommitInputBridgeOptions,
@@ -268,6 +270,16 @@ export class UndockedViewProvider {
     private requestSeq = 0;
     private repositorySwitchSeq = 0;
     private readonly PAGE_SIZE = 500;
+    /** "Compare with Current": while active, the graph's pages are the compared commits. */
+    private readonly compare = new CommitCompareController({
+        git: () => this.gitOps,
+        branches: () => this.branches,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
+    });
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
     private selectedCommitDetail: CommitDetail | null = null;
@@ -687,6 +699,7 @@ export class UndockedViewProvider {
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
         this.ciBisectRuns.dispose();
+        this.compare.reset();
         this.filterText = "";
         this.offset = 0;
         this.loadingMore = false;
@@ -697,6 +710,7 @@ export class UndockedViewProvider {
     setBranches(branches: Branch[], worktrees: GitWorktree[] = []): void {
         this.branches = branches;
         this.worktrees = worktrees;
+        this.compare.branchesChanged();
         // Cache-only until a panel exists -- see `CommitGraphViewProvider.setBranches` for why an
         // unawaited asynchronous send still reaches a panel that opens in the meantime, and why
         // the webview cannot have received such a post.
@@ -718,6 +732,7 @@ export class UndockedViewProvider {
         if (!shouldContinue()) return false;
         this.branches = data.branches;
         this.worktrees = data.worktrees ?? [];
+        this.compare.branchesChanged();
         await this.sendBranches(shouldContinue);
         return shouldContinue();
     }
@@ -1137,6 +1152,9 @@ export class UndockedViewProvider {
             "deleteBranches",
             "worktreeAction",
             "commitAction",
+            "compareWithCurrent",
+            "swapCompare",
+            "closeCompare",
         ].includes(msg.type);
         if (
             [
@@ -1244,6 +1262,7 @@ export class UndockedViewProvider {
                 this.sendRepositories();
                 await this.iconTheme.initIconThemeData();
                 await this.sendBranches();
+                this.compare.repost();
                 await this.loadInitial();
                 this.postCommitDetailState();
                 await this.refreshCommitPanelData();
@@ -1269,6 +1288,7 @@ export class UndockedViewProvider {
                 break;
             case "filterBranch":
                 this.currentBranch = assertNullableString(msg.branch, "branch");
+                this.compare.leave();
                 this.commitCheckDemandSeq += 1;
                 this.filterText = "";
                 this.postToWebview({
@@ -1282,6 +1302,11 @@ export class UndockedViewProvider {
                 break;
             case "deleteBranches":
                 this._onDeleteBranches.fire(this.assertBranchSelection(msg));
+                break;
+            case "compareWithCurrent":
+            case "swapCompare":
+            case "closeCompare":
+                await this.compare.handleMessage(msg);
                 break;
             case "worktreeAction":
                 if (!isWorktreeAction(assertString(msg.action, "action"))) {
@@ -1912,14 +1937,9 @@ export class UndockedViewProvider {
         try {
             // Stale-request guard must run after both async reads settle.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    historyFilterRevision(this.branches, this.currentBranch),
-                    this.filterText || undefined,
-                    0,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(0),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq || !shouldContinue()) return;
             this.offset = commits.length;
@@ -1927,7 +1947,7 @@ export class UndockedViewProvider {
             this.postToWebview({
                 type: "loadCommits",
                 commits,
-                hasMore: commits.length >= this.PAGE_SIZE,
+                hasMore,
                 append: false,
                 unpushedHashes,
             });
@@ -1948,14 +1968,9 @@ export class UndockedViewProvider {
         try {
             // Pagination guard must compare the captured request after async reads settle.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    historyFilterRevision(this.branches, this.currentBranch),
-                    this.filterText || undefined,
-                    this.offset,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(this.offset),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq) return;
             this.offset += commits.length;
@@ -1963,7 +1978,7 @@ export class UndockedViewProvider {
             this.postToWebview({
                 type: "loadCommits",
                 commits,
-                hasMore: commits.length >= this.PAGE_SIZE,
+                hasMore,
                 append: true,
                 unpushedHashes,
             });
@@ -1978,6 +1993,18 @@ export class UndockedViewProvider {
             }
         }
     }
+    /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
+    private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
+        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
+            this.gitOps.getLog(
+                this.PAGE_SIZE,
+                historyFilterRevision(this.branches, this.currentBranch),
+                this.filterText || undefined,
+                offset,
+            ),
+        );
+    }
+
     /** Stores the current text filter, invalidates viewport demand, and reloads page one. */
     private async filterByText(text: string): Promise<void> {
         this.commitCheckDemandSeq += 1;

@@ -10,6 +10,7 @@ import type {
     OutboundMessage as CommitPanelOutbound,
 } from "./commitPanelMessages";
 import type { CommitGraphInbound } from "./commitGraphTypes";
+import type { CommitCompareOutbound } from "./commitCompare";
 import type {
     CancelCiBisectMessage,
     CancelCommitCiDetailMessage,
@@ -237,6 +238,10 @@ type GraphOutbound =
     | StartCiBisectMessage
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
+    | (CommitCompareOutbound & {
+          /** Repository whose rows the comparison request came from. */
+          repositoryRoot: string;
+      })
     | {
           /** Command requesting the controller to return IntelliGit to docked views. */
           type: "dock";

@@ -3,7 +3,8 @@ import { createElement } from "react";
 import type { Branch, GitWorktree } from "../../../types";
 import {
     isBranchAction,
-    type BranchAction,
+    isBranchViewAction,
+    type BranchMenuAction,
     type WorktreeAction,
 } from "../../protocol/commitGraphTypes";
 import type { MenuItem } from "../shared/components/ContextMenu";
@@ -17,24 +18,24 @@ type SeparatorAction = `sep-${string}`;
 /** Row action that only opens the tracked-branch submenu; it is never selected itself. */
 const TRACKED_BRANCH_ACTION = "trackedBranch";
 /** Tracked-branch submenu actions, which act on the selected local branch's upstream. */
-type UpstreamBranchAction = `upstream:${BranchAction}`;
+type UpstreamBranchAction = `upstream:${BranchMenuAction}`;
 /** Menu entry whose executable actions are limited to `A`, with typed separators and submenu rows. */
 type MenuEntry<A extends string> = Omit<MenuItem, "action" | "children"> & {
     action: A | SeparatorAction;
     children?: MenuEntry<UpstreamBranchAction>[];
 };
 /** Branch menu entry type that allows separators without widening executable actions. */
-type BranchMenuItem = MenuEntry<BranchAction | typeof TRACKED_BRANCH_ACTION | "deleteBranches">;
+type BranchMenuItem = MenuEntry<BranchMenuAction | typeof TRACKED_BRANCH_ACTION | "deleteBranches">;
 /** Worktree menu entry type that allows separators without widening executable actions. */
 type WorktreeMenuItem = Omit<MenuItem, "action"> & { action: WorktreeAction | SeparatorAction };
 
 const UPSTREAM_ACTION_PREFIX = "upstream:";
 
 /** Reads the branch action a tracked-branch submenu row carries, or `undefined` for other rows. */
-export function parseUpstreamBranchAction(action: string): BranchAction | undefined {
+export function parseUpstreamBranchAction(action: string): BranchMenuAction | undefined {
     if (!action.startsWith(UPSTREAM_ACTION_PREFIX)) return undefined;
     const value = action.slice(UPSTREAM_ACTION_PREFIX.length);
-    return isBranchAction(value) ? value : undefined;
+    return isBranchAction(value) || isBranchViewAction(value) ? value : undefined;
 }
 
 /** Inputs beyond the selected branch that shape its menu. */
@@ -214,7 +215,7 @@ function getRemoteBranchMenuItems<A extends string>(
     remote: Branch,
     currentBranchName: string,
     isMac: boolean,
-    action: (value: BranchAction) => A,
+    action: (value: BranchMenuAction) => A,
     localBranch?: BranchMenuOptions["localBranch"],
 ): MenuEntry<A>[] {
     const current = quoted(currentBranchName);
@@ -249,7 +250,12 @@ function getRemoteBranchMenuItems<A extends string>(
             ? [{ label: t("branch.menu.checkoutAndUpdate"), action: action("checkoutAndUpdate") }]
             : []),
     ];
-    const compareGroup: MenuEntry<A>[] = [];
+    const compareGroup: MenuEntry<A>[] = [
+        {
+            label: t("branch.menu.compareWith", { branch: current }),
+            action: action("compareWithCurrent"),
+        },
+    ];
     const integrateGroup: MenuEntry<A>[] = [
         {
             label: t("branch.menu.rebaseOnto", { current, selected }),
@@ -303,7 +309,7 @@ function getRemoteBranchMenuItems<A extends string>(
  * and delete; a branch checked out in another worktree offers Open Worktree in the worktree slot
  * and cannot be renamed or deleted here. A local branch whose upstream is in the branch list gets
  * a tracked-branch submenu with that remote branch's menu. Labels are localized while action IDs
- * stay aligned with the extension protocol's `BranchAction` union so the extension host can
+ * stay aligned with the extension protocol's `BranchMenuAction` union so the extension host can
  * safely switch on them.
  */
 export function getBranchMenuItems(
@@ -404,7 +410,9 @@ export function getBranchMenuItems(
             ? [{ label: t("branch.menu.checkoutAndUpdate"), action: "checkoutAndUpdate" as const }]
             : []),
     ];
-    const compareGroup: BranchMenuItem[] = [];
+    const compareGroup: BranchMenuItem[] = [
+        { label: t("branch.menu.compareWith", { branch: current }), action: "compareWithCurrent" },
+    ];
     const integrateGroup: BranchMenuItem[] = [
         { label: t("branch.menu.rebaseOnto", { current, selected }), action: "rebaseCurrentOnto" },
         { label: t("branch.menu.mergeInto", { selected, current }), action: "mergeIntoCurrent" },

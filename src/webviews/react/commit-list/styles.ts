@@ -240,6 +240,57 @@ export const BRANCH_SCOPE_STYLE: CSSProperties = {
     minWidth: 0,
 };
 
+/** The "Compare with Current" banner: a full-width row under the filter bar. */
+export const COMPARE_BANNER_STYLE: CSSProperties = {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 26,
+    padding: "0 4px 0 10px",
+    borderBottom: `1px solid ${JETBRAINS_UI.color.border}`,
+    background: JETBRAINS_UI.color.toolbar,
+    color: JETBRAINS_UI.color.foreground,
+    fontSize: "12px",
+    flexShrink: 0,
+};
+
+export const COMPARE_BANNER_LABEL_STYLE: CSSProperties = {
+    flex: 1,
+    minWidth: 0,
+    // Wraps instead of truncating: the two branch names are the point of the label, and a
+    // narrow list would otherwise cut them off first.
+    overflowWrap: "anywhere",
+    lineHeight: "16px",
+    padding: "4px 0",
+};
+
+export const COMPARE_BANNER_COUNT_STYLE: CSSProperties = {
+    color: JETBRAINS_UI.color.muted,
+    whiteSpace: "nowrap",
+};
+
+export const COMPARE_BANNER_BUTTON_CLASS = "commit-compare-button";
+
+export const COMPARE_BANNER_BUTTON_STYLE: CSSProperties = {
+    width: 18,
+    height: 18,
+    flexShrink: 0,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 0,
+    border: "none",
+    borderRadius: JETBRAINS_UI.size.badgeRadius,
+    background: "transparent",
+    color: "var(--vscode-icon-foreground)",
+    cursor: "pointer",
+};
+
+export const COMPARE_BANNER_CSS = `
+.${COMPARE_BANNER_BUTTON_CLASS}:hover { background-color: ${JETBRAINS_UI.color.toolbarHover}; }
+.${COMPARE_BANNER_BUTTON_CLASS}:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
+`;
+
 /** Creates a header row offset that keeps text columns aligned after the graph lanes. */
 export function headerRowStyle(graphWidth: number): CSSProperties {
     return {

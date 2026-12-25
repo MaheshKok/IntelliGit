@@ -4,6 +4,8 @@ import { JETBRAINS_UI } from "../shared/tokens";
 
 const GRAPH_LEFT_PAD = JETBRAINS_UI.graph.leftPad;
 const OVERSCAN_ROWS = 8;
+/** How far, in rows, a stub edge reaches toward a parent the list does not show. */
+const STUB_LENGTH_ROWS = 0.45;
 
 interface Args {
     canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -82,7 +84,7 @@ export function useCommitGraphCanvas({ canvasRef, viewportRef, rows, graphWidth 
                 if (i > 0) {
                     const prev = rows[i - 1];
                     const incoming =
-                        prev.connectionsDown.some((c) => c.toCol === row.column) ||
+                        prev.connectionsDown.some((c) => !c.stub && c.toCol === row.column) ||
                         prev.passThroughLanes.some((l) => l.column === row.column);
                     if (incoming) {
                         ctx.beginPath();
@@ -100,7 +102,12 @@ export function useCommitGraphCanvas({ canvasRef, viewportRef, rows, graphWidth 
                     ctx.beginPath();
                     ctx.strokeStyle = conn.color;
                     ctx.lineWidth = JETBRAINS_UI.graph.mergeLineWidth;
-                    if (conn.fromCol === conn.toCol) {
+                    if (conn.stub) {
+                        // Half the way toward the parent's column, then nothing: the parent
+                        // is not in this list.
+                        ctx.moveTo(fx, cy);
+                        ctx.lineTo((fx + tx) / 2, cy + ROW_HEIGHT * STUB_LENGTH_ROWS);
+                    } else if (conn.fromCol === conn.toCol) {
                         ctx.moveTo(fx, cy);
                         ctx.lineTo(tx, y + ROW_HEIGHT);
                     } else {

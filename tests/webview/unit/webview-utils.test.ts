@@ -93,6 +93,8 @@ describe("branch menu", () => {
             "checkoutAndRebase",
             "checkoutAndUpdate",
             "|",
+            "compareWithCurrent",
+            "|",
             "rebaseCurrentOnto",
             "mergeIntoCurrent",
             "|",
@@ -106,6 +108,7 @@ describe("branch menu", () => {
             "deleteBranch",
         ]);
         const label = (action: string) => items.find((item) => item.action === action)?.label;
+        expect(label("compareWithCurrent")).toBe("Compare with 'main'");
         expect(label("createWorktreeFromBranch")).toBe("New Worktree from 'feature/x'…");
         expect(label("trackedBranch")).toBe("Tracked Branch 'origin/feature/x'");
         expect(label("checkoutAndUpdate")).toBe("Checkout and Update");
@@ -125,6 +128,8 @@ describe("branch menu", () => {
             "upstream:checkoutAndRebase",
             "upstream:checkoutAndUpdate",
             "|",
+            "upstream:compareWithCurrent",
+            "|",
             "upstream:rebaseCurrentOnto",
             "upstream:mergeIntoCurrent",
             "|",
@@ -141,6 +146,7 @@ describe("branch menu", () => {
         // JetBrains names the worktree after the local branch name, not the remote ref.
         expect(worktree?.label).toBe("New Worktree from 'feature/x'…");
         expect(parseUpstreamBranchAction("upstream:deleteBranch")).toBe("deleteBranch");
+        expect(parseUpstreamBranchAction("upstream:compareWithCurrent")).toBe("compareWithCurrent");
         expect(parseUpstreamBranchAction("deleteBranch")).toBeUndefined();
         expect(parseUpstreamBranchAction("upstream:runShell")).toBeUndefined();
     });
@@ -180,6 +186,8 @@ describe("branch menu", () => {
         expect(layout(items.find((item) => item.action === "trackedBranch")?.children)).toEqual([
             "upstream:newBranchFrom",
             "|",
+            "upstream:compareWithCurrent",
+            "|",
             "upstream:rebaseCurrentOnto",
             "upstream:mergeIntoCurrent",
             "|",
@@ -211,6 +219,8 @@ describe("branch menu", () => {
             "newBranchFrom",
             "checkoutAndRebase",
             "checkoutAndUpdate",
+            "|",
+            "compareWithCurrent",
             "|",
             "rebaseCurrentOnto",
             "mergeIntoCurrent",
@@ -307,6 +317,8 @@ describe("branch menu", () => {
             "checkout",
             "newBranchFrom",
             "checkoutAndRebase",
+            "|",
+            "compareWithCurrent",
             "|",
             "rebaseCurrentOnto",
             "mergeIntoCurrent",

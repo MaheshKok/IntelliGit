@@ -6,9 +6,11 @@ import React, { useMemo, useCallback, useEffect, useReducer } from "react";
 import type { Branch, GitWorktree, ThemeFolderIconMap, ThemeTreeIcon } from "../../types";
 import {
     isBranchAction,
+    isBranchViewAction,
     isWorktreeAction,
     type BranchAction,
     type BranchActionTarget,
+    type BranchMenuAction,
     type BranchRef,
     type WorktreeAction,
 } from "../protocol/commitGraphTypes";
@@ -42,6 +44,8 @@ interface Props {
      * the commit its row showed.
      */
     onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    /** "Compare with Current" is a graph view, so it goes to the graph host, not to a command. */
+    onCompareWithCurrent: (branch: BranchRef) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
     folderIcon?: ThemeTreeIcon;
@@ -213,6 +217,7 @@ export function BranchColumn({
     selectedBranch,
     onSelectBranch,
     onBranchAction,
+    onCompareWithCurrent,
     onDeleteBranches,
     onWorktreeAction,
     folderIcon,
@@ -398,16 +403,21 @@ export function BranchColumn({
                 onDeleteBranches?.(contextMenu.branches);
                 return;
             }
+            const run = (menuAction: BranchMenuAction, branch: BranchActionTarget): void => {
+                if (isBranchViewAction(menuAction)) onCompareWithCurrent(branch);
+                else onBranchAction(menuAction, branch);
+            };
             const upstreamAction = parseUpstreamBranchAction(action);
             if (upstreamAction) {
                 const upstream = getUpstream(contextMenu.branch);
-                if (upstream) onBranchAction(upstreamAction, upstream);
+                if (upstream) run(upstreamAction, upstream);
                 return;
             }
-            if (!isBranchAction(action)) return;
-            onBranchAction(action, contextMenu.branch);
+            if (isBranchAction(action) || isBranchViewAction(action)) {
+                run(action, contextMenu.branch);
+            }
         },
-        [contextMenu, getUpstream, onBranchAction, onDeleteBranches],
+        [contextMenu, getUpstream, onBranchAction, onCompareWithCurrent, onDeleteBranches],
     );
 
     const handlePanelKeyDown = useBranchRowKeyboard({
