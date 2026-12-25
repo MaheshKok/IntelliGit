@@ -95,6 +95,7 @@ function makeDeps(
             async (): Promise<FastForwardCheckoutResult> =>
                 options.fastForward ?? { kind: "checked-out", relation: "fast-forward" },
         ),
+        createTrackingBranch: vi.fn(async (_request: unknown) => undefined),
         preparePullWithLocalChanges: vi.fn(async () => ({
             kind: "ready" as const,
             context: { ...CONTEXT, dirty: options.dirty ?? false },
@@ -316,16 +317,29 @@ describe("runCheckoutAndUpdate", () => {
         );
     });
 
-    it("creates a tracking branch for a remote branch without a local branch after fetching it", async () => {
+    it("creates a tracking branch at the fetched commit for a remote branch without a local branch", async () => {
         const { executor, gitOps, deps } = makeDeps();
         await runCheckoutAndUpdate(deps, ORIGIN_NEW);
         expect(gitOps.fetchRemoteBranch).toHaveBeenCalledExactlyOnceWith("origin", "fresh/work");
-        expect(executor.run).toHaveBeenCalledExactlyOnceWith([
-            "checkout",
-            "--track",
-            "refs/remotes/origin/fresh/work",
-        ]);
+        expect(gitOps.createTrackingBranch).toHaveBeenCalledExactlyOnceWith({
+            branch: "fresh/work",
+            fetchedTip: FETCHED,
+            remote: "origin",
+            remoteBranch: "fresh/work",
+        });
+        expect(executor.run).not.toHaveBeenCalled();
         expect(gitOps.fastForwardAndCheckout).not.toHaveBeenCalled();
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith("Checked out fresh/work");
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("reports a failed branch creation and still refreshes after the fetch", async () => {
+        const { gitOps, deps } = makeDeps();
+        gitOps.createTrackingBranch.mockRejectedValueOnce(new Error("would be overwritten"));
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Checkout failed: would be overwritten",
+        );
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 

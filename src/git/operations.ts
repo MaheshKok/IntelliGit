@@ -106,6 +106,7 @@ import {
     type PullUpdateSource,
 } from "./updateWithLocalChanges";
 import {
+    createTrackingBranchWithinGate,
     fastForwardAndCheckoutWithinGate,
     type FastForwardCheckoutResult,
 } from "./checkoutAndUpdate";
@@ -1498,6 +1499,21 @@ export class GitOps {
     ): Promise<FastForwardCheckoutResult> {
         return this.executor.runWithinMutationGate((run) =>
             fastForwardAndCheckoutWithinGate(run, { branch, fetchedTip }),
+        );
+    }
+
+    /**
+     * Creates a local branch at an already fetched tip, checks it out, and sets it to track
+     * `remote`/`remoteBranch`, all under one mutation gate.
+     */
+    async createTrackingBranch(request: {
+        branch: string;
+        fetchedTip: string;
+        remote: string;
+        remoteBranch: string;
+    }): Promise<void> {
+        return this.executor.runWithinMutationGate((run) =>
+            createTrackingBranchWithinGate(run, request),
         );
     }
 

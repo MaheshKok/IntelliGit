@@ -291,53 +291,51 @@ async function updateAndCheckout(
     await deps.refreshRepository();
 }
 
-/** Fetches a remote branch that has no local branch yet, then checks it out as a tracking branch. */
+/**
+ * Fetches a remote branch that has no local branch yet, then creates the local branch at the
+ * fetched commit, checks it out and makes it track the remote branch.
+ */
 async function createAndCheckout(
     deps: BranchSyncDeps,
     plan: Extract<CheckoutUpdatePlan, { kind: "create" }>,
 ): Promise<void> {
+    const branch = getLocalNameFromRemote(plan.remoteRow.name);
     const outcome = await withCheckoutProgress(
-        getLocalNameFromRemote(plan.remoteRow.name),
-        async (): Promise<
-            | { fetchError: unknown }
-            | { checkoutError: unknown }
-            | Awaited<ReturnType<typeof checkoutBranch>>
-        > => {
+        branch,
+        async (): Promise<{ fetchError: unknown } | { checkoutError: unknown } | undefined> => {
+            let fetchedTip: string;
             try {
-                await fetchUpstream(deps, plan.upstream);
+                fetchedTip = await fetchUpstream(deps, plan.upstream);
             } catch (fetchError) {
                 return { fetchError };
             }
             try {
-                return await checkoutBranch(
-                    plan.remoteRow,
-                    deps.getCurrentBranches(),
-                    deps.executor,
-                );
+                await deps.gitOps.createTrackingBranch({
+                    branch,
+                    fetchedTip,
+                    remote: plan.upstream.remote,
+                    remoteBranch: plan.upstream.remoteBranch,
+                });
+                return undefined;
             } catch (checkoutError) {
                 return { checkoutError };
             }
         },
     );
-    if ("fetchError" in outcome) {
+    if (outcome && "fetchError" in outcome) {
         offerCheckoutOnly(deps, plan.remoteRow, outcome.fetchError);
         return;
     }
-    if ("checkoutError" in outcome) {
+    if (outcome) {
         void vscode.window.showErrorMessage(
             vscode.l10n.t("Checkout failed: {message}", {
                 message: getErrorMessage(outcome.checkoutError),
             }),
         );
-    } else if (outcome.kind === "openWorktree") {
-        await deps.openWorktree(outcome.branch, outcome.path);
-        return;
     } else {
-        showTimedInformationMessage(
-            vscode.l10n.t("Checked out {branch}", { branch: outcome.branch }),
-        );
+        showTimedInformationMessage(vscode.l10n.t("Checked out {branch}", { branch }));
     }
-    // The fetch already moved the remote-tracking branch.
+    // The fetch can have moved the remote-tracking branch even when checkout failed.
     await deps.refreshRepository();
 }
 

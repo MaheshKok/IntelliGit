@@ -1,4 +1,4 @@
-import { assertValidBranchName } from "../utils/gitRefs";
+import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import type { GitExecutor } from "./executor";
 
 type RunGit = Parameters<Parameters<GitExecutor["runWithinMutationGate"]>[0]>[0];
@@ -25,6 +25,13 @@ export type FastForwardCheckoutResult =
       };
 
 const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Rejects anything but a full object ID, so a fetched commit can never be read as a ref or option. */
+function assertFetchedTip(tip: string): string {
+    if (!FULL_OBJECT_ID.test(tip))
+        throw new Error("Invalid fetched commit for Checkout and Update.");
+    return tip;
+}
 
 /** Reads the branch tip, the worktree, if any, that has it checked out, and its symref target. */
 async function readLocalBranch(
@@ -68,34 +75,42 @@ async function readRelation(
  * The supplied runner must be the ungated runner of a held mutation gate. A branch checked out in
  * any worktree, including this one, is refused: moving its ref would leave that worktree's files
  * and index describing the old commit. A symbolic branch is refused too: Git reports no worktree
- * for it even when its target is checked out, and `update-ref` would move that target. The ref
- * update is a compare-and-swap on the tip read here, so a concurrent writer makes it fail instead
- * of being overwritten.
+ * for it even when its target is checked out, and the ref write would move that target.
+ *
+ * The ref is written by fetching the commit from this repository. Unlike `update-ref`, fetch
+ * checks in the same process that writes the ref that no worktree has the branch checked out, so
+ * another Git process checking it out after the read above is refused too; and it only
+ * fast-forwards, so a concurrent writer's commits are never discarded. Nothing is transferred,
+ * because the commit is already here.
  */
 export async function fastForwardAndCheckoutWithinGate(
     run: RunGit,
     request: { branch: string; fetchedTip: string },
 ): Promise<FastForwardCheckoutResult> {
     const branch = assertValidBranchName(request.branch);
-    if (!FULL_OBJECT_ID.test(request.fetchedTip)) {
-        throw new Error("Invalid fetched commit for Checkout and Update.");
-    }
+    const fetchedTip = assertFetchedTip(request.fetchedTip);
     const ref = `refs/heads/${branch}`;
     const local = await readLocalBranch(run, ref);
     if (!local) return { kind: "refused", reason: "missing" };
     if (local.symref) return { kind: "refused", reason: "symbolic" };
     if (local.worktreePath) return { kind: "refused", reason: "checked-out" };
-    const relation = await readRelation(run, local.tip, request.fetchedTip);
+    const relation = await readRelation(run, local.tip, fetchedTip);
     let fastForwarded = false;
     if (relation === "fast-forward") {
         try {
+            // No --update-head-ok, so a checked-out branch is refused. The other options keep fetch
+            // configuration from touching FETCH_HEAD, tags, submodules or other refs, or from
+            // starting maintenance.
             await run([
-                "update-ref",
-                "-m",
-                "IntelliGit: fast-forward before checkout",
-                ref,
-                request.fetchedTip,
-                local.tip,
+                "fetch",
+                "--no-write-fetch-head",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-prune",
+                "--no-auto-maintenance",
+                "--",
+                ".",
+                `${fetchedTip}:${ref}`,
             ]);
             fastForwarded = true;
         } catch (error) {
@@ -109,4 +124,35 @@ export async function fastForwardAndCheckoutWithinGate(
         return { kind: "failed", phase: "checkout", fastForwarded, error };
     }
     return relation === "diverged" ? { kind: "diverged" } : { kind: "checked-out", relation };
+}
+
+/**
+ * Creates `branch` at the fetched commit, checks it out once, and makes it track the remote branch.
+ *
+ * Tracking is written to the branch config instead of using `checkout --track`, which needs a
+ * remote-tracking ref covered by the remote's fetch refspec; when the refspec leaves the branch
+ * out, that ref is stale or missing even though the commit was fetched. `branch.autoSetupRebase`
+ * is honored as `--track` would.
+ */
+export async function createTrackingBranchWithinGate(
+    run: RunGit,
+    request: { branch: string; fetchedTip: string; remote: string; remoteBranch: string },
+): Promise<void> {
+    const branch = assertValidBranchName(request.branch);
+    const remote = assertValidRemoteName(request.remote);
+    const remoteBranch = assertValidBranchName(request.remoteBranch, "remote branch name");
+    const fetchedTip = assertFetchedTip(request.fetchedTip);
+    await run(["checkout", "--no-track", "-b", branch, fetchedTip, "--"]);
+    await run(["config", `branch.${branch}.remote`, remote]);
+    await run(["config", `branch.${branch}.merge`, `refs/heads/${remoteBranch}`]);
+    const autoSetupRebase = await run([
+        "config",
+        "--default",
+        "never",
+        "--get",
+        "branch.autoSetupRebase",
+    ]);
+    if (["remote", "always"].includes(autoSetupRebase.trim())) {
+        await run(["config", `branch.${branch}.rebase`, "true"]);
+    }
 }

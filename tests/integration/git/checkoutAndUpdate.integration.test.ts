@@ -93,8 +93,8 @@ describe("Checkout and Update's gated fast-forward and checkout using real Git",
         expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
         expect(readFileSync(path.join(local, "feature.txt"), "utf8")).toBe("new feature\n");
         expect(headMoves() - before, "the working tree must be switched exactly once").toBe(1);
-        expect(git(local, "reflog", "-1", "--format=%gs", "refs/heads/feature")).toBe(
-            "IntelliGit: fast-forward before checkout",
+        expect(git(local, "reflog", "-1", "--format=%gs", "refs/heads/feature")).toMatch(
+            /: fast-forward$/,
         );
     });
 
@@ -184,19 +184,31 @@ describe("Checkout and Update's gated fast-forward and checkout using real Git",
         );
     });
 
-    it("does not overwrite a branch another writer moved after it was read", async () => {
-        const fetched = await advanceRemote();
-        const concurrent = git(local, "rev-parse", "main");
+    /** Runs `before` once, just before the fast-forward writes the branch. */
+    function beforeBranchWrite(before: () => void): void {
         const original = GitExecutor.prototype.runBinary;
         vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
             this: GitExecutor,
             args,
             options,
         ) {
-            if (args[0] === "update-ref")
-                git(local, "update-ref", "refs/heads/feature", concurrent);
+            if (args[0] === "fetch" && args.includes(".")) before();
             return original.call(this, args, options);
         });
+    }
+
+    it("does not discard commits another writer added after the branch was read", async () => {
+        const fetched = await advanceRemote();
+        const concurrent = git(
+            local,
+            "commit-tree",
+            "-p",
+            oldTip,
+            "-m",
+            "concurrent",
+            `${oldTip}^{tree}`,
+        );
+        beforeBranchWrite(() => git(local, "update-ref", "refs/heads/feature", concurrent));
         const result = await ops.fastForwardAndCheckout("feature", fetched);
         expect(result).toMatchObject({
             kind: "failed",
@@ -207,10 +219,85 @@ describe("Checkout and Update's gated fast-forward and checkout using real Git",
         expect(git(local, "branch", "--show-current")).toBe("main");
     });
 
+    it("does not move a branch another worktree checked out after it was read", async () => {
+        const fetched = await advanceRemote();
+        const linked = path.join(parent, "linked");
+        beforeBranchWrite(() => git(local, "worktree", "add", linked, "feature"));
+        const result = await ops.fastForwardAndCheckout("feature", fetched);
+        expect(result).toMatchObject({
+            kind: "failed",
+            phase: "fast-forward",
+            fastForwarded: false,
+        });
+        expect(git(local, "rev-parse", "refs/heads/feature")).toBe(oldTip);
+        expect(git(linked, "status", "--porcelain")).toBe("");
+        expect(git(local, "branch", "--show-current")).toBe("main");
+    });
+
     it("rejects a fetched tip that is not a full object id before reading anything", async () => {
         await expect(ops.fastForwardAndCheckout("feature", "HEAD")).rejects.toThrow(
             /Invalid fetched commit/,
         );
         await expect(ops.fastForwardAndCheckout("-x", oldTip)).rejects.toThrow(/Invalid branch/);
+    });
+});
+
+describe("Checkout and Update's new tracking branch using real Git", () => {
+    let parent: string;
+    let local: string;
+    let ops: GitOps;
+    let fetched: string;
+
+    beforeEach(async () => {
+        parent = mkdtempSync(path.join(tmpdir(), "intelligit-checkout-create-"));
+        const origin = path.join(parent, "origin.git");
+        const author = path.join(parent, "author");
+        local = path.join(parent, "local");
+        git(parent, "init", "--bare", "--initial-branch=main", origin);
+        git(parent, "clone", origin, author);
+        git(author, "config", "user.name", "Fixture");
+        git(author, "config", "user.email", "fixture@example.test");
+        commit(author, "base.txt", "base\n", "base");
+        git(author, "push", "-u", "origin", "main");
+        git(parent, "clone", origin, local);
+        git(author, "checkout", "-b", "fresh/work");
+        commit(author, "work.txt", "work\n", "work");
+        git(author, "push", "origin", "fresh/work");
+        ops = new GitOps(new GitExecutor(local, undefined, gitEnv));
+    });
+
+    afterEach(() => removeScratchDirectoriesSync(parent));
+
+    /** Fetches the remote branch the way the command does and creates the local branch from it. */
+    async function create(): Promise<void> {
+        fetched = await ops.fetchRemoteBranch("origin", "fresh/work");
+        await ops.createTrackingBranch({
+            branch: "fresh/work",
+            fetchedTip: fetched,
+            remote: "origin",
+            remoteBranch: "fresh/work",
+        });
+    }
+
+    it("checks out the fetched commit and tracks the remote branch", async () => {
+        await create();
+        expect(git(local, "branch", "--show-current")).toBe("fresh/work");
+        expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
+        expect(git(local, "rev-parse", "--abbrev-ref", "fresh/work@{upstream}")).toBe(
+            "origin/fresh/work",
+        );
+        expect(git(local, "config", "--get-regexp", "^branch\\.fresh/work\\.")).toBe(
+            "branch.fresh/work.remote origin\nbranch.fresh/work.merge refs/heads/fresh/work",
+        );
+    });
+
+    it("still works when the fetch refspec leaves the branch out, and honors autoSetupRebase", async () => {
+        git(local, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+        git(local, "config", "branch.autoSetupRebase", "remote");
+        await create();
+        expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
+        expect(git(local, "for-each-ref", "refs/remotes/origin/fresh/work")).toBe("");
+        expect(git(local, "config", "branch.fresh/work.merge")).toBe("refs/heads/fresh/work");
+        expect(git(local, "config", "branch.fresh/work.rebase")).toBe("true");
     });
 });
