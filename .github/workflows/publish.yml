@@ -181,7 +181,7 @@ jobs:
     # diverge, so the wrapper runs the image unprivileged instead.
     visual:
         runs-on: ubuntu-latest
-        timeout-minutes: 25
+        timeout-minutes: 45
 
         steps:
             - name: Checkout code

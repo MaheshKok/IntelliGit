@@ -19,7 +19,7 @@ import type { CommitActionContext } from "./commitActionContext";
  */
 export async function applyHistoryToChangelist(
     ctx: CommitActionContext,
-    intent: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "mainline">,
+    intent: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "branch" | "mainline">,
     sourceLists: readonly CapturedSourceList[] = [],
 ): Promise<TargetHistoryResult | undefined> {
     const outcome = await ctx.gitOps.applyTargetHistory(
@@ -53,7 +53,7 @@ export async function applyHistoryToChangelist(
  */
 export async function undoCommitRoute(
     ctx: CommitActionContext,
-    intent: Pick<TargetHistoryRequest, "commit" | "head">,
+    intent: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
 ): Promise<UndoCommitPreflight> {
     const { root, gitDir } = await ctx.gitOps.deriveFor(ctx.repoRoot).getGitDirectories();
     await ctx.changelists.connect(root, gitDir);
