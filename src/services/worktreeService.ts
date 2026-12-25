@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
+import { branchRevision } from "../git/branchRefs";
 import {
     addWorktree,
     assertWorktreePathSafe,
@@ -123,9 +124,13 @@ export class WorktreeService implements vscode.Disposable {
             await addWorktree(this.executor, {
                 path: opts.path,
                 newBranch: localName,
-                base: opts.branch.name,
+                base: branchRevision(opts.branch),
             });
-            await this.executor.run(["branch", `--set-upstream-to=${opts.branch.name}`, localName]);
+            await this.executor.run([
+                "branch",
+                `--set-upstream-to=${branchRevision(opts.branch)}`,
+                localName,
+            ]);
             await copyIncludedWorktreeFiles(includeFiles);
             return this.refresh();
         }
@@ -135,7 +140,10 @@ export class WorktreeService implements vscode.Disposable {
             path: opts.path,
             branch: opts.branch?.name,
             newBranch: opts.newBranch,
-            base: opts.base,
+            // A new branch starts from the selected one, which a same-named tag must not replace.
+            base:
+                opts.base ??
+                (opts.newBranch && opts.branch ? branchRevision(opts.branch) : undefined),
         });
         await copyIncludedWorktreeFiles(includeFiles);
         return this.refresh();

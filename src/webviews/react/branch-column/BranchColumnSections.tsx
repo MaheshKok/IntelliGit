@@ -4,7 +4,7 @@
 
 import React from "react";
 import type { Branch, GitWorktree, ThemeFolderIconMap, ThemeTreeIcon } from "../../../types";
-import type { WorktreeAction } from "../../protocol/commitGraphTypes";
+import type { BranchRef, WorktreeAction } from "../../protocol/commitGraphTypes";
 import { renderHighlightedLabel } from "./highlight";
 import type { RemoteGroup, TreeNode } from "./types";
 import { BranchTreeNodeRow } from "./components/BranchTreeNodeRow";
@@ -32,6 +32,8 @@ import {
 export interface BranchColumnSectionsProps {
     current?: Branch;
     selectedBranch: string | null;
+    /** `branchKey` of the row whose history the graph shows. */
+    selectedBranchKey: string | null;
     expandedSections: Set<string>;
     expandedFolders: Set<string>;
     localTree: TreeNode[];
@@ -41,7 +43,7 @@ export interface BranchColumnSectionsProps {
     filterNeedle: string;
     locals: Branch[];
     remotes: Branch[];
-    selectedBranchNames: Set<string>;
+    selectedBranchKeys: Set<string>;
     folderIcon?: ThemeTreeIcon;
     folderExpandedIcon?: ThemeTreeIcon;
     folderIconsByName?: ThemeFolderIconMap;
@@ -49,7 +51,7 @@ export interface BranchColumnSectionsProps {
     onClearSelectedBranches: () => void;
     onToggleSection: (key: string) => void;
     onToggleFolder: (key: string) => void;
-    onBranchClick: (event: React.MouseEvent, branchName: string) => void;
+    onBranchClick: (event: React.MouseEvent, branch: BranchRef) => void;
     onBranchContextMenu: (event: React.MouseEvent, branch: Branch) => void;
     onOpenBranchContextMenuFromRow: (row: HTMLElement, branch: Branch) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
@@ -61,6 +63,7 @@ export interface BranchColumnSectionsProps {
 export function BranchColumnSections({
     current,
     selectedBranch,
+    selectedBranchKey,
     expandedSections,
     expandedFolders,
     localTree,
@@ -70,7 +73,7 @@ export function BranchColumnSections({
     filterNeedle,
     locals,
     remotes,
-    selectedBranchNames,
+    selectedBranchKeys,
     folderIcon,
     folderExpandedIcon,
     folderIconsByName,
@@ -92,6 +95,8 @@ export function BranchColumnSections({
                     <button
                         type="button"
                         className={`branch-row${selectedBranch === null ? " selected" : ""}`}
+                        data-branch-name={current.name}
+                        data-branch-remote="false"
                         onClick={() => {
                             onClearSelectedBranches();
                             onSelectBranch(null);
@@ -136,8 +141,8 @@ export function BranchColumnSections({
                                 key={`local-${node.fullName ?? node.label}`}
                                 node={node}
                                 depth={0}
-                                selectedBranch={selectedBranch}
-                                selectedBranchNames={selectedBranchNames}
+                                selectedBranchKey={selectedBranchKey}
+                                selectedBranchKeys={selectedBranchKeys}
                                 expandedFolders={expandedFolders}
                                 onSelectBranch={onSelectBranch}
                                 onBranchClick={onBranchClick}
@@ -188,8 +193,8 @@ export function BranchColumnSections({
                                                 key={`remote-${remote}-${node.fullName ?? node.label}`}
                                                 node={node}
                                                 depth={1}
-                                                selectedBranch={selectedBranch}
-                                                selectedBranchNames={selectedBranchNames}
+                                                selectedBranchKey={selectedBranchKey}
+                                                selectedBranchKeys={selectedBranchKeys}
                                                 expandedFolders={expandedFolders}
                                                 onSelectBranch={onSelectBranch}
                                                 onBranchClick={onBranchClick}

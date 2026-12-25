@@ -1,0 +1,449 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Branch } from "../../../src/types";
+import type { PullUpdateResult } from "../../../src/git/updateWithLocalChanges";
+import type {
+    CreateTrackingBranchResult,
+    FastForwardCheckoutResult,
+} from "../../../src/git/checkoutAndUpdate";
+
+const mocks = vi.hoisted(() => ({
+    showErrorMessage: vi.fn(),
+    showWarningMessage: vi.fn(),
+    showTimedInformationMessage: vi.fn(),
+    showTimedWarningMessage: vi.fn(),
+    executeCommand: vi.fn(),
+    readPullUpdateStrategy: vi.fn(async () => "merge"),
+}));
+
+vi.mock("../../../src/services/updateStrategy", () => ({
+    readPullUpdateStrategy: mocks.readPullUpdateStrategy,
+}));
+
+vi.mock("vscode", () => ({
+    l10n: {
+        t: (message: string, args?: Record<string, unknown>) =>
+            args
+                ? message.replace(/\{(\w+)\}/g, (_match, key: string) => String(args[key] ?? ""))
+                : message,
+    },
+    window: {
+        showErrorMessage: mocks.showErrorMessage,
+        showWarningMessage: mocks.showWarningMessage,
+        showInformationMessage: vi.fn(),
+    },
+    commands: { executeCommand: mocks.executeCommand },
+    ProgressLocation: { Notification: 15 },
+}));
+
+vi.mock("../../../src/utils/notifications", () => ({
+    runWithNotificationProgress: async (
+        _label: string,
+        task: (progress: { report: () => void }) => Promise<unknown>,
+    ) => task({ report: () => undefined }),
+    showTimedInformationMessage: mocks.showTimedInformationMessage,
+    showTimedWarningMessage: mocks.showTimedWarningMessage,
+}));
+
+import {
+    planCheckoutAndUpdate,
+    runCheckoutAndUpdate,
+    runPullIntoCurrent,
+    type BranchSyncDeps,
+} from "../../../src/commands/branchSyncActions";
+
+const FETCHED = "f".repeat(40);
+
+function branch(overrides: Partial<Branch> & { name: string }): Branch {
+    return {
+        hash: "a".repeat(40),
+        isRemote: false,
+        isCurrent: false,
+        ahead: 0,
+        behind: 0,
+        ...overrides,
+    };
+}
+
+const MAIN = branch({ name: "main", isCurrent: true, upstream: "origin/main" });
+const FEATURE = branch({ name: "feature", upstream: "origin/feature", behind: 2 });
+const ORIGIN_MAIN = branch({ name: "origin/main", isRemote: true, remote: "origin" });
+const ORIGIN_FEATURE = branch({ name: "origin/feature", isRemote: true, remote: "origin" });
+const ORIGIN_NEW = branch({ name: "origin/fresh/work", isRemote: true, remote: "origin" });
+const BRANCHES = [MAIN, FEATURE, ORIGIN_MAIN, ORIGIN_FEATURE, ORIGIN_NEW];
+
+const FORK_POINT = "e".repeat(40);
+const CONTEXT = {
+    repositoryRoot: "/captured",
+    branch: "feature",
+    head: "c".repeat(40),
+    upstream: "refs/remotes/origin/feature",
+    dirty: false,
+};
+
+function makeDeps(
+    options: {
+        branches?: Branch[];
+        fastForward?: FastForwardCheckoutResult;
+        pull?: PullUpdateResult;
+        dirty?: boolean;
+        fetchError?: Error;
+    } = {},
+) {
+    const executor = { run: vi.fn(async (_args: string[]) => "") };
+    const gitOps = {
+        readForkPoint: vi.fn(async () => FORK_POINT),
+        fetchRemoteBranch: vi.fn(async () => {
+            if (options.fetchError) throw options.fetchError;
+            return FETCHED;
+        }),
+        fastForwardAndCheckout: vi.fn(
+            async (): Promise<FastForwardCheckoutResult> =>
+                options.fastForward ?? { kind: "checked-out", relation: "fast-forward" },
+        ),
+        createTrackingBranch: vi.fn(
+            async (_request: unknown): Promise<CreateTrackingBranchResult> => ({
+                kind: "checked-out",
+            }),
+        ),
+        preparePullWithLocalChanges: vi.fn(async () => ({
+            kind: "ready" as const,
+            context: { ...CONTEXT, dirty: options.dirty ?? false },
+        })),
+        pullPreservingLocalChanges: vi.fn(
+            async (): Promise<PullUpdateResult> => options.pull ?? { kind: "complete" },
+        ),
+        getActiveOperation: vi.fn(async () => "none" as const),
+    };
+    const deps = {
+        executor,
+        gitOps,
+        getCurrentBranchName: () => "main",
+        getCurrentBranches: () => options.branches ?? BRANCHES,
+        openConflictSession: vi.fn(async () => undefined),
+        refreshConflictUi: vi.fn(async () => undefined),
+        refreshRepository: vi.fn(async () => undefined),
+        openWorktree: vi.fn(async () => undefined),
+    };
+    return { executor, gitOps, deps: deps as unknown as BranchSyncDeps & typeof deps };
+}
+
+/** Lets the not-awaited "Checkout Only" offer finish its follow-up work. */
+async function settle(): Promise<void> {
+    for (let index = 0; index < 10; index++) await Promise.resolve();
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.showErrorMessage.mockResolvedValue(undefined);
+    mocks.readPullUpdateStrategy.mockResolvedValue("merge");
+});
+
+describe("planCheckoutAndUpdate", () => {
+    it.each([
+        ["the current branch", MAIN, { kind: "update-current", branch: "main" }],
+        [
+            "a local branch with an existing upstream",
+            FEATURE,
+            {
+                kind: "update",
+                branch: "feature",
+                upstream: {
+                    remote: "origin",
+                    remoteBranch: "feature",
+                    trackingName: "origin/feature",
+                },
+            },
+        ],
+        [
+            "a remote branch whose local branch tracks it",
+            ORIGIN_FEATURE,
+            { kind: "update", branch: "feature" },
+        ],
+        ["the current branch's upstream", ORIGIN_MAIN, { kind: "update-current", branch: "main" }],
+        [
+            "a remote branch without a local branch",
+            ORIGIN_NEW,
+            {
+                kind: "create",
+                remoteRow: ORIGIN_NEW,
+                upstream: { remote: "origin", remoteBranch: "fresh/work" },
+            },
+        ],
+    ])("plans %s", (_name, selected, expected) => {
+        expect(planCheckoutAndUpdate(selected, BRANCHES, "main")).toMatchObject(expected);
+    });
+
+    it("opens the worktree that already has the branch checked out", () => {
+        const elsewhere = { ...FEATURE, isCheckedOutInWorktree: true, worktreePath: "/linked" };
+        expect(planCheckoutAndUpdate(elsewhere, BRANCHES, "main")).toEqual({
+            kind: "open-worktree",
+            branch: "feature",
+            path: "/linked",
+        });
+    });
+
+    it.each([
+        ["without an upstream", { ...FEATURE, upstream: undefined }, BRANCHES],
+        [
+            "whose upstream is gone",
+            FEATURE,
+            BRANCHES.filter((candidate) => candidate !== ORIGIN_FEATURE),
+        ],
+        [
+            "whose same-name local branch tracks something else",
+            ORIGIN_FEATURE,
+            [MAIN, { ...FEATURE, upstream: "upstream/feature" }, ORIGIN_FEATURE],
+        ],
+    ])("refuses a branch %s", (_name, selected, branches) => {
+        expect(planCheckoutAndUpdate(selected, branches, "main")).toMatchObject({
+            kind: "refused",
+        });
+    });
+});
+
+describe("runCheckoutAndUpdate", () => {
+    it("fetches only the upstream, fast-forwards and checks out once, then refreshes once", async () => {
+        const { gitOps, deps } = makeDeps();
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(gitOps.fetchRemoteBranch).toHaveBeenCalledExactlyOnceWith("origin", "feature");
+        expect(gitOps.fastForwardAndCheckout).toHaveBeenCalledExactlyOnceWith("feature", FETCHED);
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(
+            "Checked out feature and updated it from origin/feature.",
+        );
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["equal", "Checked out feature. It is already up to date."],
+        [
+            "ahead",
+            "Checked out feature. It is ahead of origin/feature, so there was nothing to update.",
+        ],
+    ] as const)("reports a branch that is %s without pulling", async (relation, message) => {
+        const { gitOps, deps } = makeDeps({ fastForward: { kind: "checked-out", relation } });
+        await runCheckoutAndUpdate(deps, ORIGIN_FEATURE);
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(message);
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("integrates a diverged branch through Pull with the update setting and no second fetch", async () => {
+        const { gitOps, deps } = makeDeps({ fastForward: { kind: "diverged" } });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        const source = {
+            kind: "fetchedUpstream",
+            branch: "feature",
+            tip: FETCHED,
+            forkPoint: FORK_POINT,
+        };
+        expect(gitOps.readForkPoint).toHaveBeenCalledExactlyOnceWith("feature", "origin/feature");
+        expect(
+            gitOps.readForkPoint,
+            "the fetch moves the remote-tracking branch",
+        ).toHaveBeenCalledBefore(gitOps.fetchRemoteBranch);
+        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(source);
+        expect(mocks.readPullUpdateStrategy).toHaveBeenCalledOnce();
+        expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ strategy: "merge", source }),
+        );
+        expect(gitOps.fetchRemoteBranch).toHaveBeenCalledOnce();
+        expect(deps.refreshRepository, "Pull's refresh is the only refresh").toHaveBeenCalledOnce();
+    });
+
+    it("still refreshes once when the diverged branch's Pull is cancelled at consent", async () => {
+        const { gitOps, deps } = makeDeps({ fastForward: { kind: "diverged" }, dirty: true });
+        mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("opens conflicts for a diverged branch with the upstream as the incoming side", async () => {
+        const { deps } = makeDeps({
+            fastForward: { kind: "diverged" },
+            pull: {
+                kind: "integration-conflict",
+                error: new Error("conflict"),
+                hasUnmergedPaths: true,
+            },
+        });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(deps.openConflictSession).toHaveBeenCalledExactlyOnceWith({
+            sourceBranch: "origin/feature",
+            targetBranch: "feature",
+        });
+        expect(deps.refreshConflictUi).toHaveBeenCalledOnce();
+    });
+
+    it("changes nothing when the fetch fails and offers a plain checkout", async () => {
+        const { executor, gitOps, deps } = makeDeps({ fetchError: new Error("offline") });
+        mocks.showErrorMessage.mockResolvedValueOnce("Checkout Only");
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(gitOps.fastForwardAndCheckout).not.toHaveBeenCalled();
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Could not fetch origin/feature, so nothing was changed: offline",
+            "Checkout Only",
+        );
+        await settle();
+        expect(gitOps.getActiveOperation, "the fence is checked again").toHaveBeenCalledOnce();
+        expect(executor.run).toHaveBeenCalledExactlyOnceWith(["checkout", "feature", "--"]);
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("does not check out when the fetch fails and the offer is dismissed", async () => {
+        const { executor, deps } = makeDeps({ fetchError: new Error("offline") });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        await settle();
+        expect(executor.run).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("refuses a symbolic branch with its own message", async () => {
+        const { gitOps, deps } = makeDeps({
+            fastForward: { kind: "refused", reason: "symbolic" },
+        });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledWith(
+            "'feature' is a symbolic reference to another branch, so Checkout and Update left it unchanged.",
+        );
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("says the branch moved when checkout fails after the fast-forward", async () => {
+        const { deps } = makeDeps({
+            fastForward: {
+                kind: "failed",
+                phase: "checkout",
+                fastForwarded: true,
+                error: new Error("local changes would be overwritten"),
+            },
+        });
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "feature was updated from origin/feature, but checking it out failed: local changes would be overwritten",
+        );
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("reports a gate failure without claiming a fast-forward", async () => {
+        const { gitOps, deps } = makeDeps();
+        gitOps.fastForwardAndCheckout.mockRejectedValueOnce(new Error("repository is busy"));
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Checkout and Update failed: repository is busy",
+        );
+    });
+
+    it("creates a tracking branch at the fetched commit for a remote branch without a local branch", async () => {
+        const { executor, gitOps, deps } = makeDeps();
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        expect(gitOps.fetchRemoteBranch).toHaveBeenCalledExactlyOnceWith("origin", "fresh/work");
+        expect(gitOps.createTrackingBranch).toHaveBeenCalledExactlyOnceWith({
+            branch: "fresh/work",
+            fetchedTip: FETCHED,
+            remote: "origin",
+            remoteBranch: "fresh/work",
+        });
+        expect(executor.run).not.toHaveBeenCalled();
+        expect(gitOps.fastForwardAndCheckout).not.toHaveBeenCalled();
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith("Checked out fresh/work");
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["create", "Checkout failed: boom"],
+        ["track", "fresh/work was created, but setting it to track origin/fresh/work failed: boom"],
+        [
+            "checkout",
+            "fresh/work was created to track origin/fresh/work, but checking it out failed: boom",
+        ],
+    ] as const)("says what exists when creating the branch fails at %s", async (phase, message) => {
+        const { gitOps, deps } = makeDeps();
+        gitOps.createTrackingBranch.mockResolvedValueOnce({
+            kind: "failed",
+            phase,
+            error: new Error("boom"),
+        });
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(message);
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it("reports a branch creation the gate rejected as a plain checkout failure", async () => {
+        const { gitOps, deps } = makeDeps();
+        gitOps.createTrackingBranch.mockRejectedValueOnce(new Error("repository is busy"));
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith("Checkout failed: repository is busy");
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["itself", MAIN],
+        ["its remote branch", ORIGIN_MAIN],
+    ])(
+        "pulls the current branch, bound to its name, when selecting %s",
+        async (_name, selected) => {
+            const { gitOps, deps } = makeDeps();
+            await runCheckoutAndUpdate(deps, selected);
+            expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+            const source = { kind: "upstream", branch: "main" };
+            expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(source);
+            expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ source }),
+            );
+        },
+    );
+
+    it("refuses a remote branch whose same-name local branch tracks something else", async () => {
+        const { gitOps, deps } = makeDeps({
+            branches: [MAIN, { ...FEATURE, upstream: "upstream/feature" }, ORIGIN_FEATURE],
+        });
+        await runCheckoutAndUpdate(deps, ORIGIN_FEATURE);
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledWith(
+            "The local branch 'feature' tracks another branch, not origin/feature. Use New Branch from origin/feature instead.",
+        );
+        expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+});
+
+describe("runPullIntoCurrent", () => {
+    it.each(["rebase", "merge"] as const)(
+        "pulls only the selected remote branch with %s and ignores the update setting",
+        async (strategy) => {
+            const { gitOps, deps } = makeDeps();
+            await runPullIntoCurrent(deps, ORIGIN_NEW, strategy);
+            const source = { kind: "remoteBranch", remote: "origin", branch: "fresh/work" };
+            expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledExactlyOnceWith(source);
+            expect(mocks.readPullUpdateStrategy).not.toHaveBeenCalled();
+            expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ strategy, source }),
+            );
+            expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+            expect(deps.refreshRepository).toHaveBeenCalledOnce();
+        },
+    );
+
+    it("opens conflicts with the selected remote branch as the incoming side", async () => {
+        const { deps } = makeDeps({
+            pull: {
+                kind: "integration-conflict",
+                error: new Error("conflict"),
+                hasUnmergedPaths: true,
+            },
+        });
+        await runPullIntoCurrent(deps, ORIGIN_FEATURE, "rebase");
+        expect(deps.openConflictSession).toHaveBeenCalledExactlyOnceWith({
+            sourceBranch: "origin/feature",
+            targetBranch: "feature",
+        });
+    });
+
+    it("ignores a local branch, which the menu never offers", async () => {
+        const { gitOps, deps } = makeDeps();
+        await runPullIntoCurrent(deps, FEATURE, "merge");
+        expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
+    });
+});

@@ -1,7 +1,19 @@
-// Small async concurrency helper used to bound how many Git subprocesses run at
+// Small async helpers. `mapWithConcurrency` bounds how many Git subprocesses run at
 // once during multi-repository operations (repository discovery, collapsed-row
 // count scans). Keeping a fixed worker pool avoids the thundering herd of one
 // subprocess per repository that made activation slow with many repositories.
+// `startAsync` starts one of several reads awaited together.
+
+/**
+ * Calls `read` so that a synchronous throw becomes a rejected promise.
+ *
+ * Reads started side by side for one `Promise.all` must all be promises: if a later read throws
+ * while the array is being built, `Promise.all` never runs and an earlier read's rejection is
+ * left unhandled.
+ */
+export async function startAsync<T>(read: () => Promise<T> | T): Promise<T> {
+    return read();
+}
 
 /**
  * Maps `items` through `mapper` while running at most `limit` calls concurrently.

@@ -12,6 +12,7 @@ import type {
     ThemeIconFont,
     ThemeTreeIcon,
 } from "../../../types";
+import type { CommitCompareView } from "../../protocol/commitCompare";
 
 /** Actions that update the commit graph panel reducer state. */
 export type CommitGraphPanelAction =
@@ -53,4 +54,5 @@ export type CommitGraphPanelAction =
     | { type: "loadError"; clearCommits: boolean }
     | { type: "selectCommit"; hash: string }
     | { type: "selectBranch"; branch: string | null }
-    | { type: "setFilterText"; text: string };
+    | { type: "setFilterText"; text: string }
+    | { type: "setCompare"; compare: CommitCompareView | null };

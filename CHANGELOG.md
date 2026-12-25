@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.43.75] - 2026-12-24
+## [0.44.4] - 2026-12-25
 
 ### Fixed
 
@@ -15,6 +15,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The messages about an unfinished operation now say what to do, and most of them have a Review button that takes you there.
 - Edit Commit Message and Squash Commits wait while such an operation is unfinished. Before, they could make it impossible to finish.
 - Rollback, Stash and committing everything no longer take the safety copies of a Discard with them. IntelliGit keeps the files it replaces in the folder `.intelligit-recovery` in your project. Before, that folder showed up as new files, and "Rollback all" deleted it.
+
+## [0.44.3] - 2026-12-25
+
+### Added
+
+- **Show Diff with Working Tree** in a branch's menu, like JetBrains IDEs. It opens an editor tab listing every file that differs between that branch and your working tree, staged and unstaged changes included, with line counts. Double-click, **Enter** or **⌘D** (**Ctrl+D**) opens one file's diff, where you can edit the working-tree side; **Swap Sides** turns the direction around. Untracked files are not listed, the same as `git diff`. It is in the menu of local branches, remote branches and the Tracked Branch submenu.
+- The list keeps up with your work while its tab is visible: saving a file re-reads only the working tree, and staging or a branch moving re-reads the rest. It never writes Git's index, so a commit you start at the same time cannot fail on `index.lock` because of it. Line counts load first for the rows on screen.
+
+## [0.44.2] - 2026-12-25
+
+### Added
+
+- **Compare with 'main'** in a branch's menu (local branches, remote branches and the Tracked Branch submenu) switches the Git log to the commits that branch has and your current branch lacks, like JetBrains IDEs. A bar above the list names both branches and counts the commits; **Swap Branches** lists your current branch's own commits instead, and **Close Comparison** brings back the branch filter you had. Commit details, search, the commit menu and CI checks work on the listed commits, and cherry-pick is offered on the compared branch's commits. Where a branch's own history stops, the graph draws a short stub instead of a lane that runs to the bottom. Works in the bottom Git log and the undocked view.
+- Comparing stays quick on long-diverged branches. The first page appears while IntelliGit lists both branches once in the background; every later page and the swapped view then take about 20 ms instead of repeating Git's whole walk. If a comparison takes a second or more and the repository has no commit-graph file, IntelliGit offers once to write one, which makes Git about 10 times faster here. Nothing is written unless you click.
+
+## [0.44.1] - 2026-12-25
+
+### Added
+
+- **Checkout and Update** in the branch menu, like JetBrains IDEs. It fetches only that branch's upstream, then checks the branch out already up to date: a branch that is behind is fast-forwarded before the checkout, so your files change once instead of twice. A branch with its own commits is checked out and then rebased or merged following **intelligit.updateStrategy**, with the same local-changes backup and conflict handling as Pull. On a remote branch it checks out the local branch that tracks it, or creates one. If the fetch fails nothing changes, and the error offers **Checkout Only**.
+- **Pull into 'branch' Using Rebase** and **Pull into 'branch' Using Merge** in the menu of a remote branch and in the Tracked Branch submenu. They fetch only that remote branch and rebase your current branch onto it or merge it in, whatever **intelligit.updateStrategy** says. Your current branch does not need an upstream for this.
+
+### Changed
+
+- Pull on a branch whose upstream was deleted on the remote now says so before changing anything, instead of failing with Git's "ambiguous argument '@{upstream}'" error.
+
+## [0.44.0] - 2026-12-25
+
+### Added
+
+- A local branch that tracks a remote branch now has a **Tracked Branch 'origin/…'** submenu in its branch menu, like JetBrains IDEs. It holds the same actions as the remote branch's own menu, so you can check out, rebase onto, merge or delete the remote branch without scrolling to it in the Remote list. The submenu is missing when the remote branch no longer exists.
+- Branch rows answer the JetBrains keys: **F2** renames, **Delete** (**⌫** on macOS) deletes, and **⇧⌘K** (**Ctrl+Shift+K**) pushes the focused branch. Delete on one of several selected branches deletes all of them. The menu shows each key next to its action, and the keys also work while the menu is open. They only act inside the branch list, so ⇧⌘K keeps deleting lines in the editor.
+- Branch menus work from the keyboard: the Menu key or **Shift+F10** opens one, the arrow keys move through it, **→** opens the tracked-branch submenu and **←** or **Escape** leaves it.
+
+### Changed
+
+- Branch menus now list their actions in the same order as JetBrains IDEs, and every kind of branch keeps that order: check out, rebase or merge, worktree, update and push, then rename and delete. **Create Worktree…** is now **New Worktree from 'branch'…** and sits after Merge; **Open Worktree** takes its place when the branch is checked out in another worktree.
+- A menu taller than its panel now scrolls, so its last actions are no longer cut off in a short bottom panel.
+
+### Fixed
+
+- The menu of a remote branch no longer shows **Update**, which did nothing when clicked.
+- For your current branch's own remote branch, the menu no longer offers **Checkout** and **Checkout and Rebase**, which only checked out the branch you were already on.
+- A branch action on a local branch named like a remote branch, such as a local `origin/main`, now acts on the branch you clicked instead of whichever of the two came first. Merge, rebase, new branch, checkout and worktrees from the remote branch use the remote branch, clicking it shows its own history, and selecting several branches and deleting them keeps them apart too.
+- The remote branch behind such a name now belongs to its real remote. Before, Git shortened it to `remotes/origin/main`, so deleting it tried a remote called `remotes`.
+- A branch that has a tag of the same name is listed under its own name, and merge, rebase, push, new branches and its history use the branch rather than the tag. Before, it was listed as `heads/name`, and Checkout left you on a detached HEAD.
 
 ## [0.43.74] - 2026-12-24
 

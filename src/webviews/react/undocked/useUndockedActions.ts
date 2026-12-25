@@ -7,7 +7,13 @@
 import { useCallback } from "react";
 import type React from "react";
 import type { Branch } from "../../../types";
-import type { BranchAction, CommitAction, WorktreeAction } from "../../protocol/commitGraphTypes";
+import type {
+    BranchAction,
+    BranchActionTarget,
+    BranchRef,
+    CommitAction,
+    WorktreeAction,
+} from "../../protocol/commitGraphTypes";
 import type { UnifiedOutbound } from "../../protocol/undockedMessages";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import type {
@@ -52,7 +58,10 @@ export interface UndockedActions {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branchName: string, seenHash: string) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    handleCompareWithCurrent: (branch: BranchRef) => void;
+    handleSwapCompare: () => void;
+    handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -130,14 +139,41 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
 
+    const handleCompareWithCurrent = useCallback(
+        (branch: BranchRef) => {
+            if (!selectedRepositoryRoot) return;
+            loadingMore.current = false;
+            vscode.postMessage({
+                type: "compareWithCurrent",
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+                repositoryRoot: selectedRepositoryRoot,
+            });
+        },
+        [loadingMore, selectedRepositoryRoot],
+    );
+
+    const handleSwapCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
+        loadingMore.current = false;
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [loadingMore, selectedRepositoryRoot]);
+
+    const handleCloseCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
+        loadingMore.current = false;
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [loadingMore, selectedRepositoryRoot]);
+
     const handleBranchAction = useCallback(
-        (action: BranchAction, branchName: string, seenHash: string) => {
+        (action: BranchAction, branch: BranchActionTarget) => {
             if (!selectedRepositoryRoot) return;
             vscode.postMessage({
                 type: "branchAction",
                 action,
-                branchName,
-                seenHash,
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+                seenHash: branch.hash,
                 repositoryRoot: selectedRepositoryRoot,
             });
         },
@@ -345,6 +381,9 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleCompareWithCurrent,
+        handleSwapCompare,
+        handleCloseCompare,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,

@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Branch, Commit } from "../../../src/types";
 import { renderHighlightedLabel } from "../../../src/webviews/react/branch-column/highlight";
-import { getBranchMenuItems } from "../../../src/webviews/react/branch-column/menu";
+import {
+    getBranchMenuItems,
+    parseUpstreamBranchAction,
+} from "../../../src/webviews/react/branch-column/menu";
 import {
     buildPrefixTree,
     buildRemoteGroups,
@@ -70,14 +73,134 @@ function makeCommit(overrides: Partial<Commit> = {}): Commit {
 }
 
 describe("branch menu", () => {
-    it("builds current-branch menu without delete and with push/rename actions", () => {
-        const items = getBranchMenuItems(makeBranch({ isCurrent: true, name: "main" }), "main");
-        const actions = items.filter((item) => !item.separator).map((item) => item.action);
-        expect(actions).toContain("newBranchFrom");
-        expect(actions).toContain("updateBranch");
-        expect(actions).toContain("pushBranch");
-        expect(actions).toContain("renameBranch");
-        expect(actions).not.toContain("deleteBranch");
+    /** Reads a menu as action IDs with `|` for each separator, so order and grouping are visible. */
+    function layout(items: ReturnType<typeof getBranchMenuItems> | undefined): string[] {
+        return (items ?? []).map((item) => (item.separator ? "|" : item.action));
+    }
+
+    const upstream = makeBranch({ name: "origin/feature/x", isRemote: true, remote: "origin" });
+
+    it("orders a local branch's menu like JetBrains, with the tracked branch after Push", () => {
+        const items = getBranchMenuItems(
+            makeBranch({ name: "feature/x", upstream: "origin/feature/x", remote: "origin" }),
+            "main",
+            { upstream, isMac: true },
+        );
+
+        expect(layout(items)).toEqual([
+            "checkout",
+            "newBranchFrom",
+            "checkoutAndRebase",
+            "checkoutAndUpdate",
+            "|",
+            "compareWithCurrent",
+            "showDiffWithWorkingTree",
+            "|",
+            "rebaseCurrentOnto",
+            "mergeIntoCurrent",
+            "|",
+            "createWorktreeFromBranch",
+            "|",
+            "updateBranch",
+            "pushBranch",
+            "trackedBranch",
+            "|",
+            "renameBranch",
+            "deleteBranch",
+        ]);
+        const label = (action: string) => items.find((item) => item.action === action)?.label;
+        expect(label("compareWithCurrent")).toBe("Compare with 'main'");
+        expect(label("createWorktreeFromBranch")).toBe("New Worktree from 'feature/x'…");
+        expect(label("trackedBranch")).toBe("Tracked Branch 'origin/feature/x'");
+        expect(label("checkoutAndUpdate")).toBe("Checkout and Update");
+    });
+
+    it("gives the tracked-branch submenu the remote branch menu in JetBrains order", () => {
+        const items = getBranchMenuItems(
+            makeBranch({ name: "feature/x", upstream: "origin/feature/x", remote: "origin" }),
+            "main",
+            { upstream, isMac: true },
+        );
+        const tracked = items.find((item) => item.action === "trackedBranch");
+
+        expect(layout(tracked?.children)).toEqual([
+            "upstream:checkout",
+            "upstream:newBranchFrom",
+            "upstream:checkoutAndRebase",
+            "upstream:checkoutAndUpdate",
+            "|",
+            "upstream:compareWithCurrent",
+            "upstream:showDiffWithWorkingTree",
+            "|",
+            "upstream:rebaseCurrentOnto",
+            "upstream:mergeIntoCurrent",
+            "|",
+            "upstream:createWorktreeFromBranch",
+            "|",
+            "upstream:pullIntoCurrentWithRebase",
+            "upstream:pullIntoCurrentWithMerge",
+            "|",
+            "upstream:deleteBranch",
+        ]);
+        const worktree = tracked?.children?.find(
+            (item) => item.action === "upstream:createWorktreeFromBranch",
+        );
+        // JetBrains names the worktree after the local branch name, not the remote ref.
+        expect(worktree?.label).toBe("New Worktree from 'feature/x'…");
+        expect(parseUpstreamBranchAction("upstream:deleteBranch")).toBe("deleteBranch");
+        expect(parseUpstreamBranchAction("upstream:compareWithCurrent")).toBe("compareWithCurrent");
+        expect(parseUpstreamBranchAction("deleteBranch")).toBeUndefined();
+        expect(parseUpstreamBranchAction("upstream:runShell")).toBeUndefined();
+    });
+
+    it("shows no tracked-branch submenu without a resolved upstream branch", () => {
+        const items = getBranchMenuItems(
+            makeBranch({ name: "feature/gone", upstream: "origin/feature/gone", remote: "origin" }),
+            "main",
+            { isMac: true },
+        );
+        expect(layout(items)).not.toContain("trackedBranch");
+        expect(layout(items), "updating needs the upstream ref").not.toContain("checkoutAndUpdate");
+    });
+
+    it("builds the current branch's menu without checkout, rebase, merge or delete", () => {
+        const items = getBranchMenuItems(
+            makeBranch({
+                isCurrent: true,
+                name: "main",
+                upstream: "origin/main",
+                remote: "origin",
+            }),
+            "main",
+            { upstream: makeBranch({ name: "origin/main", isRemote: true, remote: "origin" }) },
+        );
+
+        expect(layout(items)).toEqual([
+            "newBranchFrom",
+            "|",
+            "updateBranch",
+            "pushBranch",
+            "trackedBranch",
+            "|",
+            "renameBranch",
+        ]);
+        // Checking out the current branch's own remote would only re-check-out the current branch.
+        expect(layout(items.find((item) => item.action === "trackedBranch")?.children)).toEqual([
+            "upstream:newBranchFrom",
+            "|",
+            "upstream:compareWithCurrent",
+            "upstream:showDiffWithWorkingTree",
+            "|",
+            "upstream:rebaseCurrentOnto",
+            "upstream:mergeIntoCurrent",
+            "|",
+            "upstream:createWorktreeFromBranch",
+            "|",
+            "upstream:pullIntoCurrentWithRebase",
+            "upstream:pullIntoCurrentWithMerge",
+            "|",
+            "upstream:deleteBranch",
+        ]);
 
         const iconMarkup = (action: string): string => {
             const item = items.find((item) => item.action === action);
@@ -88,19 +211,92 @@ describe("branch menu", () => {
         expect(iconMarkup("pushBranch")).toContain("M8 1l3.35 3.35");
     });
 
-    it("builds remote-branch menu with delete and without rename/push", () => {
+    it("builds a remote branch's menu without Update, Push or Rename", () => {
         const items = getBranchMenuItems(
-            makeBranch({ name: "origin/feature/test", isRemote: true }),
+            makeBranch({ name: "origin/feature/test", isRemote: true, remote: "origin" }),
             "main",
         );
-        const actions = items.filter((item) => !item.separator).map((item) => item.action);
-        expect(actions).toContain("deleteBranch");
-        expect(actions).not.toContain("pushBranch");
-        expect(actions).not.toContain("renameBranch");
-        expect(actions[actions.length - 1]).toBe("createWorktreeFromBranch");
+
+        expect(layout(items)).toEqual([
+            "checkout",
+            "newBranchFrom",
+            "checkoutAndRebase",
+            "checkoutAndUpdate",
+            "|",
+            "compareWithCurrent",
+            "showDiffWithWorkingTree",
+            "|",
+            "rebaseCurrentOnto",
+            "mergeIntoCurrent",
+            "|",
+            "createWorktreeFromBranch",
+            "|",
+            "pullIntoCurrentWithRebase",
+            "pullIntoCurrentWithMerge",
+            "|",
+            "deleteBranch",
+        ]);
+        const label = (action: string) => items.find((item) => item.action === action)?.label;
+        expect(label("pullIntoCurrentWithRebase")).toBe("Pull into 'main' Using Rebase");
+        expect(label("pullIntoCurrentWithMerge")).toBe("Pull into 'main' Using Merge");
     });
 
-    it("shows Open Worktree only for branches checked out in another worktree", () => {
+    it("offers Checkout and Update on a remote branch only when its local branch can take it", () => {
+        const remote = makeBranch({
+            name: "origin/feature/test",
+            isRemote: true,
+            remote: "origin",
+        });
+        const offered = (local?: Branch) =>
+            layout(
+                getBranchMenuItems(remote, "main", {
+                    localBranch: (name) => (name === local?.name ? local : undefined),
+                }),
+            ).includes("checkoutAndUpdate");
+
+        expect(offered(), "a missing local branch is created").toBe(true);
+        expect(offered(makeBranch({ name: "feature/test", upstream: "origin/feature/test" }))).toBe(
+            true,
+        );
+        expect(
+            offered(makeBranch({ name: "feature/test", upstream: "upstream/feature/test" })),
+            "a same-name branch that tracks something else",
+        ).toBe(false);
+        expect(offered(makeBranch({ name: "feature/test" })), "an untracked same-name branch").toBe(
+            false,
+        );
+        expect(
+            offered(
+                makeBranch({
+                    name: "feature/test",
+                    upstream: "origin/feature/test",
+                    isCheckedOutInWorktree: true,
+                    isCurrentWorktree: false,
+                    worktreePath: "/linked",
+                }),
+            ),
+            "a branch checked out in another worktree",
+        ).toBe(false);
+    });
+
+    it("labels JetBrains shortcuts per platform", () => {
+        const branch = makeBranch({ name: "feature/x" });
+        const hints = (isMac: boolean) =>
+            Object.fromEntries(
+                getBranchMenuItems(branch, "main", { isMac })
+                    .filter((item) => item.hint)
+                    .map((item) => [item.action, item.hint]),
+            );
+
+        expect(hints(true)).toEqual({ pushBranch: "⇧⌘K", renameBranch: "F2", deleteBranch: "⌫" });
+        expect(hints(false)).toEqual({
+            pushBranch: "Ctrl+Shift+K",
+            renameBranch: "F2",
+            deleteBranch: "Delete",
+        });
+    });
+
+    it("puts Open Worktree in the worktree slot for a branch checked out in another worktree", () => {
         const checkedOutElsewhere = getBranchMenuItems(
             makeBranch({
                 name: "feature/worktree",
@@ -109,9 +305,7 @@ describe("branch menu", () => {
                 worktreePath: "/repo-feature",
             }),
             "main",
-        )
-            .filter((item) => !item.separator)
-            .map((item) => item.action);
+        );
         const checkedOutHere = getBranchMenuItems(
             makeBranch({
                 name: "main",
@@ -121,35 +315,26 @@ describe("branch menu", () => {
                 worktreePath: "/repo",
             }),
             "main",
-        )
-            .filter((item) => !item.separator)
-            .map((item) => item.action);
+        );
 
-        expect(checkedOutElsewhere[0]).toBe("openWorktree");
-        expect(checkedOutElsewhere).not.toContain("renameBranch");
-        expect(checkedOutElsewhere).not.toContain("deleteBranch");
-        expect(checkedOutHere).not.toContain("openWorktree");
-    });
-
-    it("shows Create Worktree only for branches not already checked out in a worktree", () => {
-        const freeBranch = getBranchMenuItems(makeBranch({ name: "feature/free" }), "main")
-            .filter((item) => !item.separator)
-            .map((item) => item.action);
-        const checkedOutElsewhere = getBranchMenuItems(
-            makeBranch({
-                name: "feature/worktree",
-                isCheckedOutInWorktree: true,
-                isCurrentWorktree: false,
-                worktreePath: "/repo-feature",
-            }),
-            "main",
-        )
-            .filter((item) => !item.separator)
-            .map((item) => item.action);
-
-        expect(freeBranch).toContain("createWorktreeFromBranch");
-        expect(freeBranch[freeBranch.length - 1]).toBe("createWorktreeFromBranch");
-        expect(checkedOutElsewhere).not.toContain("createWorktreeFromBranch");
+        expect(layout(checkedOutElsewhere)).toEqual([
+            "checkout",
+            "newBranchFrom",
+            "checkoutAndRebase",
+            "|",
+            "compareWithCurrent",
+            "showDiffWithWorkingTree",
+            "|",
+            "rebaseCurrentOnto",
+            "mergeIntoCurrent",
+            "|",
+            "openWorktree",
+            "|",
+            "updateBranch",
+            "pushBranch",
+        ]);
+        expect(layout(checkedOutHere)).not.toContain("openWorktree");
+        expect(layout(checkedOutHere)).not.toContain("createWorktreeFromBranch");
     });
 
     it("trims long branch names in menu labels", () => {

@@ -1,31 +1,31 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { WorkingFile } from "../../../../types";
-import type { TreeEntry, TreeFolder } from "../../shared/fileTree";
+import type { TreeEntry, TreeFolder } from "../fileTree";
 import {
     FileTreeRows,
     TreeFileRow,
     TreeFolderRow,
     type FileTreeRowsProps,
-} from "../../shared/components/FileTreeRows";
-import { JETBRAINS_UI } from "../../shared/tokens";
+    type TreeRowFile,
+} from "./FileTreeRows";
+import { JETBRAINS_UI } from "../tokens";
 
 const ROW_HEIGHT = JETBRAINS_UI.size.treeRowHeight;
 const OVERSCAN = 10;
 export const VIRTUAL_THRESHOLD = 200;
 
-interface VisibleRow {
-    entry: TreeEntry<WorkingFile>;
+interface VisibleRow<F> {
+    entry: TreeEntry<F>;
     depth: number;
 }
 
 /** Flattens only expanded rows while retaining the existing tree order and indentation. */
-export function visibleCommitRows(
-    entries: readonly TreeEntry<WorkingFile>[],
+export function visibleTreeRows<F>(
+    entries: readonly TreeEntry<F>[],
     expanded: (path: string) => boolean,
     depth = 0,
-): VisibleRow[] {
-    const rows: VisibleRow[] = [];
-    const append = (children: readonly TreeEntry<WorkingFile>[], level: number): void => {
+): VisibleRow<F>[] {
+    const rows: VisibleRow<F>[] = [];
+    const append = (children: readonly TreeEntry<F>[], level: number): void => {
         for (const entry of children) {
             rows.push({ entry, depth: level });
             if (entry.type === "folder" && expanded(entry.path)) append(entry.children, level + 1);
@@ -35,7 +35,7 @@ export function visibleCommitRows(
     return rows;
 }
 
-/** Uses the commit area's existing scroller instead of nesting another scrolling surface. */
+/** Uses the surrounding scroller instead of nesting another scrolling surface. */
 function scrollParent(element: HTMLElement): HTMLElement {
     let parent = element.parentElement;
     while (parent) {
@@ -45,9 +45,8 @@ function scrollParent(element: HTMLElement): HTMLElement {
     return element.parentElement ?? element;
 }
 
-function fileCount(folder: TreeFolder<WorkingFile>): number {
-    const descendants = (folder as TreeFolder<WorkingFile> & { descendantFiles?: WorkingFile[] })
-        .descendantFiles;
+function fileCount<F>(folder: TreeFolder<F>): number {
+    const descendants = (folder as TreeFolder<F> & { descendantFiles?: F[] }).descendantFiles;
     if (descendants) return descendants.length;
     return folder.children.reduce(
         (count, child) => count + (child.type === "file" ? 1 : fileCount(child)),
@@ -56,16 +55,18 @@ function fileCount(folder: TreeFolder<WorkingFile>): number {
 }
 
 /**
- * Bounds large commit trees; small trees retain the original DOM and pixel layout unless
- * `virtualize` says the panel around them is large.
+ * Bounds large file trees; small trees retain the original DOM and pixel layout unless
+ * `virtualize` says the panel around them is large. Rows are windowed against the nearest
+ * scrolling ancestor.
  */
-export function VirtualFileTreeRows({
+export function VirtualFileTreeRows<F extends TreeRowFile>({
     virtualize = false,
+    testId = "virtual-commit-tree",
     ...props
-}: FileTreeRowsProps<WorkingFile> & { virtualize?: boolean }): React.ReactElement {
+}: FileTreeRowsProps<F> & { virtualize?: boolean; testId?: string }): React.ReactElement {
     const root = useRef<HTMLDivElement>(null);
     const rows = useMemo(
-        () => visibleCommitRows(props.entries, props.isDirectoryExpanded, props.depth),
+        () => visibleTreeRows(props.entries, props.isDirectoryExpanded, props.depth),
         [props.depth, props.entries, props.isDirectoryExpanded],
     );
     const [windowRange, setWindowRange] = useState({ start: 0, end: 40 });
@@ -124,8 +125,10 @@ export function VirtualFileTreeRows({
             if (entry?.type === "folder") props.onToggleDirectory(entry.path);
             else if (entry?.type === "file") {
                 const wiring = props.fileWiring(entry.file, rows[current].depth);
-                if (event.key === " ") wiring.onToggleCheck?.(entry.file.path);
-                else (wiring.onActivate ?? wiring.onSelect)();
+                if (event.key !== " ") (wiring.onActivate ?? wiring.onSelect)();
+                else if (wiring.onToggleCheck) wiring.onToggleCheck(entry.file.path);
+                // A row without a checkbox selects on Space, as the row itself does.
+                else wiring.onSelect();
             }
             return;
         }
@@ -162,7 +165,7 @@ export function VirtualFileTreeRows({
     return (
         <div
             ref={root}
-            data-testid="virtual-commit-tree"
+            data-testid={testId}
             style={{ height: rows.length * ROW_HEIGHT, position: "relative" }}
             onKeyDownCapture={onKeyDown}
         >

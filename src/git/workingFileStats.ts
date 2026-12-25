@@ -104,8 +104,14 @@ function workingFileStatsLiteralPaths(files: readonly WorkingFile[]): Set<string
     );
 }
 
-/** Parses literal NUL numstat output, including rename source and destination fields. */
-function parseNulNumstat(output: string): Map<string, { additions: number; deletions: number }> {
+/**
+ * Parses literal NUL numstat output, including rename source and destination fields.
+ *
+ * Keys are destination paths; binary files (`-`) count as zero lines.
+ */
+export function parseNulNumstat(
+    output: string,
+): Map<string, { additions: number; deletions: number }> {
     const values = new Map<string, { additions: number; deletions: number }>();
     const fields = output.split("\0");
     for (let index = 0; index < fields.length; index++) {

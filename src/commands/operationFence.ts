@@ -38,6 +38,9 @@ export const COMMIT_ACTION_FENCE_DECISIONS = {
 export const BRANCH_COMMAND_FENCE_DECISIONS: Readonly<Record<string, boolean | undefined>> = {
     "intelligit.checkout": true,
     "intelligit.checkoutAndRebase": true,
+    "intelligit.checkoutAndUpdate": true,
+    "intelligit.pullIntoCurrentWithRebase": true,
+    "intelligit.pullIntoCurrentWithMerge": true,
     "intelligit.rebaseCurrentOnto": true,
     "intelligit.mergeIntoCurrent": true,
     "intelligit.updateBranch": true,
@@ -49,6 +52,7 @@ export const BRANCH_COMMAND_FENCE_DECISIONS: Readonly<Record<string, boolean | u
     "intelligit.worktree.create": false,
     "intelligit.newBranchFrom": false,
     "intelligit.pushBranch": false,
+    "intelligit.showDiffWithWorkingTree": false,
 };
 
 /**

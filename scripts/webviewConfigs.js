@@ -13,6 +13,10 @@ const WEBVIEW_CONFIGS = [
     { entry: "react/diff-viewer/DiffViewerApp", out: "webview-diffviewer" },
     { entry: "react/file-history/FileHistoryApp", out: "webview-filehistory" },
     {
+        entry: "react/branch-worktree-diff/BranchWorkingTreeDiffApp",
+        out: "webview-branchworktreediff",
+    },
+    {
         entry: "react/merge-conflicts-session/MergeConflictSessionApp",
         out: "webview-mergeconflictsession",
     },

@@ -66,6 +66,7 @@ import {
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
 import type { RefreshService } from "../views/RefreshService";
+import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
 
 /**
@@ -665,6 +666,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
         createWorktree: (opts) => deps.worktreeService.createWorktree(opts).then(() => undefined),
         openConflictSession: deps.openConflictSession,
         refreshConflictUi: () => deps.refreshService().refreshConflictUi(),
+        showDiffWithWorkingTree: (branch) =>
+            openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
     });
 
     for (const cmd of branchCommands) {
@@ -722,6 +725,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                             else await deps.refreshService().refreshCommitPanels();
                         },
                         publishBranch: () => publishRepository(deps, repoRoot),
+                        showDiffWithWorkingTree: (branch) =>
+                            openBranchWorkingTreeDiff(deps.context.extensionUri, repoRoot, branch),
                     }).find((entry) => entry.id === cmd.id);
                     if (
                         BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
@@ -746,6 +751,23 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
             }),
         );
     }
+}
+
+/**
+ * Finds a command payload's branch in a fresh branch list. A payload that names its kind is matched
+ * on name and kind, so a local branch named like a remote branch (`origin/main`) is never taken for
+ * it; a bare name keeps the name-only lookup.
+ */
+export function findPayloadBranch(
+    branches: readonly Branch[],
+    branchesByName: ReadonlyMap<string, Branch>,
+    value: (Pick<Branch, "name"> & Partial<Pick<Branch, "isRemote">>) | string,
+): Branch | undefined {
+    if (typeof value === "string") return branchesByName.get(value);
+    if (typeof value?.isRemote !== "boolean") return branchesByName.get(value?.name);
+    return branches.find(
+        (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
+    );
 }
 
 /** Resolves the originating panel's trusted root before any prompt, gate or Git mutation. */
@@ -786,8 +808,7 @@ async function runScopedBranchCommand(
             branchNames?: string[];
         };
         const resolveBranch = (value: Branch | string): Branch => {
-            const name = typeof value === "string" ? value : value?.name;
-            const branch = branchesByName.get(name);
+            const branch = findPayloadBranch(currentBranches, branchesByName, value);
             if (!branch)
                 throw new Error(
                     vscode.l10n.t(
@@ -823,6 +844,8 @@ async function runScopedBranchCommand(
             },
             refreshRepository: refresh,
             publishBranch: () => publishRepository(deps, repositoryRoot),
+            showDiffWithWorkingTree: (branch) =>
+                openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {

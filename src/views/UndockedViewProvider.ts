@@ -16,6 +16,11 @@ import { captureWebview } from "../e2e/webviewCapture";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import {
+    historyFilterRevision,
+    isBranchHistoryFilter,
+    resolveBranchSelections,
+} from "../git/branchRefs";
+import {
     type CommitMessageGenerationHost,
     CommitMessageGenerationCoordinator,
 } from "../ai/commitMessageGenerationCoordinator";
@@ -51,11 +56,7 @@ import { getErrorMessage } from "../utils/errors";
 import { postWebviewMessage } from "./webviewDelivery";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertValidBranchName } from "../utils/gitRefs";
-import {
-    isBranchAction,
-    isCommitAction,
-    isWorktreeAction,
-} from "../webviews/protocol/commitGraphTypes";
+import { isCommitAction, isWorktreeAction } from "../webviews/protocol/commitGraphTypes";
 import type {
     Branch,
     Commit,
@@ -66,7 +67,7 @@ import type {
     WorkingFile,
 } from "../types";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     WorktreeAction,
 } from "../webviews/protocol/commitGraphTypes";
@@ -107,7 +108,8 @@ import {
     assertRowRepository,
     assertShelfId,
     assertString,
-    clickedHash,
+    readBranchActionRequest,
+    readBranchSelection,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -137,6 +139,8 @@ import {
 } from "./panelFileActions";
 import { abortMergeWithConfirmation } from "./mergeAbort";
 import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
+import { CommitCompareController } from "./commitCompareSession";
+import { startAsync } from "../utils/concurrency";
 import {
     NativeCommitInputBridge,
     type NativeCommitInputBridgeOptions,
@@ -266,6 +270,16 @@ export class UndockedViewProvider {
     private requestSeq = 0;
     private repositorySwitchSeq = 0;
     private readonly PAGE_SIZE = 500;
+    /** "Compare with Current": while active, the graph's pages are the compared commits. */
+    private readonly compare = new CommitCompareController({
+        git: () => this.gitOps,
+        branches: () => this.branches,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
+    });
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
     private selectedCommitDetail: CommitDetail | null = null;
@@ -310,11 +324,7 @@ export class UndockedViewProvider {
     // Event emitters
     private readonly _onCommitSelected = new vscode.EventEmitter<string>();
     readonly onCommitSelected = this._onCommitSelected.event;
-    private readonly _onBranchAction = new vscode.EventEmitter<{
-        action: BranchAction;
-        branchName: string;
-        seenHash?: string;
-    }>();
+    private readonly _onBranchAction = new vscode.EventEmitter<BranchActionRequest>();
     readonly onBranchAction = this._onBranchAction.event;
 
     private readonly _onDeleteBranches = new vscode.EventEmitter<Branch[]>();
@@ -689,6 +699,7 @@ export class UndockedViewProvider {
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
         this.ciBisectRuns.dispose();
+        this.compare.reset();
         this.filterText = "";
         this.offset = 0;
         this.loadingMore = false;
@@ -699,6 +710,7 @@ export class UndockedViewProvider {
     setBranches(branches: Branch[], worktrees: GitWorktree[] = []): void {
         this.branches = branches;
         this.worktrees = worktrees;
+        this.compare.branchesChanged();
         // Cache-only until a panel exists -- see `CommitGraphViewProvider.setBranches` for why an
         // unawaited asynchronous send still reaches a panel that opens in the meantime, and why
         // the webview cannot have received such a post.
@@ -720,6 +732,7 @@ export class UndockedViewProvider {
         if (!shouldContinue()) return false;
         this.branches = data.branches;
         this.worktrees = data.worktrees ?? [];
+        this.compare.branchesChanged();
         await this.sendBranches(shouldContinue);
         return shouldContinue();
     }
@@ -1139,6 +1152,9 @@ export class UndockedViewProvider {
             "deleteBranches",
             "worktreeAction",
             "commitAction",
+            "compareWithCurrent",
+            "swapCompare",
+            "closeCompare",
         ].includes(msg.type);
         if (
             [
@@ -1246,6 +1262,7 @@ export class UndockedViewProvider {
                 this.sendRepositories();
                 await this.iconTheme.initIconThemeData();
                 await this.sendBranches();
+                this.compare.repost();
                 await this.loadInitial();
                 this.postCommitDetailState();
                 await this.refreshCommitPanelData();
@@ -1271,6 +1288,7 @@ export class UndockedViewProvider {
                 break;
             case "filterBranch":
                 this.currentBranch = assertNullableString(msg.branch, "branch");
+                this.compare.leave();
                 this.commitCheckDemandSeq += 1;
                 this.filterText = "";
                 this.postToWebview({
@@ -1280,17 +1298,15 @@ export class UndockedViewProvider {
                 await this.loadInitial();
                 break;
             case "branchAction":
-                if (!isBranchAction(assertString(msg.action, "action"))) {
-                    throw new Error("Invalid branch action received from webview.");
-                }
-                this._onBranchAction.fire({
-                    action: msg.action,
-                    branchName: assertString(msg.branchName, "branchName"),
-                    seenHash: clickedHash(msg.seenHash),
-                });
+                this._onBranchAction.fire(readBranchActionRequest(msg));
                 break;
             case "deleteBranches":
                 this._onDeleteBranches.fire(this.assertBranchSelection(msg));
+                break;
+            case "compareWithCurrent":
+            case "swapCompare":
+            case "closeCompare":
+                await this.compare.handleMessage(msg);
                 break;
             case "worktreeAction":
                 if (!isWorktreeAction(assertString(msg.action, "action"))) {
@@ -1914,21 +1930,16 @@ export class UndockedViewProvider {
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
-        if (this.currentBranch && !this.branches.some((b) => b.name === this.currentBranch)) {
+        if (this.currentBranch && !isBranchHistoryFilter(this.branches, this.currentBranch)) {
             this.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
         }
         try {
             // Stale-request guard must run after both async reads settle.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
-                    this.filterText || undefined,
-                    0,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(0),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq || !shouldContinue()) return;
             this.offset = commits.length;
@@ -1936,7 +1947,7 @@ export class UndockedViewProvider {
             this.postToWebview({
                 type: "loadCommits",
                 commits,
-                hasMore: commits.length >= this.PAGE_SIZE,
+                hasMore,
                 append: false,
                 unpushedHashes,
             });
@@ -1957,14 +1968,9 @@ export class UndockedViewProvider {
         try {
             // Pagination guard must compare the captured request after async reads settle.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    this.currentBranch ?? undefined,
-                    this.filterText || undefined,
-                    this.offset,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(this.offset),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId !== this.requestSeq) return;
             this.offset += commits.length;
@@ -1972,7 +1978,7 @@ export class UndockedViewProvider {
             this.postToWebview({
                 type: "loadCommits",
                 commits,
-                hasMore: commits.length >= this.PAGE_SIZE,
+                hasMore,
                 append: true,
                 unpushedHashes,
             });
@@ -1987,6 +1993,18 @@ export class UndockedViewProvider {
             }
         }
     }
+    /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
+    private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
+        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
+            this.gitOps.getLog(
+                this.PAGE_SIZE,
+                historyFilterRevision(this.branches, this.currentBranch),
+                this.filterText || undefined,
+                offset,
+            ),
+        );
+    }
+
     /** Stores the current text filter, invalidates viewport demand, and reloads page one. */
     private async filterByText(text: string): Promise<void> {
         this.commitCheckDemandSeq += 1;
@@ -2127,49 +2145,22 @@ export class UndockedViewProvider {
     /**
      * Validates bulk branch-delete selections from the undocked webview before host dispatch.
      *
-     * Branch names are resolved through the latest host-owned snapshot so forged webview
+     * Branch names and row kinds are resolved through the latest host-owned snapshot so forged webview
      * payloads cannot alter local/remote metadata before command dispatch.
      */
     private assertBranchSelection(msg: { branches?: unknown; branchNames?: unknown }): Branch[] {
         const field = Array.isArray(msg.branches) ? "branches" : "branchNames";
-        const names = Array.isArray(msg.branches)
-            ? msg.branches.map((item, index) =>
-                  this.assertBranchObjectName(item, `branches[${index}]`),
-              )
-            : this.assertBranchNames(msg.branchNames, "branchNames");
-        return this.resolveBranchSelection(names, field).map((branch, index) => ({
-            ...branch,
-            seenHash: clickedHash(
-                (msg.branches as { hash?: unknown }[] | undefined)?.[index]?.hash,
-            ),
-        }));
-    }
-
-    /** Resolves validated branch names to the provider's latest trusted branch rows. */
-    private resolveBranchSelection(names: string[], field: string): Branch[] {
-        if (names.length === 0) {
+        const selections = Array.isArray(msg.branches)
+            ? msg.branches.map((item, index) => readBranchSelection(item, `branches[${index}]`))
+            : this.assertBranchNames(msg.branchNames, "branchNames").map((name) => ({ name }));
+        if (selections.length === 0) {
             throw new Error(`Expected at least one branch for '${field}'.`);
         }
-        const branchesByName = new Map(this.branches.map((branch) => [branch.name, branch]));
-        const selected = names
-            .map((name) => branchesByName.get(name))
-            .filter((branch): branch is Branch => Boolean(branch));
-        if (selected.length !== names.length) {
-            const found = new Set(selected.map((branch) => branch.name));
-            const missing = names.filter((name) => !found.has(name));
+        const { selected, missing } = resolveBranchSelections(this.branches, selections);
+        if (missing.length > 0) {
             throw new Error(`Unknown branch name(s) for '${field}': ${missing.join(", ")}`);
         }
         return selected;
-    }
-
-    /** Reads and validates only the selector name from an untrusted webview branch row. */
-    private assertBranchObjectName(value: unknown, field: string): string {
-        if (!value || typeof value !== "object") {
-            throw new Error(`Expected branch object for '${field}'.`);
-        }
-        const name = assertString((value as { name?: unknown }).name, `${field}.name`);
-        assertValidBranchName(name);
-        return name;
     }
 
     private assertBranchNames(value: unknown, field: string): string[] {

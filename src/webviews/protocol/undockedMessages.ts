@@ -10,6 +10,7 @@ import type {
     OutboundMessage as CommitPanelOutbound,
 } from "./commitPanelMessages";
 import type { CommitGraphInbound } from "./commitGraphTypes";
+import type { CommitCompareOutbound } from "./commitCompare";
 import type {
     CancelCiBisectMessage,
     CancelCommitCiDetailMessage,
@@ -148,6 +149,8 @@ type GraphOutbound =
           action: BranchAction;
           /** Branch name from the latest graph branch snapshot. */
           branchName: string;
+          /** Whether `branchName` names a remote-tracking branch rather than a local one. */
+          isRemote: boolean;
           /** Commit the row showed; a delete on the server is refused when it is no longer there. */
           seenHash?: string;
       }
@@ -235,6 +238,10 @@ type GraphOutbound =
     | StartCiBisectMessage
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
+    | (CommitCompareOutbound & {
+          /** Repository whose rows the comparison request came from. */
+          repositoryRoot: string;
+      })
     | {
           /** Command requesting the controller to return IntelliGit to docked views. */
           type: "dock";

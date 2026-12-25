@@ -6,6 +6,7 @@ import type {
     PullUpdateContext,
     PullUpdateRefusal,
     PullUpdateResult,
+    PullUpdateSource,
     PullUpdateStrategy,
 } from "../git/updateWithLocalChanges";
 import { readPullUpdateStrategy } from "../services/updateStrategy";
@@ -33,6 +34,7 @@ import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertStashIndex } from "../git/operationSupport";
 import {
     assertNumber,
+    assertBoolean,
     assertRepoPathArray,
     assertShelfChangeId,
     assertShelfGeneration,
@@ -90,6 +92,9 @@ function pullRefusalMessage(reason: PullUpdateRefusal): string {
         unborn: vscode.l10n.t("Create the first commit and configure an upstream before pulling."),
         "no-upstream": vscode.l10n.t(
             "The current branch has no upstream. Publish it or configure tracking before pulling.",
+        ),
+        "upstream-gone": vscode.l10n.t(
+            "The current branch's upstream no longer exists on the remote. Publish the branch again or configure tracking before pulling.",
         ),
         "active-operation": vscode.l10n.t(
             "Finish or abort the current Git operation before pulling.",
@@ -189,10 +194,18 @@ function reportPullOutcome(result: PullUpdateResult): void {
     }
 }
 
-type PullActionDeps = Pick<
+/** Repository-bound services one Pull uses; every member must target the clicked repository. */
+export type PanelPullDeps = Pick<
     CommitPanelActionDeps,
     "gitOps" | "refreshData" | "refreshGraphData" | "fireWorkingTreeChanged" | "openConflictSession"
 >;
+
+/** What one Pull integrates and how. The defaults are a plain Pull of the current upstream. */
+export interface PanelPullRequest {
+    source?: PullUpdateSource;
+    /** Fixed by the action, as in Pull into … Using Rebase; otherwise `intelligit.updateStrategy`. */
+    strategy?: PullUpdateStrategy;
+}
 
 /** Obtains explicit consent only before mutations, clearly naming the captured repository and branch. */
 async function confirmPullLocalChanges(context: PullUpdateContext): Promise<boolean> {
@@ -212,31 +225,41 @@ async function confirmPullLocalChanges(context: PullUpdateContext): Promise<bool
     );
 }
 
-/** Owns Pull's consent and presentation; every dependency must already be bound to the clicked repository. */
-async function pullFromPanel(deps: PullActionDeps): Promise<void> {
+/** Whether Pull ran its transaction and refreshed the views, or stopped before changing anything. */
+export type PanelPullOutcome = "refreshed" | "not-started";
+
+/**
+ * Owns Pull's consent and presentation; every dependency must already be bound to the clicked
+ * repository. Once the transaction has run, the views refresh once whatever its outcome.
+ */
+export async function pullFromPanel(
+    deps: PanelPullDeps,
+    request: PanelPullRequest = {},
+): Promise<PanelPullOutcome> {
     const gitOps = deps.gitOps;
-    const preparation = await gitOps.preparePullWithLocalChanges();
+    const preparation = await gitOps.preparePullWithLocalChanges(request.source);
     if (preparation.kind !== "ready") {
         reportPullOutcome(preparation);
-        return;
+        return "not-started";
     }
     const context = preparation.context;
     let strategy: PullUpdateStrategy;
     try {
-        strategy = await readPullUpdateStrategy(context.repositoryRoot);
+        strategy = request.strategy ?? (await readPullUpdateStrategy(context.repositoryRoot));
     } catch (error) {
         void vscode.window.showErrorMessage(
             vscode.l10n.t("Pull could not start: {message}", { message: getErrorMessage(error) }),
         );
-        return;
+        return "not-started";
     }
-    if (context.dirty && !(await confirmPullLocalChanges(context))) return;
+    if (context.dirty && !(await confirmPullLocalChanges(context))) return "not-started";
     const run = (saveLocalChanges: boolean): Promise<PullUpdateResult> =>
         runWithNotificationProgress(vscode.l10n.t("Pulling..."), async (progress) =>
             gitOps.pullPreservingLocalChanges({
                 expected: context,
                 saveLocalChanges,
                 strategy,
+                ...(request.source ? { source: request.source } : {}),
                 onProgress: (phase) =>
                     progress.report({
                         message: {
@@ -251,17 +274,17 @@ async function pullFromPanel(deps: PullActionDeps): Promise<void> {
     try {
         result = await run(context.dirty);
         if (result.kind === "confirmation-required") {
-            if (!(await confirmPullLocalChanges(result.context))) return;
+            if (!(await confirmPullLocalChanges(result.context))) return "not-started";
             result = await run(true);
         }
     } catch (error) {
         void vscode.window.showErrorMessage(
             vscode.l10n.t("Pull could not start: {message}", { message: getErrorMessage(error) }),
         );
-        return;
+        return "not-started";
     }
     reportPullOutcome(result);
-    if (result.kind === "refused" || result.kind === "confirmation-required") return;
+    if (result.kind === "refused" || result.kind === "confirmation-required") return "not-started";
     try {
         await deps.refreshData();
         await deps.refreshGraphData?.();
@@ -290,6 +313,7 @@ async function pullFromPanel(deps: PullActionDeps): Promise<void> {
             );
         }
     }
+    return "refreshed";
 }
 
 /**
@@ -841,11 +865,6 @@ async function assertExistingChangeIds(
     return changeIds;
 }
 
-function assertBoolean(value: unknown, field: string): boolean {
-    if (typeof value !== "boolean") throw new Error(`Expected boolean for '${field}'.`);
-    return value;
-}
-
 function assertUnshelveMode(value: unknown): "flattened" | "exactState" {
     if (value === "flattened" || value === "exactState") return value;
     throw new Error("Invalid shelf unshelve mode received from webview.");
@@ -1107,7 +1126,10 @@ export async function runGitOperationFromPanel(
     operation: CommitPanelGitOperation,
     force: boolean = false,
 ): Promise<void> {
-    if (operation === "pull") return pullFromPanel(deps);
+    if (operation === "pull") {
+        await pullFromPanel(deps);
+        return;
+    }
     if (operation === "sync" && (await warnIfUncommittedChanges(deps.gitOps))) {
         return;
     }

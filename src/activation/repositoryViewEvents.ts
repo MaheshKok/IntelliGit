@@ -3,9 +3,10 @@ import { controlTargetHistoryWithConfirmation } from "../views/targetHistoryCont
 import * as vscode from "vscode";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
+import { resolveBranchSelections, toBranchSelection } from "../git/branchRefs";
 import type { Branch, GitWorktree } from "../types";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     CommitGraphInbound,
     WorktreeAction,
@@ -43,17 +44,6 @@ export interface CommitFileDiffDeps {
 }
 
 type BranchDeleteSelection = Array<Branch | string>;
-
-/** Extracts a branch name from current and legacy bulk-delete event payloads. */
-function getBranchSelectionName(branch: Branch | string): string {
-    return typeof branch === "string" ? branch : branch.name;
-}
-
-/** The commit the user saw at the branch `name` of a bulk selection. */
-export function seenHashIn(selection: BranchDeleteSelection, name: string): string | undefined {
-    return selection.find((item): item is Branch => typeof item !== "string" && item.name === name)
-        ?.seenHash;
-}
 
 /**
  * Shared callback used by repository-backed views to open a commit-scoped file diff.
@@ -209,21 +199,19 @@ export function registerRepositoryViewEvents(
     /**
      * Forwards view-originated branch actions through registered VS Code commands.
      *
-     * Only the name and the commit the row showed are passed on: the command looks the branch
-     * up in Git before it acts and reports one that is missing.
+     * Only the name, the kind and the commit the row showed are passed on: the command looks the branch up in Git before it
+     * acts and reports one that is missing. The kind keeps a local branch named like a remote
+     * branch (`origin/main`) apart from it.
      */
     const forwardBranchAction = ({
         action,
         branchName,
+        isRemote,
         seenHash,
-    }: {
-        action: BranchAction;
-        branchName: string;
-        seenHash?: string;
-    }): void => {
+    }: BranchActionRequest): void => {
         void vscode.commands
             .executeCommand(`intelligit.${action}`, {
-                branch: { name: branchName, seenHash },
+                branch: { name: branchName, isRemote, seenHash },
                 repositoryRoot: getRepoRoot(),
             })
             .then(undefined, (error) => {
@@ -242,14 +230,12 @@ export function registerRepositoryViewEvents(
      * forged webview payloads are rejected before Git operations run.
      */
     const forwardDeleteBranches = (branches: BranchDeleteSelection): void => {
-        const requestedNames = Array.from(new Set(branches.map(getBranchSelectionName)));
-        const selected = requestedNames
-            .map((name) => getCurrentBranches().find((branch) => branch.name === name))
-            .filter((branch): branch is Branch => Boolean(branch))
-            .map((branch) => ({ ...branch, seenHash: seenHashIn(branches, branch.name) }));
-        if (selected.length !== requestedNames.length) {
-            const found = new Set(selected.map((branch) => branch.name));
-            const missing = requestedNames.filter((name) => !found.has(name));
+        // A row's kind keeps a local branch named like a remote branch (`origin/main`) apart.
+        const { selected, missing } = resolveBranchSelections(
+            getCurrentBranches(),
+            branches.map(toBranchSelection),
+        );
+        if (missing.length > 0) {
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Cannot delete missing branch(es): {branches}", {
                     branches: missing.join(", "),

@@ -164,6 +164,7 @@ const defaultExecutorRunImpl = async (args: string[]) => {
     if (args[0] === "bisect") throw new Error("not bisecting");
     if (args[0] === "symbolic-ref") return "refs/heads/main";
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return "main";
+    if (args[1] === "--abbrev-ref=strict") return args[2].replace(/^refs\/(heads|remotes)\//, "");
     if (args[0] === "rev-parse" && args[2]?.startsWith("refs/heads/")) return FULL_HASH;
     if (args[0] === "rev-parse" && args[1] === "--verify") return PARENT_OID;
     if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD_OID;
@@ -346,7 +347,11 @@ class MockCommitGraphViewProvider {
     static readonly sidebarViewType = "intelligit.sidebarGraph";
     private commitSelectedEmitter = new MockEventEmitter<string>();
     private branchFilterEmitter = new MockEventEmitter<string | null>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private deleteBranchesEmitter = new MockEventEmitter<Array<{ name: string } | string>>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
@@ -422,7 +427,7 @@ class MockCommitGraphViewProvider {
         this.branchFilterEmitter.fire(value);
     }
     /** Emits branch-menu actions from the mocked graph provider. */
-    emitBranchAction(payload: { action: string; branchName: string }): void {
+    emitBranchAction(payload: { action: string; branchName: string; isRemote: boolean }): void {
         this.branchActionEmitter.fire(payload);
     }
     /** Emits bulk branch deletion from the mocked graph provider. */
@@ -482,7 +487,11 @@ class MockCommitPanelViewProvider {
     private workingTreeEmitter = new MockEventEmitter<void>();
     private commitSelectedEmitter = new MockEventEmitter<string>();
     private branchFilterEmitter = new MockEventEmitter<string | null>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
         hash: string;
@@ -546,7 +555,7 @@ class MockCommitPanelViewProvider {
         this.branchFilterEmitter.fire(value);
     }
     /** Emits branch actions from the mocked commit panel. */
-    emitBranchAction(payload: { action: string; branchName: string }): void {
+    emitBranchAction(payload: { action: string; branchName: string; isRemote: boolean }): void {
         this.branchActionEmitter.fire(payload);
     }
     /** Emits commit-row actions from the mocked commit panel. */
@@ -575,7 +584,11 @@ class MockCommitPanelViewProvider {
 class MockUndockedViewProvider {
     static readonly viewType = "intelligit.undocked";
     private commitSelectedEmitter = new MockEventEmitter<string>();
-    private branchActionEmitter = new MockEventEmitter<{ action: string; branchName: string }>();
+    private branchActionEmitter = new MockEventEmitter<{
+        action: string;
+        branchName: string;
+        isRemote: boolean;
+    }>();
     private commitActionEmitter = new MockEventEmitter<{
         action: string;
         hash: string;
@@ -3113,6 +3126,7 @@ describe("extension integration", () => {
         latestCommitGraphProvider!.emitBranchAction({
             action: "checkout",
             branchName: "main",
+            isRemote: false,
         });
         await waitForAsync();
         latestCommitGraphProvider!.emitCommitSelected("a1b2c3d4");
@@ -3218,7 +3232,11 @@ describe("extension integration", () => {
             await activateCommitGraph();
             gitOpsState.getActiveOperation.mockResolvedValue("rebase");
 
-            latestCommitGraphProvider!.emitBranchAction({ action: "checkout", branchName: "main" });
+            latestCommitGraphProvider!.emitBranchAction({
+                action: "checkout",
+                branchName: "main",
+                isRemote: false,
+            });
             await waitForAsync();
 
             expect(showErrorMessage).toHaveBeenCalledWith(
@@ -3234,6 +3252,7 @@ describe("extension integration", () => {
             latestCommitGraphProvider!.emitBranchAction({
                 action: "pushBranch",
                 branchName: "main",
+                isRemote: false,
             });
             await waitForAsync();
 
@@ -3552,6 +3571,7 @@ describe("extension integration", () => {
             latestCommitGraphProvider!.emitBranchAction({
                 action: "checkout",
                 branchName: "missing-branch",
+                isRemote: false,
             });
 
             const changedUri = { fsPath: "/repo/src/example.ts", path: "/repo/src/example.ts" };
@@ -4872,10 +4892,11 @@ describe("extension integration", () => {
         executorRun.mockImplementation(async (args: string[]) => {
             if (args[0] === "checkout" && args[1] === "broken-branch")
                 throw new Error("checkout boom");
-            if (args[0] === "rebase" && args[1] === "fail-rebase") throw new Error("rebase boom");
+            if (args[0] === "rebase" && args[1] === "refs/heads/fail-rebase")
+                throw new Error("rebase boom");
             if (args[0] === "merge" && args[1] === "fail-merge") throw new Error("merge boom");
             if (args[0] === "fetch") throw new Error("fetch boom");
-            if (args[0] === "push" && args[2]?.startsWith("force-fail"))
+            if (args[0] === "push" && args[2]?.startsWith("refs/heads/force-fail"))
                 throw new Error("push boom");
             if (args[0] === "branch" && args[1] === "-m" && args[2] === "fail-rename") {
                 throw new Error("rename boom");

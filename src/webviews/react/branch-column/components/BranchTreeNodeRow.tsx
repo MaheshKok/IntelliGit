@@ -28,6 +28,8 @@ import {
     TRACKING_PULL_STYLE,
     TRACKING_PUSH_STYLE,
 } from "../styles";
+import type { BranchRef } from "../../../protocol/commitGraphTypes";
+import { branchKey } from "../treeModel";
 import type { TreeNode } from "../types";
 
 const TRACKING_TOOLTIP_BASE_STYLE: React.CSSProperties = {
@@ -64,11 +66,13 @@ const BRANCH_ICON_SPACER_ADVANCE =
 interface Props {
     node: TreeNode;
     depth: number;
-    selectedBranch: string | null;
-    selectedBranchNames?: Set<string>;
+    /** `branchKey` of the row whose history the graph shows. */
+    selectedBranchKey: string | null;
+    /** `branchKey`s of the command/ctrl-selected rows. */
+    selectedBranchKeys?: Set<string>;
     expandedFolders: Set<string>;
     onSelectBranch: (name: string | null) => void;
-    onBranchClick?: (event: React.MouseEvent, branchName: string) => void;
+    onBranchClick?: (event: React.MouseEvent, branch: BranchRef) => void;
     onToggleFolder: (key: string) => void;
     onContextMenu: (event: React.MouseEvent, branch: Branch) => void;
     filterNeedle: string;
@@ -197,7 +201,7 @@ function BranchIndentGuides({ depth }: { depth: number }): React.ReactElement | 
  * star for main/master, or generic git-branch), highlighted search-match text,
  * and an ahead/behind tracking badge with a hover tooltip.
  *
- * Multi-select is supported through `selectedBranchNames`; when `onBranchClick`
+ * Multi-select is supported through `selectedBranchKeys`; when `onBranchClick`
  * is provided, single-select delegation is skipped in favor of the caller's
  * click handler. Keyboard activation uses Enter/Space with Space default-prevented
  * to avoid scroll-on-activate in webview panels.
@@ -205,8 +209,8 @@ function BranchIndentGuides({ depth }: { depth: number }): React.ReactElement | 
 export function BranchTreeNodeRow({
     node,
     depth,
-    selectedBranch,
-    selectedBranchNames = new Set<string>(),
+    selectedBranchKey,
+    selectedBranchKeys = new Set<string>(),
     expandedFolders,
     onSelectBranch,
     onBranchClick,
@@ -264,8 +268,8 @@ export function BranchTreeNodeRow({
                             key={`${folderKey}/${child.fullName ?? child.label}`}
                             node={child}
                             depth={depth + 1}
-                            selectedBranch={selectedBranch}
-                            selectedBranchNames={selectedBranchNames}
+                            selectedBranchKey={selectedBranchKey}
+                            selectedBranchKeys={selectedBranchKeys}
                             expandedFolders={expandedFolders}
                             onSelectBranch={onSelectBranch}
                             onBranchClick={onBranchClick}
@@ -285,14 +289,14 @@ export function BranchTreeNodeRow({
     const isCurrent = node.branch?.isCurrent;
     const shortName = node.branch?.name.replace(/^.*\//, "") ?? "";
     const isMainLike = !!node.branch && (shortName === "main" || shortName === "master");
+    const rowKey = node.branch ? branchKey(node.branch.name, node.branch.isRemote) : undefined;
     const isSelected =
-        selectedBranch === node.fullName ||
-        (node.fullName ? selectedBranchNames.has(node.fullName) : false);
+        rowKey !== undefined && (rowKey === selectedBranchKey || selectedBranchKeys.has(rowKey));
     /** Delegates branch selection to multi-select handlers when present, otherwise selects directly. */
     const handleSelectBranch = (event: React.MouseEvent): void => {
         if (!node.fullName) return;
-        if (onBranchClick) {
-            onBranchClick(event, node.fullName);
+        if (onBranchClick && node.branch) {
+            onBranchClick(event, node.branch);
             return;
         }
         onSelectBranch(node.fullName);
@@ -302,6 +306,8 @@ export function BranchTreeNodeRow({
         <button
             type="button"
             className={`branch-row${isSelected ? " selected" : ""}`}
+            data-branch-name={node.branch?.name}
+            data-branch-remote={node.branch ? String(node.branch.isRemote) : undefined}
             onClick={handleSelectBranch}
             onContextMenu={(event) => {
                 if (node.branch) onContextMenu(event, node.branch);

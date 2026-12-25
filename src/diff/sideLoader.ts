@@ -5,6 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
 import type { ProviderLoadResult, SideSpec } from "./unifiedDiffTypes";
 
@@ -102,7 +103,10 @@ async function loadRawSide(
         return loadRef(
             options.repoRoot,
             options.side.ref,
-            options.filePath,
+            // A ref-side path is a name Git listed, so it is passed on exactly as listed.
+            options.side.path === undefined
+                ? options.filePath
+                : assertListedRepoRelativePath(options.side.path),
             options.maxBytes,
             options.executor,
         );
@@ -274,7 +278,8 @@ export function countLines(bytes: Uint8Array): number {
         : lines;
 }
 
-function isFileNotFoundError(error: unknown): boolean {
+/** VS Code's missing-file conditions, matched without depending on one error class instance. */
+export function isFileNotFoundError(error: unknown): boolean {
     return (
         typeof error === "object" &&
         error !== null &&

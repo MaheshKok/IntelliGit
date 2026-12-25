@@ -86,6 +86,7 @@ function tooltipFor(tracking: { ahead: number; behind: number }): string | null 
             selectedBranch={null}
             onSelectBranch={vi.fn()}
             onBranchAction={vi.fn()}
+            onCompareWithCurrent={vi.fn()}
         />,
     );
     const row = Array.from(mounted.container.querySelectorAll(".branch-row")).find((candidate) =>

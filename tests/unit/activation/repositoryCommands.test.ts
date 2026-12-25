@@ -184,7 +184,10 @@ vi.mock("../../../src/utils/notifications", () => ({
     }),
 }));
 
-import { registerRepositoryCommands } from "../../../src/activation/repositoryCommands";
+import {
+    findPayloadBranch,
+    registerRepositoryCommands,
+} from "../../../src/activation/repositoryCommands";
 import { BRANCH_COMMAND_FENCE_DECISIONS } from "../../../src/commands/operationFence";
 import type { GitOps } from "../../../src/git/operations";
 import type { Branch } from "../../../src/types";
@@ -1284,6 +1287,7 @@ describe("registerRepositoryCommands", () => {
             createWorktree: async () => undefined,
             openConflictSession: async () => undefined,
             refreshConflictUi: async () => undefined,
+            showDiffWithWorkingTree: async () => undefined,
         })
             .map((command) => command.id)
             .sort();
@@ -1296,6 +1300,9 @@ describe("registerRepositoryCommands", () => {
         expect(FENCED_BRANCH_COMMAND_IDS).toEqual([
             "intelligit.checkout",
             "intelligit.checkoutAndRebase",
+            "intelligit.checkoutAndUpdate",
+            "intelligit.pullIntoCurrentWithRebase",
+            "intelligit.pullIntoCurrentWithMerge",
             "intelligit.rebaseCurrentOnto",
             "intelligit.mergeIntoCurrent",
             "intelligit.updateBranch",
@@ -1309,6 +1316,7 @@ describe("registerRepositoryCommands", () => {
             "intelligit.worktree.create",
             "intelligit.newBranchFrom",
             "intelligit.pushBranch",
+            "intelligit.showDiffWithWorkingTree",
         ]);
     });
 
@@ -2002,5 +2010,41 @@ describe("registerRepositoryCommands", () => {
                 parsed: "https://github.com/acme/active",
             });
         });
+    });
+});
+
+describe("findPayloadBranch", () => {
+    const branch = (name: string, isRemote: boolean): Branch => ({
+        name,
+        hash: "abc1234",
+        isRemote,
+        isCurrent: false,
+        ahead: 0,
+        behind: 0,
+    });
+    const local = branch("origin/feature", false);
+    const remote = branch("origin/feature", true);
+    const branches = [local, remote];
+    const byName = new Map(branches.map((entry) => [entry.name, entry]));
+
+    it("matches name and kind when the payload names its kind", () => {
+        expect(
+            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: false }),
+        ).toBe(local);
+        expect(
+            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: true }),
+        ).toBe(remote);
+        expect(
+            findPayloadBranch(branches, byName, { name: "gone", isRemote: true }),
+        ).toBeUndefined();
+    });
+
+    it("keeps the name-only lookup for bare names", () => {
+        expect(findPayloadBranch(branches, byName, "origin/feature")).toBe(
+            byName.get("origin/feature"),
+        );
+        expect(findPayloadBranch(branches, byName, { name: "origin/feature" })).toBe(
+            byName.get("origin/feature"),
+        );
     });
 });

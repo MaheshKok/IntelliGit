@@ -14,9 +14,16 @@ import type {
     ThemeTreeIcon,
     WorkingFile,
 } from "../../../types";
-import type { BranchAction, CommitAction, WorktreeAction } from "../../protocol/commitGraphTypes";
+import type {
+    BranchAction,
+    BranchActionTarget,
+    BranchRef,
+    CommitAction,
+    WorktreeAction,
+} from "../../protocol/commitGraphTypes";
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
+import type { CommitCompareView } from "../../protocol/commitCompare";
 import { CommitList } from "../CommitList";
 import { CommitInfoPane } from "../commit-info/CommitInfoPane";
 import { openChecksTab } from "../commit-info/checks/checksTabState";
@@ -59,6 +66,8 @@ export interface UndockedLayoutProps {
     unpushedHashes: Set<string>;
     currentBranchName: string | null;
     currentBranchHeadHash: string | null;
+    /** The open "Compare with Current", or `null`. */
+    compare: CommitCompareView | null;
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
@@ -97,7 +106,10 @@ export interface UndockedLayoutProps {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branchName: string, seenHash: string) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    handleCompareWithCurrent: (branch: BranchRef) => void;
+    handleSwapCompare: () => void;
+    handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -153,6 +165,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         filterText,
         hasMore,
         unpushedHashes,
+        compare,
         currentBranchName,
         currentBranchHeadHash,
         commitChecks,
@@ -193,6 +206,9 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleCompareWithCurrent,
+        handleSwapCompare,
+        handleCloseCompare,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,
@@ -331,6 +347,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         selectedBranch={selectedBranch}
                                         onSelectBranch={handleSelectBranch}
                                         onBranchAction={handleBranchAction}
+                                        onCompareWithCurrent={handleCompareWithCurrent}
                                         onDeleteBranches={handleDeleteBranches}
                                         onWorktreeAction={handleWorktreeAction}
                                         folderIcon={branchFolderIcon}
@@ -413,6 +430,9 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         findCiBreakScope={repositoryRoot}
                                         showCiColumn={showCiColumn}
                                         isViewVisible={isViewVisible}
+                                        compare={compare}
+                                        onSwapCompare={handleSwapCompare}
+                                        onCloseCompare={handleCloseCompare}
                                     />
                                 </div>
 

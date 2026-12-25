@@ -41,6 +41,7 @@ import type {
     PreviewCiLogMessage,
     RequestCommitCiDetailMessage,
 } from "./commitCiMessages";
+import type { CommitCompareInbound, CommitCompareOutbound } from "./commitCompare";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
 // `src/git/**` directly, which the webview architecture rule forbids. The protocol layer is the
@@ -64,6 +65,10 @@ export const BRANCH_ACTION_VALUES = [
     "checkout",
     "newBranchFrom",
     "checkoutAndRebase",
+    "checkoutAndUpdate",
+    "pullIntoCurrentWithRebase",
+    "pullIntoCurrentWithMerge",
+    "showDiffWithWorkingTree",
     "rebaseCurrentOnto",
     "mergeIntoCurrent",
     "updateBranch",
@@ -104,6 +109,24 @@ const WORKTREE_ACTION_VALUES = ["open", "delete", "lock", "unlock", "move"] as c
 /** Action value sent by branch context menus and accepted by host branch routing. */
 export type BranchAction = (typeof BRANCH_ACTION_VALUES)[number];
 
+/**
+ * The identity of one branch row: its short name and whether it is a remote-tracking ref. Both
+ * are needed because a local branch may be named like a remote branch (`origin/main`).
+ */
+export type BranchRef = Pick<Branch, "name" | "isRemote">;
+
+/** A validated branch context-menu request as host providers forward it for command dispatch. */
+export interface BranchActionRequest {
+    action: BranchAction;
+    branchName: string;
+    isRemote: boolean;
+    /** Commit the row showed; a delete on the server is refused when it is no longer there. */
+    seenHash?: string;
+}
+
+/** The branch row a menu action or key acts on, with the commit the row showed. */
+export type BranchActionTarget = Pick<Branch, "name" | "isRemote" | "hash">;
+
 /** Action value sent by commit context menus and accepted by host commit routing. */
 export type CommitAction = (typeof COMMIT_ACTION_VALUES)[number];
 
@@ -115,6 +138,23 @@ export type WorktreeAction = (typeof WORKTREE_ACTION_VALUES)[number];
  */
 export function isBranchAction(value: string): value is BranchAction {
     return BRANCH_ACTION_VALUES.includes(value as BranchAction);
+}
+
+/**
+ * Branch menu actions that change what the graph shows instead of running a command. The graph's
+ * own host handles them through dedicated messages, so they never become `intelligit.*` commands.
+ */
+const BRANCH_VIEW_ACTION_VALUES = ["compareWithCurrent"] as const;
+
+/** A branch menu action handled by the graph host itself; see {@link BRANCH_VIEW_ACTION_VALUES}. */
+export type BranchViewAction = (typeof BRANCH_VIEW_ACTION_VALUES)[number];
+
+/** Every action a branch menu row can carry: a command-backed or a view action. */
+export type BranchMenuAction = BranchAction | BranchViewAction;
+
+/** Narrows a menu action string to an action the graph host handles itself. */
+export function isBranchViewAction(value: string): value is BranchViewAction {
+    return BRANCH_VIEW_ACTION_VALUES.includes(value as BranchViewAction);
 }
 
 /**
@@ -173,6 +213,8 @@ export type CommitGraphOutbound =
           action: BranchAction;
           /** Branch name from the shown list; the host looks it up in Git and reports a missing one. */
           branchName: string;
+          /** Whether `branchName` names a remote-tracking branch rather than a local one. */
+          isRemote: boolean;
           /** Commit the row showed; a delete on the server is refused when it is no longer there. */
           seenHash?: string;
       }
@@ -287,7 +329,8 @@ export type CommitGraphOutbound =
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
     | OpenCommitInChecksMessage
-    | FindCiBreakInChecksMessage;
+    | FindCiBreakInChecksMessage
+    | CommitCompareOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
 export type ReviewPromptDecision = "rated" | "declined" | "later";
@@ -479,4 +522,5 @@ export type CommitGraphInbound =
     | ChangedSinceGreenMessage
     | CiBisectProgressMessage
     | CiBisectResultMessage
-    | OpenChecksTabMessage;
+    | OpenChecksTabMessage
+    | CommitCompareInbound;

@@ -1416,3 +1416,214 @@ describe("CommitGraphViewProvider CI column flag", () => {
         }
     });
 });
+
+/**
+ * "Compare with Current" through the real provider and the seeded repository: the compared
+ * branch's own commits replace the page, swapping lists the current branch's own commits, and
+ * closing restores the graph's previous scope. The oracle is `git log X ^Y` over the same tips.
+ */
+describe("CommitGraphViewProvider Compare with Current", () => {
+    function rangeHashes(include: string, exclude: string): string[] {
+        return execFileSync("git", ["log", "--format=%H", include, `^${exclude}`], {
+            cwd: workspace.root,
+            env: { ...process.env, ...toGitEnvironment(workspace.env) },
+            encoding: "utf8",
+        })
+            .split("\n")
+            .filter(Boolean);
+    }
+
+    function compareMessages(posted: readonly unknown[]): Record<string, unknown>[] {
+        return posted.filter(
+            (message): message is Record<string, unknown> =>
+                isRecord(message) && message.type === "setCompare",
+        );
+    }
+
+    async function resolveCardGraph() {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches());
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await view.receiveMessage({ type: "ready" });
+        return { provider, ...view };
+    }
+
+    it("lists each side's own commits, counts both and restores the graph when closed", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            const unscoped = loadedCommitHashes(posted);
+            await receiveMessage({
+                type: "compareWithCurrent",
+                branchName: FIXTURE_REFS.feature,
+                isRemote: false,
+            });
+            expect(compareMessages(posted).at(0)).toMatchObject({
+                reloads: true,
+                compare: { selected: FIXTURE_REFS.feature, current: FIXTURE_REFS.main },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(
+                rangeHashes(FIXTURE_REFS.feature, FIXTURE_REFS.main),
+            );
+            await vi.waitFor(() =>
+                expect(compareMessages(posted).at(-1)).toMatchObject({
+                    compare: {
+                        count: {
+                            kind: "counted",
+                            selected: rangeHashes(FIXTURE_REFS.feature, FIXTURE_REFS.main).length,
+                            current: rangeHashes(FIXTURE_REFS.main, FIXTURE_REFS.feature).length,
+                        },
+                    },
+                }),
+            );
+
+            await receiveMessage({ type: "swapCompare" });
+            expect(compareMessages(posted).at(-1)).toMatchObject({
+                reloads: true,
+                compare: { direction: "current" },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(
+                rangeHashes(FIXTURE_REFS.main, FIXTURE_REFS.feature),
+            );
+
+            await receiveMessage({ type: "closeCompare" });
+            expect(compareMessages(posted).at(-1)).toEqual({
+                type: "setCompare",
+                compare: null,
+                reloads: true,
+            });
+            expect(loadedCommitHashes(posted)).toEqual(unscoped);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("the undocked view compares only for the repository that rendered the branch row", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            resetCreatedWebviewPanelsForTests();
+            provider.open();
+            const panel = getCreatedWebviewPanels().at(-1)!;
+            const post = vi.spyOn(
+                provider as unknown as { postToWebview(message: unknown): void },
+                "postToWebview",
+            );
+            provider.setBranches(await gitOps.getBranches());
+            const request = {
+                type: "compareWithCurrent",
+                branchName: FIXTURE_REFS.feature,
+                isRemote: false,
+            };
+            await panel.receiveMessage({ ...request, repositoryRoot: "/elsewhere" });
+            expect(showErrorMessage).toHaveBeenCalledWith(
+                expect.stringContaining("no longer available"),
+            );
+            expect(compareMessages(post.mock.calls.map(([message]) => message))).toEqual([]);
+
+            await panel.receiveMessage({ ...request, repositoryRoot: workspace.root });
+            const posted = post.mock.calls.map(([message]) => message);
+            expect(compareMessages(posted).at(0)).toMatchObject({
+                compare: { selected: FIXTURE_REFS.feature, current: FIXTURE_REFS.main },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(
+                rangeHashes(FIXTURE_REFS.feature, FIXTURE_REFS.main),
+            );
+
+            // A late swap from another repository's view must not turn this comparison around.
+            showErrorMessage.mockClear();
+            await panel.receiveMessage({ type: "swapCompare", repositoryRoot: "/elsewhere" });
+            expect(showErrorMessage).toHaveBeenCalledTimes(1);
+            expect(
+                compareMessages(post.mock.calls.map(([message]) => message)).at(-1),
+            ).toMatchObject({ compare: { direction: "selected" } });
+            await panel.receiveMessage({ type: "swapCompare", repositoryRoot: workspace.root });
+            expect(
+                compareMessages(post.mock.calls.map(([message]) => message)).at(-1),
+            ).toMatchObject({ compare: { direction: "current" } });
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("reports a log read that throws without leaving an unhandled rejection", async () => {
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+        process.on("unhandledRejection", onUnhandled);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        // Both page reads throw synchronously, as a Git facade without them would: the first
+        // read's rejection must still reach the provider's error handling.
+        const brokenGitOps = {
+            getLog: () => {
+                throw new TypeError("getLog is not available");
+            },
+            getUnpushedCommitHashes: () => {
+                throw new TypeError("getUnpushedCommitHashes is not available");
+            },
+        } as unknown as GitOps;
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            brokenGitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const { webviewView, posted, receiveMessage } =
+            createInspectableFakeCommitGraphWebviewView();
+        try {
+            provider.resolveWebviewView(webviewView, INERT_CONTEXT, INERT_TOKEN);
+            await receiveMessage({ type: "ready" });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(posted).toContainEqual(expect.objectContaining({ type: "loadError" }));
+            expect(unhandled).toEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("refuses a branch the branch list does not have, without leaving the current view", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            await receiveMessage({
+                type: "compareWithCurrent",
+                branchName: "gone",
+                isRemote: false,
+            });
+            expect(showErrorMessage).toHaveBeenCalledTimes(1);
+            expect(posted.at(-1)).toMatchObject({
+                type: "error",
+                message: expect.stringContaining("not in the branch list"),
+            });
+            expect(compareMessages(posted)).toEqual([]);
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+});

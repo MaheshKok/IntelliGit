@@ -1,6 +1,9 @@
 import * as vscode from "vscode";
+import type { BranchSelection } from "../git/branchRefs";
 import { isValidGitHash } from "../services/gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { assertValidBranchName } from "../utils/gitRefs";
+import { isBranchAction, type BranchActionRequest } from "../webviews/protocol/commitGraphTypes";
 
 /** Validates an untrusted payload field as an array containing only strings. */
 export function assertStringArray(value: unknown, field: string): string[] {
@@ -37,6 +40,57 @@ export function assertString(value: unknown, field: string): string {
     return value;
 }
 
+/** Extracts a required boolean field from an untrusted webview payload without coercion. */
+export function assertBoolean(value: unknown, field: string): boolean {
+    if (typeof value !== "boolean") {
+        throw new Error(`Expected boolean for '${field}', got ${typeof value}`);
+    }
+    return value;
+}
+
+/**
+ * Validates a `branchAction` webview message: a known action, a branch name and the branch kind.
+ *
+ * The kind is required so a local branch named like a remote branch (`origin/main`) can never be
+ * mistaken for it when the host looks the branch up again before dispatching.
+ */
+export function readBranchActionRequest(
+    msg: Readonly<Record<string, unknown>>,
+): BranchActionRequest {
+    const action = assertString(msg.action, "action");
+    if (!isBranchAction(action)) {
+        throw new Error("Invalid branch action received from webview.");
+    }
+    return {
+        action,
+        branchName: assertString(msg.branchName, "branchName"),
+        isRemote: assertBoolean(msg.isRemote, "isRemote"),
+        seenHash: clickedHash(msg.seenHash),
+    };
+}
+
+/**
+ * Validates one row of a bulk branch selection: a valid branch name and, when the row sent it,
+ * its kind. Older payloads carry only the name.
+ */
+export function readBranchSelection(value: unknown, field: string): BranchSelection {
+    if (!value || typeof value !== "object") {
+        throw new Error(`Expected branch object for '${field}'.`);
+    }
+    const row = value as { name?: unknown; isRemote?: unknown; hash?: unknown };
+    const name = assertString(row.name, `${field}.name`);
+    assertValidBranchName(name);
+    // The commit the row showed, which a delete on the server checks before it is used.
+    const seenHash = clickedHash(row.hash);
+    return {
+        name,
+        ...(row.isRemote === undefined
+            ? {}
+            : { isRemote: assertBoolean(row.isRemote, `${field}.isRemote`) }),
+        ...(seenHash === undefined ? {} : { seenHash }),
+    };
+}
+
 /**
  * Accepts the explicit `null` sentinel used by webviews to clear optional string state.
  *
@@ -63,7 +117,7 @@ export function assertGitHash(value: unknown, field: string): string {
 }
 
 /** The commit a clicked branch row showed; `deleteOnServer` checks it before it is used. */
-export function clickedHash(value: unknown): string | undefined {
+function clickedHash(value: unknown): string | undefined {
     return typeof value === "string" ? value : undefined;
 }
 

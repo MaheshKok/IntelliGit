@@ -37,6 +37,17 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
+import {
+    readCommitGraphState,
+    readCommitsByObjectId,
+    readRangeLog,
+    readSymmetricDifference,
+    resolveCommitObjectId,
+    writeCommitGraph,
+    type CommitGraphState,
+    type RangeLogOptions,
+    type SymmetricDifferenceRead,
+} from "./commitRange";
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
@@ -113,7 +124,14 @@ import {
     type PullUpdateOptions,
     type PullUpdatePreparation,
     type PullUpdateResult,
+    type PullUpdateSource,
 } from "./updateWithLocalChanges";
+import {
+    createTrackingBranchWithinGate,
+    fastForwardAndCheckoutWithinGate,
+    type CreateTrackingBranchResult,
+    type FastForwardCheckoutResult,
+} from "./checkoutAndUpdate";
 
 type BranchRow = [
     refname: string,
@@ -124,17 +142,19 @@ type BranchRow = [
     head: string,
     symref: string,
     committerDateRaw: string,
+    upstreamShort: string,
 ];
 
 type BranchRowFormat = [
     refname: "%(refname)",
     name: "%(refname:short)",
     hash: "%(objectname)",
-    upstream: "%(upstream:short)",
+    upstream: "%(upstream)",
     track: "%(upstream:track,nobracket)",
     head: "%(HEAD)",
     symref: "%(symref:short)",
     committerDateRaw: "%(committerdate:unix)",
+    upstreamShort: "%(upstream:short)",
 ];
 
 /** The whole-index Git operation currently controlling continue and abort behavior. */
@@ -144,11 +164,12 @@ const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(refname)",
     "%(refname:short)",
     "%(objectname)",
-    "%(upstream:short)",
+    "%(upstream)",
     "%(upstream:track,nobracket)",
     "%(HEAD)",
     "%(symref:short)",
     "%(committerdate:unix)",
+    "%(upstream:short)",
 ];
 
 type DefaultBranchRefs = {
@@ -229,8 +250,19 @@ function parseBranchRows(result: string): BranchRow[] {
                 head = "",
                 symref = "",
                 committerDateRaw = "",
+                upstreamShort = "",
             ] = line.split("\t");
-            return [refname, name, hash, upstream, track, head, symref, committerDateRaw];
+            return [
+                refname,
+                name,
+                hash,
+                upstream,
+                track,
+                head,
+                symref,
+                committerDateRaw,
+                upstreamShort,
+            ];
         });
 }
 
@@ -307,9 +339,34 @@ function parseTrackingCounts(track: string | undefined): { ahead: number; behind
     };
 }
 
+/**
+ * Strips `refs/heads/` or `refs/remotes/` from a full ref name. `%(refname:short)` cannot be used
+ * for this: when a name is ambiguous, for example a local branch named `origin/main` next to the
+ * remote branch, Git shortens the remote one to `remotes/origin/main`.
+ */
+function branchShortName(ref: string): string | undefined {
+    for (const prefix of ["refs/heads/", "refs/remotes/"]) {
+        if (ref.startsWith(prefix)) return ref.slice(prefix.length);
+    }
+    return undefined;
+}
+
+/**
+ * Names a remote-tracking upstream from its full ref, like a remote branch row. An upstream that
+ * is a local branch keeps Git's short name, which stays `heads/origin/main` when a remote branch
+ * is spelled the same, so it is never taken for that remote branch.
+ */
+function upstreamName(ref: string, shortName: string): string {
+    if (ref.startsWith("refs/remotes/")) return ref.slice("refs/remotes/".length);
+    return ref.startsWith("refs/heads/") ? shortName : ref;
+}
+
 /** Builds one public branch record or discards symbolic and invalid branch rows. */
 function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefined {
-    const [refname, name, hash, upstream, track, head, , committerDateRaw] = row;
+    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw, upstreamShort] =
+        row;
+    const name = branchShortName(refname) ?? shortName;
+    const upstream = upstreamName(upstreamRef, upstreamShort);
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");
@@ -833,15 +890,45 @@ export class GitOps {
             args.push(`--grep=${filterText}`, "-i", "--fixed-strings");
         }
         if (branch) {
-            if (!isValidBranchName(branch)) {
+            // A branch may come as its full ref; the namespace does not count against its name.
+            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
-            args.push("--end-of-options", branch);
+            // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
+            args.push("--end-of-options", branch, "--");
         } else {
             args.push("--all");
         }
         const result = await this.executor.run(args);
         return parseCommitLog(result);
+    }
+    /** Resolves a full ref name or `HEAD` to its commit, or `undefined` when the ref is gone. */
+    resolveCommitObjectId(ref: string): Promise<string | undefined> {
+        return resolveCommitObjectId(this.executor, ref);
+    }
+    /** Reads one page of the commits `include` has and `exclude` lacks. */
+    getRangeLog(include: string, exclude: string, options: RangeLogOptions): Promise<Commit[]> {
+        return readRangeLog(this.executor, include, exclude, options);
+    }
+    /** Reads the listed commits in the listed order. */
+    getCommitsByObjectId(ids: readonly string[], signal?: AbortSignal): Promise<Commit[]> {
+        return readCommitsByObjectId(this.executor, ids, signal);
+    }
+    /** Lists the commits unique to each side of `left...right` in one walk. */
+    getSymmetricDifference(
+        left: string,
+        right: string,
+        options?: { signal?: AbortSignal; limit?: number },
+    ): Promise<SymmetricDifferenceRead> {
+        return readSymmetricDifference(this.executor, left, right, options);
+    }
+    /** Whether this repository has a commit-graph file Git can use. */
+    readCommitGraphState(): Promise<CommitGraphState> {
+        return readCommitGraphState(this.executor);
+    }
+    /** Writes a commit-graph file for every reachable commit. */
+    writeCommitGraph(): Promise<void> {
+        return writeCommitGraph(this.executor);
     }
     /**
      * Lists commits reachable from local branches but not from any remote-tracking ref.
@@ -1528,9 +1615,12 @@ export class GitOps {
         return this.executor.run(["pull", "--rebase"]);
     }
 
-    /** Captures read-only repository ownership and prerequisites before asking to save local work. */
-    async preparePullWithLocalChanges(): Promise<PullUpdatePreparation> {
-        return preparePullUpdate((args) => this.executor.run(args));
+    /**
+     * Captures read-only repository ownership and prerequisites before asking to save local work.
+     * A source other than the upstream lets a branch without one pass the preflight.
+     */
+    async preparePullWithLocalChanges(source?: PullUpdateSource): Promise<PullUpdatePreparation> {
+        return preparePullUpdate((args) => this.executor.run(args), source);
     }
 
     /**
@@ -1539,6 +1629,35 @@ export class GitOps {
      */
     async pullPreservingLocalChanges(options: PullUpdateOptions): Promise<PullUpdateResult> {
         return this.executor.runWithinMutationGate((run) => pullUpdateWithinGate(run, options));
+    }
+
+    /**
+     * Fast-forwards a local branch that is checked out nowhere to an already fetched tip, then
+     * checks it out, all under one mutation gate so the working tree is rewritten only once.
+     * A diverged or ahead branch is checked out unchanged and its relation is returned.
+     */
+    async fastForwardAndCheckout(
+        branch: string,
+        fetchedTip: string,
+    ): Promise<FastForwardCheckoutResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            fastForwardAndCheckoutWithinGate(run, { branch, fetchedTip }),
+        );
+    }
+
+    /**
+     * Creates a local branch at an already fetched tip, sets it to track `remote`/`remoteBranch`,
+     * and checks it out, all under one mutation gate.
+     */
+    async createTrackingBranch(request: {
+        branch: string;
+        fetchedTip: string;
+        remote: string;
+        remoteBranch: string;
+    }): Promise<CreateTrackingBranchResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            createTrackingBranchWithinGate(run, request),
+        );
     }
 
     /**
@@ -1553,6 +1672,24 @@ export class GitOps {
      */
     async fetch(): Promise<string> {
         return this.executor.run(["fetch"]);
+    }
+
+    /**
+     * Reads the commit a local branch forked from its remote-tracking branch at, or `undefined` when
+     * Git knows none or either ref is missing. Read it before a fetch: without a reflog, only the
+     * old remote-tracking branch still shows which commits the remote has since removed.
+     */
+    async readForkPoint(branch: string, trackingBranch: string): Promise<string | undefined> {
+        const { stdout } = await this.executor.runBinary(
+            [
+                "merge-base",
+                "--fork-point",
+                `refs/remotes/${assertValidBranchName(trackingBranch)}`,
+                `refs/heads/${assertValidBranchName(branch)}`,
+            ],
+            { expectedExitCodes: [0, 1, 128] },
+        );
+        return stdout.toString("utf8").trim() || undefined;
     }
 
     /** Fetches a branch into a unique ref so another fetch cannot replace its approved commit. */
