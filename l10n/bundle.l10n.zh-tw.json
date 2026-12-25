@@ -1028,5 +1028,17 @@
     "Before your next commit, check your files again and click \"Select whole file\".": "下次提交之前，請重新勾選您的檔案並點擊「選取整個檔案」。",
     "The operation was not closed: {message}": "操作未關閉：{message}",
     "The unfinished operation is closed.": "未完成的操作已關閉。",
-    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完成的操作已關閉。Git 沒有忽略資料夾 {folder}，IntelliGit 在其中保存被取代的檔案。在提交、儲藏或復原之前，請先把仍需要的內容複製出來。"
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完成的操作已關閉。Git 沒有忽略資料夾 {folder}，IntelliGit 在其中保存被取代的檔案。在提交、儲藏或復原之前，請先把仍需要的內容複製出來。",
+    "Discarding it stopped halfway and cannot go on. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.": "捨棄操作中途停止，無法繼續。關閉不會變更任何提交或檔案。有些檔案可能已恢復為舊內容，也可能缺少某個檔案。IntelliGit 移走的內容在資料夾 {folder} 中。請自行查看，因為 Git 和提交面板不會顯示它。",
+    "This stopped it: {message}\nIf you can fix that, for example a file that is open in another program or a full disk, cancel, fix it and try again.": "停止原因：{message}\n如果可以解決，例如檔案在其他程式中開啟或磁碟已滿，請取消，解決後再試一次。",
+    "IntelliGit could not go on with it. Closing it changes no commits and no files. Its changes may already be in your files.": "IntelliGit 無法繼續。關閉不會變更任何提交或檔案。其變更可能已在您的檔案中。",
+    "Resolve the conflicts first, then try again.": "請先解決衝突，然後再試一次。",
+    "Finish or abort the rebase, merge, cherry-pick or revert that is in progress, then try again.": "請先完成或中止正在進行的變基、合併、揀選或還原，然後再試一次。",
+    "Another Git process is using this repository. Try again when it is done. If no Git process is running, delete the file {path}.": "另一個 Git 處理程序正在使用此儲存庫。請在其完成後再試一次。如果沒有 Git 處理程序在執行，請刪除檔案 {path}。",
+    "Something changed in the meantime. Try again.": "期間有內容發生變化。請再試一次。",
+    "Discarding the action \"{name}\" was interrupted. Go on with it?": "捨棄操作「{name}」時被中斷。要繼續嗎?",
+    "The unfinished action \"{name}\" can no longer be completed. What should happen to it?": "未完成的操作「{name}」已無法完成。要如何處理?",
+    "\"{discard}\" takes its changes out of your files again. \"{close}\" changes no commits and no files.": "「{discard}」會將其變更從您的檔案中移除。「{close}」不會變更任何提交或檔案。",
+    "This repository is no longer open in VS Code. Open it again, then try again.": "此儲存庫已不在 VS Code 中開啟。請重新開啟，然後再試一次。",
+    "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "如要捨棄其變更，請取消並執行命令「捨棄未提交的歷史操作」。"
 }

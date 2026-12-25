@@ -3,6 +3,10 @@ import {
     captureTargetHistoryReview,
     continueReviewedTargetHistoryOperation,
     abortReviewedTargetHistoryOperation,
+    findTargetHistoryBlocker,
+    PendingTargetOperationKindError,
+    refusedTargetHistory,
+    type TargetHistoryBlocker,
     type TargetHistoryReview,
 } from "./targetHistoryRecovery";
 import { hideSafetyCopies, SAFETY_COPIES } from "./targetOperationRecovery";
@@ -384,14 +388,18 @@ export class GitOps {
         root: string,
         store: ChangelistStore,
         action: "continue" | "abort",
-        confirm: (review: TargetHistoryReview) => Promise<boolean>,
+        confirm: (review: TargetHistoryReview) => Promise<boolean | "close">,
     ): Promise<
         | { status: "noPending" }
         | { status: "cancelled"; id: string }
+        /** The user chose to close the operation instead. */
+        | { status: "close"; operation: UnfinishedTargetOperation }
         | {
               status: "handled";
               result: TargetHistoryResult;
-              /** Set when the action was refused and closing the operation is what is left. */
+              /** After a refusal: what the user can deal with, to try the same step again. */
+              blocker?: TargetHistoryBlocker;
+              /** After any other refusal: closing the operation is what is left. */
               unfinished?: UnfinishedTargetOperation;
           }
     > {
@@ -399,25 +407,43 @@ export class GitOps {
         const directories = await new GitOps(git).getGitDirectories();
         await store.connect(directories.root, directories.gitDir);
         const persistence = await ChangelistPersistence.open(directories.root, directories.gitDir);
-        const review = await captureTargetHistoryReview(git, persistence, store, action);
-        if (!review) return { status: "noPending" };
-        if (!(await confirm(review))) return { status: "cancelled", id: review.id };
-        const result = await (action === "continue"
-            ? continueReviewedTargetHistoryOperation(git, persistence, store, review)
-            : abortReviewedTargetHistoryOperation(git, persistence, store, review));
-        const { pendingTargetOperation: pending, revision } = store.get(directories.root);
-        if (result.outcome !== "appliedNeedsReview" || pending?.phase !== "reviewRequired")
-            return { status: "handled", result };
-        return {
-            status: "handled",
-            result,
-            unfinished: {
-                id: pending.id,
-                revision,
-                expectedPhase: pending.phase,
-                kind: pending.kind,
-            },
+        const handled = async (result: TargetHistoryResult) => {
+            const { pendingTargetOperation: pending, revision } = store.get(directories.root);
+            if (result.outcome !== "appliedNeedsReview" || pending?.id !== result.id)
+                return { status: "handled" as const, result };
+            const blocker = await findTargetHistoryBlocker(
+                git,
+                directories,
+                pending,
+                action,
+                result,
+            ).catch(() => undefined);
+            if (blocker) return { status: "handled" as const, result, blocker };
+            const { id, kind, phase: expectedPhase } = pending;
+            const unfinished = { id, revision, expectedPhase, kind };
+            return { status: "handled" as const, result, unfinished };
         };
+        let review: TargetHistoryReview | undefined;
+        try {
+            review = await captureTargetHistoryReview(git, persistence, store, action);
+        } catch (error) {
+            if (!(error instanceof PendingTargetOperationKindError && error.cause)) throw error;
+            return handled(refusedTargetHistory(error.operation.id, error.cause));
+        }
+        if (!review) return { status: "noPending" };
+        // From any other phase an operation can never be completed, only discarded or closed.
+        if (!["conflicted", "gitApplied", "ownershipPublished"].includes(review.expectedPhase)) {
+            action = "abort";
+            review = { ...review, action };
+        }
+        const answer = await confirm(review);
+        if (answer === "close") return { status: "close", operation: review };
+        if (!answer) return { status: "cancelled", id: review.id };
+        return handled(
+            await (action === "continue"
+                ? continueReviewedTargetHistoryOperation(git, persistence, store, review)
+                : abortReviewedTargetHistoryOperation(git, persistence, store, review)),
+        );
     }
     /**
      * Closes an operation nothing can finish, once no other one runs; Git and files stay as they are.

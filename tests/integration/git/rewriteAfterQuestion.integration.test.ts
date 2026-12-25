@@ -28,6 +28,8 @@ const questions = vi.hoisted(() => [] as string[]);
 const during = vi.hoisted(() => ({}) as Record<string, (() => void) | undefined>);
 /** The entry chosen from a list that has it; otherwise the first one is taken. */
 const choice = vi.hoisted(() => ({ label: "" }));
+/** How a confirmation that starts with `question` is answered instead; without a button, cancelled. */
+const reply = vi.hoisted(() => ({ question: "", button: undefined as string | undefined }));
 
 vi.mock("vscode", () => {
     const ask = <T>(kind: string, answer: T): T => {
@@ -45,12 +47,13 @@ vi.mock("vscode", () => {
             showWarningMessage: async (
                 message: string,
                 options?: { detail?: string } | string,
-                yes?: string,
+                ...buttons: string[]
             ) => {
                 if (typeof options !== "object")
                     return void messages.push(options ? `${message} [${options}]` : message);
-                questions.push(`${message}\n${options.detail ?? ""}`);
-                return ask("confirm", yes);
+                questions.push(`${message}\n${options.detail ?? ""}\n[${buttons.join("] [")}]`);
+                const other = reply.question && message.startsWith(reply.question);
+                return ask("confirm", other ? reply.button : buttons[0]);
             },
             showInputBox: async () => ask("text", "new text"),
             showQuickPick: async (items: { label: string }[]) =>
@@ -139,6 +142,7 @@ beforeEach(() => {
     messages.length = 0;
     questions.length = 0;
     choice.label = "";
+    Object.assign(reply, { question: "", button: undefined });
     for (const kind of Object.keys(during)) during[kind] = undefined;
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-556-")));
     scratch.push(folder);
@@ -657,7 +661,7 @@ describe("an operation that nobody can finish any more", () => {
         git("commit", "-qam", "theirs");
         write("four.txt", "mine\n");
         git("commit", "-qam", "mine");
-        await run(command, "main~1");
+        await run(command, "HEAD~1");
         expect(git("ls-files", "-u"), "control: there is no conflict").not.toBe("");
     }
 
@@ -807,9 +811,7 @@ describe("an operation that nobody can finish any more", () => {
     it("is not offered for closing while it can still be finished (#581)", async () => {
         await conflicted(cherryPickToChangelist);
         await control("continue");
-        expect(messages.join(), "control: it was finished").toContain(
-            "Resolve all index conflicts",
-        );
+        expect(messages.join(), "control: it was finished").toContain("Resolve the conflicts");
         expect(closings()).toEqual([]);
         expect(pending(), "it was closed").toBeDefined();
         resolve();
@@ -863,7 +865,9 @@ describe("an operation that nobody can finish any more", () => {
     async function halfDiscarded(command: Command, call: number, written: boolean): Promise<void> {
         await conflicted(command);
         stopAt("checkpointTargetAbort", call, written);
+        reply.question = "Close the";
         await control("abort");
+        reply.question = "";
         expect(pending()?.phase, "control: the discard did not begin").toMatch(/^abort/);
     }
 
@@ -949,13 +953,172 @@ describe("an operation that nobody can finish any more", () => {
         await control(action);
 
         expect(closings(), "nobody was asked").toHaveLength(1);
+        expect(closings()[0], "the real cause is missing").toContain("This stopped it: ");
         await expectFree();
+    });
+
+    it("tells what may be missing after a Discard stopped halfway (#581)", async () => {
+        await STUCK[0][2]();
+        await reopen();
+        STUCK[0][3]();
+        await control("abort");
+        expect(closings().join()).toContain("a file may be missing");
+        expect(closings().join()).toContain(`is in the folder ${COPIES}`);
+    });
+
+    it.each([
+        [
+            "a file that is gone in this branch",
+            (file: string) => [write(file, "new\n"), git("add", file)],
+        ],
+        [
+            "a very large file",
+            (file: string) => [write(file, "text\n".repeat(1_100_000)), git("add", file)],
+        ],
+        [
+            "a binary file",
+            (file: string) => [
+                writeFileSync(path.join(repo, file), Buffer.from([0, 1, 255])),
+                git("add", file),
+            ],
+        ],
+        [
+            "a file that is executable now",
+            (file: string) => [
+                write(file, "resolved\n"),
+                git("add", file),
+                git("update-index", "--chmod=+x", file),
+            ],
+        ],
+    ])("can be closed when Continue cannot take %s (#581)", async (kind, resolved) => {
+        if (kind === "a file that is gone in this branch") {
+            git("switch", "-qc", "side");
+            write("four.txt", "theirs\n");
+            git("commit", "-qam", "theirs");
+            git("switch", "-q", "main");
+            git("rm", "-q", "four.txt");
+            git("commit", "-qm", "gone");
+            await run(cherryPickToChangelist, "side");
+        } else await conflicted(cherryPickToChangelist);
+        expect(pending(), "control: nothing is open").toBeDefined();
+        resolved("four.txt");
+        reply.question = "Close the";
+
+        await control("continue");
+
+        expect(closings().join(), "the way to throw it away is missing").toContain(
+            'run the command "Discard Uncommitted History Action"',
+        );
+        expect(pending(), "Cancel closed it").toBeDefined();
+        reply.question = "";
+        await control("continue");
+        await expectFree();
+    });
+
+    it.each(["before", "while"])(
+        "can be closed when what it saved about the files is gone %s it asks (#581)",
+        async (when) => {
+            await conflicted(cherryPickToChangelist);
+            const folder = path.join(repo, ".git/intelligit/changelists/evidence");
+            const lose = () =>
+                rmSync(path.join(folder, `${pending()!.evidenceHash}.operation.json`));
+            if (when === "before") lose();
+            else during.confirm = lose;
+            await control("abort");
+            expect(closings(), "nobody was asked").toHaveLength(1);
+            await expectFree();
+        },
+    );
+
+    it("only asks to try again when the file changes while the question is open (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        during.confirm = () => write("four.txt", "typed meanwhile\n");
+        await control("abort");
+        expect(messages.join()).toContain("Something changed in the meantime");
+        expect(closings()).toEqual([]);
+        expect(pending(), "it was closed").toBeDefined();
+    });
+
+    /** Phases in which it can never be completed, with the question they get. */
+    const PAST: [string, () => Promise<void>, string][] = [
+        ["that stopped before Git ran", STUCK[4][2], "can no longer be completed"],
+        [
+            "that needs review",
+            async () => {
+                await conflicted(cherryPickToChangelist);
+                await markForReview();
+            },
+            "can no longer be completed",
+        ],
+        ["whose Discard stopped", STUCK[0][2], "was interrupted. Go on with it?"],
+    ];
+
+    it.each(PAST)(
+        "asks what to do with one %s, instead of completing it (#581)",
+        async (_, stick, asked) => {
+            await stick();
+            await reopen();
+            reply.question = asked.startsWith("was") ? "Discarding the" : "The unfinished";
+            const before = [state(), JSON.stringify(pending())];
+
+            await control("continue");
+
+            expect(questions, "one question, not two").toHaveLength(1);
+            expect(questions[0]).toContain(asked);
+            expect(questions[0].includes("[Close Operation]"), "the buttons").toBe(
+                !asked.startsWith("was"),
+            );
+            expect([state(), JSON.stringify(pending())], "Cancel changed something").toEqual(
+                before,
+            );
+            reply.question = "";
+            if (asked.startsWith("was")) {
+                await control("continue");
+                expect(messages.join()).toBe("Targeted history changes discarded.");
+            }
+        },
+    );
+
+    it("is closed from that question without a second one, and the files stay (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        await markForReview();
+        const before = [state(), git("ls-files", "-u")];
+        Object.assign(reply, { question: "The unfinished", button: "Close Operation" });
+        await control("continue");
+        expect(questions).toHaveLength(1);
+        expect([state(), git("ls-files", "-u")], "Git was changed").toEqual(before);
+        await expectFree();
+    });
+
+    it("the command Discard asks as before (#581)", async () => {
+        await STUCK[0][2]();
+        await reopen();
+        await control("abort");
+        expect(questions[0]).toContain(
+            "Discard the reviewed changes from targeted history operation",
+        );
+        await expectFree();
+    });
+
+    it("names the index lock of a linked worktree (#581)", async () => {
+        git("worktree", "add", "-q", "-b", "linked", "../linked", "main");
+        repo = path.join(repo, "../linked");
+        const gitDir = path.resolve(repo, git("rev-parse", "--git-dir"));
+        await store.connect(repo, gitDir);
+        await conflicted(cherryPickToChangelist);
+        const lock = path.join(gitDir, "index.lock");
+        writeFileSync(lock, "");
+        await control("abort");
+        expect(messages.join()).toContain(`delete the file ${lock}`);
+        expect(pending(), "it was closed").toBeDefined();
     });
 
     it.each([
         ["a rebase", "rebase-merge/x"],
         ["a merge", "MERGE_HEAD"],
         ["another Git command", "index.lock"],
+        ["a cherry-pick", "CHERRY_PICK_HEAD"],
+        ["a series of commits", "sequencer/todo"],
     ])("is not offered for closing while %s goes on (#581)", async (_, file) => {
         await halfDiscarded(cherryPickToChangelist, 3, true);
         await reopen();
@@ -966,9 +1129,14 @@ describe("an operation that nobody can finish any more", () => {
         await control("abort");
 
         expect(closings()).toEqual([]);
+        expect(messages.join(), "it does not say what to do").toContain(
+            file === "index.lock"
+                ? `delete the file ${target}`
+                : "Finish or abort the rebase, merge, cherry-pick or revert",
+        );
         expect(pending(), "it was closed").toBeDefined();
         rmSync(target);
-        if (file.startsWith("rebase")) rmdirSync(path.dirname(target));
+        if (file.includes("/")) rmdirSync(path.dirname(target));
         await control("abort");
         expect(closings(), "the discard was not finished").toEqual([]);
         await expectFree();
@@ -1034,9 +1202,11 @@ describe("an operation that nobody can finish any more", () => {
             spoil();
             const before = [state(), git("ls-files", "-u"), JSON.stringify(pending())];
 
+            reply.question = "Close the";
             await control("abort");
+            reply.question = "";
 
-            expect(messages.join()).toContain(COPIES);
+            expect(closings().join()).toContain(`Check the .gitignore in that folder`);
             expect([state(), git("ls-files", "-u"), JSON.stringify(pending())]).toEqual(before);
             expect(copies()).toEqual([]);
             await removeScratchDirectories(marker());

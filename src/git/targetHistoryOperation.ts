@@ -61,6 +61,8 @@ export interface TargetHistoryResult {
     readonly outcome:
         "notApplied" | "applied" | "appliedNeedsReview" | "conflicted" | "stale" | "busy";
     readonly reason?: string;
+    /** Set when something changed in the meantime and the same step can simply be asked for again. */
+    readonly changed?: true;
 }
 
 /**

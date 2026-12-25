@@ -3,7 +3,11 @@ import type { ChangelistStore } from "../changes/changelistStore";
 import type { UnfinishedTargetOperation } from "../changes/targetOperation";
 import type { GitOps } from "../git/operations";
 import { RepositoryLockBusyError } from "../git/repositoryLock";
-import { PendingTargetOperationKindError } from "../git/targetHistoryRecovery";
+import {
+    PendingTargetOperationKindError,
+    type TargetHistoryBlocker,
+    type TargetHistoryReview,
+} from "../git/targetHistoryRecovery";
 import { SAFETY_COPIES } from "../git/targetOperationRecovery";
 import { getErrorMessage } from "../utils/errors";
 import { showTimedInformationMessage } from "../utils/notifications";
@@ -65,29 +69,69 @@ function closeQuestion(operation: UnfinishedTargetOperation): { question: string
                     operation.kind === "revert"
                         ? vscode.l10n.t("Close the unfinished Revert?")
                         : vscode.l10n.t("Close the unfinished Cherry-pick?"),
-                detail: vscode.l10n.t(
-                    "IntelliGit can no longer finish or discard it. Closing it changes no commits and no files. Conflicts that are still open stay in your files, and you resolve them as usual.",
-                ),
+                detail: operation.expectedPhase.startsWith("abort")
+                    ? vscode.l10n.t(
+                          "Discarding it stopped halfway and cannot go on. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.",
+                          { folder: SAFETY_COPIES },
+                      )
+                    : vscode.l10n.t(
+                          "IntelliGit can no longer finish or discard it. Closing it changes no commits and no files. Conflicts that are still open stay in your files, and you resolve them as usual.",
+                      ),
             };
     }
+}
+
+/** What to do after closing, since the changelists no longer know which lines were picked. */
+function checkAgainHint(): string {
+    return vscode.l10n.t(
+        'Before your next commit, check your files again and click "Select whole file".',
+    );
+}
+
+/** After a refused step: what stopped it, and the ways to go on without closing. */
+function refusalDetails(options: TargetHistoryControlOptions, phase: string, cause: string) {
+    return [
+        vscode.l10n.t(
+            "This stopped it: {message}\nIf you can fix that, for example a file that is open in another program or a full disk, cancel, fix it and try again.",
+            { message: cause },
+        ),
+        ...(options.action === "continue" && phase === "conflicted"
+            ? [
+                  vscode.l10n.t(
+                      'To throw its changes away instead, cancel and run the command "Discard Uncommitted History Action".',
+                  ),
+              ]
+            : []),
+    ];
 }
 
 /** Asks whether to close an operation that cannot be finished, and closes exactly that one. */
 async function offerClose(
     options: TargetHistoryControlOptions,
     operation: UnfinishedTargetOperation,
+    cause?: string,
 ): Promise<void> {
     const { question, detail } = closeQuestion(operation);
     const close = vscode.l10n.t("Close Operation");
-    const again = vscode.l10n.t(
-        'Before your next commit, check your files again and click "Select whole file".',
-    );
+    const first =
+        cause === undefined || operation.expectedPhase.startsWith("abort")
+            ? detail
+            : vscode.l10n.t(
+                  "IntelliGit could not go on with it. Closing it changes no commits and no files. Its changes may already be in your files.",
+              );
+    const more = cause === undefined ? [] : refusalDetails(options, operation.expectedPhase, cause);
     const answer = await vscode.window.showWarningMessage(
         question,
-        { modal: true, detail: `${detail}\n\n${again}` },
+        { modal: true, detail: [first, ...more, checkAgainHint()].join("\n\n") },
         close,
     );
-    if (answer !== close) return;
+    if (answer === close) await closeOperation(options, operation);
+}
+
+async function closeOperation(
+    options: TargetHistoryControlOptions,
+    operation: UnfinishedTargetOperation,
+): Promise<void> {
     let exposed: boolean;
     try {
         exposed = await options.gitOps.closeTargetOperation(
@@ -116,6 +160,77 @@ async function offerClose(
     await refreshViews(options);
 }
 
+/** Says what to deal with before the same step can work. */
+function blockerMessage(blocker: TargetHistoryBlocker): string {
+    switch (blocker.reason) {
+        case "conflicts":
+            return vscode.l10n.t("Resolve the conflicts first, then try again.");
+        case "operation":
+            return vscode.l10n.t(
+                "Finish or abort the rebase, merge, cherry-pick or revert that is in progress, then try again.",
+            );
+        case "lock":
+            return vscode.l10n.t(
+                "Another Git process is using this repository. Try again when it is done. If no Git process is running, delete the file {path}.",
+                { path: blocker.path },
+            );
+        case "changed":
+            return vscode.l10n.t("Something changed in the meantime. Try again.");
+    }
+}
+
+/** Asks before anything is completed or discarded; an operation past completing gets its own question. */
+async function confirmReview(
+    options: TargetHistoryControlOptions,
+    review: TargetHistoryReview,
+): Promise<boolean | "close"> {
+    const discard = vscode.l10n.t("Discard Targeted Changes");
+    const files = review.paths.join("\n");
+    if (options.action === review.action) {
+        const abort = review.action === "abort";
+        const action = abort ? discard : vscode.l10n.t("Complete Without Commit");
+        const message = abort
+            ? vscode.l10n.t("Discard the reviewed changes from targeted history operation {id}?", {
+                  id: review.id,
+              })
+            : vscode.l10n.t("Complete targeted history operation {id} without creating a commit?", {
+                  id: review.id,
+              });
+        const answer = await vscode.window.showWarningMessage(
+            message,
+            { modal: true, detail: files },
+            action,
+        );
+        return answer === action;
+    }
+    const name = review.kind === "revert" ? "Revert" : "Cherry-pick";
+    if (review.expectedPhase.startsWith("abort"))
+        return (
+            (await vscode.window.showWarningMessage(
+                vscode.l10n.t('Discarding the action "{name}" was interrupted. Go on with it?', {
+                    name,
+                }),
+                { modal: true, detail: files },
+                discard,
+            )) === discard
+        );
+    const close = vscode.l10n.t("Close Operation");
+    const ways = vscode.l10n.t(
+        '"{discard}" takes its changes out of your files again. "{close}" changes no commits and no files.',
+        { discard, close },
+    );
+    const answer = await vscode.window.showWarningMessage(
+        vscode.l10n.t(
+            'The unfinished action "{name}" can no longer be completed. What should happen to it?',
+            { name },
+        ),
+        { modal: true, detail: [ways, checkAgainHint(), files].join("\n\n") },
+        discard,
+        close,
+    );
+    return answer === close ? "close" : answer === discard;
+}
+
 async function refreshViews(options: TargetHistoryControlOptions): Promise<void> {
     try {
         await options.onConflictStateChanged();
@@ -142,33 +257,15 @@ export async function controlTargetHistoryWithConfirmation(
     options: TargetHistoryControlOptions,
 ): Promise<boolean> {
     let result: Awaited<ReturnType<GitOps["controlTargetHistory"]>>;
+    let { action } = options;
     try {
         result = await options.gitOps.controlTargetHistory(
             options.root,
             options.changelists,
-            options.action,
-            async (review) => {
-                const action =
-                    options.action === "abort"
-                        ? vscode.l10n.t("Discard Targeted Changes")
-                        : vscode.l10n.t("Complete Without Commit");
-                const message =
-                    options.action === "abort"
-                        ? vscode.l10n.t(
-                              "Discard the reviewed changes from targeted history operation {id}?",
-                              { id: review.id },
-                          )
-                        : vscode.l10n.t(
-                              "Complete targeted history operation {id} without creating a commit?",
-                              { id: review.id },
-                          );
-                return (
-                    (await vscode.window.showWarningMessage(
-                        message,
-                        { modal: true, detail: review.paths.join("\n") },
-                        action,
-                    )) === action
-                );
+            action,
+            (review) => {
+                ({ action } = review);
+                return confirmReview(options, review);
             },
         );
     } catch (error) {
@@ -182,23 +279,31 @@ export async function controlTargetHistoryWithConfirmation(
     }
     if (result.status === "noPending") return false;
     if (result.status === "cancelled") return true;
-    if (result.result.outcome === "applied" || result.result.outcome === "notApplied") {
+    if (result.status === "close") {
+        await closeOperation(options, result.operation);
+        return true;
+    }
+    const { outcome, id, reason } = result.result;
+    if (outcome === "applied" || outcome === "notApplied") {
         showTimedInformationMessage(
-            options.action === "abort"
+            action === "abort"
                 ? vscode.l10n.t("Targeted history changes discarded.")
                 : vscode.l10n.t("Targeted history completed without a commit."),
         );
-    } else if (result.result.outcome === "busy") {
+    } else if (outcome === "busy") {
         vscode.window.showErrorMessage(busyMessage());
+    } else if (result.blocker) {
+        vscode.window.showWarningMessage(blockerMessage(result.blocker));
+    } else if (result.unfinished) {
+        await offerClose(options, result.unfinished, reason);
     } else {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Targeted history operation {id} requires review: {message}", {
-                id: result.result.id,
-                message: result.result.reason ?? result.result.outcome,
+                id,
+                message: reason ?? outcome,
             }),
         );
     }
-    if (result.unfinished) await offerClose(options, result.unfinished);
     await refreshViews(options);
     return true;
 }

@@ -38,6 +38,9 @@ import { RepositoryLock } from "./repositoryLock";
 /** Where a Discard moves the files it replaces, inside the repository. */
 export const SAFETY_COPIES = ".intelligit-recovery";
 
+/** Something else changed the repository between two looks at it, so the same step can be repeated. */
+export class ChangedMeanwhileError extends Error {}
+
 type IndexTuple = Omit<TargetIndexEntry, "object">;
 /** Index blobs read per Git process; bounds memory when many large files are captured together. */
 const BLOB_BATCH = 32;
@@ -140,7 +143,7 @@ export async function captureTargetNativeEvidence(
             indexFingerprint ||
         !isDeepStrictEqual(await readNative(gitDir), native)
     )
-        throw new Error("Native recovery source changed during capture.");
+        throw new ChangedMeanwhileError("Native recovery source changed during capture.");
     for (const saved of pathStates) {
         await safeParent(root, saved.path);
         const stat = await lstat(path.join(root, saved.path), { bigint: true }).catch((error) => {
@@ -152,7 +155,7 @@ export async function captureTargetNativeEvidence(
                 ? stat !== undefined
                 : !stat || !isDeepStrictEqual(identity(stat), saved.state.identity)
         )
-            throw new Error("Native recovery path changed during capture.");
+            throw new ChangedMeanwhileError("Native recovery path changed during capture.");
     }
     return {
         version: 1,
@@ -938,7 +941,7 @@ async function readRegularBytes(filename: string, expected?: TargetPathIdentity)
             throw new Error("Recovery candidate identity changed.");
         const bytes = await handle.readFile();
         if (!isDeepStrictEqual(identity(await lstat(filename, { bigint: true })), captured))
-            throw new Error("Recovery candidate changed during read.");
+            throw new ChangedMeanwhileError("Recovery candidate changed during read.");
         return bytes;
     } finally {
         await handle.close();

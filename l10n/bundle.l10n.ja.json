@@ -1028,5 +1028,17 @@
     "Before your next commit, check your files again and click \"Select whole file\".": "次のコミットの前に、ファイルをもう一度チェックして「ファイル全体を選択」をクリックしてください。",
     "The operation was not closed: {message}": "操作は閉じられませんでした: {message}",
     "The unfinished operation is closed.": "未完了の操作を閉じました。",
-    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完了の操作を閉じました。IntelliGit が置き換え前のファイルを保管するフォルダー {folder} を、Git は無視していません。コミット、スタッシュ、ロールバックの前に、まだ必要なものを別の場所にコピーしてください。"
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完了の操作を閉じました。IntelliGit が置き換え前のファイルを保管するフォルダー {folder} を、Git は無視していません。コミット、スタッシュ、ロールバックの前に、まだ必要なものを別の場所にコピーしてください。",
+    "Discarding it stopped halfway and cannot go on. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.": "破棄が途中で止まり、続行できません。閉じてもコミットやファイルは変わりません。一部のファイルはすでに元の内容に戻っている可能性があり、なくなっているファイルがあるかもしれません。IntelliGit が退避したものはフォルダー {folder} にあります。Git とコミットパネルには表示されないため、ご自身で確認してください。",
+    "This stopped it: {message}\nIf you can fix that, for example a file that is open in another program or a full disk, cancel, fix it and try again.": "停止した原因: {message}\n別のプログラムで開いているファイルやディスク容量不足など、解決できる場合は、キャンセルして解決してから、もう一度お試しください。",
+    "IntelliGit could not go on with it. Closing it changes no commits and no files. Its changes may already be in your files.": "IntelliGit は続行できませんでした。閉じてもコミットやファイルは変わりません。変更はすでにファイルに入っている可能性があります。",
+    "Resolve the conflicts first, then try again.": "先に競合を解決してから、もう一度お試しください。",
+    "Finish or abort the rebase, merge, cherry-pick or revert that is in progress, then try again.": "進行中のリベース、マージ、チェリーピック、またはリバートを完了または中止してから、もう一度お試しください。",
+    "Another Git process is using this repository. Try again when it is done. If no Git process is running, delete the file {path}.": "別の Git プロセスがこのリポジトリを使用しています。終了してから、もう一度お試しください。Git プロセスが実行されていない場合は、ファイル {path} を削除してください。",
+    "Something changed in the meantime. Try again.": "その間に何かが変更されました。もう一度お試しください。",
+    "Discarding the action \"{name}\" was interrupted. Go on with it?": "操作「{name}」の破棄が中断されました。続行しますか?",
+    "The unfinished action \"{name}\" can no longer be completed. What should happen to it?": "未完了の操作「{name}」はもう完了できません。どうしますか?",
+    "\"{discard}\" takes its changes out of your files again. \"{close}\" changes no commits and no files.": "「{discard}」は変更をファイルから取り除きます。「{close}」はコミットもファイルも変更しません。",
+    "This repository is no longer open in VS Code. Open it again, then try again.": "このリポジトリは VS Code で開かれていません。開き直してから、もう一度お試しください。",
+    "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "代わりに変更を破棄するには、キャンセルしてコマンド「未コミットの履歴操作を破棄」を実行してください。"
 }
