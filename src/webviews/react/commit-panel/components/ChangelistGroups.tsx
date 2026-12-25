@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Flex, Button } from "@chakra-ui/react";
 import { VscChevronDown, VscChevronRight, VscEllipsis } from "react-icons/vsc";
 import { FileTree, changesStats } from "./FileTree";
-import { VIRTUAL_THRESHOLD } from "./VirtualFileTreeRows";
+import { VIRTUAL_THRESHOLD } from "../../shared/components/VirtualFileTreeRows";
 import { VscCheckbox } from "../../shared/components/VscCheckbox";
 import { ContextMenu } from "../../shared/components/ContextMenu";
 import { SectionStatsText } from "../../shared/components/SectionHeader";

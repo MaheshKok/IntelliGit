@@ -38,6 +38,7 @@
     "command.push": "Push",
     "command.rename": "Rebaptiser...",
     "command.delete": "Supprimer",
+    "command.showDiffWithWorkingTree": "Afficher les différences avec l'arbre de travail",
     "command.rollback": "Annulation",
     "command.jumpToSource": "Aller à la source",
     "command.stashChanges": "Remiser les modifications",

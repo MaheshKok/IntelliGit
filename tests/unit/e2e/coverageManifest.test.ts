@@ -46,6 +46,7 @@ function listWebviewSourceFiles(directory: string): string[] {
  * to be absent from the manifest to go unnoticed.
  */
 const OUTBOUND_UNION_DECLARATIONS = [
+    "src/webviews/protocol/branchWorkingTreeDiff.ts:WorkingTreeDiffOutbound",
     "src/webviews/protocol/changelists.ts:ChangelistOutbound",
     "src/webviews/protocol/changelists.ts:PartialEditorOutbound",
     "src/webviews/protocol/commitCiMessages.ts:CommitCiOutbound",
@@ -299,7 +300,7 @@ describe("E2E coverage manifest", () => {
         );
 
         expect(aliasIds).toHaveLength(9);
-        expect(collapsedBaseIds).toHaveLength(101);
+        expect(collapsedBaseIds).toHaveLength(102);
         expect(collapsedManifestBaseIds).toEqual(collapsedBaseIds);
     });
 

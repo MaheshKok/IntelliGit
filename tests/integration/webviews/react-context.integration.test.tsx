@@ -4,12 +4,15 @@ import React, { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Branch, Commit, GitWorktree, WorkingFile } from "../../../src/types";
 import { BranchColumn } from "../../../src/webviews/react/BranchColumn";
-import { getBulkBranchMenuItems } from "../../../src/webviews/react/branch-column/menu";
+import { isMacWebview } from "../../../src/webviews/react/shared/platform";
 import { FileTree } from "../../../src/webviews/react/commit-panel/components/FileTree";
 import { CommitList } from "../../../src/webviews/react/CommitList";
 import { ContextMenu } from "../../../src/webviews/react/shared/components/ContextMenu";
 import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
+
+/** The bulk Delete row as the user reads it: its label and this platform's Delete key. */
+const DELETE_BRANCHES_ROW = `Delete Branches${isMacWebview ? "⌫" : "Delete"}`;
 
 const mockWebviewState = vi.hoisted(() => ({ current: undefined as unknown }));
 const mockSetWebviewState = vi.hoisted(() =>
@@ -266,7 +269,7 @@ describe("BranchColumn integration", () => {
 
         // The row text ends with the Delete shortcut hint.
         const labels = contextMenuItems().map((item) => item.textContent?.trim());
-        expect(labels).toEqual([`Delete Branches${getBulkBranchMenuItems()[0]?.hint ?? ""}`]);
+        expect(labels).toEqual([DELETE_BRANCHES_ROW]);
 
         act(() => {
             contextMenuItems()[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -310,7 +313,7 @@ describe("BranchColumn integration", () => {
         });
         // The row text ends with the Delete shortcut hint.
         const labels = contextMenuItems().map((item) => item.textContent?.trim());
-        expect(labels).toEqual([`Delete Branches${getBulkBranchMenuItems()[0]?.hint ?? ""}`]);
+        expect(labels).toEqual([DELETE_BRANCHES_ROW]);
 
         act(() => {
             contextMenuItems()[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));

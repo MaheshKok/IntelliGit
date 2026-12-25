@@ -38,6 +38,7 @@
     "command.push": "Отправить",
     "command.rename": "Переименовать...",
     "command.delete": "Удалить",
+    "command.showDiffWithWorkingTree": "Показать отличия от рабочего дерева",
     "command.rollback": "Откатить",
     "command.jumpToSource": "Перейти к источнику",
     "command.stashChanges": "Спрятать изменения",

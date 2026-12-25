@@ -68,6 +68,7 @@ export const BRANCH_ACTION_VALUES = [
     "checkoutAndUpdate",
     "pullIntoCurrentWithRebase",
     "pullIntoCurrentWithMerge",
+    "showDiffWithWorkingTree",
     "rebaseCurrentOnto",
     "mergeIntoCurrent",
     "updateBranch",

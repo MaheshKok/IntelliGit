@@ -23,6 +23,7 @@
         "intelligit.conflictAcceptYours",
         "intelligit.createWorktreeFromBranch",
         "intelligit.deleteBranch",
+        "intelligit.showDiffWithWorkingTree",
         "intelligit.diff.showInIntelliGit",
         "intelligit.diff.showInVsCode",
         "intelligit.discardTargetedHistory",

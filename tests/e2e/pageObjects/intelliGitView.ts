@@ -9,6 +9,7 @@ const GRAPH_PANEL_MARKER = '[data-testid="commit-list-viewport"]';
  * see DiffViewerApp.tsx, where the loading and error branches carry no such marker. */
 const DIFF_VIEWER_MARKER = '[data-testid="diff-viewer-root"]';
 const FILE_HISTORY_MARKER = ".file-history";
+const BRANCH_WORKING_TREE_DIFF_MARKER = '[data-testid="worktree-diff-root"]';
 
 /** How long a surface may take to render its marker before `reveal`/`revealPanel` give up. */
 const DEFAULT_REVEAL_TIMEOUT_MS = 30_000;
@@ -127,6 +128,13 @@ export class IntelliGitView {
     /** Returns the standalone File History webview document after the caller opens its window. */
     public async revealFileHistory(timeoutMs = DEFAULT_REVEAL_TIMEOUT_MS): Promise<FrameLocator> {
         return this.frameOwning(FILE_HISTORY_MARKER, timeoutMs);
+    }
+
+    /** Returns the branch ↔ working-tree comparison editor after a branch menu opens it. */
+    public async revealBranchWorkingTreeDiff(
+        timeoutMs = DEFAULT_REVEAL_TIMEOUT_MS,
+    ): Promise<FrameLocator> {
+        return this.frameOwning(BRANCH_WORKING_TREE_DIFF_MARKER, timeoutMs);
     }
 
     /** Returns the full-document merge workbench opened by a conflict row. */

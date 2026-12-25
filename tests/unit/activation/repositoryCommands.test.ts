@@ -1287,6 +1287,7 @@ describe("registerRepositoryCommands", () => {
             createWorktree: async () => undefined,
             openConflictSession: async () => undefined,
             refreshConflictUi: async () => undefined,
+            showDiffWithWorkingTree: async () => undefined,
         })
             .map((command) => command.id)
             .sort();
@@ -1315,6 +1316,7 @@ describe("registerRepositoryCommands", () => {
             "intelligit.worktree.create",
             "intelligit.newBranchFrom",
             "intelligit.pushBranch",
+            "intelligit.showDiffWithWorkingTree",
         ]);
     });
 

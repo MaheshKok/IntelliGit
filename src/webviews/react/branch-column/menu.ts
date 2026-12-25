@@ -255,6 +255,10 @@ function getRemoteBranchMenuItems<A extends string>(
             label: t("branch.menu.compareWith", { branch: current }),
             action: action("compareWithCurrent"),
         },
+        {
+            label: t("branch.menu.showDiffWithWorkingTree"),
+            action: action("showDiffWithWorkingTree"),
+        },
     ];
     const integrateGroup: MenuEntry<A>[] = [
         {
@@ -412,6 +416,7 @@ export function getBranchMenuItems(
     ];
     const compareGroup: BranchMenuItem[] = [
         { label: t("branch.menu.compareWith", { branch: current }), action: "compareWithCurrent" },
+        { label: t("branch.menu.showDiffWithWorkingTree"), action: "showDiffWithWorkingTree" },
     ];
     const integrateGroup: BranchMenuItem[] = [
         { label: t("branch.menu.rebaseOnto", { current, selected }), action: "rebaseCurrentOnto" },

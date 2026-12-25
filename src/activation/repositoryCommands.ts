@@ -66,6 +66,7 @@ import {
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
 import type { RefreshService } from "../views/RefreshService";
+import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
 
 /**
@@ -665,6 +666,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
         createWorktree: (opts) => deps.worktreeService.createWorktree(opts).then(() => undefined),
         openConflictSession: deps.openConflictSession,
         refreshConflictUi: () => deps.refreshService().refreshConflictUi(),
+        showDiffWithWorkingTree: (branch) =>
+            openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
     });
 
     for (const cmd of branchCommands) {
@@ -722,6 +725,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                             else await deps.refreshService().refreshCommitPanels();
                         },
                         publishBranch: () => publishRepository(deps, repoRoot),
+                        showDiffWithWorkingTree: (branch) =>
+                            openBranchWorkingTreeDiff(deps.context.extensionUri, repoRoot, branch),
                     }).find((entry) => entry.id === cmd.id);
                     if (
                         BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
@@ -839,6 +844,8 @@ async function runScopedBranchCommand(
             },
             refreshRepository: refresh,
             publishBranch: () => publishRepository(deps, repositoryRoot),
+            showDiffWithWorkingTree: (branch) =>
+                openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {

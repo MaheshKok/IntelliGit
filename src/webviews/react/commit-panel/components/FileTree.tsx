@@ -5,7 +5,7 @@ import React, { useState, useMemo, useCallback, useEffect, useRef } from "react"
 import { Box } from "@chakra-ui/react";
 import { SectionHeader } from "../../shared/components/SectionHeader";
 import { COMMIT_PANEL_SECTION_GUIDE_LEFT } from "../../shared/components/FileTreeRows";
-import { VirtualFileTreeRows } from "./VirtualFileTreeRows";
+import { VirtualFileTreeRows } from "../../shared/components/VirtualFileTreeRows";
 import { useFileTree, collectAllDirPaths } from "../hooks/useFileTree";
 import { useFileDrag } from "../hooks/useFileDrag";
 import { useVisibleFileStats } from "../hooks/useVisibleFileStats";

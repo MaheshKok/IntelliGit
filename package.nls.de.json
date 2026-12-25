@@ -38,6 +38,7 @@
     "command.push": "Push",
     "command.rename": "Umbenennen...",
     "command.delete": "Löschen",
+    "command.showDiffWithWorkingTree": "Unterschiede zum Arbeitsverzeichnis anzeigen",
     "command.rollback": "Rückgängigmachen",
     "command.jumpToSource": "Zum Quelltext springen",
     "command.stashChanges": "Stash-Änderungen",

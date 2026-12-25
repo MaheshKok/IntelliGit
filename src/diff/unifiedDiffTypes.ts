@@ -30,7 +30,12 @@ export type NativeDiffDelegate = (
 
 /** One source side accepted by the unified diff funnel. */
 export type SideSpec =
-    | { readonly kind: "ref"; readonly ref: string }
+    | {
+          readonly kind: "ref";
+          readonly ref: string;
+          /** Repository path at `ref` when it differs from the request path, e.g. a rename source. */
+          readonly path?: string;
+      }
     | { readonly kind: "worktree" }
     | {
           readonly kind: "provider";

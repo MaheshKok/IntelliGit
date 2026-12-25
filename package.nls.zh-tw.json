@@ -38,6 +38,7 @@
     "command.push": "推送",
     "command.rename": "重命名...",
     "command.delete": "刪除",
+    "command.showDiffWithWorkingTree": "顯示與工作樹的差異",
     "command.rollback": "復原",
     "command.jumpToSource": "跳轉至原始檔案",
     "command.stashChanges": "儲藏變更",

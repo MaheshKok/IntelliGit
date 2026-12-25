@@ -127,7 +127,7 @@ function shortenObjectName(ref: string): string {
 export function identityForDiffSide(side: SideSpec): string {
     if (side.kind === "worktree") return "worktree";
     if (side.kind === "provider") return side.identity;
-    return side.ref;
+    return side.path === undefined ? side.ref : `${side.ref}:${side.path}`;
 }
 
 /**

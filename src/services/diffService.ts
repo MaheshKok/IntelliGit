@@ -29,6 +29,7 @@ import {
     reportDiffViewerLoadError,
 } from "../diff/diffViewerOpener";
 import {
+    isFileNotFoundError,
     loadDiffSide,
     toViewerSide,
     type LoadedDiffSide as ViewerDiffSide,
@@ -48,6 +49,7 @@ import {
 import type {
     DiffViewerCancellationToken,
     NativeDiffDelegate,
+    SideSpec,
     StableProviderIdentities,
     UnifiedDiffRequest,
 } from "../diff/unifiedDiffTypes";
@@ -823,6 +825,105 @@ async function readFileAtRefOrEmpty(
         return await gitOps.getFileContentAtRef(filePath, ref, { listedName: true });
     } catch (error) {
         if (isPathMissingAtRefError(getErrorMessage(error), filePath, ref)) return "";
+        throw error;
+    }
+}
+
+/** One listed file of a branch ↔ working-tree comparison, as the comparison panel opens it. */
+export interface RevisionWorkingTreeFileDiff {
+    readonly repoRoot: string;
+    /** Full commit object the list was read against. */
+    readonly oid: string;
+    /** Branch name the reader recognises, for the title. */
+    readonly revisionLabel: string;
+    /** Working-tree path; for a rename, the destination. */
+    readonly path: string;
+    /** Path at `oid` when the file was renamed or copied. */
+    readonly oldPath?: string;
+    /** Puts the working tree on the left, as the swapped list reads. */
+    readonly swapped: boolean;
+}
+
+/**
+ * Opens one file of a branch ↔ working-tree list: the revision's content, read at its own path,
+ * against the editable working-tree file. Content the viewer refuses falls back to VS Code's
+ * diff, with an empty side for a file one side lacks.
+ */
+export async function openRevisionWorkingTreeFileDiff(
+    request: RevisionWorkingTreeFileDiff,
+    gitOps: Pick<GitOps, "getFileContentAtRef">,
+): Promise<void> {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(request.oid))
+        throw new Error("Invalid revision for a working-tree diff.");
+    const filePath = assertListedRepoRelativePath(request.path);
+    const revisionPath =
+        request.oldPath === undefined ? filePath : assertListedRepoRelativePath(request.oldPath);
+    const fileUri = vscode.Uri.joinPath(vscode.Uri.file(request.repoRoot), filePath);
+    const revision: SideSpec = {
+        kind: "ref",
+        ref: request.oid,
+        ...(revisionPath === filePath ? {} : { path: revisionPath }),
+    };
+    const worktree: SideSpec = { kind: "worktree" };
+    const title = request.swapped
+        ? vscode.l10n.t("{path} (Working Tree ↔ {revision})", {
+              path: filePath,
+              revision: request.revisionLabel,
+          })
+        : vscode.l10n.t("{path} ({revision} ↔ Working Tree)", {
+              path: filePath,
+              revision: request.revisionLabel,
+          });
+    await openEditableDiff(
+        {
+            repoRoot: request.repoRoot,
+            path: filePath,
+            left: request.swapped ? worktree : revision,
+            right: request.swapped ? revision : worktree,
+            languageId: "",
+            title,
+            fileUri,
+        },
+        async (cancellationToken) => {
+            // react-doctor-disable-next-line react-doctor/async-defer-await
+            const revisionContent = await readFileAtRefOrEmpty(gitOps, revisionPath, request.oid);
+            if (cancellationToken.isCancellationRequested) return;
+            const revisionUri = createReadonlyDiffUri(
+                revisionPath,
+                revisionContent,
+                request.oid.slice(0, 8),
+            );
+            // An open editor keeps a file's text even after it is deleted on disk, and that text
+            // is what the next save writes, so the native diff shows it the way the viewer does.
+            const worktreeUri =
+                hasOpenDocument(fileUri) || (await fileExists(fileUri))
+                    ? fileUri
+                    : createReadonlyDiffUri(filePath, "", vscode.l10n.t("Working tree"));
+            if (cancellationToken.isCancellationRequested) return;
+            await vscode.commands.executeCommand(
+                "vscode.diff",
+                request.swapped ? worktreeUri : revisionUri,
+                request.swapped ? revisionUri : worktreeUri,
+                title,
+            );
+        },
+        beginEditableDiffSession,
+    );
+}
+
+function hasOpenDocument(uri: vscode.Uri): boolean {
+    return vscode.workspace.textDocuments.some(
+        (document) => document.uri.toString() === uri.toString(),
+    );
+}
+
+/** Whether a working-tree file exists; other filesystem failures propagate. */
+async function fileExists(uri: vscode.Uri): Promise<boolean> {
+    try {
+        await vscode.workspace.fs.stat(uri);
+        return true;
+    } catch (error) {
+        if (isFileNotFoundError(error)) return false;
         throw error;
     }
 }

@@ -38,6 +38,10 @@ const mocks = vi.hoisted(() => {
             return new HoistedFakeUri(path, scheme, path, query);
         }
 
+        static joinPath(base: HoistedFakeUri, ...segments: string[]): HoistedFakeUri {
+            return new HoistedFakeUri([base.fsPath, ...segments].join("/"), base.scheme);
+        }
+
         static from(components: { scheme: string; path: string; query?: string }): HoistedFakeUri {
             return new HoistedFakeUri(
                 components.path,
@@ -65,6 +69,8 @@ const mocks = vi.hoisted(() => {
         runBinary: vi.fn(),
         openEditableDiff: vi.fn(),
         subscribeToRepositoryWorkingTreeChanges: vi.fn(),
+        stat: vi.fn(),
+        textDocuments: [] as Array<{ uri: { toString(): string } }>,
     };
 });
 
@@ -86,6 +92,8 @@ vi.mock("vscode", () => ({
     workspace: {
         registerTextDocumentContentProvider: mocks.registerTextDocumentContentProvider,
         onDidCloseTextDocument: mocks.onDidCloseTextDocument,
+        fs: { stat: mocks.stat },
+        textDocuments: mocks.textDocuments,
     },
 }));
 
@@ -140,6 +148,7 @@ import {
     createReadonlyDiffUri,
     openCommitFileDiff,
     openRevisionRangeFileDiff,
+    openRevisionWorkingTreeFileDiff,
     registerReadonlyDiffContentProvider,
     showEditorFileDiff,
 } from "../../../src/services/diffService";
@@ -391,6 +400,125 @@ describe("diffService", () => {
             expect.any(mocks.FakeUri),
             "src/a.ts (tag: feature) <-> Working Tree",
         );
+    });
+
+    it("opens one branch ↔ working-tree file with the branch side read at the rename source", async () => {
+        const gitOps = makeGitOps();
+        const oid = "a".repeat(40);
+        mocks.openEditableDiff.mockResolvedValueOnce(undefined);
+
+        await openRevisionWorkingTreeFileDiff(
+            {
+                repoRoot: "/repo",
+                oid,
+                revisionLabel: "feature",
+                path: "src/new.ts",
+                oldPath: "lib/old.ts",
+                swapped: false,
+            },
+            gitOps,
+        );
+
+        expect(mocks.openEditableDiff).toHaveBeenCalledWith(
+            expect.objectContaining({
+                repoRoot: "/repo",
+                path: "src/new.ts",
+                left: { kind: "ref", ref: oid, path: "lib/old.ts" },
+                right: { kind: "worktree" },
+                title: "src/new.ts (feature ↔ Working Tree)",
+                fileUri: expect.objectContaining({ fsPath: "/repo/src/new.ts" }),
+            }),
+            expect.any(Function),
+            expect.any(Function),
+        );
+    });
+
+    it("puts the working tree first when swapped, and an empty side for a deleted file", async () => {
+        const gitOps = makeGitOps();
+        // A SHA-256 repository's full commit ID.
+        const oid = "b".repeat(64);
+        mocks.stat.mockRejectedValueOnce(
+            Object.assign(new Error("missing"), { code: "FileNotFound" }),
+        );
+
+        await openRevisionWorkingTreeFileDiff(
+            { repoRoot: "/repo", oid, revisionLabel: "feature", path: "gone.ts", swapped: true },
+            gitOps,
+        );
+
+        expect(mocks.openEditableDiff).toHaveBeenCalledWith(
+            expect.objectContaining({
+                left: { kind: "worktree" },
+                right: { kind: "ref", ref: oid },
+                title: "gone.ts (Working Tree ↔ feature)",
+            }),
+            expect.any(Function),
+            expect.any(Function),
+        );
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("gone.ts", oid, {
+            listedName: true,
+        });
+        const [, left, right, title] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(left.scheme).toBe(right.scheme);
+        expect(left.path).toBe("/gone.ts");
+        expect(title).toBe("gone.ts (Working Tree ↔ feature)");
+    });
+
+    it("keeps an open buffer of a file deleted on disk on the working-tree side", async () => {
+        const gitOps = makeGitOps();
+        const oid = "d".repeat(40);
+        const fileUri = mocks.FakeUri.joinPath(mocks.FakeUri.file("/repo"), "open.ts");
+        mocks.textDocuments.push({ uri: fileUri });
+        try {
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: "/repo",
+                    oid,
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                gitOps,
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+        }
+
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(right.toString()).toBe(fileUri.toString());
+        expect(mocks.stat).not.toHaveBeenCalled();
+    });
+
+    it("refuses a branch ↔ working-tree file outside the repository or at a short revision", async () => {
+        await expect(
+            openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: "/repo",
+                    oid: "c".repeat(40),
+                    revisionLabel: "feature",
+                    path: "../escape.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            ),
+        ).rejects.toThrow(/escaping/);
+        await expect(
+            openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: "/repo",
+                    oid: "c".repeat(12),
+                    revisionLabel: "feature",
+                    path: "a.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            ),
+        ).rejects.toThrow(/Invalid revision/);
+        expect(mocks.openEditableDiff).not.toHaveBeenCalled();
     });
 
     it("opens an editable branch diff with the real file URI on the working-tree side", async () => {
