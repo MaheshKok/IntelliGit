@@ -777,7 +777,8 @@ export class GitOps {
             if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
-            args.push("--end-of-options", branch);
+            // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
+            args.push("--end-of-options", branch, "--");
         } else {
             args.push("--all");
         }
