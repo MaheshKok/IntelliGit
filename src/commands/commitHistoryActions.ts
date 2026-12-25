@@ -134,7 +134,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
  * When the selected commit is `HEAD`, the handler amends it after a VS Code input prompt and refreshes
  * views, unless the commit was pushed or `HEAD` moved meanwhile. Older commits open an interactive
  * rebase terminal and leave refresh/recovery to the user-run rebase process; guard failures are shown
- * as VS Code errors.
+ * as VS Code errors. Both wait while an operation into a changelist is unfinished.
  */
 export async function editCommitMessage(ctx: CommitActionContext): Promise<void> {
     const position = await readPosition((args) => ctx.executor.run(args));
@@ -159,6 +159,11 @@ export async function editCommitMessage(ctx: CommitActionContext): Promise<void>
         vscode.window.showErrorMessage(
             vscode.l10n.t("Edit Commit Message is not available for the initial commit."),
         );
+        return;
+    }
+    const blocked = (await unfinishedOperationCheck(ctx))();
+    if (blocked) {
+        vscode.window.showErrorMessage(blocked);
         return;
     }
     openInteractiveRebaseTerminal(
@@ -268,8 +273,9 @@ async function refusalNow(
 }
 
 /**
- * Prepares the look, under the lock, whether an operation into a changelist is unfinished. It could
- * not be finished any more once the branch moves. Unreadable changelists do not block a command.
+ * Prepares the look whether an operation into a changelist is unfinished; a command that takes the
+ * lock looks under it. The operation could not be finished any more once the branch moves. Unreadable
+ * changelists do not block a command.
  */
 async function unfinishedOperationCheck(
     ctx: CommitActionContext,

@@ -1723,6 +1723,29 @@ describe("an operation that nobody can finish any more", () => {
         },
     );
 
+    it("Edit Commit Message of an older commit waits until an Undo Commit is finished (#582)", async () => {
+        commit("five");
+        closedAt("finishTargetOperation");
+        await run(undoCommit, "main");
+        await reopen();
+        expect(pending(), "control: nothing is open").toBeDefined();
+        const gitOps = new GitOps(new GitExecutor(repo, gate));
+        expect(await gitOps.getActiveOperation(), "control: Git knows about it").toBe("none");
+        messages.length = 0;
+        const forHead = await run(editCommitMessage, "main");
+        messages.length = 0;
+
+        const told = await run(editCommitMessage, "main~1");
+
+        expect(told, "a rebase was opened").not.toContain("terminal");
+        expect(told).toContain("Complete Uncommitted History Action");
+        expect(told).toBe(forHead);
+        await control("continue");
+        await expectFree();
+        messages.length = 0;
+        expect(await run(editCommitMessage, "main~1"), "it still waits").toContain("terminal");
+    });
+
     it("does not keep Edit Commit Message from working when the lists cannot be read (#582)", async () => {
         await conflicted(cherryPickToChangelist);
         resolve();
