@@ -767,6 +767,50 @@ describe("targeted restore captured decisions", () => {
         expect(appliedCalls(spy)).toBe(0);
     });
 
+    it("an Unshelve that nobody can finish can be closed, and the shelf keeps its entries (#583)", async () => {
+        const f = await restoreFixture(true, true);
+        expect((await f.service.unshelve(f.input)).status).toBe("conflicted");
+        await replaceSource(f);
+        const { service, changelists } = await reopen(f);
+        expect((await service.unshelve(f.input)).status).toBe("appliedNeedsReview");
+        const shelf = await f.store.readCurrentShelfManifest(f.input.id);
+        const files = () =>
+            Promise.all(
+                ["shared.txt", "second.txt"].map((file) => readFile(path.join(f.root, file))),
+            );
+        const before = await files();
+        await expect(changelists.create(f.root, undefined, "blocked")).rejects.toThrow("pending");
+        const pending = changelists.get(f.root).pendingTargetOperation!;
+
+        await new GitOps(f.executor).closeTargetOperation(f.root, changelists, {
+            id: pending.id,
+            revision: changelists.revision(f.root),
+            expectedPhase: pending.phase,
+        });
+
+        expect(await files()).toEqual(before);
+        expect(await f.store.readCurrentShelfManifest(f.input.id)).toEqual(shelf);
+        const next = await reopen(f);
+        await next.changelists.create(f.root, undefined, "later");
+        await (
+            await next.changelists.beginCommit(f.root)
+        )();
+        const again = await next.service.unshelve({
+            ...f.input,
+            expectedShelfGeneration: shelf.generation,
+            targetOperation: {
+                ...f.input.targetOperation,
+                id: randomUUID(),
+                sourceChecksum: shelf.checksum,
+                target: {
+                    ...f.input.targetOperation.target,
+                    revision: next.changelists.revision(f.root),
+                },
+            },
+        });
+        expect(again.status, "the next Unshelve is still blocked").not.toBe("busy");
+    });
+
     it("external affected-file edit before ownership is retained for review", async () => {
         const f = await restoreFixture();
         const publish = f.changelists.publishTargetOwnership.bind(f.changelists);

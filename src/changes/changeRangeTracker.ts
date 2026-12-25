@@ -113,6 +113,8 @@ export class ChangeRangeTracker {
                     await this.store.requireReview(this.root, file, true, epoch);
                 return;
             }
+            // A record without content only withdraws a choice: like without a record, nothing is lost.
+            if (state.changes[file]?.contentId === "") return;
             await this.store.requireReview(
                 this.root,
                 file,

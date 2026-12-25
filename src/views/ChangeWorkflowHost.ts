@@ -11,6 +11,7 @@ import type { PartialChanges } from "../git/partialChanges";
 import {
     ChangelistRevisionError,
     ChangelistStore,
+    PendingTargetOperationError,
     TargetOperationLeaseHeldError,
     listsIntent,
     type TargetOperationLease,
@@ -25,6 +26,7 @@ import { assertChangeBuffersSaved } from "./changeDirtyBuffers";
 import { assertRepoPathArray, assertString } from "./messageValidation";
 import { commitSelectedFromPanel, runGitOperationFromPanel } from "./commitPanelActions";
 import { showDiffFromPanel } from "./panelFileActions";
+import { unfinishedOperationMessage } from "./targetHistoryControl";
 import { getErrorMessage } from "../utils/errors";
 import { realpathFollowingLinks, realpathOrResolve } from "../utils/realpath";
 import { assertRepoRelativePath } from "../utils/fileOps";
@@ -107,6 +109,12 @@ function assertRequestId(value: unknown): string {
     const requestId = assertString(value, "requestId");
     if (!requestId) throw new Error("Expected a non-empty 'requestId'.");
     return requestId;
+}
+
+function failureReason(error: unknown): string {
+    return error instanceof PendingTargetOperationError
+        ? unfinishedOperationMessage()
+        : getErrorMessage(error);
 }
 
 /** The metadata a save plan reads; a range record that names no line owner adds nothing to it. */
@@ -307,7 +315,7 @@ export class ChangeWorkflowHost {
             type: "error",
             repositoryRoot: this.deps.root,
             message: vscode.l10n.t("Changelist action failed: {message}", {
-                message: getErrorMessage(error),
+                message: failureReason(error),
             }),
         });
     }
@@ -440,7 +448,7 @@ export class ChangeWorkflowHost {
                                         .lists.find((list) => list.id === scope)?.draft ??
                                     this.store.get(this.deps.root).allDraft ??
                                     "",
-                                error: getErrorMessage(error),
+                                error: failureReason(error),
                             });
                             throw error;
                         }
@@ -469,7 +477,7 @@ export class ChangeWorkflowHost {
                 type: "error",
                 repositoryRoot: this.deps.root,
                 message: vscode.l10n.t("Changelist action failed: {message}", {
-                    message: getErrorMessage(error),
+                    message: failureReason(error),
                 }),
             });
         } finally {

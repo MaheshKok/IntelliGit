@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.4] - 2026-12-25
+
+### Fixed
+
+- An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist can no longer block your changelists for good. Before, when it got stuck, for example because VS Code closed in the middle or you committed in a terminal, you could not commit from the Commit panel or make a new list any more. Now "Complete Uncommitted History Action" lets you close it. It also lets you go on with a Discard that was interrupted. Closing changes no commits and no files, and what is still on the shelf stays there. Check your files again before the next commit.
+- The messages about an unfinished operation now say what to do, and most of them have a Review button that takes you there.
+- Edit Commit Message and Squash Commits wait while such an operation is unfinished. Before, they could make it impossible to finish.
+- Rollback, Stash and committing everything no longer take the safety copies of a Discard with them. IntelliGit keeps the files it replaces in the folder `.intelligit-recovery` in your project. Before, that folder showed up as new files, and "Rollback all" deleted it.
+
 ## [0.44.3] - 2026-12-25
 
 ### Added

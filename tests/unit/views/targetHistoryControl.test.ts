@@ -6,10 +6,14 @@ import { PendingTargetOperationKindError } from "../../../src/git/targetHistoryR
 
 const mocks = vi.hoisted(() => ({
     error: vi.fn(),
+    warning: vi.fn(),
+    command: vi.fn(),
     target: vi.fn(),
+    close: vi.fn(),
 }));
 vi.mock("vscode", () => ({
-    window: { showWarningMessage: vi.fn(), showErrorMessage: mocks.error },
+    window: { showWarningMessage: mocks.warning, showErrorMessage: mocks.error },
+    commands: { executeCommand: mocks.command },
     l10n: {
         t: (message: string, args?: { message: string }) =>
             message.replace("{message}", args?.message ?? ""),
@@ -19,7 +23,10 @@ vi.mock("../../../src/utils/notifications", () => ({
     showTimedInformationMessage: vi.fn(),
 }));
 
-import { controlTargetHistoryWithConfirmation } from "../../../src/views/targetHistoryControl";
+import {
+    controlTargetHistoryWithConfirmation,
+    offerOperationReview,
+} from "../../../src/views/targetHistoryControl";
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -27,7 +34,10 @@ async function controlAfter(error: Error) {
     mocks.target.mockRejectedValueOnce(error);
     const refreshed = vi.fn(async () => undefined);
     const consumed = await controlTargetHistoryWithConfirmation({
-        gitOps: { controlTargetHistory: mocks.target } as unknown as GitOps,
+        gitOps: {
+            controlTargetHistory: mocks.target,
+            closeTargetOperation: mocks.close,
+        } as unknown as GitOps,
         root: "/captured",
         changelists: new ChangelistStore(),
         action: "continue",
@@ -35,8 +45,10 @@ async function controlAfter(error: Error) {
     });
     expect(consumed, "unknown pending state must never allow the native fallback").toBe(true);
     expect(refreshed).not.toHaveBeenCalled();
-    expect(mocks.error).toHaveBeenCalledOnce();
-    return mocks.error.mock.calls[0][0] as string;
+    const shown = [...mocks.error.mock.calls, ...mocks.warning.mock.calls];
+    expect(shown).toHaveLength(1);
+    const [message, options] = shown[0] as [string, { detail: string }?];
+    return `${message} ${options?.detail ?? ""}`;
 }
 
 it("tells the user to retry when another operation holds the target lease", async () => {
@@ -50,9 +62,12 @@ it("tells the user to retry when another operation holds the target lease", asyn
 it.each([
     ["shelfRestore", "Unshelve"],
     ["undoCommit", "Undo Commit"],
-    ["patchApply", "another IntelliGit operation"],
+    ["cherryPick", "Cherry-pick"],
+    ["revert", "Revert"],
 ] as const)("names a known pending %s instead of doubting it exists", async (kind, named) => {
-    const message = await controlAfter(new PendingTargetOperationKindError(kind));
+    const operation = { id: "op-1", revision: 1, expectedPhase: "reviewRequired", kind } as const;
+    const message = await controlAfter(new PendingTargetOperationKindError(operation));
+    expect(mocks.close, "nothing is closed without an answer").not.toHaveBeenCalled();
     expect(message, "a known pending operation must be named").toContain(named);
     expect(message, "a known pending operation is not an unconfirmed one").not.toContain(
         "cannot confirm",
@@ -60,6 +75,16 @@ it.each([
     expect(message, "the terminal would bypass the pending operation's recovery").not.toContain(
         "terminal",
     );
+});
+
+it.each([
+    ["Review", [["intelligit.completeTargetedHistory", "/captured"]]],
+    [undefined, []],
+])("leads to the question for the same repository when %s is chosen", async (answer, commands) => {
+    mocks.warning.mockResolvedValueOnce(answer);
+    await offerOperationReview("needs review", "/captured");
+    expect(mocks.warning).toHaveBeenCalledExactlyOnceWith("needs review", "Review");
+    expect(mocks.command.mock.calls).toEqual(commands);
 });
 
 it("reports a failed refresh after a finished step without claiming Git was not changed", async () => {

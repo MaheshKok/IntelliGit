@@ -32,6 +32,7 @@ import {
     showTargetHistoryResult,
     undoCommitRoute,
 } from "./targetHistoryActions";
+import { unfinishedOperationMessage } from "../views/targetHistoryControl";
 
 /**
  * Soft-resets unpushed commits through the selected commit back into the index.
@@ -93,7 +94,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         // Typed route, decided after consent and before any destination prompt.
         const route = await undoCommitRoute(ctx, { commit: ctx.validatedHash, ...position });
         if (route.route === "busy") {
-            showTargetHistoryResult(ctx.short, "undoCommit", { outcome: "busy" });
+            showTargetHistoryResult(ctx, "undoCommit", { outcome: "busy" });
             return;
         }
         if (route.route === "plainReset") {
@@ -117,7 +118,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
         const refusal = result?.outcome === "notApplied" && refusals[result.reason ?? ""];
         if (result?.outcome === "applied") showTimedInformationMessage(undone);
         else if (refusal) vscode.window.showErrorMessage(refusal);
-        else if (result) showTargetHistoryResult(ctx.short, "undoCommit", result);
+        else if (result) showTargetHistoryResult(ctx, "undoCommit", result);
     } catch (err) {
         const message = getErrorMessage(err);
         vscode.window.showErrorMessage(
@@ -133,7 +134,7 @@ export async function undoCommit(ctx: CommitActionContext): Promise<void> {
  * When the selected commit is `HEAD`, the handler amends it after a VS Code input prompt and refreshes
  * views, unless the commit was pushed or `HEAD` moved meanwhile. Older commits open an interactive
  * rebase terminal and leave refresh/recovery to the user-run rebase process; guard failures are shown
- * as VS Code errors.
+ * as VS Code errors. Both wait while an operation into a changelist is unfinished.
  */
 export async function editCommitMessage(ctx: CommitActionContext): Promise<void> {
     const position = await readPosition((args) => ctx.executor.run(args));
@@ -158,6 +159,11 @@ export async function editCommitMessage(ctx: CommitActionContext): Promise<void>
         vscode.window.showErrorMessage(
             vscode.l10n.t("Edit Commit Message is not available for the initial commit."),
         );
+        return;
+    }
+    const blocked = (await unfinishedOperationCheck(ctx))();
+    if (blocked) {
+        vscode.window.showErrorMessage(blocked);
         return;
     }
     openInteractiveRebaseTerminal(
@@ -264,6 +270,24 @@ async function refusalNow(
     const now = await readPosition(run);
     if (now.head !== position.head || now.branch !== position.branch) return texts.moved;
     return (await isCommitPushed(run, commit)) ? texts.pushed : undefined;
+}
+
+/**
+ * Prepares the look whether an operation into a changelist is unfinished; a command that takes the
+ * lock looks under it. The operation could not be finished any more once the branch moves. Unreadable
+ * changelists do not block a command.
+ */
+async function unfinishedOperationCheck(
+    ctx: CommitActionContext,
+): Promise<() => string | undefined> {
+    const { root, gitDir } = await ctx.gitOps.deriveFor(ctx.repoRoot).getGitDirectories();
+    try {
+        await ctx.changelists.connect(root, gitDir);
+    } catch (error) {
+        console.warn("[IntelliGit] Changelists could not be read:", getErrorMessage(error));
+        return () => undefined;
+    }
+    return () => ctx.changelists.get(root).pendingTargetOperation && unfinishedOperationMessage();
 }
 
 /**
@@ -604,6 +628,7 @@ async function amendHeadCommitMessage(
     });
     if (!nextMessage) return;
     try {
+        const unfinished = await unfinishedOperationCheck(ctx);
         const refusal = await ctx.executor.runWithinMutationGate(async (run) => {
             const refused = await refusalNow(run, position, ctx.validatedHash, {
                 moved: vscode.l10n.t(
@@ -612,6 +637,8 @@ async function amendHeadCommitMessage(
                 pushed,
             });
             if (refused) return refused;
+            const blocked = unfinished();
+            if (blocked) return blocked;
             // Without `--only`, Git refuses this itself.
             if (await run(["ls-files", "-u"]))
                 return vscode.l10n.t("Resolve the conflicts first, then edit the message.");
@@ -753,11 +780,15 @@ async function performSquash(
     try {
         const rawCommonDir = await runSquashGit(ctx, ["rev-parse", "--git-common-dir"]);
         const commonDir = ctx.mutationGate.resolveCommonDir(ctx.repoRoot, rawCommonDir);
+        const unfinished = await unfinishedOperationCheck(ctx);
         await ctx.mutationGate.run(ctx.repoRoot, commonDir, async () => {
             let automaticStashOid: string | undefined;
             let softResetApplied = false;
             let squashSucceeded = false;
             try {
+                // Before the stash: no operation can begin while the lock is held.
+                const blocked = unfinished();
+                if (blocked) throw new Error(blocked);
                 const status = (await runSquashGit(ctx, ["status", "--porcelain"])).trim();
                 if (status) {
                     automaticStashOid = await createAutomaticSquashStash(ctx);

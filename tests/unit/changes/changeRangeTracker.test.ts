@@ -227,6 +227,27 @@ describe("ChangeRangeTracker", () => {
         ]);
     });
 
+    it("marks an unreadable file for review only when a choice was saved for it (#581)", async () => {
+        const store = {
+            get: () => ({
+                revision: 7,
+                activeId: "a",
+                files: {},
+                // Closing an unfinished operation leaves a record without content.
+                changes: { "chosen.txt": { contentId: "saved" }, "closed.txt": { contentId: "" } },
+            }),
+            requireReview: vi.fn<ChangelistStore["requireReview"]>().mockResolvedValue(),
+        };
+
+        await new ChangeRangeTracker(
+            root,
+            fakePartial(root),
+            store as unknown as ChangelistStore,
+        ).reconcile(modified(["chosen.txt", "closed.txt"]));
+
+        expect(store.requireReview.mock.calls.map(([, file]) => file)).toEqual(["chosen.txt"]);
+    });
+
     it("fences each batch with the revision its own files were read at", async () => {
         const files = Array.from({ length: 65 }, (_, index) => `f${index}.txt`);
         await Promise.all(files.map((file) => writeFile(path.join(root, file), `${file}\n`)));

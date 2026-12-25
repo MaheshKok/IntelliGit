@@ -3,14 +3,23 @@ import {
     captureTargetHistoryReview,
     continueReviewedTargetHistoryOperation,
     abortReviewedTargetHistoryOperation,
+    findTargetHistoryBlocker,
+    PendingTargetOperationKindError,
+    refusedTargetHistory,
+    type TargetHistoryBlocker,
     type TargetHistoryReview,
 } from "./targetHistoryRecovery";
+import { hideSafetyCopies, SAFETY_COPIES } from "./targetOperationRecovery";
 import { ChangelistPersistence } from "../changes/changelistPersistence";
 import {
     applyTargetHistoryOperation,
     type TargetHistoryRequest,
     type TargetHistoryResult,
 } from "./targetHistoryOperation";
+import type {
+    TargetOperationExpectedState,
+    UnfinishedTargetOperation,
+} from "../changes/targetOperation";
 import type { ChangelistState } from "../webviews/protocol/changeSelection";
 import {
     access,
@@ -23,6 +32,7 @@ import {
     rm,
     writeFile,
 } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -435,23 +445,112 @@ export class GitOps {
         root: string,
         store: ChangelistStore,
         action: "continue" | "abort",
-        confirm: (review: TargetHistoryReview) => Promise<boolean>,
+        confirm: (review: TargetHistoryReview) => Promise<boolean | "close">,
     ): Promise<
         | { status: "noPending" }
         | { status: "cancelled"; id: string }
-        | { status: "handled"; result: TargetHistoryResult }
+        /** The user chose to close the operation instead. */
+        | { status: "close"; operation: UnfinishedTargetOperation }
+        | {
+              status: "handled";
+              result: TargetHistoryResult;
+              /** After a refusal: what the user can deal with, to try the same step again. */
+              blocker?: TargetHistoryBlocker;
+              /** After any other refusal: closing the operation is what is left. */
+              unfinished?: UnfinishedTargetOperation;
+          }
     > {
         const git = this.executor.deriveFor(root);
         const directories = await new GitOps(git).getGitDirectories();
         await store.connect(directories.root, directories.gitDir);
         const persistence = await ChangelistPersistence.open(directories.root, directories.gitDir);
-        const review = await captureTargetHistoryReview(git, persistence, store, action);
+        const handled = async (result: TargetHistoryResult) => {
+            const { pendingTargetOperation: pending, revision } = store.get(directories.root);
+            if (result.outcome !== "appliedNeedsReview" || pending?.id !== result.id)
+                return {
+                    status: "handled" as const,
+                    result,
+                    // Another window finished or replaced it, so there is nothing left to review.
+                    ...(result.changed && { blocker: { reason: "changed" as const } }),
+                };
+            const blocker = await findTargetHistoryBlocker(
+                git,
+                directories,
+                pending,
+                action,
+                result,
+            ).catch(() => undefined);
+            if (blocker) return { status: "handled" as const, result, blocker };
+            const { id, kind, phase: expectedPhase } = pending;
+            const unfinished = { id, revision, expectedPhase, kind };
+            return { status: "handled" as const, result, unfinished };
+        };
+        let review: TargetHistoryReview | undefined;
+        try {
+            review = await captureTargetHistoryReview(git, persistence, store, action);
+        } catch (error) {
+            if (!(error instanceof PendingTargetOperationKindError && error.cause)) throw error;
+            return handled(refusedTargetHistory(error.operation.id, error.cause));
+        }
         if (!review) return { status: "noPending" };
-        if (!(await confirm(review))) return { status: "cancelled", id: review.id };
-        const result = await (action === "continue"
-            ? continueReviewedTargetHistoryOperation(git, persistence, store, review)
-            : abortReviewedTargetHistoryOperation(git, persistence, store, review));
-        return { status: "handled", result };
+        // With open conflicts both steps are possible. Later an operation can only be completed, and
+        // from any other phase only discarded or closed.
+        if (review.expectedPhase !== "conflicted") {
+            action = ["gitApplied", "ownershipPublished"].includes(review.expectedPhase)
+                ? "continue"
+                : "abort";
+            review = { ...review, action };
+        }
+        const answer = await confirm(review);
+        if (answer === "close") return { status: "close", operation: review };
+        if (!answer) return { status: "cancelled", id: review.id };
+        if (action === "abort")
+            return handled(
+                await abortReviewedTargetHistoryOperation(git, persistence, store, review),
+            );
+        const result = await continueReviewedTargetHistoryOperation(
+            git,
+            persistence,
+            store,
+            review,
+        );
+        // Completing it ended in a review instead of an error, so ask at once what is left to do.
+        const now = store.get(directories.root).pendingTargetOperation;
+        if (!result.reason && now?.id === result.id && now.phase === "reviewRequired")
+            return this.controlTargetHistory(root, store, "abort", confirm);
+        return handled(result);
+    }
+    /**
+     * Closes an operation nothing can finish, once no other one runs; Git and files stay as they are.
+     * Resolves to true when Git still sees the safety copies of a Discard.
+     */
+    async closeTargetOperation(
+        root: string,
+        store: ChangelistStore,
+        expected: TargetOperationExpectedState,
+    ): Promise<boolean> {
+        const git = this.executor.deriveFor(root);
+        const ops = new GitOps(git);
+        const directories = await ops.getGitDirectories();
+        const lease = await store.acquireTargetOperationLease(directories.root);
+        try {
+            return await git.runWithinMutationGate(async () => {
+                // Closing is the last way out, so without a status it goes on with the known files.
+                const changed = await ops.getStatus({ withStats: false }).catch(() => undefined);
+                await store.closeTargetOperation(
+                    lease,
+                    expected,
+                    changed?.map((file) => file.path),
+                );
+                if (!existsSync(path.join(directories.root, SAFETY_COPIES))) return false;
+                return hideSafetyCopies(git, directories.root, expected.id).then(
+                    () => false,
+                    () => true,
+                );
+            });
+        } finally {
+            await lease.release();
+        }
     }
     /**
      * Run one uncommitted history intent at the captured root. The prompt sees authoritative lists

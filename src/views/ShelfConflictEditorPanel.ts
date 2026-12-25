@@ -14,6 +14,7 @@ import type {
     ShelfConflictSessionPayload,
 } from "../services/shelfConflictSession";
 import type { ShelfService } from "../services/shelfService";
+import { offerOperationReview } from "./targetHistoryControl";
 import { getErrorMessage } from "../utils/errors";
 import { buildWebviewShellHtml } from "./webviewHtml";
 
@@ -231,10 +232,11 @@ export class ShelfConflictEditorPanel {
             apply: async (input) => {
                 const result = await this.options.shelfService.applyShelfConflictResolution(input);
                 if (result.status === "applied" && result.needsReview)
-                    void vscode.window.showWarningMessage(
+                    void offerOperationReview(
                         vscode.l10n.t(
                             "Unshelve changed files but needs review before it can finish.",
                         ),
+                        this.options.repositoryRoot,
                     );
                 return result;
             },

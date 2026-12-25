@@ -27,6 +27,11 @@ export interface TargetOperationExpectedState {
     readonly expectedPhase: TargetOperationPhase;
 }
 
+/** An operation that Continue and Abort cannot finish, as the user is asked whether to close it. */
+export interface UnfinishedTargetOperation extends TargetOperationExpectedState {
+    readonly kind: TargetOperationRecord["kind"];
+}
+
 /** After evidence may record partial progress; it never authorizes executing Git again. */
 export interface TargetOperationCheckpoint extends TargetOperationExpectedState {
     readonly phase: "prepared" | "gitApplied" | "conflicted";

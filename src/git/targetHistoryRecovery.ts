@@ -1,21 +1,25 @@
 import type { ChangelistPersistence } from "../changes/changelistPersistence";
 import type { ChangelistStore, TargetOperationLease } from "../changes/changelistStore";
 import type {
-    TargetOperationExpectedState,
     TargetOperationEvidence,
     TargetOperationRecord,
+    UnfinishedTargetOperation,
 } from "../changes/targetOperation";
 import { isUtf8 } from "node:buffer";
-import { lstat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { getErrorMessage } from "../utils/errors";
 import { reconcileRanges } from "../changes/rangeMapping";
 import type { TargetOperationAttribution } from "../changes/rangeMetadata";
 import { MAX_PARTIAL_TEXT_BYTES } from "./partialSnapshot";
 import type { GitExecutor } from "./executor";
+import { RepositoryLockBusyError } from "./repositoryLock";
 import {
     abortTargetNativeOperation,
     captureTargetNativeEvidence,
+    ChangedMeanwhileError,
     gitCleanWholeFiles,
     trustsExecutableBit,
 } from "./targetOperationRecovery";
@@ -27,19 +31,84 @@ import {
 
 /** A known pending operation that history Continue/Abort cannot finish, unlike unreadable metadata. */
 export class PendingTargetOperationKindError extends Error {
-    /** Keeps the pending kind so the caller can name the operation to the user. */
-    constructor(readonly kind: TargetOperationRecord["kind"]) {
-        super("The pending target operation requires its own recovery workflow.");
+    /**
+     * Keeps the operation so the caller can name it to the user and close exactly this one. The
+     * cause is what kept its files or saved data from being read, if that was the reason.
+     */
+    constructor(
+        readonly operation: UnfinishedTargetOperation,
+        options?: ErrorOptions,
+    ) {
+        super("The pending target operation requires its own recovery workflow.", options);
         this.name = "PendingTargetOperationKindError";
     }
 }
 
+/** The branch is not at the commit an operation began at; switching back is all it may take. */
+class HeadMovedError extends Error {
+    constructor(readonly headBefore: string) {
+        super("The branch is no longer at the commit where the operation began.");
+    }
+}
+
 /** Host-only review identity binds explicit completion/discard consent to exact observed bytes. */
-export interface TargetHistoryReview extends TargetOperationExpectedState {
+export interface TargetHistoryReview extends UnfinishedTargetOperation {
     readonly action: "continue" | "abort";
     readonly recordedEvidenceHash: string;
     readonly observedEvidenceHash: string;
     readonly paths: readonly string[];
+}
+
+/** What stands in the way of an unfinished operation and is gone once the user has dealt with it. */
+export type TargetHistoryBlocker =
+    | { readonly reason: "conflicts" | "operation" | "changed" }
+    | { readonly reason: "lock"; readonly path: string };
+
+/** Finds what to deal with first after a refused step; without it the refusal would only repeat. */
+export async function findTargetHistoryBlocker(
+    executor: GitExecutor,
+    { root, gitDir }: Pick<ChangelistPersistence, "root" | "gitDir">,
+    pending: Pick<TargetOperationRecord, "kind" | "commit">,
+    action: "continue" | "abort",
+    result: TargetHistoryResult,
+): Promise<TargetHistoryBlocker | undefined> {
+    const git = executor.deriveFor(root);
+    // Resolving them would not help on another commit.
+    if (
+        action === "continue" &&
+        !result.movedFrom &&
+        (await git.run(["ls-files", "-u", "-z"])).length
+    )
+        return { reason: "conflicts" };
+    // Only a Revert into a changelist leaves its own commit here; a cherry-pick leaves nothing.
+    const reverting = await readFile(path.join(gitDir, "REVERT_HEAD"), "utf8").catch(
+        () => undefined,
+    );
+    if (
+        ["rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some(
+            (name) => existsSync(path.join(gitDir, name)),
+        ) ||
+        (reverting !== undefined &&
+            !(pending.kind === "revert" && reverting.trim() === pending.commit))
+    )
+        return { reason: "operation" };
+    const lock = path.resolve(
+        root,
+        (await git.run(["rev-parse", "--git-path", "index.lock"])).trim(),
+    );
+    if (existsSync(lock)) return { reason: "lock", path: lock };
+    return result.changed && { reason: "changed" };
+}
+
+/** A refused step, with its cause for the user. */
+export function refusedTargetHistory(id: string, error: unknown): TargetHistoryResult {
+    return {
+        id,
+        outcome: error instanceof RepositoryLockBusyError ? "busy" : "appliedNeedsReview",
+        reason: getErrorMessage(error),
+        ...(error instanceof ChangedMeanwhileError ? { changed: true } : {}),
+        ...(error instanceof HeadMovedError ? { movedFrom: error.headBefore } : {}),
+    };
 }
 
 /** Read authoritative pending metadata before any native operation classification. */
@@ -54,22 +123,43 @@ export async function captureTargetHistoryReview(
         const state = store.inspectTargetOperationLease(persistence.root, lease);
         const pending = state.pendingTargetOperation;
         if (!pending) return undefined;
-        if (!["cherryPick", "revert"].includes(pending.kind))
-            throw new PendingTargetOperationKindError(pending.kind);
+        const expected = {
+            id: pending.id,
+            revision: state.revision,
+            expectedPhase: pending.phase,
+            kind: pending.kind,
+        };
+        // A review after completing was chosen can be neither completed nor discarded.
+        if (
+            !["cherryPick", "revert"].includes(pending.kind) ||
+            (pending.phase === "reviewRequired" && pending.completion)
+        )
+            throw new PendingTargetOperationKindError(expected);
         const git = executor.deriveFor(persistence.root);
         return await git.runWithinMutationGate(async () => {
-            const saved = await persistence.loadTargetOperationEvidence(pending.evidenceHash);
-            const paths = saved.paths.map((entry) => entry.path);
-            const observed = await captureTargetNativeEvidence(git, persistence, pending.id, paths);
-            return {
-                action,
-                id: pending.id,
-                revision: state.revision,
-                expectedPhase: pending.phase,
-                recordedEvidenceHash: pending.evidenceHash,
-                observedEvidenceHash: await persistence.storeTargetOperationEvidence(observed),
-                paths,
-            };
+            // Both actions need the commit it started at. Exit code 1: the branch has no commit any more.
+            const head = await git.runBinary(["rev-parse", "-q", "--verify", "HEAD"], {
+                expectedExitCodes: [0, 1],
+            });
+            if (head.stdout.toString("utf8").trim() !== pending.headBefore)
+                throw new PendingTargetOperationKindError(expected, {
+                    cause: new HeadMovedError(pending.headBefore),
+                });
+            try {
+                const saved = await persistence.loadTargetOperationEvidence(pending.evidenceHash);
+                const paths = saved.paths.map((entry) => entry.path);
+                return {
+                    action,
+                    ...expected,
+                    recordedEvidenceHash: pending.evidenceHash,
+                    observedEvidenceHash: await persistence.storeTargetOperationEvidence(
+                        await captureTargetNativeEvidence(git, persistence, pending.id, paths),
+                    ),
+                    paths,
+                };
+            } catch (cause) {
+                throw new PendingTargetOperationKindError(expected, { cause });
+            }
         });
     } finally {
         await lease.release();
@@ -227,11 +317,7 @@ export async function continueReviewedTargetHistoryOperation(
             };
         });
     } catch (error) {
-        result = {
-            id: review.id,
-            outcome: "appliedNeedsReview",
-            reason: error instanceof Error ? error.message : "History completion requires review.",
-        };
+        result = refusedTargetHistory(review.id, error);
     }
     try {
         await lease?.release();
@@ -291,11 +377,7 @@ export async function abortReviewedTargetHistoryOperation(
         await abortTargetNativeOperation(git, persistence, store, lease, expected);
         result = { id: review.id, outcome: "notApplied" };
     } catch (error) {
-        result = {
-            id: review.id,
-            outcome: "appliedNeedsReview",
-            reason: error instanceof Error ? error.message : "History abort requires review.",
-        };
+        result = refusedTargetHistory(review.id, error);
     }
     try {
         await lease?.release();
@@ -322,7 +404,7 @@ function readReviewedOperation(
         pending.evidenceHash !== review.recordedEvidenceHash ||
         !["cherryPick", "revert"].includes(pending.kind)
     )
-        throw new Error("The targeted history review is stale.");
+        throw new ChangedMeanwhileError("The targeted history review is stale.");
     return state;
 }
 
@@ -350,7 +432,7 @@ async function reviewedCurrent(
             ? { ...actual, indexFingerprint: reviewed.indexFingerprint }
             : actual;
     if (!sameHistoryBytes(reviewed, compared) || !isDeepStrictEqual(reviewed.native, actual.native))
-        throw new Error("Affected history state changed after the review.");
+        throw new ChangedMeanwhileError("Affected history state changed after the review.");
     return actual;
 }
 

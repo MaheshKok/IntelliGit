@@ -635,6 +635,9 @@ export async function activateRepositoryMode(
     };
     /** Returns the repository root currently bound to command handlers. */
     const getRepoRoot = (): string => repoRoot;
+    /** A root another part of VS Code handed over, only when it is one of the open repositories. */
+    const knownRepositoryRoot = (root: unknown): string | undefined =>
+        repositories.find((repository) => repository.root === root)?.root;
     /** Returns the latest decorated branch snapshot shared by host command handlers. */
     const getCurrentBranches = (): Branch[] => currentBranches;
     /** Returns the latest worktree snapshot shared by graph worktree-row handlers. */
@@ -1601,9 +1604,18 @@ export async function activateRepositoryMode(
                 action === "continue"
                     ? "intelligit.completeTargetedHistory"
                     : "intelligit.discardTargetedHistory",
-                async () => {
+                async (requested?: unknown) => {
                     // Captured before the review prompt so a repository switch cannot retarget it.
-                    const controlRoot = getRepoRoot();
+                    const controlRoot =
+                        requested === undefined ? getRepoRoot() : knownRepositoryRoot(requested);
+                    if (controlRoot === undefined) {
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t(
+                                "This repository is no longer open in VS Code. Open it again, then try again.",
+                            ),
+                        );
+                        return;
+                    }
                     const handled = await controlTargetHistoryWithConfirmation({
                         gitOps: new GitOps(new GitExecutor(controlRoot, mutationGate)),
                         root: controlRoot,

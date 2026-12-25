@@ -1418,6 +1418,39 @@ describe("extension integration", () => {
         expect(latestSidebarGraphProvider!.refresh).toHaveBeenCalledTimes(1);
     });
 
+    it("asks about an unfinished operation in the repository whose message was clicked (#581)", async () => {
+        const [repo, second] = ["/repo", "/second"].map((root) => path.resolve(root));
+        workspaceFolders = [repo, second].map((root) => ({ uri: { fsPath: root, path: root } }));
+        gitOpsState.getRepositoryRoot.mockImplementation(async (root: string) => root);
+        const { activate } = await import("../../../src/extension");
+        await activate({
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext);
+
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.(second);
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.();
+
+        const roots = gitOpsState.controlTargetHistory.mock.calls.map(([root]) => root as string);
+        expect(roots).toEqual([second, repo]);
+    });
+
+    it("does not ask in a folder that is none of the open repositories (#581)", async () => {
+        const { activate } = await import("../../../src/extension");
+        await activate({
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext);
+
+        const elsewhere = path.resolve("/elsewhere");
+        await registeredCommands.get("intelligit.completeTargetedHistory")?.(elsewhere);
+
+        expect(gitOpsState.controlTargetHistory).not.toHaveBeenCalled();
+        expect(showErrorMessage).toHaveBeenCalledWith(
+            "This repository is no longer open in VS Code. Open it again, then try again.",
+        );
+    });
+
     it("Open in Checks from the sidebar graph opens that commit in the details pane's Checks tab", async () => {
         const { activate } = await import("../../../src/extension");
         const context = {

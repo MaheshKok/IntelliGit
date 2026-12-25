@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { constants as fsConstants } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants, rmSync, writeFileSync } from "node:fs";
 import {
     mkdtemp,
     readFile,
@@ -68,7 +69,7 @@ vi.mock("vscode", () => {
     return double;
 });
 import { ChangeWorkflowHost } from "../../../src/views/ChangeWorkflowHost";
-import { ChangelistStore } from "../../../src/changes/changelistStore";
+import { ChangelistStore, PendingTargetOperationError } from "../../../src/changes/changelistStore";
 import { ChangelistPersistence } from "../../../src/changes/changelistPersistence";
 import { ChangeRangeTracker } from "../../../src/changes/changeRangeTracker";
 import { PartialChanges } from "../../../src/git/partialChanges";
@@ -4312,4 +4313,257 @@ describe("focus after native prompts", () => {
         expect(store.revision(root), "the cancelled prompt changed nothing").toBe(revision);
         expect(focusView, "a closed prompt returns focus to its view").toHaveBeenCalledTimes(1);
     });
+});
+
+describe("what was chosen for a commit before an unfinished operation was closed (#581)", () => {
+    const crash = (step: "publishTargetOwnership" | "finishTargetOperation") => () =>
+        void vi.spyOn(ChangelistStore.prototype, step).mockRejectedValue(new Error("closed"));
+    const editMessage = () => git(["commit", "-q", "--amend", "--only", "-m", "new text"]);
+    /** How the cherry-pick got stuck: with a conflict or not, during its steps, and afterwards. */
+    const WAYS: [string, boolean, () => void, () => void][] = [
+        ["before the lists were updated", false, crash("publishTargetOwnership"), () => {}],
+        ["at the last step", false, crash("finishTargetOperation"), () => {}],
+        ["with open conflicts", true, () => {}, editMessage],
+        [
+            "with resolved conflicts",
+            true,
+            () => {},
+            () => {
+                git(["checkout", "--ours", "other.txt"]);
+                git(["add", "other.txt"]);
+                editMessage();
+            },
+        ],
+    ];
+
+    async function observe(): Promise<void> {
+        await host.reconcile(await gitOps.getStatus({ withStats: false }));
+        await host.settled();
+    }
+
+    async function restart(): Promise<void> {
+        host.dispose();
+        await host.settled();
+        const workspaceState = { ...storage };
+        store = ChangelistStore.forStorage(workspaceState);
+        host = new ChangeWorkflowHost({ ...hostDeps, workspaceState: workspaceState as never });
+        await observe();
+    }
+
+    /** Lines 20 and 80 are the user's; a cherry-pick meant for "work" adds line 50, then is closed. */
+    async function closeStuck(
+        [, conflict, during, after]: (typeof WAYS)[number],
+        chosen: string | undefined,
+    ): Promise<string> {
+        const start = git(["branch", "--show-current"]).trim();
+        await writeFile(path.join(root, "file.txt"), base);
+        await writeFile(path.join(root, "other.txt"), "other\n");
+        git(["add", "."]);
+        git(["commit", "-qm", "start"]);
+        git(["switch", "-qc", "side"]);
+        await writeFile(path.join(root, "file.txt"), base.replace("line 50\n", "incoming\n"));
+        if (conflict) await writeFile(path.join(root, "other.txt"), "side\n");
+        git(["commit", "-qam", "side"]);
+        const commit = git(["rev-parse", "HEAD"]).trim();
+        git(["switch", "-q", start]);
+        if (conflict) {
+            await writeFile(path.join(root, "other.txt"), "main\n");
+            git(["commit", "-qam", "main"]);
+        }
+        await writeFile(path.join(root, "file.txt"), working);
+        git(["add", "file.txt"]);
+        await observe();
+        const lists = (await store.create(root, undefined, "work")).lists;
+        const work = lists.find((list) => list.name === "work")!.id;
+        if (chosen) await chooseFirstLine(chosen);
+        const gate = new RepositoryMutationGate(
+            new RepositoryMutationCoordinator(),
+            new RepositoryLock(),
+        );
+        const gated = new GitOps(new GitExecutor(root, gate));
+        during();
+        await gated.applyTargetHistory(root, store, async ({ revision }) => ({
+            id: randomUUID(),
+            kind: "cherryPick",
+            commit,
+            head: git(["rev-parse", "HEAD"]).trim(),
+            target: { kind: "existing", id: work, revision },
+        }));
+        vi.restoreAllMocks();
+        after();
+        const { pendingTargetOperation: pending, revision } = store.get(root);
+        expect(pending, "control: the cherry-pick was finished").toBeDefined();
+        await gated.closeTargetOperation(root, store, {
+            id: pending!.id,
+            revision,
+            expectedPhase: pending!.phase,
+        });
+        return work;
+    }
+
+    async function chooseFirstLine(scope: string): Promise<void> {
+        const partial = new PartialChanges(new GitExecutor(root), root);
+        const view = await partial.open("file.txt");
+        await store.recordSelection(
+            root,
+            "file.txt",
+            partial.snapshot(view.snapshotId).contentId,
+            scope,
+            changeIds(view.blocks.slice(0, 1)),
+            changeIds(view.blocks).length,
+        );
+    }
+
+    /** What the panel sends for a checked file, whatever it showed when it was checked. */
+    async function commitChecked(listId: string, file = "file.txt"): Promise<string[]> {
+        posted.length = 0;
+        const head = git(["rev-parse", "HEAD"]);
+        await host.handle({
+            type: "commitChangelist",
+            repositoryRoot: root,
+            revision: store.revision(root),
+            listId,
+            paths: [file],
+            message: "mine",
+            amend: false,
+            push: false,
+        });
+        if (git(["rev-parse", "HEAD"]) === head) return [];
+        return git(["show", "--format=", "-U0", "HEAD"])
+            .split("\n")
+            .filter((line) => /^\+[^+]/.test(line));
+    }
+
+    const own = () => store.get(root).lists[0].id;
+
+    const refusals = () =>
+        (posted as { type: string; message?: string }[])
+            .filter((message) => message.type === "error")
+            .map((message) => message.message)
+            .join();
+
+    async function chooseWholeFile(listId: string, file = "file.txt"): Promise<void> {
+        await host.handle({
+            type: "changelistAction",
+            repositoryRoot: root,
+            revision: store.revision(root),
+            action: "resetSelection",
+            listId,
+            paths: [file],
+        });
+    }
+
+    describe.each(WAYS)("%s", (...way) => {
+        it.each([
+            ["the panel stayed open", "list", false],
+            ["the panel stayed open", "all", false],
+            ["the panel was closed and VS Code restarted", "list", true],
+            ["the panel was closed and VS Code restarted", "all", true],
+            ["one line was chosen", "list", false],
+        ])("%s: a commit of %s takes nothing unasked", async (chosen, view, restarts) => {
+            const scope = view === "all" ? "all" : own();
+            const work = await closeStuck(way, chosen.startsWith("one") ? scope : undefined);
+            if (restarts) await restart();
+
+            expect(await commitChecked(scope), "a change nobody chose was committed").toEqual([]);
+            expect(refusals(), "it was refused for another reason").toMatch(/needs? review/);
+            await observe();
+            expect(await commitChecked(scope), "a refresh brought the choice back").toEqual([]);
+            expect(refusals()).toContain("The partial selection needs review.");
+            expect(await commitChecked(work)).toEqual([]);
+
+            // "Select whole file" is the new choice, for the file as it is now.
+            await chooseWholeFile(scope);
+            expect(await commitChecked(scope)).toContain("+selected");
+        });
+    });
+
+    it("also withdraws a file that was changed while the operation was unfinished", async () => {
+        const [name, conflict, during] = WAYS[0];
+        const later = () => writeFileSync(path.join(root, "other.txt"), "later\n");
+        await closeStuck([name, conflict, during, later], undefined);
+        expect(await commitChecked(own(), "other.txt")).toEqual([]);
+        expect(refusals()).toMatch(/needs? review/);
+    });
+
+    it.each(["list", "all"])(
+        "a commit of %s takes a new, a deleted and a binary file once it was chosen again",
+        async (view) => {
+            const [name, , during] = WAYS[0];
+            const file = (name: string) => path.join(root, name);
+            const binary = Buffer.from([0, 1, 255]);
+            await writeFile(file("gone.txt"), "gone\n");
+            await writeFile(file("binary.dat"), Buffer.from([0, 2]));
+            const later = () => {
+                writeFileSync(file("new.txt"), "new\n");
+                rmSync(file("gone.txt"));
+                writeFileSync(file("binary.dat"), binary);
+            };
+            await closeStuck([name, false, during, later], undefined);
+            await observe();
+            const scope = view === "all" ? "all" : own();
+            for (const [status, changed] of [
+                ["A", "new.txt"],
+                ["D", "gone.txt"],
+                ["M", "binary.dat"],
+            ]) {
+                const head = git(["rev-parse", "HEAD"]);
+                await commitChecked(scope, changed);
+                expect(git(["rev-parse", "HEAD"]), `${changed} was not chosen`).toBe(head);
+                await chooseWholeFile(scope, changed);
+                await observe();
+                await commitChecked(scope, changed);
+                expect(refusals(), `${changed} was refused`).toBe("");
+                expect(git(["show", "--format=", "--name-status", "HEAD"]).trim()).toBe(
+                    `${status}\t${changed}`,
+                );
+            }
+            const blob = execFileSync("git", ["show", "HEAD:binary.dat"], { cwd: root });
+            expect(blob.equals(binary)).toBe(true);
+        },
+    );
+
+    it("withdraws the known files when the changed files cannot be read", async () => {
+        const [name, conflict, during] = WAYS[0];
+        const unreadable = () =>
+            void vi
+                .spyOn(GitOps.prototype, "getStatus")
+                .mockRejectedValueOnce(new Error("no status"));
+        await closeStuck([name, conflict, during, unreadable], undefined);
+        await observe();
+        expect(await commitChecked(own())).toEqual([]);
+        expect(refusals()).toContain("The partial selection needs review.");
+    });
+
+    it("forgets a file once it was committed in the terminal", async () => {
+        await closeStuck(WAYS[0], undefined);
+        await observe();
+        expect(
+            store.get(root).changes["file.txt"].selections,
+            "control: nothing to forget",
+        ).toBeDefined();
+        git(["commit", "-qam", "by hand"]);
+        await observe();
+        await observe();
+        const { files, changes } = store.get(root);
+        expect([Object.keys(files), Object.keys(changes)]).toEqual([[], []]);
+    });
+});
+
+it("says how to end the unfinished operation that blocks a draft (#581)", async () => {
+    vi.spyOn(store, "saveDraft").mockRejectedValue(new PendingTargetOperationError());
+    await host.handle({
+        type: "changelistDraft",
+        action: "save",
+        repositoryRoot: root,
+        listId: "all",
+        requestId: "1",
+        expected: "",
+        message: "text",
+    });
+    const clear = expect.stringContaining('run the command "Complete Uncommitted History Action"');
+    expect(posted).toContainEqual(
+        expect.objectContaining({ type: "changelistDraftResult", error: clear }),
+    );
+    expect(posted).toContainEqual(expect.objectContaining({ type: "error", message: clear }));
 });

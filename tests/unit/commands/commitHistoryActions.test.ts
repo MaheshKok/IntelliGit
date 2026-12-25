@@ -79,6 +79,7 @@ import {
     MAX_INTERACTIVE_REBASE_RANGE_COMMITS,
 } from "../../../src/git/interactiveRebase/range";
 import type { InteractiveRebaseRangeCommit } from "../../../src/git/interactiveRebase/types";
+import type { ChangelistStore } from "../../../src/changes/changelistStore";
 import type { GitExecutor } from "../../../src/git/executor";
 import type { GitOps } from "../../../src/git/operations";
 import type { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
@@ -217,8 +218,10 @@ function squashContextFor(options: SquashContextOptions = {}): {
     } as unknown as RepositoryMutationGate;
     const gitOps = {
         getUnpushedCommitHashes: vi.fn(async () => [HASH_A, HASH_B]),
+        deriveFor: () => ({ getGitDirectories: async () => ({ root: "/repo", gitDir: ".git" }) }),
     } as unknown as GitOps;
-    const { context } = contextFor({ executor, gitOps, mutationGate });
+    const changelists = { connect: vi.fn(), get: () => ({}) } as unknown as ChangelistStore;
+    const { context } = contextFor({ executor, gitOps, mutationGate, changelists });
     return { context, commands, gatedCommands, mutationGate };
 }
 
@@ -726,7 +729,7 @@ describe("undoCommit", () => {
             executor: { run },
             gitOps: { applyTargetHistory },
             repoRoot: "/repo",
-            changelists: {},
+            changelists: { get: () => ({}) },
             refreshAll,
         } as unknown as CommitActionContext;
         return { context, requests, run, applyTargetHistory, refreshAll };
@@ -778,6 +781,13 @@ describe("undoCommit", () => {
             `Another changelist or Git operation is running. Nothing was applied for ${HASH_A.slice(0, 8)}.`,
         );
         expect(notificationsMock.showTimedInformationMessage).not.toHaveBeenCalled();
+
+        f.context.changelists.get = () => ({ pendingTargetOperation: {} }) as never;
+        await undoCommit(f.context);
+        expect(warnings, "the unfinished operation is what blocks it").toHaveBeenLastCalledWith(
+            expect.stringContaining('run the command "Complete Uncommitted History Action"'),
+            "Review",
+        );
     });
 
     it("a failed preflight reports Undo Commit failed and prompts for nothing", async () => {
