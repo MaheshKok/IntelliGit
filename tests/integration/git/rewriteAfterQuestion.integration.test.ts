@@ -121,7 +121,12 @@ const state = (): string =>
 
 type Command = (ctx: CommitActionContext) => Promise<void>;
 
-async function run(command: Command, revision: string, executor = new GitExecutor(repo, gate)) {
+async function run(
+    command: Command,
+    revision: string,
+    executor = new GitExecutor(repo, gate),
+    changelists = store,
+) {
     const validatedHash = git("rev-parse", revision);
     await command({
         validatedHash,
@@ -130,7 +135,7 @@ async function run(command: Command, revision: string, executor = new GitExecuto
         gitOps: new GitOps(executor),
         mutationGate: gate,
         repoRoot: repo,
-        changelists: store,
+        changelists,
         refreshAll: async () => undefined,
     } as CommitActionContext);
     return messages.join("\n");
@@ -820,12 +825,12 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
-    async function markForReview(): Promise<void> {
-        const lease = await store.acquireTargetOperationLease(repo);
-        const { id, phase } = pending()!;
-        await store.markTargetOperationReview(lease, {
+    async function markForReview(changelists = store): Promise<void> {
+        const lease = await changelists.acquireTargetOperationLease(repo);
+        const { id, phase } = changelists.get(repo).pendingTargetOperation!;
+        await changelists.markTargetOperationReview(lease, {
             id,
-            revision: store.revision(repo),
+            revision: changelists.revision(repo),
             expectedPhase: phase,
         });
         await lease.release();
@@ -1035,9 +1040,91 @@ describe("an operation that nobody can finish any more", () => {
             else during.confirm = lose;
             await control("abort");
             expect(closings(), "nobody was asked").toHaveLength(1);
+            expect(closings()[0], "the real cause is missing").toContain(
+                "This stopped it: Changelist metadata requires review",
+            );
             await expectFree();
         },
     );
+
+    it("names a rebase first when what it saved about the files is gone (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        const folder = path.join(repo, ".git/intelligit/changelists/evidence");
+        rmSync(path.join(folder, `${pending()!.evidenceHash}.operation.json`));
+        mkdirSync(path.join(repo, ".git/rebase-merge"));
+        await control("abort");
+        expect(closings()).toEqual([]);
+        expect(messages.join()).toContain("Finish or abort the rebase");
+        expect(pending(), "it was closed").toBeDefined();
+    });
+
+    /** Another window does something while the question is open; the answer comes after that. */
+    function whileItAsks(happen: () => Promise<void>): void {
+        const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
+        during.confirm = () => {
+            const happened = happen();
+            vi.spyOn(store, "acquireTargetOperationLease").mockImplementation(async (root) => {
+                await happened;
+                return acquire.call(store, root);
+            });
+        };
+    }
+
+    it("does not ask again when another window marked it for review while it asked (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        resolve();
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        whileItAsks(() => markForReview(other));
+
+        await control("continue");
+
+        expect(questions, "one question, not two").toHaveLength(1);
+        expect(pending()?.phase, "control: it was not marked").toBe("reviewRequired");
+        expect(messages.join()).toBe("Something changed in the meantime. Try again.");
+    });
+
+    it("does not offer to close another operation that began while it asked (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        const first = pending()!.id;
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        const replace = async () => {
+            const executor = new GitExecutor(repo, gate);
+            await new GitOps(executor).controlTargetHistory(repo, other, "abort", async () => true);
+            await run(cherryPickToChangelist, "HEAD~1", executor, other);
+        };
+        whileItAsks(replace);
+
+        await control("abort");
+
+        const second = other.get(repo).pendingTargetOperation?.id;
+        expect([undefined, first], "control: no other one began").not.toContain(second);
+        expect(closings()).toEqual([]);
+        expect(messages.join(), "the refused one is not named").toContain(
+            `Targeted history operation ${first} requires review`,
+        );
+        await reopen();
+        expect(pending()?.id, "the new one was closed").toBe(second);
+    });
+
+    it("is not offered for closing while a Revert of the same commit goes on (#581)", async () => {
+        closedAt("publishTargetOwnership");
+        await applied(cherryPickToChangelist);
+        await reopen();
+        git("revert", "--no-commit", "side");
+        expect(git("rev-parse", "REVERT_HEAD"), "control: Git does not name the commit").toBe(
+            pending()!.commit,
+        );
+
+        await control("continue");
+
+        expect(closings()).toEqual([]);
+        expect(messages.join()).toContain(
+            "Finish or abort the rebase, merge, cherry-pick or revert",
+        );
+        expect(pending(), "it was closed").toBeDefined();
+    });
 
     it("only asks to try again when the file changes while the question is open (#581)", async () => {
         await conflicted(cherryPickToChangelist);
@@ -1108,6 +1195,30 @@ describe("an operation that nobody can finish any more", () => {
         );
         await expectFree();
     });
+
+    it.each([
+        ["gitApplied", "publishTargetOwnership"],
+        ["ownershipPublished", "finishTargetOperation"],
+    ] as const)(
+        "Complete finishes one that stopped in the phase %s without a commit (#581)",
+        async (phase, step) => {
+            closedAt(step);
+            await applied(cherryPickToChangelist);
+            await reopen();
+            expect(pending()?.phase, "control: it stopped somewhere else").toBe(phase);
+            const before = state();
+
+            await control("continue");
+
+            expect(questions, "one question, not two").toHaveLength(1);
+            expect(questions[0], "it was not asked to complete").toContain(
+                "without creating a commit?",
+            );
+            expect(messages.join()).toBe("Targeted history completed without a commit.");
+            expect(state(), "a commit or the files were changed").toBe(before);
+            await expectFree();
+        },
+    );
 
     it.each(["publishTargetOwnership", "finishTargetOperation"] as const)(
         "the command Discard asks to complete one that stopped at %s (#581)",
