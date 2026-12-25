@@ -16,6 +16,7 @@ import type {
 } from "../../../types";
 import type {
     BranchAction,
+    BranchActionTarget,
     BranchRef,
     CommitAction,
     WorktreeAction,
@@ -105,7 +106,7 @@ export interface UndockedLayoutProps {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;

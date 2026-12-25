@@ -65,6 +65,7 @@ export function readBranchActionRequest(
         action,
         branchName: assertString(msg.branchName, "branchName"),
         isRemote: assertBoolean(msg.isRemote, "isRemote"),
+        seenHash: clickedHash(msg.seenHash),
     };
 }
 
@@ -76,12 +77,18 @@ export function readBranchSelection(value: unknown, field: string): BranchSelect
     if (!value || typeof value !== "object") {
         throw new Error(`Expected branch object for '${field}'.`);
     }
-    const row = value as { name?: unknown; isRemote?: unknown };
+    const row = value as { name?: unknown; isRemote?: unknown; hash?: unknown };
     const name = assertString(row.name, `${field}.name`);
     assertValidBranchName(name);
-    return row.isRemote === undefined
-        ? { name }
-        : { name, isRemote: assertBoolean(row.isRemote, `${field}.isRemote`) };
+    // The commit the row showed, which a delete on the server checks before it is used.
+    const seenHash = clickedHash(row.hash);
+    return {
+        name,
+        ...(row.isRemote === undefined
+            ? {}
+            : { isRemote: assertBoolean(row.isRemote, `${field}.isRemote`) }),
+        ...(seenHash === undefined ? {} : { seenHash }),
+    };
 }
 
 /**
@@ -107,6 +114,11 @@ export function assertGitHash(value: unknown, field: string): string {
         throw new Error(`Invalid git hash for '${field}'.`);
     }
     return hash;
+}
+
+/** The commit a clicked branch row showed; `deleteOnServer` checks it before it is used. */
+function clickedHash(value: unknown): string | undefined {
+    return typeof value === "string" ? value : undefined;
 }
 
 /**

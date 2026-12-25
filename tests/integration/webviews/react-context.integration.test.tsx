@@ -204,7 +204,7 @@ describe("BranchColumn integration", () => {
         });
         expect(onBranchAction).toHaveBeenCalledWith(
             "renameBranch",
-            expect.objectContaining({ name: "main", isRemote: false }),
+            expect.objectContaining({ name: "main", isRemote: false, hash: "abc1234" }),
         );
 
         unmount(root, container);

@@ -9,6 +9,7 @@ import {
     isBranchViewAction,
     isWorktreeAction,
     type BranchAction,
+    type BranchActionTarget,
     type BranchMenuAction,
     type BranchRef,
     type WorktreeAction,
@@ -38,8 +39,11 @@ interface Props {
     worktrees?: GitWorktree[];
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
-    /** Receives the branch's kind too: a local branch may share a remote branch's short name. */
-    onBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    /**
+     * Receives the branch's kind, since a local branch may share a remote branch's short name, and
+     * the commit its row showed.
+     */
+    onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     /** "Compare with Current" is a graph view, so it goes to the graph host, not to a command. */
     onCompareWithCurrent: (branch: BranchRef) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
@@ -395,7 +399,7 @@ export function BranchColumn({
                 onDeleteBranches?.(contextMenu.branches);
                 return;
             }
-            const run = (menuAction: BranchMenuAction, branch: BranchRef): void => {
+            const run = (menuAction: BranchMenuAction, branch: BranchActionTarget): void => {
                 if (isBranchViewAction(menuAction)) onCompareWithCurrent(branch);
                 else onBranchAction(menuAction, branch);
             };

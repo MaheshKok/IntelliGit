@@ -21,6 +21,7 @@ import type {
 } from "../../types";
 import type {
     BranchAction,
+    BranchActionTarget,
     BranchRef,
     CommitAction,
     CommitGraphInbound,
@@ -500,12 +501,13 @@ export function CommitGraphPanel({
     }, [vscode, pageRepoKey]);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branch: BranchRef) => {
+        (action: BranchAction, branch: BranchActionTarget) => {
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName: branch.name,
                 isRemote: branch.isRemote,
+                seenHash: branch.hash,
                 repositoryRoot: branchesRepoKey,
             });
         },

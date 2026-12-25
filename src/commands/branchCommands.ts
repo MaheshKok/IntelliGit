@@ -18,6 +18,7 @@ import {
 } from "../utils/notifications";
 import {
     checkoutBranch,
+    deleteOnServer,
     getCheckedOutBranchName,
     getLocalNameFromRemote,
     getLocalBranchMergeStatusForDelete,
@@ -333,7 +334,7 @@ async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<v
                 }),
             );
         }
-        await executor.run(["push", target.remote, "--delete", target.remoteBranch]);
+        await deleteOnServer(executor, target, branch.seenHash);
         return;
     }
     await executor.run(["branch", "-d", branch.name]);
@@ -443,7 +444,7 @@ async function deleteRemoteBranch(
             remoteBranch: target.remoteBranch,
         }),
         async () => {
-            await executor.run(["push", target.remote, "--delete", target.remoteBranch]);
+            await deleteOnServer(executor, target, branch.seenHash);
         },
     );
     showTimedInformationMessage(

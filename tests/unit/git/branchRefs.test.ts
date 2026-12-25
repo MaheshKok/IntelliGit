@@ -50,6 +50,19 @@ describe("resolveBranchSelections", () => {
         });
     });
 
+    it("keeps the commit each selected row showed", () => {
+        expect(
+            resolveBranchSelections(BRANCHES, [
+                { name: "origin/feature", isRemote: true, seenHash: "f".repeat(40) },
+            ]).selected,
+        ).toEqual([{ ...REMOTE, seenHash: "f".repeat(40) }]);
+        expect(toBranchSelection({ ...REMOTE, seenHash: "f".repeat(40) })).toEqual({
+            name: "origin/feature",
+            isRemote: true,
+            seenHash: "f".repeat(40),
+        });
+    });
+
     it("reads legacy names and rows with a kind", () => {
         expect(toBranchSelection("main")).toEqual({ name: "main" });
         expect(toBranchSelection(REMOTE)).toEqual({ name: "origin/feature", isRemote: true });

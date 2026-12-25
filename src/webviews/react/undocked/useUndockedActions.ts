@@ -9,6 +9,7 @@ import type React from "react";
 import type { Branch } from "../../../types";
 import type {
     BranchAction,
+    BranchActionTarget,
     BranchRef,
     CommitAction,
     WorktreeAction,
@@ -57,7 +58,7 @@ export interface UndockedActions {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branch: BranchRef) => void;
+    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
@@ -165,13 +166,14 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     }, [loadingMore, selectedRepositoryRoot]);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branch: BranchRef) => {
+        (action: BranchAction, branch: BranchActionTarget) => {
             if (!selectedRepositoryRoot) return;
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName: branch.name,
                 isRemote: branch.isRemote,
+                seenHash: branch.hash,
                 repositoryRoot: selectedRepositoryRoot,
             });
         },
