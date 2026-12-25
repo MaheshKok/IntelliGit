@@ -68,6 +68,7 @@ vi.mock("../../../src/utils/notifications", () => ({
     runWithNotificationProgress: (_title: string, task: () => unknown) => task(),
 }));
 
+import { ChangelistPersistence } from "../../../src/changes/changelistPersistence";
 import { ChangelistStore, type TargetOperationLease } from "../../../src/changes/changelistStore";
 import type { CommitActionContext } from "../../../src/commands/commitActionContext";
 import {
@@ -1084,28 +1085,53 @@ describe("an operation that nobody can finish any more", () => {
         expect(messages.join()).toBe("Something changed in the meantime. Try again.");
     });
 
-    it("does not offer to close another operation that began while it asked (#581)", async () => {
+    it.each([
+        ["another one takes its place", true],
+        ["another window discards it", false],
+    ])("only asks to try again when %s while it asks (#581)", async (_, again) => {
         await conflicted(cherryPickToChangelist);
         const first = pending()!.id;
         const other = new ChangelistStore();
         await other.connect(repo, path.join(repo, ".git"));
-        const replace = async () => {
+        whileItAsks(async () => {
             const executor = new GitExecutor(repo, gate);
             await new GitOps(executor).controlTargetHistory(repo, other, "abort", async () => true);
-            await run(cherryPickToChangelist, "HEAD~1", executor, other);
-        };
-        whileItAsks(replace);
+            if (again) await run(cherryPickToChangelist, "HEAD~1", executor, other);
+        });
 
         await control("abort");
 
         const second = other.get(repo).pendingTargetOperation?.id;
-        expect([undefined, first], "control: no other one began").not.toContain(second);
+        expect(second, "control: the first one is still open").not.toBe(first);
+        expect(second !== undefined, "control: whether another one began").toBe(again);
+        expect(messages.at(-1)).toBe("Something changed in the meantime. Try again.");
         expect(closings()).toEqual([]);
-        expect(messages.join(), "the refused one is not named").toContain(
-            `Targeted history operation ${first} requires review`,
-        );
         await reopen();
         expect(pending()?.id, "the new one was closed").toBe(second);
+    });
+
+    it("gives the real cause when only the lock could not be released (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        resolve();
+        const { id } = pending()!;
+        const acquire = ChangelistPersistence.prototype.acquire;
+        during.confirm = () =>
+            void vi
+                .spyOn(ChangelistPersistence.prototype, "acquire")
+                .mockImplementationOnce(async function (this: ChangelistPersistence) {
+                    const release = await acquire.call(this);
+                    return async () => {
+                        await release();
+                        throw new Error("no access");
+                    };
+                });
+
+        await control("continue");
+
+        expect(pending(), "control: it was not completed").toBeUndefined();
+        expect(messages.join()).toBe(
+            `Targeted history operation ${id} requires review: Error: no access`,
+        );
     });
 
     it("is not offered for closing while a Revert of the same commit goes on (#581)", async () => {

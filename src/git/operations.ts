@@ -410,7 +410,12 @@ export class GitOps {
         const handled = async (result: TargetHistoryResult) => {
             const { pendingTargetOperation: pending, revision } = store.get(directories.root);
             if (result.outcome !== "appliedNeedsReview" || pending?.id !== result.id)
-                return { status: "handled" as const, result };
+                return {
+                    status: "handled" as const,
+                    result,
+                    // Another window finished or replaced it, so there is nothing left to review.
+                    ...(result.changed && { blocker: { reason: "changed" as const } }),
+                };
             const blocker = await findTargetHistoryBlocker(
                 git,
                 directories,
