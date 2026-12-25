@@ -71,6 +71,7 @@ const ORIGIN_FEATURE = branch({ name: "origin/feature", isRemote: true, remote: 
 const ORIGIN_NEW = branch({ name: "origin/fresh/work", isRemote: true, remote: "origin" });
 const BRANCHES = [MAIN, FEATURE, ORIGIN_MAIN, ORIGIN_FEATURE, ORIGIN_NEW];
 
+const FORK_POINT = "e".repeat(40);
 const CONTEXT = {
     repositoryRoot: "/captured",
     branch: "feature",
@@ -90,6 +91,7 @@ function makeDeps(
 ) {
     const executor = { run: vi.fn(async (_args: string[]) => "") };
     const gitOps = {
+        readForkPoint: vi.fn(async () => FORK_POINT),
         fetchRemoteBranch: vi.fn(async () => {
             if (options.fetchError) throw options.fetchError;
             return FETCHED;
@@ -229,7 +231,17 @@ describe("runCheckoutAndUpdate", () => {
     it("integrates a diverged branch through Pull with the update setting and no second fetch", async () => {
         const { gitOps, deps } = makeDeps({ fastForward: { kind: "diverged" } });
         await runCheckoutAndUpdate(deps, FEATURE);
-        const source = { kind: "fetchedUpstream", branch: "feature", tip: FETCHED };
+        const source = {
+            kind: "fetchedUpstream",
+            branch: "feature",
+            tip: FETCHED,
+            forkPoint: FORK_POINT,
+        };
+        expect(gitOps.readForkPoint).toHaveBeenCalledExactlyOnceWith("feature", "origin/feature");
+        expect(
+            gitOps.readForkPoint,
+            "the fetch moves the remote-tracking branch",
+        ).toHaveBeenCalledBefore(gitOps.fetchRemoteBranch);
         expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(source);
         expect(mocks.readPullUpdateStrategy).toHaveBeenCalledOnce();
         expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
