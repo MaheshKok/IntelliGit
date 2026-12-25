@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.44.1] - 2026-12-24
+## [0.44.1] - 2026-12-25
 
 ### Added
 
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Pull on a branch whose upstream was deleted on the remote now says so before changing anything, instead of failing with Git's "ambiguous argument '@{upstream}'" error.
 
-## [0.44.0] - 2026-12-24
+## [0.44.0] - 2026-12-25
 
 ### Added
 
