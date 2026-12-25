@@ -436,7 +436,7 @@ describe("pull with local changes using real Git", () => {
     );
 
     it.each(["rebase", "merge"] as const)(
-        "an already fetched upstream integrates with %s without fetching again",
+        "an already fetched upstream integrates only the fetched commit with %s, without fetching",
         async (strategy) => {
             writeFileSync(path.join(local, "committed-local.txt"), "local commit\n");
             git(local, "add", "committed-local.txt");
@@ -449,6 +449,18 @@ describe("pull with local changes using real Git", () => {
             const source = { kind: "fetchedUpstream", branch: "main", tip: fetchedHead } as const;
             const preparation = await ops.preparePullWithLocalChanges(source);
             if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+            const original = GitExecutor.prototype.runBinary;
+            const calls: string[][] = [];
+            vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+                this: GitExecutor,
+                args,
+                options,
+            ) {
+                calls.push(args);
+                // Another fetch lands just before the integration command reads the upstream.
+                if (args[0] === strategy) git(local, "fetch", "origin");
+                return original.call(this, args, options);
+            });
             const result = await ops.pullPreservingLocalChanges({
                 expected: preparation.context,
                 saveLocalChanges: false,
@@ -456,13 +468,58 @@ describe("pull with local changes using real Git", () => {
                 source,
             });
             expect(result).toMatchObject({ kind: "complete" });
-            expect(git(local, "rev-parse", "refs/remotes/origin/main")).toBe(fetchedHead);
+            expect(calls.some((args) => ["fetch", "pull"].includes(args[0]))).toBe(false);
             expect(git(local, "merge-base", "--is-ancestor", fetchedHead, "HEAD")).toBe("");
+            expect(
+                git(local, "rev-list", "--count", "HEAD..refs/remotes/origin/main"),
+                "the commit the later fetch brought must not be integrated",
+            ).toBe("1");
             expect(readFileSync(path.join(local, "remote.txt"), "utf8")).toBe(
                 "received upstream\n",
             );
+            if (strategy === "merge") {
+                expect(git(local, "log", "-1", "--format=%s")).toBe(
+                    "Merge remote-tracking branch 'origin/main'",
+                );
+            }
         },
     );
+
+    it("an already fetched upstream that moves while local changes are saved stops with the backup", async () => {
+        git(local, "fetch", "origin");
+        const fetchedHead = git(local, "rev-parse", "refs/remotes/origin/main");
+        writeFileSync(path.join(upstream, "remote.txt"), "fetched during the save\n");
+        git(upstream, "commit", "-am", "fetched during the save");
+        git(upstream, "push");
+        writeFileSync(path.join(local, "local.txt"), "dirty local\n");
+        const source = { kind: "fetchedUpstream", branch: "main", tip: fetchedHead } as const;
+        const preparation = await ops.preparePullWithLocalChanges(source);
+        if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+        const head = git(local, "rev-parse", "HEAD");
+        const original = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+            this: GitExecutor,
+            args,
+            options,
+        ) {
+            const output = await original.call(this, args, options);
+            if (args[0] === "stash" && args[1] === "push") git(local, "fetch", "origin");
+            return output;
+        });
+        const result = await ops.pullPreservingLocalChanges({
+            expected: preparation.context,
+            saveLocalChanges: true,
+            strategy: "merge",
+            source,
+        });
+        expect(result).toMatchObject({
+            kind: "failed",
+            phase: "save",
+            backup: { oid: expect.any(String) },
+        });
+        expect(git(local, "rev-parse", "HEAD")).toBe(head);
+        expect(git(local, "stash", "list")).toContain("IntelliGit update:");
+    });
 
     it("an already fetched upstream is refused once another fetch has moved it", async () => {
         git(local, "fetch", "origin");

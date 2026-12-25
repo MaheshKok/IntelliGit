@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import type { GitExecutor } from "./executor";
@@ -81,9 +82,10 @@ export type PullUpdateStrategy = "rebase" | "merge";
  * - `upstream`: Pull fetches and integrates the current branch's upstream (plain `git pull`).
  * - `remoteBranch`: Pull fetches only this remote branch and integrates it, so the current branch
  *   needs no upstream of its own (Pull into … Using Rebase/Merge).
- * - `fetchedUpstream`: integrates the upstream's remote-tracking ref without fetching again, for
- *   callers that fetched it a moment ago (Checkout and Update on a diverged branch). It is refused
- *   unless `branch` is still checked out and its upstream still points at the fetched `tip`.
+ * - `fetchedUpstream`: integrates the upstream commit `tip` that the caller fetched a moment ago,
+ *   without fetching again (Checkout and Update on a diverged branch). It is refused unless `branch`
+ *   is still checked out and its upstream still points at `tip`, both before and after local
+ *   changes are saved.
  */
 export type PullUpdateSource =
     | { kind: "upstream" }
@@ -91,6 +93,8 @@ export type PullUpdateSource =
     | { kind: "fetchedUpstream"; branch: string; tip: string };
 
 const UPSTREAM_SOURCE: PullUpdateSource = { kind: "upstream" };
+
+const FULL_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Consent permits saving Git-reported on-disk changes, excluding ignored files and editor buffers. */
 export interface PullUpdateOptions {
@@ -264,11 +268,13 @@ export async function preparePullUpdate(
  */
 function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource): string[] {
     if (source.kind === "fetchedUpstream") {
-        // No upstream argument, so rebase keeps its default fork-point handling against @{upstream},
-        // which the transaction has checked still points at the fetched commit.
+        if (!FULL_OBJECT_ID.test(source.tip)) throw new Error("Invalid fetched commit for Pull.");
+        // The fetched commit itself is integrated, so a later fetch cannot change what is pulled.
+        // Rebase still takes its fork point from the upstream's reflog, as a plain `git rebase`
+        // does; merge gets its message from `withFetchedMergeMessage`.
         return strategy === "rebase"
-            ? ["rebase", "--no-autostash"]
-            : ["merge", "--no-autostash", "--no-edit", "--ff", "@{upstream}"];
+            ? ["rebase", "--no-autostash", "--fork-point", "--onto", source.tip, "@{upstream}"]
+            : ["merge", "--no-autostash", "--no-edit", "--ff", "--no-log", source.tip];
     }
     const pull =
         strategy === "rebase"
@@ -283,6 +289,29 @@ function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource)
     ];
 }
 
+/**
+ * Gives a merge of the fetched commit the message `git merge @{upstream}` would write instead of
+ * one naming the commit ID. Git's own formatter writes it, so merge.log and merge.suppressDest
+ * still apply, and `--no-log` keeps merge from adding the log a second time.
+ */
+async function withFetchedMergeMessage(
+    run: RunGit,
+    args: string[],
+    source: PullUpdateSource,
+    upstream: string,
+): Promise<string[]> {
+    if (source.kind !== "fetchedUpstream" || args[0] !== "merge") return args;
+    const file = path.join(tmpdir(), `intelligit-merge-message-${randomUUID()}`);
+    const name = upstream.replace(/^refs\/remotes\//, "");
+    await writeFile(file, `${source.tip}\t\tremote-tracking branch '${name}' of .\n`);
+    try {
+        const message = (await run(["fmt-merge-msg", "-F", file])).trimEnd();
+        return ["merge", "-m", message, ...args.slice(1)];
+    } finally {
+        await rm(file, { force: true });
+    }
+}
+
 /** Lists full immutable stash identities; malformed or unreadable lists never mean an empty stack. */
 async function listStashes(run: RunGit): Promise<PullUpdateBackup[]> {
     const fields = (await run(["stash", "list", "-z", "--format=%H%x00%gs"])).split("\0");
@@ -290,8 +319,7 @@ async function listStashes(run: RunGit): Promise<PullUpdateBackup[]> {
     if (fields.length % 2) throw new Error("Cannot verify stash identities.");
     const entries: PullUpdateBackup[] = [];
     for (let index = 0; index < fields.length; index += 2) {
-        if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fields[index]))
-            throw new Error("Cannot verify stash identity.");
+        if (!FULL_OBJECT_ID.test(fields[index])) throw new Error("Cannot verify stash identity.");
         entries.push({ oid: fields[index], message: fields[index + 1] });
     }
     return entries;
@@ -370,7 +398,7 @@ export async function pullUpdateWithinGate(
     let backupName: string | undefined;
     let saveAttempted = false;
     try {
-        const pullArgs = integrationArgs(options.strategy, source);
+        const args = integrationArgs(options.strategy, source);
         let state = await readState(run);
         const reason = await readRefusal(run, state, source);
         if (reason) return { kind: "refused", reason };
@@ -378,6 +406,7 @@ export async function pullUpdateWithinGate(
             return { kind: "refused", reason: "context-changed" };
         if (state.dirty && !options.saveLocalChanges)
             return { kind: "confirmation-required", context: state };
+        const pullArgs = await withFetchedMergeMessage(run, args, source, state.upstream);
         if (state.dirty) {
             phase = "save";
             const before = new Set((await listStashes(run)).map((entry) => entry.oid));
@@ -410,7 +439,7 @@ export async function pullUpdateWithinGate(
                 );
             state = await readState(run);
             if (
-                refusal(state, source) ||
+                (await readRefusal(run, state, source)) ||
                 state.dirty ||
                 !sameContext(state, options.expected, true)
             ) {

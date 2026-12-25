@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ describe("pull with local changes contract", () => {
     let stashes: string;
     let applyCalls: number;
     let upstreamHeaders: string;
+    let upstreamTip: string;
     const owned = "a".repeat(40);
     const other = "b".repeat(40);
     const fetched = "d".repeat(40);
@@ -41,17 +42,19 @@ describe("pull with local changes contract", () => {
         stashes = "";
         applyCalls = 0;
         upstreamHeaders = "# branch.upstream origin/main\0# branch.ab +0 -1\0";
+        upstreamTip = fetched;
         intercept = async () => undefined;
         run = vi.fn(async (args: string[]): Promise<string> => {
             const overridden = await intercept(args);
             if (overridden !== undefined) return overridden;
             if (args[0] === "rev-parse") {
                 if (args[1] === "--show-toplevel" || args[1] === "--absolute-git-dir") return root;
-                if (args[1] === "--verify") return `${fetched}\n`;
+                if (args[1] === "--verify") return `${upstreamTip}\n`;
                 return expected.upstream;
             }
             if (args[0] === "status")
                 return `# branch.oid ${expected.head}\0# branch.head ${branch}\0${upstreamHeaders}${dirty ? "1 .M N... 100644 100644 100644 a b local.txt\0" : ""}`;
+            if (args[0] === "fmt-merge-msg") return "Merge remote-tracking branch 'origin/main'\n";
             if (args[0] === "stash" && args[1] === "list") return stashes;
             if (args[0] === "stash" && args[1] === "push") {
                 stashName = args[4];
@@ -331,8 +334,20 @@ describe("pull with local changes contract", () => {
     });
 
     it.each([
-        ["rebase", ["rebase", "--no-autostash"]],
-        ["merge", ["merge", "--no-autostash", "--no-edit", "--ff", "@{upstream}"]],
+        ["rebase", ["rebase", "--no-autostash", "--fork-point", "--onto", fetched, "@{upstream}"]],
+        [
+            "merge",
+            [
+                "merge",
+                "-m",
+                "Merge remote-tracking branch 'origin/main'",
+                "--no-autostash",
+                "--no-edit",
+                "--ff",
+                "--no-log",
+                fetched,
+            ],
+        ],
     ] as const)(
         "an already fetched upstream integrates with %s and never fetches again",
         async (strategy, args) => {
@@ -365,6 +380,42 @@ describe("pull with local changes contract", () => {
             ).toBe(false);
         },
     );
+
+    it("asks Git for the upstream merge message and removes the file it used", async () => {
+        let file = "";
+        let line = "";
+        intercept = async (args) => {
+            if (args[0] !== "fmt-merge-msg") return undefined;
+            file = args[2];
+            line = readFileSync(file, "utf8");
+            return undefined;
+        };
+        expect(await update(true, "merge", fetchedSource)).toMatchObject({ kind: "complete" });
+        expect(line).toBe(`${fetched}\t\tremote-tracking branch 'origin/main' of .\n`);
+        expect(existsSync(file)).toBe(false);
+    });
+
+    it("an already fetched upstream that moves while local changes are saved stops with the backup", async () => {
+        intercept = async (args) => {
+            if (args[0] === "stash" && args[1] === "push") upstreamTip = other;
+            return undefined;
+        };
+        expect(await update(true, "merge", fetchedSource)).toMatchObject({
+            kind: "failed",
+            phase: "save",
+            backup: { oid: owned },
+        });
+        expect(run.mock.calls.some(([args]) => ["rebase", "merge"].includes(args[0]))).toBe(false);
+    });
+
+    it("an invalid fetched commit fails before any Git call", async () => {
+        expect(await update(true, "rebase", { ...fetchedSource, tip: "HEAD" })).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
+    });
 
     it("a remote branch source needs no upstream, while the plain Pull still refuses", async () => {
         upstreamHeaders = "";
