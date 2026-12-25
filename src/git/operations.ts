@@ -783,14 +783,18 @@ export class GitOps {
             if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
-            args.push("--end-of-options", branch);
+            // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
+            args.push("--end-of-options", branch, "--");
         } else {
             args.push("--all");
         }
         const result = await this.executor.run(args);
         return parseCommitLog(result);
     }
-    /** Lists commits reachable from local branches but not from any remote-tracking ref. */
+    /**
+     * Lists commits reachable from local branches but not from any remote-tracking ref.
+     * `isCommitPushed` is the same rule for one commit.
+     */
     async getUnpushedCommitHashes(): Promise<string[]> {
         try {
             // Commits reachable from local branches but not from any remote-tracking ref.

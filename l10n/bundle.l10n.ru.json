@@ -518,6 +518,8 @@
     "A Git rebase is already in progress.": "Rebase Git уже выполняется.",
     "The checked-out branch changed before the rebase started.": "Текущая ветка изменилась до начала rebase.",
     "HEAD changed before the rebase started.": "HEAD изменился до начала rebase.",
+    "HEAD changed while you were editing the message, so nothing was changed.": "HEAD изменился во время редактирования сообщения, поэтому ничего не было изменено.",
+    "Resolve the conflicts first, then edit the message.": "Сначала разрешите конфликты, затем отредактируйте сообщение.",
     "Git stopped without leaving a resumable rebase.": "Git завершился без rebase который можно продолжить.",
     "An unexpected error occurred.": "Произошла непредвиденная ошибка.",
     "Interactive rebase completed. Force-push the rewritten commits?": "Интерактивный rebase завершён. Выполнить принудительную отправку переписанных коммитов?",

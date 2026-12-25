@@ -23,6 +23,8 @@ const host = vi.hoisted(() => ({
     notices: [] as string[],
     /** Answers every question: the first button or choice, and a new name for each text. */
     agree: false,
+    /** Happens once, while the next such question is open. */
+    meanwhile: undefined as (() => void) | undefined,
     /** Answers a notice that is not modal; without it, such a notice is closed. */
     reply: undefined as ((message: string, buttons: string[]) => Promise<string>) | undefined,
     /** Folder of the running test's repositories. */
@@ -85,7 +87,12 @@ vi.mock("vscode", () => {
             const modal = options?.modal;
             const text = [message, options?.detail].filter(Boolean).join("\n");
             host.notices.push(`${modal ? "question" : level}: ${text}`);
-            if (modal) return host.agree ? buttons[0] : undefined;
+            if (modal) {
+                const happen = host.meanwhile;
+                host.meanwhile = undefined;
+                happen?.();
+                return host.agree ? buttons[0] : undefined;
+            }
             return buttons.length > 0 ? host.reply?.(message, buttons) : undefined;
         };
     const settings = new Map<string, unknown>();
@@ -1971,6 +1978,7 @@ describe("Deleting a branch on the server (#563)", () => {
 
     afterEach(() => {
         host.agree = false;
+        host.meanwhile = undefined;
         host.reply = undefined;
         vi.unstubAllEnvs();
     });
@@ -2286,6 +2294,149 @@ describe("Deleting a branch on the server (#563)", () => {
             expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
         },
     );
+
+    /** Adds a commit to `branch` without checking it out, as a terminal or another window could. */
+    const grow = (repo: string, branch: string): void => {
+        const commit = git(repo, "commit-tree", "-p", branch, "-m", "new", `${branch}^{tree}`);
+        git(repo, "branch", "-q", "-f", branch, commit);
+    };
+
+    it.each([
+        ["the question is open", "sha1"],
+        ["the question is open", "sha256"],
+        ["the delete waits for the lock", "sha1"],
+    ])(
+        "Restore brings back the commit the branch got while %s (%s, #564)",
+        async (when, format) => {
+            vi.stubEnv("GIT_DEFAULT_HASH", format);
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const newer = git(mine, "rev-parse", "origin/develop");
+            expect(git(mine, "rev-parse", "develop"), "control").not.toBe(newer);
+            const move = vi.fn(() => {
+                git(mine, "branch", "-q", "-f", "develop", newer);
+                // Without `refs/heads/`, Git would read this tag.
+                git(mine, "tag", "develop", "main");
+            });
+            host.meanwhile = () => {
+                if (when === "the question is open") return move();
+                const run = RepositoryMutationGate.prototype.run;
+                vi.spyOn(RepositoryMutationGate.prototype, "run").mockImplementationOnce(function (
+                    this: RepositoryMutationGate,
+                    ...args
+                ) {
+                    move();
+                    return run.apply(this, args) as never;
+                });
+            };
+            press("Restore");
+            await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+
+            expect(await told()).toBe("info: Restored develop");
+            expect(move, "control").toHaveBeenCalledOnce();
+            expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(newer);
+        },
+    );
+
+    it("Restore after Delete Anyway brings back the commit the branch got last (#564)", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        let last = "";
+        // Git refuses the first delete because of the first new commit, so there is a second question.
+        host.meanwhile = () => {
+            grow(mine, "develop");
+            host.meanwhile = () => {
+                grow(mine, "develop");
+                last = git(mine, "rev-parse", "develop");
+            };
+        };
+        press("Restore");
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+
+        expect(await told()).toBe("info: Restored develop");
+        expect(last, "control: there was no second question").not.toBe("");
+        expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(last);
+    });
+
+    it("Restore brings back each of several branches at its own last commit (#564)", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        git(mine, "branch", "extra", "develop");
+        refsChanged(mine);
+        await vi.waitFor(
+            () => expect(JSON.stringify(newest(views[0], "setBranches"))).toContain('"extra"'),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        const rows = newest(views[0], "setBranches")?.branches as Branch[];
+        const [ofDevelop, ofExtra] = ["origin/develop", "main"].map((name) =>
+            git(mine, "rev-parse", name),
+        );
+        host.meanwhile = () => {
+            git(mine, "branch", "-q", "-f", "develop", ofDevelop);
+            git(mine, "branch", "-q", "-f", "extra", ofExtra);
+        };
+        press("Restore");
+        await views[0].send({
+            ...rowClick(views[0], "deleteBranches", "deleteBranches", mine),
+            branches: rows.filter((row) => ["develop", "extra"].includes(row.name)),
+        });
+
+        await vi.waitFor(
+            () => {
+                const notices = host.notices.join("\n");
+                expect(notices).toContain("Restored develop");
+                expect(notices).toContain("Restored extra");
+                expect(notices, "it still runs").toContain("Deleted 2 branch(es).");
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+        expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(ofDevelop);
+        expect(git(mine, "rev-parse", "refs/heads/extra")).toBe(ofExtra);
+    });
+
+    it("Restore refuses when the deleted commit could not be read (#564)", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const run = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(function (
+            this: GitExecutor,
+            args,
+            ...rest
+        ) {
+            if (args[0] === "rev-parse" && args.includes("refs/heads/develop"))
+                return Promise.reject(new Error("cannot read"));
+            return run.call(this, args, ...rest);
+        });
+        press("Restore");
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+
+        expect(await told()).toBe(
+            "error: Cannot restore 'develop': missing or invalid commit hash.",
+        );
+        expect(stateOf(mine).refs, "the delete did not run").not.toContain("refs/heads/develop ");
+    });
+
+    it("Restore of a branch that points to another one brings back an ordinary branch (#564)", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        git(mine, "symbolic-ref", "refs/heads/alias", "refs/heads/develop");
+        const commit = git(mine, "rev-parse", "develop");
+        press("Restore");
+        await views[0].send({
+            ...rowClick(views[0], "branchAction", "deleteBranch", mine),
+            branchName: "alias",
+        });
+
+        expect(await told()).toBe("info: Restored alias");
+        expect(
+            git(mine, "for-each-ref", "--format=%(objectname) %(symref)", "refs/heads/alias"),
+        ).toBe(`${commit} `.trimEnd());
+    });
+
+    it("shows Git's own words when the branch is gone before the delete (#564)", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        host.meanwhile = () => {
+            git(mine, "branch", "-q", "-D", "develop");
+        };
+        await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
+
+        expect(await told()).toMatch(/^error: Delete failed: [^]*branch 'develop' not found/);
+    });
 
     it("deletes on the server and restores in a repository with 64-digit hashes", async () => {
         vi.stubEnv("GIT_DEFAULT_HASH", "sha256");

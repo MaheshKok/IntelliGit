@@ -518,6 +518,8 @@
     "A Git rebase is already in progress.": "Git 리베이스가 이미 진행 중입니다.",
     "The checked-out branch changed before the rebase started.": "체크아웃된 브랜치가 리베이스 시작 전에 변경되었습니다.",
     "HEAD changed before the rebase started.": "리베이스 시작 전에 HEAD가 변경되었습니다.",
+    "HEAD changed while you were editing the message, so nothing was changed.": "메시지를 편집하는 동안 HEAD가 변경되어 아무것도 변경하지 않았습니다.",
+    "Resolve the conflicts first, then edit the message.": "먼저 충돌을 해결한 다음 메시지를 편집하세요.",
     "Git stopped without leaving a resumable rebase.": "Git이 재개 가능한 리베이스를 남기지 않고 중지되었습니다.",
     "An unexpected error occurred.": "예기치 않은 오류가 발생했습니다.",
     "Interactive rebase completed. Force-push the rewritten commits?": "대화형 리베이스가 완료되었습니다. 다시 작성된 커밋을 강제 푸시하시겠습니까?",

@@ -324,8 +324,28 @@ async function confirmBulkBranchDelete(branches: Branch[]): Promise<boolean> {
     return confirmed === deleteLabel;
 }
 
-/** Deletes either a local branch ref or its remote-tracking target without mixing the two paths. */
-async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<void> {
+/**
+ * Deletes a local branch and returns the commit it had then, read under the same lock, so Restore
+ * does not bring back an older one. Empty when that commit could not be read.
+ */
+async function deleteLocalRef(
+    executor: GitExecutor,
+    name: string,
+    forceDelete: boolean,
+): Promise<string> {
+    return executor.runWithinMutationGate(async (run) => {
+        // The delete still runs when this fails, so that Git's own words about it are shown.
+        const hash = await run(["rev-parse", "--verify", `refs/heads/${name}`]).catch(() => "");
+        await run(["branch", forceDelete ? "-D" : "-d", name]);
+        return hash.trim();
+    });
+}
+
+/**
+ * Deletes either a local branch ref or its remote-tracking target without mixing the two paths.
+ * Returns the commit a local branch had.
+ */
+async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<string> {
     if (branch.isRemote) {
         const target = resolveRemoteDeleteTarget(branch);
         if (!target) {
@@ -336,9 +356,9 @@ async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<v
             );
         }
         await deleteOnServer(executor, target, branch.seenHash);
-        return;
+        return "";
     }
-    await executor.run(["branch", "-d", branch.name]);
+    return deleteLocalRef(executor, branch.name, false);
 }
 
 type BranchDeleteConfirmation = {
@@ -467,9 +487,9 @@ async function deleteLocalBranch(
 ): Promise<void> {
     // Delete must complete before refresh/actions observe the new branch state.
     // react-doctor-disable-next-line react-doctor/async-parallel
-    await executor.run(["branch", forceDelete ? "-D" : "-d", branch.name]);
+    const hash = await deleteLocalRef(executor, branch.name, forceDelete);
     await refresh();
-    await showDeletedBranchActions(branch, getCurrentBranches(), executor);
+    await showDeletedBranchActions({ ...branch, hash }, getCurrentBranches(), executor);
 }
 
 /** Offers the force-delete fallback only for Git's unmerged-branch failure and handles its final error. */
@@ -1053,11 +1073,11 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         try {
                             // Bulk delete is intentionally ordered so the first failure reports partial progress.
                             // react-doctor-disable-next-line react-doctor/async-await-in-loop
-                            await deleteBranchRef(executor, branch);
+                            const hash = await deleteBranchRef(executor, branch);
                             deleted.push(branch.name);
                             if (!branch.isRemote) {
                                 void showDeletedBranchActions(
-                                    branch,
+                                    { ...branch, hash },
                                     getCurrentBranches(),
                                     executor,
                                 );
