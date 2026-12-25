@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { setImmediate } from "node:timers/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     GitExecutor,
     isExpectedStdinFailure,
@@ -638,5 +639,122 @@ describe("git success hook", () => {
         await runWithStubGit(["commit"]);
 
         expect(seen).toEqual(["commit"]);
+    });
+});
+
+describe("GitExecutor when the user selects another repository", () => {
+    let scratch: string;
+    let mine: string;
+    let other: string;
+
+    beforeEach(async () => {
+        scratch = await mkdtemp(join(tmpdir(), "intelligit-switch-"));
+        mine = join(scratch, "mine");
+        other = join(scratch, "other");
+        // Git names the common directory of `mine` as ".git", and that of `other` by its full path.
+        for (const init of [
+            ["init", "-q", "-b", "on-mine", mine],
+            [
+                "init",
+                "-q",
+                "-b",
+                "on-other",
+                "--separate-git-dir",
+                join(scratch, "other.git"),
+                other,
+            ],
+        ])
+            await new GitExecutor(scratch).run(init);
+        const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+        for (const root of [mine, other])
+            await new GitExecutor(root).run([
+                ...author,
+                ...["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "first"],
+            ]);
+    });
+
+    afterEach(async () => {
+        await removeScratchDirectories(scratch);
+    });
+
+    const CURRENT_BRANCH = ["rev-parse", "--abbrev-ref", "HEAD"];
+    const tagsIn = async (root: string): Promise<string> =>
+        (await new GitExecutor(root).run(["tag", "--list"])).trim();
+
+    /** A runner on `mine` whose repository lock is taken until `release` is called. */
+    function runnerBehindLock() {
+        const locks: { root: string; commonDir: string }[] = [];
+        let release = (): void => undefined;
+        const held = new Promise<void>((free) => (release = free));
+        const gate = {
+            resolveCommonDir: (root: string, commonDir: string) => resolve(root, commonDir.trim()),
+            run: async <T>(root: string, commonDir: string, operation: () => Promise<T>) => {
+                locks.push({ root, commonDir });
+                await held;
+                return operation();
+            },
+        } as unknown as RepositoryMutationGate;
+        return { executor: new GitExecutor(mine, gate), locks, release };
+    }
+
+    it("runs a command that waits for a free slot where it was asked for", async () => {
+        const { executor, locks, release } = runnerBehindLock();
+        const writes = ["1", "2", "3", "4", "5", "6"].map((name) => executor.run(["tag", name]));
+        await vi.waitFor(() => expect(locks).toHaveLength(6));
+        const read = executor.run(CURRENT_BRANCH);
+        await setImmediate();
+        executor.setRoot(other);
+        release();
+
+        expect((await read).trim()).toBe("on-mine");
+        await Promise.all(writes);
+    });
+
+    it("runs a command where it was asked for when the switch follows at once", async () => {
+        const executor = new GitExecutor(mine);
+        const read = executor.run(CURRENT_BRANCH);
+        executor.setRoot(other);
+
+        expect((await read).trim()).toBe("on-mine");
+    });
+
+    it("writes where it was asked to after it waited for the repository lock", async () => {
+        const { executor, locks, release } = runnerBehindLock();
+        const write = executor.run(["tag", "wanted"]);
+        await vi.waitFor(() => expect(locks).toHaveLength(1));
+        executor.setRoot(other);
+        release();
+        await write;
+
+        expect({ mine: await tagsIn(mine), other: await tagsIn(other) }).toEqual({
+            mine: "wanted",
+            other: "",
+        });
+    });
+
+    it.each(["before", "after"])(
+        "locks the repository it was asked for when the switch comes %s the lookup of its Git directory",
+        async (moment) => {
+            const { executor, locks, release } = runnerBehindLock();
+            const runBinary = executor.runBinary.bind(executor);
+            vi.spyOn(executor, "runBinary").mockImplementation(async (...call) => {
+                const result = await runBinary(...call);
+                executor.setRoot(other);
+                return result;
+            });
+            const write = executor.run(["tag", "wanted"]);
+            if (moment === "before") executor.setRoot(other);
+            release();
+            await write;
+
+            expect(locks).toEqual([{ root: mine, commonDir: join(mine, ".git") }]);
+        },
+    );
+
+    it("runs a command that is asked for after the switch in the new repository", async () => {
+        const executor = new GitExecutor(mine);
+        executor.setRoot(other);
+
+        expect((await executor.run(CURRENT_BRANCH)).trim()).toBe("on-other");
     });
 });
