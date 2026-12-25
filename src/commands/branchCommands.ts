@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import { runMergeCommand } from "./mergeCommand";
 import { GitExecutor } from "../git/executor";
 import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
+import { branchRevision } from "../git/branchRefs";
 import type { Branch } from "../types";
 import type { CreateWorktreeOptions } from "../services/worktreeService";
 import { getErrorMessage, isBranchNotFullyMergedError } from "../utils/errors";
@@ -261,13 +262,17 @@ function assertBranchListPayload(payload: unknown): Branch[] {
         .filter((branch): branch is Branch => Boolean(branch));
 }
 
-/** Removes duplicate branch rows while preserving the user's selection order. */
-function uniqueBranchesByName(branches: Branch[]): Branch[] {
+/**
+ * Removes duplicate branch rows while preserving the user's selection order. A local and a
+ * remote branch that share a name are different branches.
+ */
+function uniqueBranches(branches: Branch[]): Branch[] {
     const seen = new Set<string>();
     const unique: Branch[] = [];
     for (const branch of branches) {
-        if (seen.has(branch.name)) continue;
-        seen.add(branch.name);
+        const key = `${branch.isRemote}:${branch.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         unique.push(branch);
     }
     return unique;
@@ -287,7 +292,7 @@ async function assertBulkBranchesMerged(
     const results = await Promise.all(
         localBranches.map(async (branch) => {
             try {
-                await executor.run(["merge-base", "--is-ancestor", branch.name, "HEAD"]);
+                await executor.run(["merge-base", "--is-ancestor", branchRevision(branch), "HEAD"]);
                 return null;
             } catch {
                 return branch.name;
@@ -657,8 +662,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.newBranchFrom",
             handler: async (item) => {
-                const base = item.branch?.name;
-                if (!base) return;
+                const branch = item.branch;
+                const base = branch?.name;
+                if (!branch || !base) return;
                 if (!validateBranchArg(base, "base branch name")) return;
                 const newName = await vscode.window.showInputBox({
                     prompt: vscode.l10n.t("New branch from {branch}", { branch: base }),
@@ -675,7 +681,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     return;
                 }
                 try {
-                    await executor.run(["checkout", "-b", newName, base]);
+                    await executor.run(["checkout", "-b", newName, branchRevision(branch)]);
                     showTimedInformationMessage(
                         vscode.l10n.t("Created and checked out {branch}", { branch: newName }),
                     );
@@ -733,8 +739,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.rebaseCurrentOnto",
             handler: async (item) => {
-                const name = item.branch?.name;
-                if (!name) return;
+                const branch = item.branch;
+                const name = branch?.name;
+                if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
                 const rebaseLabel = vscode.l10n.t("Rebase");
                 const confirm = await vscode.window.showWarningMessage(
@@ -744,7 +751,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 );
                 if (confirm !== rebaseLabel) return;
                 try {
-                    await executor.run(["rebase", name]);
+                    await executor.run(["rebase", branchRevision(branch)]);
                     showTimedInformationMessage(
                         vscode.l10n.t("Rebased onto {branch}", { branch: name }),
                     );
@@ -760,12 +767,22 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.mergeIntoCurrent",
             handler: async (item) => {
-                const name = item.branch?.name;
-                if (!name) return;
+                const branch = item.branch;
+                const name = branch?.name;
+                if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
                 await runMergeCommand(name, gitOps, {
                     targetBranch: getCurrentBranchName() || undefined,
-                    merge: (branch) => executor.run(["merge", branch]),
+                    merge: async () => {
+                        // Git writes the name it is given into the merge message and the conflict
+                        // markers, so it gets the shortest one that still means only this branch.
+                        const shortName = await executor.run([
+                            "rev-parse",
+                            "--abbrev-ref=strict",
+                            branchRevision(branch),
+                        ]);
+                        return executor.run(["merge", shortName.trim()]);
+                    },
                     refresh: refreshRepository,
                     refreshConflicts: refreshConflictUi,
                     openConflictSession,
@@ -870,7 +887,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             await executor.run([
                                 "push",
                                 tracked.remote,
-                                `${branch.name}:${tracked.remoteBranch}`,
+                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
                             ]);
                         } else {
                             await gitOps.push();
@@ -880,11 +897,11 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             await executor.run([
                                 "push",
                                 tracked.remote,
-                                `${branch.name}:${tracked.remoteBranch}`,
+                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
                             ]);
                         } else {
                             const remoteName = assertValidRemoteName(fallbackRemoteName);
-                            await executor.run(["push", "-u", remoteName, branch.name]);
+                            await executor.run(["push", "-u", remoteName, branchRevision(branch)]);
                         }
                     }
                 };
@@ -975,7 +992,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         {
             id: "intelligit.deleteBranches",
             handler: async (payload) => {
-                const branches = uniqueBranchesByName(assertBranchListPayload(payload));
+                const branches = uniqueBranches(assertBranchListPayload(payload));
                 if (branches.length === 0) return;
 
                 try {

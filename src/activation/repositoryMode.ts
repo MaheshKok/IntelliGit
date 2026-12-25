@@ -6,6 +6,7 @@ import { handleCommitContextAction } from "../commands/commitCommands";
 import { GitExecutor } from "../git/executor";
 import { RepositoryMutationCoordinator } from "../git/mutationCoordinator";
 import { GitOps } from "../git/operations";
+import { resolveBranchSelections, toBranchSelection } from "../git/branchRefs";
 import { createPendingRebaseDialogRequests } from "../git/interactiveRebase/pendingRequests";
 import { createInteractiveRebaseSubmissionHandler } from "../git/interactiveRebase/submission";
 import { runInteractiveRebaseSubmission } from "../git/interactiveRebase/run";
@@ -84,17 +85,11 @@ import {
     showInteractiveRebaseControlResult,
     showInteractiveRebaseSubmissionRejection,
     showInteractiveRebaseSubmissionRunResult,
-    seenHashIn,
 } from "./repositoryViewEvents";
 import { runWithNotificationProgress, showTimedWarningMessage } from "../utils/notifications";
 
 type BranchDeleteSelection = Array<Branch | string>;
 const UNDOCKED_SELECTED_REPOSITORY_KEY = "intelligit.undockedSelectedRepositoryRoot";
-
-/** Extracts a branch name from current and legacy bulk-delete event payloads. */
-function getBranchSelectionName(branch: Branch | string): string {
-    return typeof branch === "string" ? branch : branch.name;
-}
 
 /**
  * Returns the deepest discovered repository that contains a file URI.
@@ -1163,12 +1158,12 @@ export async function activateRepositoryMode(
                     );
                 }
             }),
-            undocked.onBranchAction(({ action, branchName, seenHash }) => {
+            undocked.onBranchAction(({ action, branchName, isRemote, seenHash }) => {
                 // Only what the row showed: the command looks the branch up in Git and reports a
                 // missing one.
                 void vscode.commands
                     .executeCommand(`intelligit.${action}`, {
-                        branch: { name: branchName, seenHash },
+                        branch: { name: branchName, isRemote, seenHash },
                         repositoryRoot: getUndockedSelectedRepositoryRoot(),
                     })
                     .then(undefined, (error) => {
@@ -1206,19 +1201,11 @@ export async function activateRepositoryMode(
                 });
             }) ?? new vscode.Disposable(() => undefined),
             undocked.onDeleteBranches?.((branchSelection: BranchDeleteSelection) => {
-                const requestedNames = Array.from(
-                    new Set(branchSelection.map(getBranchSelectionName)),
+                const { selected: branches, missing } = resolveBranchSelections(
+                    undockedBranches,
+                    branchSelection.map(toBranchSelection),
                 );
-                const branches = requestedNames
-                    .map((name) => undockedBranches.find((branch) => branch.name === name))
-                    .filter((branch): branch is Branch => Boolean(branch))
-                    .map((branch) => ({
-                        ...branch,
-                        seenHash: seenHashIn(branchSelection, branch.name),
-                    }));
-                if (branches.length !== requestedNames.length) {
-                    const found = new Set(branches.map((branch) => branch.name));
-                    const missing = requestedNames.filter((name) => !found.has(name));
+                if (missing.length > 0) {
                     vscode.window.showErrorMessage(
                         vscode.l10n.t("Cannot delete missing branch(es): {branches}", {
                             branches: missing.join(", "),

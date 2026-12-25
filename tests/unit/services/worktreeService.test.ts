@@ -283,11 +283,11 @@ describe("WorktreeService", () => {
             "-b",
             "feature/x",
             fixturePath("/worktrees/feature-x"),
-            "origin/feature/x",
+            "refs/remotes/origin/feature/x",
         ]);
         expect(executor.run).toHaveBeenNthCalledWith(3, [
             "branch",
-            "--set-upstream-to=origin/feature/x",
+            "--set-upstream-to=refs/remotes/origin/feature/x",
             "feature/x",
         ]);
         expect(executor.run).toHaveBeenNthCalledWith(4, ["worktree", "list", "--porcelain", "-z"]);

@@ -3849,6 +3849,7 @@ describe("view providers integration", () => {
                 repositoryRoot: "/repo",
                 action: "mergeIntoCurrent",
                 branchName: "topic",
+                isRemote: false,
             }),
         ).rejects.toThrow("repository is no longer available");
         expect(action).not.toHaveBeenCalled();
@@ -3873,6 +3874,7 @@ describe("view providers integration", () => {
                 repositoryRoot: "/repo",
                 action: "mergeIntoCurrent",
                 branchName: "topic",
+                isRemote: false,
             });
         provider.setRepositories([{ root: "/repo", label: "A" }], "/repo");
         await click();
@@ -4020,6 +4022,7 @@ describe("view providers integration", () => {
             type: "branchAction",
             action: "checkout",
             branchName: "main",
+            isRemote: false,
             repositoryRoot: "/repo",
         });
         await send({
@@ -4031,13 +4034,15 @@ describe("view providers integration", () => {
         await send({ type: "openCommitFileDiff", commitHash: "abc1234", filePath: "src/a.ts" });
         await send({ type: "dock" });
         expect(selected).toEqual(["abc1234"]);
-        expect(branchActions).toEqual([{ action: "checkout", branchName: "main" }]);
+        expect(branchActions).toEqual([
+            { action: "checkout", branchName: "main", isRemote: false },
+        ]);
         expect(commitActions).toEqual([{ action: "copyRevision", hash: "abc1234" }]);
         expect(fileDiffs).toEqual([{ commitHash: "abc1234", filePath: "src/a.ts" }]);
         expect(dockRequests).toHaveLength(1);
         expect(gitOps.getLog).toHaveBeenCalledWith(500, undefined, "fix", 0);
-        expect(gitOps.getLog).toHaveBeenCalledWith(500, "main", undefined, 0);
-        expect(gitOps.getLog).toHaveBeenCalledWith(500, "main", undefined, 1);
+        expect(gitOps.getLog).toHaveBeenCalledWith(500, "refs/heads/main", undefined, 0);
+        expect(gitOps.getLog).toHaveBeenCalledWith(500, "refs/heads/main", undefined, 1);
 
         await send({ type: "saveCommitDraft", repositoryRoot: "/repo", message: "new draft" });
         expect(new ChangelistStore(workspaceStore).draft("/repo", "all")).toBe("new draft");
@@ -5413,8 +5418,17 @@ describe("view providers integration", () => {
         expect(branchFilter).toHaveBeenCalledWith("main");
         expect(postMessageSpy).toHaveBeenCalledWith({ type: "setFilterText", text: "" });
 
-        await webview.send({ type: "branchAction", action: "checkout", branchName: "main" });
-        expect(branchAction).toHaveBeenCalledWith({ action: "checkout", branchName: "main" });
+        await webview.send({
+            type: "branchAction",
+            action: "checkout",
+            branchName: "main",
+            isRemote: false,
+        });
+        expect(branchAction).toHaveBeenCalledWith({
+            action: "checkout",
+            branchName: "main",
+            isRemote: false,
+        });
 
         await webview.send({ type: "commitAction", action: "copyRevision", hash: "abc1234" });
         expect(commitAction).toHaveBeenCalledWith({
@@ -6974,7 +6988,9 @@ describe("view providers integration", () => {
                 behind: 0,
             },
         ];
-        provider.setBranches(branchRows);
+        // A local branch spelled like the remote one is a different branch.
+        const localNamesake = { ...branchRows[1], isRemote: false, remote: undefined };
+        provider.setBranches([...branchRows, localNamesake]);
         provider.resolveWebviewView(
             webview.view as unknown as object,
             {} as unknown as object,
@@ -6983,7 +6999,7 @@ describe("view providers integration", () => {
 
         await webview.send({
             type: "deleteBranches",
-            branches: [{ name: "feature-one" }, { name: "origin/feature-two", isRemote: false }],
+            branches: [{ name: "feature-one" }, { name: "origin/feature-two", isRemote: true }],
         });
 
         expect(deleteBranches).toHaveBeenCalledWith(branchRows);
@@ -7026,6 +7042,10 @@ describe("view providers integration", () => {
 
         await webview.send({ type: "deleteBranches", branches: [{ name: "feature-one" }, {}] });
         await webview.send({ type: "deleteBranches", branches: [] });
+        await webview.send({
+            type: "deleteBranches",
+            branches: [{ name: "feature-one", isRemote: true }],
+        });
 
         expect(deleteBranches).not.toHaveBeenCalled();
         expect(showErrorMessage).toHaveBeenCalledWith(

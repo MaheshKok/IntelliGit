@@ -12,6 +12,7 @@ import {
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { GitOps } from "../git/operations";
+import { historyFilterRevision, isBranchHistoryFilter } from "../git/branchRefs";
 import { isE2eControlChannelActive } from "../e2e/activationState";
 import type { CommitChecksSettings } from "../services/commitChecks/settingsConfig";
 import {
@@ -41,12 +42,12 @@ import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
 import { runPublishBranchFlow } from "../services/publishService";
 import { showTimedWarningMessage } from "../utils/notifications";
 import type {
-    BranchAction,
+    BranchActionRequest,
     CommitAction,
     CommitGraphInbound,
 } from "../webviews/protocol/commitGraphTypes";
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
-import { isBranchAction, isCommitAction } from "../webviews/protocol/commitGraphTypes";
+import { isCommitAction } from "../webviews/protocol/commitGraphTypes";
 import { IconThemeService } from "./shared/IconThemeService";
 import { isRedundantPost, serializeWebviewPayload } from "./shared/postedPayload";
 import { registerThemeChangeListeners, disposeAll } from "./shared/themeListeners";
@@ -66,6 +67,7 @@ import {
     assertRepoPathArray,
     assertShelfId,
     assertString,
+    readBranchActionRequest,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -268,10 +270,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
     readonly onCommitSelected = this._onCommitSelected.event;
     private readonly _onBranchFilterChanged = new vscode.EventEmitter<string | null>();
     readonly onBranchFilterChanged = this._onBranchFilterChanged.event;
-    private readonly _onBranchAction = new vscode.EventEmitter<{
-        action: BranchAction;
-        branchName: string;
-    }>();
+    private readonly _onBranchAction = new vscode.EventEmitter<BranchActionRequest>();
     readonly onBranchAction = this._onBranchAction.event;
     private readonly _onCommitAction = new vscode.EventEmitter<{
         action: CommitAction;
@@ -1641,7 +1640,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         const requestId = ++runtime.requestSeq;
         runtime.offset = 0;
         runtime.loadingMore = false;
-        if (runtime.currentBranch && !this.branches.some((b) => b.name === runtime.currentBranch)) {
+        if (runtime.currentBranch && !isBranchHistoryFilter(this.branches, runtime.currentBranch)) {
             runtime.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
         }
@@ -1649,7 +1648,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 runtime.gitOps.getLog(
                     this.PAGE_SIZE,
-                    runtime.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, runtime.currentBranch),
                     runtime.filterText || undefined,
                     0,
                 ),
@@ -1686,7 +1685,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             const [commits, unpushedHashes] = await Promise.all([
                 runtime.gitOps.getLog(
                     this.PAGE_SIZE,
-                    runtime.currentBranch ?? undefined,
+                    historyFilterRevision(this.branches, runtime.currentBranch),
                     runtime.filterText || undefined,
                     runtime.offset,
                 ),
@@ -1817,15 +1816,8 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         await this.refreshData(true, runtime);
     }
     /** Validates and forwards a branch context-menu action emitted by the Changes webview. */
-    private handleBranchActionMessage(action: unknown, branchName: unknown): void {
-        const branchAction = assertString(action, "action");
-        if (!isBranchAction(branchAction)) {
-            throw new Error("Invalid branch action received from webview.");
-        }
-        this._onBranchAction.fire({
-            action: branchAction,
-            branchName: assertString(branchName, "branchName"),
-        });
+    private handleBranchActionMessage(msg: Readonly<Record<string, unknown>>): void {
+        this._onBranchAction.fire(readBranchActionRequest(msg));
     }
     /** Validates and forwards a commit context-menu action emitted by the Changes webview. */
     private handleCommitActionMessage(action: unknown, hash: unknown): void {
@@ -2036,7 +2028,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 break;
             }
             case "branchAction":
-                this.handleBranchActionMessage(msg.action, msg.branchName);
+                this.handleBranchActionMessage(msg);
                 break;
             case "commitAction":
                 this.handleCommitActionMessage(msg.action, msg.hash);

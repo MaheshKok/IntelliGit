@@ -401,7 +401,13 @@ async function click(message: Record<string, unknown>): Promise<string> {
 }
 
 function checkout(branchName: string, repositoryRoot: string): Promise<string> {
-    return click({ type: "branchAction", action: "checkout", branchName, repositoryRoot });
+    return click({
+        type: "branchAction",
+        action: "checkout",
+        branchName,
+        isRemote: branchName.startsWith("origin/"),
+        repositoryRoot,
+    });
 }
 
 const readBranches = GitOps.prototype.getBranches;
@@ -555,6 +561,7 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
                 type: "branchAction",
                 action,
                 branchName: "origin/not-here",
+                isRemote: true,
                 repositoryRoot: mine,
             });
             expect(told, action).toBe(`error: Branch action failed: ${MISSING}`);
@@ -1216,7 +1223,13 @@ function rowClick(
     const row = (rows?.branches as Branch[] | undefined)?.find((item) => item.name === branch);
     if (type === "deleteBranches") return { ...click, branches: [row] };
     if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
-    if (type === "branchAction") return { ...click, branchName: branch, seenHash: row?.hash };
+    if (type === "branchAction")
+        return {
+            ...click,
+            branchName: branch,
+            isRemote: branch.startsWith("origin/"),
+            seenHash: row?.hash,
+        };
     return { ...click, hash: git(repo, "rev-parse", TARGETS[action] ?? "main") };
 }
 
@@ -2441,5 +2454,42 @@ describe("Deleting a branch on the server (#563)", () => {
         await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
         expect(await told()).toBe("info: Restored develop");
         expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
+    });
+});
+
+describe("Merging a branch of the graph into the current one", () => {
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    it.each([
+        ["a local branch", "feature", "refs/heads/feature", "branch 'feature'"],
+        [
+            "a remote branch",
+            "origin/feature",
+            "refs/remotes/origin/feature",
+            "remote-tracking branch 'origin/feature'",
+        ],
+        [
+            "a branch with a tag of its name",
+            "feature",
+            "refs/heads/feature",
+            "branch 'heads/feature'",
+        ],
+    ])("merges %s and names it as Git does", async (kind, name, ref, named) => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        if (kind.includes("tag")) git(mine, "tag", "feature", "origin/develop");
+        const before = git(mine, "rev-parse", "main");
+
+        await views[0].send(rowClick(views[0], "branchAction", "mergeIntoCurrent", mine, name));
+        await vi.waitFor(() => expect(host.notices.join("\n")).toContain(`Merged ${name}`), {
+            timeout: LONGEST_WAIT_MS,
+        });
+
+        expect(git(mine, "log", "-1", "--format=%P").split(" ")).toEqual([
+            before,
+            git(mine, "rev-parse", ref),
+        ]);
+        expect(git(mine, "log", "-1", "--format=%s")).toContain(`Merge ${named}`);
     });
 });

@@ -8,6 +8,8 @@ import {
     isBranchAction,
     isWorktreeAction,
     type BranchAction,
+    type BranchActionTarget,
+    type BranchRef,
     type WorktreeAction,
 } from "../protocol/commitGraphTypes";
 import { ContextMenu } from "./shared/components/ContextMenu";
@@ -15,11 +17,18 @@ import {
     getBranchMenuItems,
     getBulkBranchMenuItems,
     getWorktreeMenuItems,
+    parseUpstreamBranchAction,
 } from "./branch-column/menu";
-import { buildPrefixTree, buildRemoteGroups } from "./branch-column/treeModel";
+import {
+    branchHistoryName,
+    branchKey,
+    buildPrefixTree,
+    buildRemoteGroups,
+} from "./branch-column/treeModel";
 import { BranchColumnSections } from "./branch-column/BranchColumnSections";
 import { BranchSearchBar } from "./branch-column/components/BranchSearchBar";
 import { getVsCodeApi } from "./shared/vscodeApi";
+import { useBranchRowKeyboard } from "./branch-column/useBranchRowKeyboard";
 import { BRANCH_ROW_CLASS_CSS, PANEL_STYLE } from "./branch-column/styles";
 import { NATIVE_ORANGE_CSS } from "./shared/tokens";
 
@@ -28,7 +37,11 @@ interface Props {
     worktrees?: GitWorktree[];
     selectedBranch: string | null;
     onSelectBranch: (name: string | null) => void;
-    onBranchAction: (action: BranchAction, branchName: string, seenHash: string) => void;
+    /**
+     * Receives the branch's kind, since a local branch may share a remote branch's short name, and
+     * the commit its row showed.
+     */
+    onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
     folderIcon?: ThemeTreeIcon;
@@ -54,12 +67,15 @@ interface BranchContextMenuState {
     y: number;
     branch: Branch;
     branches?: Branch[];
+    /** Opened from the keyboard, so focus moves into the menu and back afterwards. */
+    fromKeyboard?: boolean;
 }
 
 interface WorktreeContextMenuState {
     x: number;
     y: number;
     worktree: GitWorktree;
+    fromKeyboard?: boolean;
 }
 
 interface BranchColumnState {
@@ -68,14 +84,15 @@ interface BranchColumnState {
     expandedFolders: Set<string>;
     contextMenu: BranchContextMenuState | null;
     worktreeContextMenu: WorktreeContextMenuState | null;
-    selectedBranchNames: Set<string>;
+    /** `branchKey`s of the command/ctrl-selected rows. */
+    selectedBranchKeys: Set<string>;
 }
 
 type BranchColumnAction =
     | { type: "setBranchFilter"; value: string }
     | { type: "toggleSection"; key: string }
     | { type: "toggleFolder"; key: string }
-    | { type: "toggleSelectedBranch"; name: string }
+    | { type: "toggleSelectedBranch"; key: string }
     | { type: "clearSelectedBranches" }
     | { type: "openBranchContextMenu"; menu: BranchContextMenuState }
     | { type: "openWorktreeContextMenu"; menu: WorktreeContextMenuState }
@@ -100,7 +117,7 @@ function createInitialBranchColumnState(): BranchColumnState {
         expandedFolders: new Set(persistedState?.expandedFolders ?? []),
         contextMenu: null,
         worktreeContextMenu: null,
-        selectedBranchNames: new Set(),
+        selectedBranchKeys: new Set(),
     };
 }
 
@@ -124,10 +141,10 @@ function branchColumnReducer(
         case "toggleSelectedBranch":
             return {
                 ...state,
-                selectedBranchNames: toggleSetValue(state.selectedBranchNames, action.name),
+                selectedBranchKeys: toggleSetValue(state.selectedBranchKeys, action.key),
             };
         case "clearSelectedBranches":
-            return { ...state, selectedBranchNames: new Set() };
+            return { ...state, selectedBranchKeys: new Set() };
         case "openBranchContextMenu":
             return { ...state, contextMenu: action.menu, worktreeContextMenu: null };
         case "openWorktreeContextMenu":
@@ -213,16 +230,37 @@ export function BranchColumn({
         expandedFolders,
         contextMenu,
         worktreeContextMenu,
-        selectedBranchNames,
+        selectedBranchKeys,
     } = state;
 
     const filterNeedle = branchFilter.trim().toLowerCase();
-    const branchesByName = useMemo(
-        () => new Map(branches.map((branch) => [branch.name, branch])),
+    const branchesByKey = useMemo(
+        () => new Map(branches.map((branch) => [branchKey(branch.name, branch.isRemote), branch])),
         [branches],
+    );
+    const localBranchNames = useMemo(
+        () => new Set(branches.filter((branch) => !branch.isRemote).map((branch) => branch.name)),
+        [branches],
+    );
+    /** The row whose history the graph shows, matched by kind so a same-named pair stays apart. */
+    const selectedBranchKey = useMemo(() => {
+        if (selectedBranch === null) return null;
+        const shown = branches.find(
+            (branch) => branchHistoryName(branch, localBranchNames) === selectedBranch,
+        );
+        return shown ? branchKey(shown.name, shown.isRemote) : null;
+    }, [branches, localBranchNames, selectedBranch]);
+    /** The remote branch a local branch tracks, when Git still has that remote-tracking ref. */
+    const getUpstream = useCallback(
+        (branch: Branch): Branch | undefined =>
+            !branch.isRemote && branch.upstream
+                ? branchesByKey.get(branchKey(branch.upstream, true))
+                : undefined,
+        [branchesByKey],
     );
 
     const actualCurrent = useMemo(() => branches.find((b) => b.isCurrent), [branches]);
+    const currentBranchName = actualCurrent?.name ?? "HEAD";
 
     const filteredBranches = useMemo(() => {
         if (!filterNeedle) return branches;
@@ -252,32 +290,38 @@ export function BranchColumn({
     }, []);
 
     const handleBranchRowClick = useCallback(
-        (event: React.MouseEvent, branchName: string): void => {
+        (event: React.MouseEvent, branch: BranchRef): void => {
             if (event.metaKey || event.ctrlKey) {
                 event.preventDefault();
                 event.stopPropagation();
-                dispatch({ type: "toggleSelectedBranch", name: branchName });
+                dispatch({
+                    type: "toggleSelectedBranch",
+                    key: branchKey(branch.name, branch.isRemote),
+                });
                 return;
             }
 
             dispatch({ type: "clearSelectedBranches" });
-            onSelectBranch(branchName);
+            onSelectBranch(branchHistoryName(branch, localBranchNames));
         },
-        [onSelectBranch],
+        [localBranchNames, onSelectBranch],
     );
 
     const getBulkBranches = useCallback(
         (branch: Branch): Branch[] | undefined => {
-            if (!selectedBranchNames.has(branch.name) || selectedBranchNames.size < 2)
+            if (
+                !selectedBranchKeys.has(branchKey(branch.name, branch.isRemote)) ||
+                selectedBranchKeys.size < 2
+            )
                 return undefined;
-            const selectedBranches = Array.from(selectedBranchNames)
-                .map((name) => branchesByName.get(name))
+            const selectedBranches = Array.from(selectedBranchKeys)
+                .map((key) => branchesByKey.get(key))
                 .filter((selected): selected is Branch => Boolean(selected));
-            return selectedBranches.length === selectedBranchNames.size
+            return selectedBranches.length === selectedBranchKeys.size
                 ? selectedBranches
                 : undefined;
         },
-        [branchesByName, selectedBranchNames],
+        [branchesByKey, selectedBranchKeys],
     );
 
     const handleBranchContextMenu = useCallback(
@@ -310,6 +354,7 @@ export function BranchColumn({
                     y: anchorY,
                     branch,
                     branches: getBulkBranches(branch),
+                    fromKeyboard: true,
                 },
             });
         },
@@ -336,7 +381,7 @@ export function BranchColumn({
             const { anchorX, anchorY } = computeAnchorPosition(row, rowRect.left + 22);
             dispatch({
                 type: "openWorktreeContextMenu",
-                menu: { x: anchorX, y: anchorY, worktree },
+                menu: { x: anchorX, y: anchorY, worktree, fromKeyboard: true },
             });
         },
         [],
@@ -349,11 +394,28 @@ export function BranchColumn({
                 onDeleteBranches?.(contextMenu.branches);
                 return;
             }
+            const upstreamAction = parseUpstreamBranchAction(action);
+            if (upstreamAction) {
+                const upstream = getUpstream(contextMenu.branch);
+                if (upstream) onBranchAction(upstreamAction, upstream);
+                return;
+            }
             if (!isBranchAction(action)) return;
-            onBranchAction(action, contextMenu.branch.name, contextMenu.branch.hash);
+            onBranchAction(action, contextMenu.branch);
         },
-        [contextMenu, onBranchAction, onDeleteBranches],
+        [contextMenu, getUpstream, onBranchAction, onDeleteBranches],
     );
+
+    const handlePanelKeyDown = useBranchRowKeyboard({
+        menuOpen: contextMenu !== null || worktreeContextMenu !== null,
+        branchesByKey,
+        currentBranchName,
+        getBulkBranches,
+        getUpstream,
+        onBranchAction,
+        onDeleteBranches,
+        openBranchContextMenuFromRow,
+    });
 
     const handleWorktreeContextMenuAction = useCallback(
         (action: string) => {
@@ -376,7 +438,7 @@ export function BranchColumn({
     }, [branchFilter, expandedSections, expandedFolders]);
 
     return (
-        <div style={PANEL_STYLE}>
+        <div style={PANEL_STYLE} onKeyDown={handlePanelKeyDown}>
             <style>{BRANCH_ROW_CLASS_CSS}</style>
             <style>{NATIVE_ORANGE_CSS}</style>
 
@@ -389,6 +451,7 @@ export function BranchColumn({
             <BranchColumnSections
                 current={current}
                 selectedBranch={selectedBranch}
+                selectedBranchKey={selectedBranchKey}
                 expandedSections={expandedSections}
                 expandedFolders={expandedFolders}
                 localTree={localTree}
@@ -398,7 +461,7 @@ export function BranchColumn({
                 filterNeedle={filterNeedle}
                 locals={locals}
                 remotes={remotes}
-                selectedBranchNames={selectedBranchNames}
+                selectedBranchKeys={selectedBranchKeys}
                 folderIcon={folderIcon}
                 folderExpandedIcon={folderExpandedIcon}
                 folderIconsByName={folderIconsByName}
@@ -421,9 +484,12 @@ export function BranchColumn({
                     items={
                         contextMenu.branches
                             ? getBulkBranchMenuItems()
-                            : getBranchMenuItems(contextMenu.branch, actualCurrent?.name ?? "HEAD")
+                            : getBranchMenuItems(contextMenu.branch, currentBranchName, {
+                                  upstream: getUpstream(contextMenu.branch),
+                              })
                     }
                     minWidth={310}
+                    focusFirstItem={contextMenu.fromKeyboard}
                     onSelect={handleContextMenuAction}
                     onClose={closeContextMenu}
                 />
@@ -434,6 +500,7 @@ export function BranchColumn({
                     y={worktreeContextMenu.y}
                     items={getWorktreeMenuItems(worktreeContextMenu.worktree)}
                     minWidth={220}
+                    focusFirstItem={worktreeContextMenu.fromKeyboard}
                     onSelect={handleWorktreeContextMenuAction}
                     onClose={closeContextMenu}
                 />

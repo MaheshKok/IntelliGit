@@ -114,17 +114,19 @@ type BranchRow = [
     head: string,
     symref: string,
     committerDateRaw: string,
+    upstreamShort: string,
 ];
 
 type BranchRowFormat = [
     refname: "%(refname)",
     name: "%(refname:short)",
     hash: "%(objectname)",
-    upstream: "%(upstream:short)",
+    upstream: "%(upstream)",
     track: "%(upstream:track,nobracket)",
     head: "%(HEAD)",
     symref: "%(symref:short)",
     committerDateRaw: "%(committerdate:unix)",
+    upstreamShort: "%(upstream:short)",
 ];
 
 /** The whole-index Git operation currently controlling continue and abort behavior. */
@@ -134,11 +136,12 @@ const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(refname)",
     "%(refname:short)",
     "%(objectname)",
-    "%(upstream:short)",
+    "%(upstream)",
     "%(upstream:track,nobracket)",
     "%(HEAD)",
     "%(symref:short)",
     "%(committerdate:unix)",
+    "%(upstream:short)",
 ];
 
 type DefaultBranchRefs = {
@@ -219,8 +222,19 @@ function parseBranchRows(result: string): BranchRow[] {
                 head = "",
                 symref = "",
                 committerDateRaw = "",
+                upstreamShort = "",
             ] = line.split("\t");
-            return [refname, name, hash, upstream, track, head, symref, committerDateRaw];
+            return [
+                refname,
+                name,
+                hash,
+                upstream,
+                track,
+                head,
+                symref,
+                committerDateRaw,
+                upstreamShort,
+            ];
         });
 }
 
@@ -297,9 +311,34 @@ function parseTrackingCounts(track: string | undefined): { ahead: number; behind
     };
 }
 
+/**
+ * Strips `refs/heads/` or `refs/remotes/` from a full ref name. `%(refname:short)` cannot be used
+ * for this: when a name is ambiguous, for example a local branch named `origin/main` next to the
+ * remote branch, Git shortens the remote one to `remotes/origin/main`.
+ */
+function branchShortName(ref: string): string | undefined {
+    for (const prefix of ["refs/heads/", "refs/remotes/"]) {
+        if (ref.startsWith(prefix)) return ref.slice(prefix.length);
+    }
+    return undefined;
+}
+
+/**
+ * Names a remote-tracking upstream from its full ref, like a remote branch row. An upstream that
+ * is a local branch keeps Git's short name, which stays `heads/origin/main` when a remote branch
+ * is spelled the same, so it is never taken for that remote branch.
+ */
+function upstreamName(ref: string, shortName: string): string {
+    if (ref.startsWith("refs/remotes/")) return ref.slice("refs/remotes/".length);
+    return ref.startsWith("refs/heads/") ? shortName : ref;
+}
+
 /** Builds one public branch record or discards symbolic and invalid branch rows. */
 function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefined {
-    const [refname, name, hash, upstream, track, head, , committerDateRaw] = row;
+    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw, upstreamShort] =
+        row;
+    const name = branchShortName(refname) ?? shortName;
+    const upstream = upstreamName(upstreamRef, upstreamShort);
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");
@@ -734,10 +773,12 @@ export class GitOps {
             args.push(`--grep=${filterText}`, "-i", "--fixed-strings");
         }
         if (branch) {
-            if (!isValidBranchName(branch)) {
+            // A branch may come as its full ref; the namespace does not count against its name.
+            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
-            args.push("--end-of-options", branch);
+            // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
+            args.push("--end-of-options", branch, "--");
         } else {
             args.push("--all");
         }

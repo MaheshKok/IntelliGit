@@ -264,7 +264,11 @@ describe("low coverage components", () => {
                 onClose={onClose}
                 items={[
                     { label: "Open", action: "open" },
-                    { label: "Submenu", action: "submenu", submenu: true },
+                    {
+                        label: "Submenu",
+                        action: "submenu",
+                        children: [{ label: "Child", action: "child" }],
+                    },
                 ]}
             />,
         );
@@ -366,7 +370,10 @@ describe("low coverage components", () => {
         act(() => {
             rename.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         });
-        expect(onBranchAction).toHaveBeenCalledWith("renameBranch", "main", "feed1234");
+        expect(onBranchAction).toHaveBeenCalledWith(
+            "renameBranch",
+            expect.objectContaining({ name: "main", isRemote: false, hash: "feed1234" }),
+        );
 
         const searchInput = container.querySelector(
             'input[placeholder="Search branches"]',

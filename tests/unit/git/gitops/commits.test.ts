@@ -180,6 +180,7 @@ describe("GitOps", () => {
             expect(call).not.toContain("--all");
             expect(call.indexOf("--grep=fix bug")).toBeLessThan(call.indexOf("--end-of-options"));
             expect(call.indexOf("--end-of-options")).toBeLessThan(call.indexOf("feature/test"));
+            expect(call.at(-1)).toBe("--");
         });
 
         it("rejects unsafe branch filter arguments before invoking git", async () => {
@@ -190,6 +191,15 @@ describe("GitOps", () => {
                 "Invalid branch filter",
             );
             expect(executor.run).not.toHaveBeenCalled();
+        });
+
+        it("accepts the full ref of a branch whose name alone is at the length limit", async () => {
+            const executor = createMockExecutor({ log: "" });
+            const ops = new GitOps(executor);
+            const ref = `refs/heads/${"0".repeat(245)}`;
+            await ops.getLog(100, ref);
+
+            expect((executor.run as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain(ref);
         });
 
         it("passes filter text argument", async () => {

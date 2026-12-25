@@ -5,14 +5,13 @@ import type {
     ShelfFileView,
 } from "../../../protocol/commitPanelMessages";
 import type { WorkingFile } from "../../../../types";
+import { isMacWebview } from "../../shared/platform";
 import { directoryKey, toggleMember } from "../../shared/treeExpansion";
 import type { ShelfContextAction } from "./ShelfRow";
 import { shelfRowDragStart } from "./shelfDrag";
 import type { UnshelveDialogSubmit } from "./UnshelveDialog";
 import type { ShelfMutationOutcome, ShelfTabProps } from "./ShelfTabTypes";
 
-const isMacWebview =
-    typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent + navigator.platform);
 let shelfRequestSequence = 0;
 
 /** Creates a client-local identifier for one shelf mutation request. */

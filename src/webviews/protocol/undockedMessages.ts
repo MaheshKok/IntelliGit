@@ -148,6 +148,8 @@ type GraphOutbound =
           action: BranchAction;
           /** Branch name from the latest graph branch snapshot. */
           branchName: string;
+          /** Whether `branchName` names a remote-tracking branch rather than a local one. */
+          isRemote: boolean;
           /** Commit the row showed; a delete on the server is refused when it is no longer there. */
           seenHash?: string;
       }
