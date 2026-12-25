@@ -485,6 +485,51 @@ describe("pull with local changes using real Git", () => {
         },
     );
 
+    it("a rebase keeps local commits when a later fetch brings a merge that contains them", async () => {
+        writeFileSync(path.join(local, "committed-local.txt"), "local commit\n");
+        git(local, "add", "committed-local.txt");
+        git(local, "commit", "-m", "local only");
+        const localCommit = git(local, "rev-parse", "HEAD");
+        git(local, "fetch", "origin");
+        const fetchedHead = git(local, "rev-parse", "refs/remotes/origin/main");
+        const merged = git(
+            local,
+            "commit-tree",
+            "-p",
+            fetchedHead,
+            "-p",
+            localCommit,
+            "-m",
+            "merge of both",
+            `${fetchedHead}^{tree}`,
+        );
+        const source = { kind: "fetchedUpstream", branch: "main", tip: fetchedHead } as const;
+        const preparation = await ops.preparePullWithLocalChanges(source);
+        if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+        const original = GitExecutor.prototype.runBinary;
+        vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+            this: GitExecutor,
+            args,
+            options,
+        ) {
+            // The fetch lands after the last upstream check, just before the rebase starts.
+            if (args[0] === "rebase") git(local, "update-ref", "refs/remotes/origin/main", merged);
+            return original.call(this, args, options);
+        });
+        const result = await ops.pullPreservingLocalChanges({
+            expected: preparation.context,
+            saveLocalChanges: false,
+            strategy: "rebase",
+            source,
+        });
+        expect(result).toMatchObject({ kind: "complete" });
+        expect(git(local, "log", "-1", "--format=%s")).toBe("local only");
+        expect(git(local, "rev-parse", "HEAD~1")).toBe(fetchedHead);
+        expect(readFileSync(path.join(local, "committed-local.txt"), "utf8")).toBe(
+            "local commit\n",
+        );
+    });
+
     it("an already fetched upstream that moves while local changes are saved stops with the backup", async () => {
         git(local, "fetch", "origin");
         const fetchedHead = git(local, "rev-parse", "refs/remotes/origin/main");

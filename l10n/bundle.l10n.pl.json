@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "Gałąź „{branch}” jest wyewidencjonowana w worktree, więc „Checkout i aktualizacja” jej nie zmieniło.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "Gałąź „{branch}” jest odwołaniem symbolicznym do innej gałęzi, więc „Checkout i aktualizacja” jej nie zmieniło.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "Gałąź {branch} została zaktualizowana z {upstream}, ale przełączenie na nią nie powiodło się: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "Gałąź {branch} została utworzona i śledzi {upstream}, ale przełączenie na nią nie powiodło się: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "Gałąź {branch} została utworzona, ale ustawienie śledzenia {upstream} nie powiodło się: {message}",
     "Checkout and Update failed: {message}": "Checkout i aktualizacja nie powiodły się: {message}",
     "Rebase": "Rebase",
     "Rebase current branch onto {branch}?": "Czy zmienić bazę bieżącej gałęzi na {branch}?",

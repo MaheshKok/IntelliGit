@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}' はワークツリーでチェックアウトされているため、「チェックアウトして更新」は変更しませんでした。",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}' は別のブランチへのシンボリック参照のため、「チェックアウトして更新」は変更しませんでした。",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} を {upstream} から更新しましたが、チェックアウトに失敗しました: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{upstream} を追跡する {branch} を作成しましたが、チェックアウトに失敗しました: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch} を作成しましたが、{upstream} の追跡を設定できませんでした: {message}",
     "Checkout and Update failed: {message}": "チェックアウトして更新に失敗しました: {message}",
     "Rebase": "リベース",
     "Rebase current branch onto {branch}?": "現在のブランチを{branch}にリベースしますか？",

@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}'는 워크트리에서 체크아웃되어 있어 '체크아웃 후 업데이트'가 변경하지 않았습니다.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}'는 다른 브랜치를 가리키는 심볼릭 참조여서 '체크아웃 후 업데이트'가 변경하지 않았습니다.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch}을(를) {upstream}에서 업데이트했지만 체크아웃하지 못했습니다: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{upstream}을(를) 추적하는 {branch}을(를) 만들었지만 체크아웃하지 못했습니다: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch}을(를) 만들었지만 {upstream} 추적을 설정하지 못했습니다: {message}",
     "Checkout and Update failed: {message}": "체크아웃 후 업데이트 실패: {message}",
     "Rebase": "리베이스",
     "Rebase current branch onto {branch}?": "현재 브랜치를 {branch}로 리베이스하시겠습니까?",

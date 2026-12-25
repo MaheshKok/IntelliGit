@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
+import type { CreateTrackingBranchResult } from "../../../src/git/checkoutAndUpdate";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
 const gitEnv = {
@@ -269,9 +270,9 @@ describe("Checkout and Update's new tracking branch using real Git", () => {
     afterEach(() => removeScratchDirectoriesSync(parent));
 
     /** Fetches the remote branch the way the command does and creates the local branch from it. */
-    async function create(): Promise<void> {
+    async function create(): Promise<CreateTrackingBranchResult> {
         fetched = await ops.fetchRemoteBranch("origin", "fresh/work");
-        await ops.createTrackingBranch({
+        return ops.createTrackingBranch({
             branch: "fresh/work",
             fetchedTip: fetched,
             remote: "origin",
@@ -280,7 +281,7 @@ describe("Checkout and Update's new tracking branch using real Git", () => {
     }
 
     it("checks out the fetched commit and tracks the remote branch", async () => {
-        await create();
+        expect(await create()).toEqual({ kind: "checked-out" });
         expect(git(local, "branch", "--show-current")).toBe("fresh/work");
         expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
         expect(git(local, "rev-parse", "--abbrev-ref", "fresh/work@{upstream}")).toBe(
@@ -294,10 +295,33 @@ describe("Checkout and Update's new tracking branch using real Git", () => {
     it("still works when the fetch refspec leaves the branch out, and honors autoSetupRebase", async () => {
         git(local, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
         git(local, "config", "branch.autoSetupRebase", "remote");
-        await create();
+        expect(await create()).toEqual({ kind: "checked-out" });
         expect(git(local, "rev-parse", "HEAD")).toBe(fetched);
         expect(git(local, "for-each-ref", "refs/remotes/origin/fresh/work")).toBe("");
         expect(git(local, "config", "branch.fresh/work.merge")).toBe("refs/heads/fresh/work");
         expect(git(local, "config", "branch.fresh/work.rebase")).toBe("true");
+    });
+
+    it("keeps the tracking when a checkout hook fails after the switch", async () => {
+        const hook = path.join(local, ".git", "hooks", "post-checkout");
+        writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+        chmodSync(hook, 0o755);
+        expect(await create()).toMatchObject({ kind: "failed", phase: "checkout" });
+        expect(git(local, "rev-parse", "refs/heads/fresh/work")).toBe(fetched);
+        expect(git(local, "rev-parse", "--abbrev-ref", "fresh/work@{upstream}")).toBe(
+            "origin/fresh/work",
+        );
+    });
+
+    it("changes nothing when the branch already exists", async () => {
+        git(local, "branch", "fresh/work", "main");
+        const before = git(local, "rev-parse", "fresh/work");
+        expect(await create()).toMatchObject({ kind: "failed", phase: "create" });
+        expect(git(local, "rev-parse", "fresh/work")).toBe(before);
+        expect(
+            () => git(local, "config", "--get-regexp", "^branch\\.fresh/work\\."),
+            "no tracking may be written for a branch that was not created",
+        ).toThrow();
+        expect(git(local, "branch", "--show-current")).toBe("main");
     });
 });

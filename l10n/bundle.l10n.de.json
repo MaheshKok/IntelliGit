@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}' ist in einem Worktree ausgecheckt, daher hat „Auschecken und aktualisieren“ ihn nicht geändert.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}' ist ein symbolischer Verweis auf einen anderen Branch, daher hat „Auschecken und aktualisieren“ ihn nicht geändert.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} wurde von {upstream} aktualisiert, aber das Auschecken ist fehlgeschlagen: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{branch} wurde mit {upstream} als Upstream erstellt, aber das Auschecken ist fehlgeschlagen: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch} wurde erstellt, aber {upstream} konnte nicht als Upstream festgelegt werden: {message}",
     "Checkout and Update failed: {message}": "Auschecken und Aktualisieren fehlgeschlagen: {message}",
     "Rebase": "Rebase",
     "Rebase current branch onto {branch}?": "Aktuellen Branch auf {branch} rebasen?",

@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "« {branch} » est extrait dans un worktree ; « Checkout et mise à jour » ne l’a pas modifié.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "« {branch} » est une référence symbolique vers une autre branche ; « Checkout et mise à jour » ne l’a pas modifiée.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} a été mis à jour depuis {upstream}, mais l’extraction a échoué : {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{branch} a été créé pour suivre {upstream}, mais l’extraction a échoué : {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch} a été créé, mais le suivi de {upstream} n’a pas pu être configuré : {message}",
     "Checkout and Update failed: {message}": "Échec de Checkout et mise à jour : {message}",
     "Rebase": "Rebase",
     "Rebase current branch onto {branch}?": "Rebaser la branche actuelle sur {branch} ?",

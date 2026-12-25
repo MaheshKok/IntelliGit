@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "“{branch}”已在某个工作树中检出，因此“检出并更新”未改动它。",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "“{branch}”是指向其他分支的符号引用，因此“检出并更新”未改动它。",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} 已从 {upstream} 更新，但检出失败：{message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "已创建跟踪 {upstream} 的 {branch}，但检出失败：{message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "已创建 {branch}，但设置跟踪 {upstream} 失败：{message}",
     "Checkout and Update failed: {message}": "检出并更新失败：{message}",
     "Rebase": "变基",
     "Rebase current branch onto {branch}?": "将当前分支变基到 {branch}？",

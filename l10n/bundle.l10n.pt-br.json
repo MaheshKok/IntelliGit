@@ -258,6 +258,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}' está com checkout em um worktree, então \"Checkout e atualizar\" não o alterou.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}' é uma referência simbólica para outro branch, então \"Checkout e atualizar\" não o alterou.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} foi atualizado a partir de {upstream}, mas o checkout falhou: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{branch} foi criado para rastrear {upstream}, mas o checkout falhou: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch} foi criado, mas não foi possível configurar o rastreamento de {upstream}: {message}",
     "Checkout and Update failed: {message}": "Falha em Checkout e atualizar: {message}",
     "Rebase": "Rebase",
     "Rebase current branch onto {branch}?": "Rebasear o branch atual em {branch}?",

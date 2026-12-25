@@ -477,6 +477,8 @@
     "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.": "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.",
     "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.": "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.",
     "{branch} was updated from {upstream}, but checking it out failed: {message}": "{branch} was updated from {upstream}, but checking it out failed: {message}",
+    "{branch} was created to track {upstream}, but checking it out failed: {message}": "{branch} was created to track {upstream}, but checking it out failed: {message}",
+    "{branch} was created, but setting it to track {upstream} failed: {message}": "{branch} was created, but setting it to track {upstream} failed: {message}",
     "Checkout and Update failed: {message}": "Checkout and Update failed: {message}",
     "Rebase": "Rebase",
     "Branches is only available for local files.": "Branches is only available for local files.",

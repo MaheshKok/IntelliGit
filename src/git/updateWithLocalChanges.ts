@@ -79,16 +79,17 @@ export type PullUpdateStrategy = "rebase" | "merge";
 /**
  * Where the incoming commits come from.
  *
- * - `upstream`: Pull fetches and integrates the current branch's upstream (plain `git pull`).
+ * - `upstream`: Pull fetches and integrates the current branch's upstream (plain `git pull`). A
+ *   caller that names `branch` is refused once another branch is checked out.
  * - `remoteBranch`: Pull fetches only this remote branch and integrates it, so the current branch
  *   needs no upstream of its own (Pull into … Using Rebase/Merge).
  * - `fetchedUpstream`: integrates the upstream commit `tip` that the caller fetched a moment ago,
  *   without fetching again (Checkout and Update on a diverged branch). It is refused unless `branch`
- *   is still checked out and its upstream still points at `tip`, both before and after local
- *   changes are saved.
+ *   is still checked out and its upstream still points at `tip`, checked again right before the
+ *   integration starts.
  */
 export type PullUpdateSource =
-    | { kind: "upstream" }
+    | { kind: "upstream"; branch?: string }
     | { kind: "remoteBranch"; remote: string; branch: string }
     | { kind: "fetchedUpstream"; branch: string; tip: string };
 
@@ -229,9 +230,9 @@ function sameContext(
 }
 
 /**
- * Adds to `refusal` the one check that reads Git: a fetched-upstream source no longer applies once
- * another branch was checked out after the caller's checkout, or another fetch moved the upstream
- * away from the commit the caller fetched.
+ * Adds to `refusal` the checks of what the caller named: a source no longer applies once another
+ * branch was checked out after the caller chose it, and a fetched-upstream source also once another
+ * fetch moved the upstream away from the commit the caller fetched.
  */
 async function readRefusal(
     run: RunGit,
@@ -239,8 +240,9 @@ async function readRefusal(
     source: PullUpdateSource,
 ): Promise<PullUpdateRefusal | undefined> {
     const reason = refusal(state, source);
-    if (reason || source.kind !== "fetchedUpstream") return reason;
-    if (state.branch !== source.branch) return "context-changed";
+    if (reason || source.kind === "remoteBranch") return reason;
+    if (source.branch !== undefined && state.branch !== source.branch) return "context-changed";
+    if (source.kind === "upstream") return undefined;
     const tip = (await run(["rev-parse", "--verify", "@{upstream}^{commit}"])).trim();
     return tip === source.tip ? undefined : "context-changed";
 }
@@ -270,10 +272,9 @@ function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource)
     if (source.kind === "fetchedUpstream") {
         if (!FULL_OBJECT_ID.test(source.tip)) throw new Error("Invalid fetched commit for Pull.");
         // The fetched commit itself is integrated, so a later fetch cannot change what is pulled.
-        // Rebase still takes its fork point from the upstream's reflog, as a plain `git rebase`
-        // does; merge gets its message from `withFetchedMergeMessage`.
+        // `resolveFetchedArgs` adds the rebase's replay boundary and the merge message.
         return strategy === "rebase"
-            ? ["rebase", "--no-autostash", "--fork-point", "--onto", source.tip, "@{upstream}"]
+            ? ["rebase", "--no-autostash", "--onto", source.tip]
             : ["merge", "--no-autostash", "--no-edit", "--ff", "--no-log", source.tip];
     }
     const pull =
@@ -290,17 +291,33 @@ function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource)
 }
 
 /**
- * Gives a merge of the fetched commit the message `git merge @{upstream}` would write instead of
- * one naming the commit ID. Git's own formatter writes it, so merge.log and merge.suppressDest
- * still apply, and `--no-log` keeps merge from adding the log a second time.
+ * Reads, before the last check that the upstream still points at the fetched commit, what a
+ * fetched-upstream integration would otherwise read from the upstream later, so a fetch landing
+ * after that check changes nothing.
+ *
+ * Rebase gets its replay boundary as a commit ID: the fork point from the upstream's reflog, or the
+ * fetched commit when there is none, as `git rebase` falls back. Merge gets the message
+ * `git merge @{upstream}` would write instead of one naming the commit ID; Git's own formatter
+ * writes it, so merge.log and merge.suppressDest still apply, and `--no-log` keeps merge from
+ * adding the log a second time.
  */
-async function withFetchedMergeMessage(
+async function resolveFetchedArgs(
     run: RunGit,
     args: string[],
     source: PullUpdateSource,
     upstream: string,
 ): Promise<string[]> {
-    if (source.kind !== "fetchedUpstream" || args[0] !== "merge") return args;
+    if (source.kind !== "fetchedUpstream") return args;
+    if (args[0] === "rebase") {
+        const forkPoint = (
+            await run(["merge-base", "--fork-point", upstream, "HEAD"], {
+                expectedExitCodes: [0, 1],
+            })
+        ).trim();
+        if (forkPoint && !FULL_OBJECT_ID.test(forkPoint))
+            throw new Error("Git reported an invalid fork point.");
+        return [...args, forkPoint || source.tip];
+    }
     const file = path.join(tmpdir(), `intelligit-merge-message-${randomUUID()}`);
     const name = upstream.replace(/^refs\/remotes\//, "");
     await writeFile(file, `${source.tip}\t\tremote-tracking branch '${name}' of .\n`);
@@ -406,7 +423,7 @@ export async function pullUpdateWithinGate(
             return { kind: "refused", reason: "context-changed" };
         if (state.dirty && !options.saveLocalChanges)
             return { kind: "confirmation-required", context: state };
-        const pullArgs = await withFetchedMergeMessage(run, args, source, state.upstream);
+        const pullArgs = await resolveFetchedArgs(run, args, source, state.upstream);
         if (state.dirty) {
             phase = "save";
             const before = new Set((await listStashes(run)).map((entry) => entry.oid));
@@ -438,16 +455,16 @@ export async function pullUpdateWithinGate(
                     "Cannot identify the new named backup; inspect the stash list before recovery.",
                 );
             state = await readState(run);
-            if (
-                (await readRefusal(run, state, source)) ||
-                state.dirty ||
-                !sameContext(state, options.expected, true)
-            ) {
-                throw new Error(
-                    "Repository changed while saving local changes; inspect the retained backup and current files.",
-                );
-            }
         }
+        // Checked again after the save, and after a fetched source's boundary was read.
+        if (
+            state.dirty ||
+            !sameContext(state, options.expected, true) ||
+            (await readRefusal(run, state, source))
+        )
+            throw new Error(
+                "The repository, branch or upstream changed before Pull could start, so nothing was pulled.",
+            );
         phase = "pull";
         progress(options, "pulling");
         let integrationError: unknown;

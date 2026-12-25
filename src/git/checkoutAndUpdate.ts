@@ -127,32 +127,56 @@ export async function fastForwardAndCheckoutWithinGate(
 }
 
 /**
- * Creates `branch` at the fetched commit, checks it out once, and makes it track the remote branch.
+ * Outcome of creating a tracking branch. `track` means the branch exists but its tracking may be
+ * incomplete; `checkout` means it exists and tracks the remote branch but is not checked out, or
+ * a checkout hook failed after the switch.
+ */
+export type CreateTrackingBranchResult =
+    | { kind: "checked-out" }
+    | { kind: "failed"; phase: "create" | "track" | "checkout"; error: unknown };
+
+/**
+ * Creates `branch` at the fetched commit, makes it track the remote branch, then checks it out.
  *
  * Tracking is written to the branch config instead of using `checkout --track`, which needs a
  * remote-tracking ref covered by the remote's fetch refspec; when the refspec leaves the branch
  * out, that ref is stale or missing even though the commit was fetched. `branch.autoSetupRebase`
- * is honored as `--track` would.
+ * is honored as `--track` would. Tracking is set before the checkout, so a failing checkout or
+ * checkout hook still leaves a branch that Checkout and Update can update next time.
  */
 export async function createTrackingBranchWithinGate(
     run: RunGit,
     request: { branch: string; fetchedTip: string; remote: string; remoteBranch: string },
-): Promise<void> {
+): Promise<CreateTrackingBranchResult> {
     const branch = assertValidBranchName(request.branch);
     const remote = assertValidRemoteName(request.remote);
     const remoteBranch = assertValidBranchName(request.remoteBranch, "remote branch name");
     const fetchedTip = assertFetchedTip(request.fetchedTip);
-    await run(["checkout", "--no-track", "-b", branch, fetchedTip, "--"]);
-    await run(["config", `branch.${branch}.remote`, remote]);
-    await run(["config", `branch.${branch}.merge`, `refs/heads/${remoteBranch}`]);
-    const autoSetupRebase = await run([
-        "config",
-        "--default",
-        "never",
-        "--get",
-        "branch.autoSetupRebase",
-    ]);
-    if (["remote", "always"].includes(autoSetupRebase.trim())) {
-        await run(["config", `branch.${branch}.rebase`, "true"]);
+    try {
+        await run(["branch", "--no-track", "--", branch, fetchedTip]);
+    } catch (error) {
+        return { kind: "failed", phase: "create", error };
     }
+    try {
+        await run(["config", `branch.${branch}.remote`, remote]);
+        await run(["config", `branch.${branch}.merge`, `refs/heads/${remoteBranch}`]);
+        const autoSetupRebase = await run([
+            "config",
+            "--default",
+            "never",
+            "--get",
+            "branch.autoSetupRebase",
+        ]);
+        if (["remote", "always"].includes(autoSetupRebase.trim())) {
+            await run(["config", `branch.${branch}.rebase`, "true"]);
+        }
+    } catch (error) {
+        return { kind: "failed", phase: "track", error };
+    }
+    try {
+        await run(["checkout", branch, "--"]);
+    } catch (error) {
+        return { kind: "failed", phase: "checkout", error };
+    }
+    return { kind: "checked-out" };
 }

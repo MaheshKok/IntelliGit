@@ -334,7 +334,7 @@ describe("pull with local changes contract", () => {
     });
 
     it.each([
-        ["rebase", ["rebase", "--no-autostash", "--fork-point", "--onto", fetched, "@{upstream}"]],
+        ["rebase", ["rebase", "--no-autostash", "--onto", fetched, fetched]],
         [
             "merge",
             [
@@ -360,6 +360,43 @@ describe("pull with local changes contract", () => {
             );
         },
     );
+
+    it("rebases from the fork point it read before the last upstream check", async () => {
+        const forkPoint = "e".repeat(40);
+        intercept = async (args) =>
+            args[0] === "merge-base" && args[1] === "--fork-point" ? `${forkPoint}\n` : undefined;
+        expect(await update(true, "rebase", fetchedSource)).toMatchObject({ kind: "complete" });
+        expect(run).toHaveBeenCalledWith(
+            ["merge-base", "--fork-point", "refs/remotes/origin/main", "HEAD"],
+            { expectedExitCodes: [0, 1] },
+        );
+        expect(run).toHaveBeenCalledWith([
+            "rebase",
+            "--no-autostash",
+            "--onto",
+            fetched,
+            forkPoint,
+        ]);
+        const calls = run.mock.calls.map(([args]) => args.slice(0, 2).join(" "));
+        expect(calls.indexOf("merge-base --fork-point")).toBeLessThan(
+            calls.lastIndexOf("rev-parse --verify"),
+        );
+    });
+
+    it("the current branch's Pull is refused once another branch is checked out", async () => {
+        const source = { kind: "upstream", branch: "feature" } as const;
+        expect(await preparePullUpdate(run, source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(await update(true, "rebase", source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(await update(true, "rebase", { kind: "upstream", branch: "main" })).toMatchObject({
+            kind: "complete",
+        });
+    });
 
     it.each([
         ["another branch was checked out", { ...fetchedSource, branch: "feature" }],

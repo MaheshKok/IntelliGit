@@ -3,7 +3,10 @@
 // step that can meet local changes or conflicts, and refresh the views once, at the end.
 
 import * as vscode from "vscode";
-import type { FastForwardCheckoutResult } from "../git/checkoutAndUpdate";
+import type {
+    CreateTrackingBranchResult,
+    FastForwardCheckoutResult,
+} from "../git/checkoutAndUpdate";
 import type { GitExecutor } from "../git/executor";
 import type { GitOps } from "../git/operations";
 import type { PullUpdateStrategy } from "../git/updateWithLocalChanges";
@@ -48,7 +51,7 @@ interface RemoteBranchTarget {
 
 /** What Checkout and Update must do for the selected row, decided from loaded branch data only. */
 export type CheckoutUpdatePlan =
-    | { kind: "update-current" }
+    | { kind: "update-current"; branch: string }
     | { kind: "open-worktree"; branch: string; path: string }
     | { kind: "update"; branch: string; upstream: RemoteBranchTarget }
     | { kind: "create"; remoteRow: Branch; upstream: RemoteBranchTarget }
@@ -66,7 +69,9 @@ function planLocal(
     branches: Branch[],
     currentName: string | undefined,
 ): CheckoutUpdatePlan {
-    if (branch.isCurrent || branch.name === currentName) return { kind: "update-current" };
+    if (branch.isCurrent || branch.name === currentName) {
+        return { kind: "update-current", branch: branch.name };
+    }
     if (branch.isCheckedOutInWorktree && !branch.isCurrentWorktree && branch.worktreePath) {
         return { kind: "open-worktree", branch: branch.name, path: branch.worktreePath };
     }
@@ -293,7 +298,7 @@ async function updateAndCheckout(
 
 /**
  * Fetches a remote branch that has no local branch yet, then creates the local branch at the
- * fetched commit, checks it out and makes it track the remote branch.
+ * fetched commit, makes it track the remote branch and checks it out.
  */
 async function createAndCheckout(
     deps: BranchSyncDeps,
@@ -302,7 +307,7 @@ async function createAndCheckout(
     const branch = getLocalNameFromRemote(plan.remoteRow.name);
     const outcome = await withCheckoutProgress(
         branch,
-        async (): Promise<{ fetchError: unknown } | { checkoutError: unknown } | undefined> => {
+        async (): Promise<{ fetchError: unknown } | CreateTrackingBranchResult> => {
             let fetchedTip: string;
             try {
                 fetchedTip = await fetchUpstream(deps, plan.upstream);
@@ -310,32 +315,41 @@ async function createAndCheckout(
                 return { fetchError };
             }
             try {
-                await deps.gitOps.createTrackingBranch({
+                return await deps.gitOps.createTrackingBranch({
                     branch,
                     fetchedTip,
                     remote: plan.upstream.remote,
                     remoteBranch: plan.upstream.remoteBranch,
                 });
-                return undefined;
-            } catch (checkoutError) {
-                return { checkoutError };
+            } catch (error) {
+                return { kind: "failed", phase: "create", error };
             }
         },
     );
-    if (outcome && "fetchError" in outcome) {
+    if ("fetchError" in outcome) {
         offerCheckoutOnly(deps, plan.remoteRow, outcome.fetchError);
         return;
     }
-    if (outcome) {
-        void vscode.window.showErrorMessage(
-            vscode.l10n.t("Checkout failed: {message}", {
-                message: getErrorMessage(outcome.checkoutError),
-            }),
-        );
-    } else {
+    if (outcome.kind === "checked-out") {
         showTimedInformationMessage(vscode.l10n.t("Checked out {branch}", { branch }));
+    } else {
+        const values = { branch, upstream: plan.upstream.trackingName };
+        const message = getErrorMessage(outcome.error);
+        void vscode.window.showErrorMessage(
+            {
+                create: vscode.l10n.t("Checkout failed: {message}", { message }),
+                track: vscode.l10n.t(
+                    "{branch} was created, but setting it to track {upstream} failed: {message}",
+                    { ...values, message },
+                ),
+                checkout: vscode.l10n.t(
+                    "{branch} was created to track {upstream}, but checking it out failed: {message}",
+                    { ...values, message },
+                ),
+            }[outcome.phase],
+        );
     }
-    // The fetch can have moved the remote-tracking branch even when checkout failed.
+    // The fetch can have moved the remote-tracking branch, and a failure can leave a new branch.
     await deps.refreshRepository();
 }
 
@@ -356,7 +370,10 @@ export async function runCheckoutAndUpdate(
     );
     switch (plan.kind) {
         case "update-current":
-            await pullFromPanel(pullDeps(deps));
+            // Pull refuses if another branch was checked out since the branch list was read.
+            await pullFromPanel(pullDeps(deps), {
+                source: { kind: "upstream", branch: plan.branch },
+            });
             return;
         case "open-worktree":
             await deps.openWorktree(plan.branch, plan.path);

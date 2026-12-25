@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Branch } from "../../../src/types";
 import type { PullUpdateResult } from "../../../src/git/updateWithLocalChanges";
-import type { FastForwardCheckoutResult } from "../../../src/git/checkoutAndUpdate";
+import type {
+    CreateTrackingBranchResult,
+    FastForwardCheckoutResult,
+} from "../../../src/git/checkoutAndUpdate";
 
 const mocks = vi.hoisted(() => ({
     showErrorMessage: vi.fn(),
@@ -95,7 +98,11 @@ function makeDeps(
             async (): Promise<FastForwardCheckoutResult> =>
                 options.fastForward ?? { kind: "checked-out", relation: "fast-forward" },
         ),
-        createTrackingBranch: vi.fn(async (_request: unknown) => undefined),
+        createTrackingBranch: vi.fn(
+            async (_request: unknown): Promise<CreateTrackingBranchResult> => ({
+                kind: "checked-out",
+            }),
+        ),
         preparePullWithLocalChanges: vi.fn(async () => ({
             kind: "ready" as const,
             context: { ...CONTEXT, dirty: options.dirty ?? false },
@@ -131,7 +138,7 @@ beforeEach(() => {
 
 describe("planCheckoutAndUpdate", () => {
     it.each([
-        ["the current branch", MAIN, { kind: "update-current" }],
+        ["the current branch", MAIN, { kind: "update-current", branch: "main" }],
         [
             "a local branch with an existing upstream",
             FEATURE,
@@ -150,7 +157,7 @@ describe("planCheckoutAndUpdate", () => {
             ORIGIN_FEATURE,
             { kind: "update", branch: "feature" },
         ],
-        ["the current branch's upstream", ORIGIN_MAIN, { kind: "update-current" }],
+        ["the current branch's upstream", ORIGIN_MAIN, { kind: "update-current", branch: "main" }],
         [
             "a remote branch without a local branch",
             ORIGIN_NEW,
@@ -333,25 +340,49 @@ describe("runCheckoutAndUpdate", () => {
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 
-    it("reports a failed branch creation and still refreshes after the fetch", async () => {
+    it.each([
+        ["create", "Checkout failed: boom"],
+        ["track", "fresh/work was created, but setting it to track origin/fresh/work failed: boom"],
+        [
+            "checkout",
+            "fresh/work was created to track origin/fresh/work, but checking it out failed: boom",
+        ],
+    ] as const)("says what exists when creating the branch fails at %s", async (phase, message) => {
         const { gitOps, deps } = makeDeps();
-        gitOps.createTrackingBranch.mockRejectedValueOnce(new Error("would be overwritten"));
+        gitOps.createTrackingBranch.mockResolvedValueOnce({
+            kind: "failed",
+            phase,
+            error: new Error("boom"),
+        });
         await runCheckoutAndUpdate(deps, ORIGIN_NEW);
-        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
-            "Checkout failed: would be overwritten",
-        );
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(message);
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 
-    it("pulls the current branch instead of checking it out", async () => {
+    it("reports a branch creation the gate rejected as a plain checkout failure", async () => {
         const { gitOps, deps } = makeDeps();
-        await runCheckoutAndUpdate(deps, MAIN);
-        expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
-        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(undefined);
-        expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
-            expect.not.objectContaining({ source: expect.anything() }),
-        );
+        gitOps.createTrackingBranch.mockRejectedValueOnce(new Error("repository is busy"));
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith("Checkout failed: repository is busy");
+        expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
+
+    it.each([
+        ["itself", MAIN],
+        ["its remote branch", ORIGIN_MAIN],
+    ])(
+        "pulls the current branch, bound to its name, when selecting %s",
+        async (_name, selected) => {
+            const { gitOps, deps } = makeDeps();
+            await runCheckoutAndUpdate(deps, selected);
+            expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+            const source = { kind: "upstream", branch: "main" };
+            expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledWith(source);
+            expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ source }),
+            );
+        },
+    );
 
     it("refuses a remote branch whose same-name local branch tracks something else", async () => {
         const { gitOps, deps } = makeDeps({
