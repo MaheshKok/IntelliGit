@@ -504,6 +504,8 @@
     "A Git rebase is already in progress.": "Rebase Git jest już w toku.",
     "The checked-out branch changed before the rebase started.": "Wyewidencjonowana gałąź zmieniła się przed rozpoczęciem rebase.",
     "HEAD changed before the rebase started.": "HEAD zmienił się przed rozpoczęciem rebase.",
+    "HEAD changed while you were editing the message, so nothing was changed.": "HEAD zmienił się podczas edycji komunikatu, więc niczego nie zmieniono.",
+    "Resolve the conflicts first, then edit the message.": "Najpierw rozwiąż konflikty, a potem edytuj komunikat.",
     "Git stopped without leaving a resumable rebase.": "Git zatrzymał się bez pozostawienia rebase możliwego do wznowienia.",
     "An unexpected error occurred.": "Wystąpił nieoczekiwany błąd.",
     "Interactive rebase completed. Force-push the rewritten commits?": "Interaktywny rebase został ukończony. Wymusić wypchnięcie przepisanych commitów?",

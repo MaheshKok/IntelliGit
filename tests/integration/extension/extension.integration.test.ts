@@ -164,6 +164,7 @@ const defaultExecutorRunImpl = async (args: string[]) => {
     if (args[0] === "bisect") throw new Error("not bisecting");
     if (args[0] === "symbolic-ref") return "refs/heads/main";
     if (args[0] === "rev-parse" && args[1] === "--abbrev-ref") return "main";
+    if (args[0] === "rev-parse" && args[2]?.startsWith("refs/heads/")) return FULL_HASH;
     if (args[0] === "rev-parse" && args[1] === "--verify") return PARENT_OID;
     if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD_OID;
     if (args[0] === "format-patch") return "patch-content";
@@ -174,6 +175,8 @@ const defaultExecutorRunImpl = async (args: string[]) => {
     if (args[0] === "log" && args.includes("--format=%B")) return "current commit body";
     if (args[0] === "log" && args.includes("--format=%s")) return "first commit\nsecond commit";
     if (args[0] === "rev-list" && args[1] === "--count") return "2";
+    // No remote has the commit.
+    if (args[0] === "rev-list" && args.at(-1) === "--remotes") return args[2];
     if (args[0] === "rev-list" && args[1] === "--parents") {
         const hash = args[args.length - 1];
         if (hash === "deadbee") return `${hash} parent1 parent2`;
@@ -919,6 +922,8 @@ vi.mock("../../../src/git/executor", () => ({
         }
         run = executorRun;
         runBinary = executorRunBinary;
+        runWithinMutationGate = (operation: (run: typeof executorRun) => unknown) =>
+            operation(executorRun);
         setRoot = vi.fn((repoRoot: string) => {
             this.repoRoot = repoRoot;
         });
