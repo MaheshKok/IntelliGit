@@ -86,12 +86,13 @@ export type PullUpdateStrategy = "rebase" | "merge";
  * - `fetchedUpstream`: integrates the upstream commit `tip` that the caller fetched a moment ago,
  *   without fetching again (Checkout and Update on a diverged branch). It is refused unless `branch`
  *   is still checked out and its upstream still points at `tip`, checked again right before the
- *   integration starts.
+ *   integration starts. `forkPoint` is the commit the branch forked from its upstream at, read
+ *   before that fetch; without one, a rebase replays every commit that `tip` does not contain.
  */
 export type PullUpdateSource =
     | { kind: "upstream"; branch?: string }
     | { kind: "remoteBranch"; remote: string; branch: string }
-    | { kind: "fetchedUpstream"; branch: string; tip: string };
+    | { kind: "fetchedUpstream"; branch: string; tip: string; forkPoint?: string };
 
 const UPSTREAM_SOURCE: PullUpdateSource = { kind: "upstream" };
 
@@ -215,16 +216,20 @@ function refusal(state: UpdateState, source: PullUpdateSource): PullUpdateRefusa
     return undefined;
 }
 
-/** Compares the approved repository, branch and tracking ref; callers choose whether HEAD may move. */
+/**
+ * Compares the approved repository, branch and tracking ref; callers choose whether HEAD may move.
+ * A `remoteBranch` source does not use the tracking ref, and its own fetch can bring back a missing one.
+ */
 function sameContext(
     actual: PullUpdateContext,
     expected: PullUpdateContext,
+    source: PullUpdateSource,
     compareHead: boolean,
 ): boolean {
     return (
         actual.repositoryRoot === expected.repositoryRoot &&
         actual.branch === expected.branch &&
-        actual.upstream === expected.upstream &&
+        (source.kind === "remoteBranch" || actual.upstream === expected.upstream) &&
         (!compareHead || actual.head === expected.head)
     );
 }
@@ -271,6 +276,8 @@ export async function preparePullUpdate(
 function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource): string[] {
     if (source.kind === "fetchedUpstream") {
         if (!FULL_OBJECT_ID.test(source.tip)) throw new Error("Invalid fetched commit for Pull.");
+        if (source.forkPoint !== undefined && !FULL_OBJECT_ID.test(source.forkPoint))
+            throw new Error("Invalid fork point for Pull.");
         // The fetched commit itself is integrated, so a later fetch cannot change what is pulled.
         // `resolveFetchedArgs` adds the rebase's replay boundary and the merge message.
         return strategy === "rebase"
@@ -290,13 +297,21 @@ function integrationArgs(strategy: PullUpdateStrategy, source: PullUpdateSource)
     ];
 }
 
+/** Whether `commit` contains `ancestor`, a full object ID. */
+async function contains(run: RunGit, commit: string, ancestor: string): Promise<boolean> {
+    const base = await run(["merge-base", commit, ancestor], { expectedExitCodes: [0, 1] });
+    return base.trim() === ancestor;
+}
+
 /**
- * Reads, before the last check that the upstream still points at the fetched commit, what a
+ * Settles, before the last check that the upstream still points at the fetched commit, what a
  * fetched-upstream integration would otherwise read from the upstream later, so a fetch landing
  * after that check changes nothing.
  *
- * Rebase gets its replay boundary as a commit ID: the fork point from the upstream's reflog, or the
- * fetched commit when there is none, as `git rebase` falls back. Merge gets the message
+ * Rebase gets its replay boundary as a commit ID. As in `git pull --rebase`, that is the fork point
+ * from before the fetch, unless the fetched commit contains it: then the fetched commit excludes
+ * more. The fetched commit is also used when the branch has moved and no longer contains the fork
+ * point, because commits the fork point contains would be dropped. Merge gets the message
  * `git merge @{upstream}` would write instead of one naming the commit ID; Git's own formatter
  * writes it, so merge.log and merge.suppressDest still apply, and `--no-log` keeps merge from
  * adding the log a second time.
@@ -309,14 +324,12 @@ async function resolveFetchedArgs(
 ): Promise<string[]> {
     if (source.kind !== "fetchedUpstream") return args;
     if (args[0] === "rebase") {
-        const forkPoint = (
-            await run(["merge-base", "--fork-point", upstream, "HEAD"], {
-                expectedExitCodes: [0, 1],
-            })
-        ).trim();
-        if (forkPoint && !FULL_OBJECT_ID.test(forkPoint))
-            throw new Error("Git reported an invalid fork point.");
-        return [...args, forkPoint || source.tip];
+        const { forkPoint, tip } = source;
+        const useForkPoint =
+            forkPoint !== undefined &&
+            (await contains(run, "HEAD", forkPoint)) &&
+            !(await contains(run, tip, forkPoint));
+        return [...args, useForkPoint ? forkPoint : tip];
     }
     const file = path.join(tmpdir(), `intelligit-merge-message-${randomUUID()}`);
     const name = upstream.replace(/^refs\/remotes\//, "");
@@ -367,7 +380,12 @@ async function restoreBackup(
         if (
             state.activeOperation ||
             state.hasUnmergedPaths ||
-            !sameContext(state, { ...options.expected, head: restoredHead }, true)
+            !sameContext(
+                state,
+                { ...options.expected, head: restoredHead },
+                options.source ?? UPSTREAM_SOURCE,
+                true,
+            )
         ) {
             throw new Error(
                 "Repository changed during restoration; inspect current files and the retained backup.",
@@ -419,7 +437,7 @@ export async function pullUpdateWithinGate(
         let state = await readState(run);
         const reason = await readRefusal(run, state, source);
         if (reason) return { kind: "refused", reason };
-        if (!sameContext(state, options.expected, true))
+        if (!sameContext(state, options.expected, source, true))
             return { kind: "refused", reason: "context-changed" };
         if (state.dirty && !options.saveLocalChanges)
             return { kind: "confirmation-required", context: state };
@@ -456,10 +474,10 @@ export async function pullUpdateWithinGate(
                 );
             state = await readState(run);
         }
-        // Checked again after the save, and after a fetched source's boundary was read.
+        // Checked again after the save, and after a fetched source's boundary was chosen.
         if (
             state.dirty ||
-            !sameContext(state, options.expected, true) ||
+            !sameContext(state, options.expected, source, true) ||
             (await readRefusal(run, state, source))
         )
             throw new Error(
@@ -482,7 +500,7 @@ export async function pullUpdateWithinGate(
                 hasUnmergedPaths: state.hasUnmergedPaths,
             };
         }
-        if (!sameContext(state, options.expected, false) || state.dirty) {
+        if (!sameContext(state, options.expected, source, false) || state.dirty) {
             return {
                 kind: "failed",
                 phase,

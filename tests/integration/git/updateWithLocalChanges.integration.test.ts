@@ -435,6 +435,33 @@ describe("pull with local changes using real Git", () => {
         },
     );
 
+    it.each(["before Pull is prepared", "after Pull was prepared"])(
+        "Pull into restores local changes when its fetch brings back an upstream lost %s",
+        async (when) => {
+            const source = { kind: "remoteBranch", remote: "origin", branch: "main" } as const;
+            const loseUpstream = () => git(local, "update-ref", "-d", "refs/remotes/origin/main");
+            writeFileSync(path.join(local, "local.txt"), "dirty local\n");
+            if (when.startsWith("before")) loseUpstream();
+            const preparation = await ops.preparePullWithLocalChanges(source);
+            if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+            if (when.startsWith("after")) loseUpstream();
+            const result = await ops.pullPreservingLocalChanges({
+                expected: preparation.context,
+                saveLocalChanges: true,
+                strategy: "rebase",
+                source,
+            });
+            expect(
+                readFileSync(path.join(local, "local.txt"), "utf8"),
+                "local changes must not stay in the stash",
+            ).toBe("dirty local\n");
+            expect(result).toMatchObject({ kind: "complete" });
+            const incomingHead = git(upstream, "rev-parse", "HEAD");
+            expect(git(local, "rev-parse", "HEAD")).toBe(incomingHead);
+            expect(git(local, "rev-parse", "refs/remotes/origin/main")).toBe(incomingHead);
+        },
+    );
+
     it.each(["rebase", "merge"] as const)(
         "an already fetched upstream integrates only the fetched commit with %s, without fetching",
         async (strategy) => {
@@ -528,6 +555,46 @@ describe("pull with local changes using real Git", () => {
         expect(readFileSync(path.join(local, "committed-local.txt"), "utf8")).toBe(
             "local commit\n",
         );
+    });
+
+    /** Rebases local `main` onto its fetched upstream with a fork point read before that fetch. */
+    async function rebaseFrom(forkPoint: string): Promise<string[]> {
+        const tip = git(local, "rev-parse", "refs/remotes/origin/main");
+        const source = { kind: "fetchedUpstream", branch: "main", tip, forkPoint } as const;
+        const preparation = await ops.preparePullWithLocalChanges(source);
+        if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+        const result = await ops.pullPreservingLocalChanges({
+            expected: preparation.context,
+            saveLocalChanges: false,
+            strategy: "rebase",
+            source,
+        });
+        expect(result).toMatchObject({ kind: "complete" });
+        return git(local, "log", "--format=%s").split("\n");
+    }
+
+    it("a fork point the fetched commit contains does not replay commits that are already in it", async () => {
+        const forkPoint = git(local, "rev-parse", "HEAD");
+        git(local, "pull", "--ff-only");
+        writeFileSync(path.join(local, "committed-local.txt"), "local commit\n");
+        git(local, "add", "committed-local.txt");
+        git(local, "commit", "-m", "local only");
+        writeFileSync(path.join(upstream, "remote.txt"), "changed once more\n");
+        git(upstream, "commit", "-am", "newer");
+        git(upstream, "push");
+        git(local, "fetch", "origin");
+        expect(await rebaseFrom(forkPoint)).toEqual(["local only", "newer", "incoming", "base"]);
+    });
+
+    it("a fork point the branch no longer contains cannot drop a commit", async () => {
+        writeFileSync(path.join(local, "committed-local.txt"), "local commit\n");
+        git(local, "add", "committed-local.txt");
+        git(local, "commit", "-m", "kept");
+        git(local, "commit", "--allow-empty", "-m", "fork point");
+        const forkPoint = git(local, "rev-parse", "HEAD");
+        git(local, "reset", "--hard", "HEAD~1");
+        git(local, "fetch", "origin");
+        expect(await rebaseFrom(forkPoint)).toEqual(["kept", "incoming", "base"]);
     });
 
     it("an already fetched upstream that moves while local changes are saved stops with the backup", async () => {

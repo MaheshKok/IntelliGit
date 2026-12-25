@@ -70,6 +70,14 @@ async function readRelation(
 }
 
 /**
+ * Checks out a local branch. Unlike `git checkout`, `git switch` itself refuses during a rebase,
+ * merge, cherry-pick or revert, even one that another Git process started after the last check.
+ */
+async function switchToBranch(run: RunGit, branch: string): Promise<void> {
+    await run(["switch", "--no-guess", branch]);
+}
+
+/**
  * Fast-forwards `branch` to `fetchedTip` when that loses nothing, then checks it out.
  *
  * The supplied runner must be the ungated runner of a held mutation gate. A branch checked out in
@@ -118,8 +126,7 @@ export async function fastForwardAndCheckoutWithinGate(
         }
     }
     try {
-        // The trailing `--` keeps a file that shares the branch name from being read as a path.
-        await run(["checkout", branch, "--"]);
+        await switchToBranch(run, branch);
     } catch (error) {
         return { kind: "failed", phase: "checkout", fastForwarded, error };
     }
@@ -174,7 +181,7 @@ export async function createTrackingBranchWithinGate(
         return { kind: "failed", phase: "track", error };
     }
     try {
-        await run(["checkout", branch, "--"]);
+        await switchToBranch(run, branch);
     } catch (error) {
         return { kind: "failed", phase: "checkout", error };
     }
