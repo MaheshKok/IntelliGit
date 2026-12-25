@@ -1536,6 +1536,24 @@ export class GitOps {
         return this.executor.run(["fetch"]);
     }
 
+    /**
+     * Reads the commit a local branch forked from its remote-tracking branch at, or `undefined` when
+     * Git knows none or either ref is missing. Read it before a fetch: without a reflog, only the
+     * old remote-tracking branch still shows which commits the remote has since removed.
+     */
+    async readForkPoint(branch: string, trackingBranch: string): Promise<string | undefined> {
+        const { stdout } = await this.executor.runBinary(
+            [
+                "merge-base",
+                "--fork-point",
+                `refs/remotes/${assertValidBranchName(trackingBranch)}`,
+                `refs/heads/${assertValidBranchName(branch)}`,
+            ],
+            { expectedExitCodes: [0, 1, 128] },
+        );
+        return stdout.toString("utf8").trim() || undefined;
+    }
+
     /** Fetches a branch into a unique ref so another fetch cannot replace its approved commit. */
     async fetchRemoteBranch(remote: string, branch: string): Promise<string> {
         assertValidRemoteName(remote);

@@ -2493,3 +2493,48 @@ describe("Merging a branch of the graph into the current one", () => {
         expect(git(mine, "log", "-1", "--format=%s")).toContain(`Merge ${named}`);
     });
 });
+
+describe("Checkout and Update of a branch whose remote was rewritten", () => {
+    it.each(["with", "without"])(
+        "does not bring back a commit removed there, %s a reflog",
+        async (reflog) => {
+            const { mine, theirs } = repositories("topic");
+            writeFileSync(path.join(theirs, "removed.txt"), "removed\n");
+            git(theirs, "add", ".");
+            git(theirs, "commit", "-qm", "removed");
+            git(theirs, "push", "-q", "origin", "topic");
+            git(mine, "fetch", "-q", "origin");
+            git(mine, "checkout", "-q", "topic");
+            writeFileSync(path.join(mine, "own.txt"), "own\n");
+            git(mine, "add", ".");
+            git(mine, "commit", "-qm", "own");
+            git(mine, "checkout", "-q", "main");
+            if (reflog === "without") {
+                git(mine, "config", "core.logAllRefUpdates", "false");
+                await removeScratchDirectories(path.join(mine, ".git", "logs"));
+            }
+            git(theirs, "reset", "-q", "--hard", "HEAD~1");
+            git(theirs, "commit", "-q", "--allow-empty", "-m", "rewritten");
+            git(theirs, "push", "-q", "--force", "origin", "topic");
+            await start(mine);
+            await openTab();
+            await untilShown("topic");
+
+            await click({
+                type: "branchAction",
+                action: "checkoutAndUpdate",
+                branchName: "topic",
+                isRemote: false,
+                repositoryRoot: mine,
+            });
+
+            expect(git(mine, "log", "--format=%s", "topic").split("\n")).toEqual([
+                "own",
+                "rewritten",
+                "topic",
+                "first",
+            ]);
+            expect(git(mine, "branch", "--show-current")).toBe("topic");
+        },
+    );
+});

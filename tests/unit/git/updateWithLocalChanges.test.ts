@@ -361,15 +361,13 @@ describe("pull with local changes contract", () => {
         },
     );
 
-    it("rebases from the fork point it read before the last upstream check", async () => {
+    it("rebases from the fork point the caller read before its fetch", async () => {
         const forkPoint = "e".repeat(40);
         intercept = async (args) =>
-            args[0] === "merge-base" && args[1] === "--fork-point" ? `${forkPoint}\n` : undefined;
-        expect(await update(true, "rebase", fetchedSource)).toMatchObject({ kind: "complete" });
-        expect(run).toHaveBeenCalledWith(
-            ["merge-base", "--fork-point", "refs/remotes/origin/main", "HEAD"],
-            { expectedExitCodes: [0, 1] },
-        );
+            args[0] === "merge-base" && args[1] === "HEAD" ? `${forkPoint}\n` : undefined;
+        expect(await update(true, "rebase", { ...fetchedSource, forkPoint })).toMatchObject({
+            kind: "complete",
+        });
         expect(run).toHaveBeenCalledWith([
             "rebase",
             "--no-autostash",
@@ -377,10 +375,16 @@ describe("pull with local changes contract", () => {
             fetched,
             forkPoint,
         ]);
-        const calls = run.mock.calls.map(([args]) => args.slice(0, 2).join(" "));
-        expect(calls.indexOf("merge-base --fork-point")).toBeLessThan(
-            calls.lastIndexOf("rev-parse --verify"),
-        );
+    });
+
+    it("rejects a fork point that is not a full object id before running Git", async () => {
+        const source = { ...fetchedSource, forkPoint: "HEAD" };
+        expect(await update(true, "rebase", source)).toMatchObject({
+            kind: "failed",
+            phase: "preflight",
+            localChanges: "untouched",
+        });
+        expect(run).not.toHaveBeenCalled();
     });
 
     it("the current branch's Pull is refused once another branch is checked out", async () => {
@@ -417,6 +421,19 @@ describe("pull with local changes contract", () => {
             ).toBe(false);
         },
     );
+
+    it.each([
+        ["the upstream", undefined],
+        ["an already fetched upstream", fetchedSource],
+    ])("Pull from %s is refused once the branch tracks another branch", async (_name, source) => {
+        intercept = async (args) =>
+            args[1] === "--symbolic-full-name" ? "refs/remotes/origin/other\n" : undefined;
+        expect(await update(true, "rebase", source)).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+        });
+        expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
+    });
 
     it("asks Git for the upstream merge message and removes the file it used", async () => {
         let file = "";

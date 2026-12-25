@@ -215,21 +215,29 @@ async function updateAndCheckout(
     const outcome = await withCheckoutProgress(
         plan.branch,
         async (): Promise<
-            { fetchError: unknown } | { fetchedTip: string; result: FastForwardCheckoutResult }
+            | { fetchError: unknown }
+            | { forkPoint?: string; fetchedTip: string; result: FastForwardCheckoutResult }
         > => {
+            let forkPoint: string | undefined;
             let fetchedTip: string;
             try {
+                forkPoint = await deps.gitOps.readForkPoint(
+                    plan.branch,
+                    plan.upstream.trackingName,
+                );
                 fetchedTip = await fetchUpstream(deps, plan.upstream);
             } catch (fetchError) {
                 return { fetchError };
             }
             try {
                 return {
+                    forkPoint,
                     fetchedTip,
                     result: await deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip),
                 };
             } catch (error) {
                 return {
+                    forkPoint,
                     fetchedTip,
                     result: { kind: "failed", phase: "fast-forward", fastForwarded: false, error },
                 };
@@ -240,13 +248,13 @@ async function updateAndCheckout(
         offerCheckoutOnly(deps, selected, outcome.fetchError);
         return;
     }
-    const { fetchedTip, result } = outcome;
+    const { forkPoint, fetchedTip, result } = outcome;
     if (result.kind === "diverged") {
         // Pull refuses to integrate unless this branch is still checked out and its upstream is
         // still the fetched commit. It refreshes once when it runs; a refused or cancelled Pull
         // still leaves a new checkout.
         const pull = await pullFromPanel(pullDeps(deps, plan.upstream.trackingName), {
-            source: { kind: "fetchedUpstream", branch: plan.branch, tip: fetchedTip },
+            source: { kind: "fetchedUpstream", branch: plan.branch, tip: fetchedTip, forkPoint },
         });
         if (pull === "not-started") await deps.refreshRepository();
         return;

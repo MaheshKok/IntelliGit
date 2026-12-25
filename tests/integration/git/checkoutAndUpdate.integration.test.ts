@@ -33,6 +33,22 @@ function commit(root: string, file: string, content: string, message: string): s
     return git(root, "rev-parse", "HEAD");
 }
 
+/** Pauses a rebase of two commits after the first one with clean files, as a terminal can meanwhile. */
+function pauseRebase(root: string): void {
+    git(root, "checkout", "-b", "topic");
+    commit(root, "first.txt", "first\n", "first");
+    commit(root, "second.txt", "second\n", "second");
+    expect(() => git(root, "rebase", "--exec", "test -f ../go-on", "main")).toThrow();
+    expect(git(root, "status", "--porcelain")).toBe("");
+}
+
+/** Lets the paused rebase run to its end and returns the subjects the rebased branch has now. */
+function finishRebase(root: string): string[] {
+    writeFileSync(path.join(root, "..", "go-on"), "");
+    git(root, "-c", "core.editor=true", "rebase", "--continue");
+    return git(root, "log", "--format=%s", "main..topic").split("\n");
+}
+
 describe("Checkout and Update's gated fast-forward and checkout using real Git", () => {
     let parent: string;
     let origin: string;
@@ -185,6 +201,17 @@ describe("Checkout and Update's gated fast-forward and checkout using real Git",
         );
     });
 
+    it("does not check out during a paused rebase, which would lose its commits", async () => {
+        const fetched = await advanceRemote();
+        pauseRebase(local);
+        const result = await ops.fastForwardAndCheckout("feature", fetched);
+        expect(finishRebase(local), "the rebase must keep every commit").toEqual([
+            "second",
+            "first",
+        ]);
+        expect(result).toMatchObject({ kind: "failed", phase: "checkout", fastForwarded: true });
+    });
+
     /** Runs `before` once, just before the fast-forward writes the branch. */
     function beforeBranchWrite(before: () => void): void {
         const original = GitExecutor.prototype.runBinary;
@@ -311,6 +338,17 @@ describe("Checkout and Update's new tracking branch using real Git", () => {
         expect(git(local, "rev-parse", "--abbrev-ref", "fresh/work@{upstream}")).toBe(
             "origin/fresh/work",
         );
+    });
+
+    it("does not check out during a paused rebase, which would lose its commits", async () => {
+        pauseRebase(local);
+        const result = await create();
+        expect(finishRebase(local), "the rebase must keep every commit").toEqual([
+            "second",
+            "first",
+        ]);
+        expect(result).toMatchObject({ kind: "failed", phase: "checkout" });
+        expect(git(local, "rev-parse", "refs/heads/fresh/work")).toBe(fetched);
     });
 
     it("changes nothing when the branch already exists", async () => {
