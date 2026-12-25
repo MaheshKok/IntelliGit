@@ -773,7 +773,16 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 if (!validateBranchArg(name)) return;
                 await runMergeCommand(name, gitOps, {
                     targetBranch: getCurrentBranchName() || undefined,
-                    merge: () => executor.run(["merge", branchRevision(branch)]),
+                    merge: async () => {
+                        // Git writes the name it is given into the merge message and the conflict
+                        // markers, so it gets the shortest one that still means only this branch.
+                        const shortName = await executor.run([
+                            "rev-parse",
+                            "--abbrev-ref=strict",
+                            branchRevision(branch),
+                        ]);
+                        return executor.run(["merge", shortName.trim()]);
+                    },
                     refresh: refreshRepository,
                     refreshConflicts: refreshConflictUi,
                     openConflictSession,
