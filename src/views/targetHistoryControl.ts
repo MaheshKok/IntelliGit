@@ -71,7 +71,7 @@ function closeQuestion(operation: UnfinishedTargetOperation): { question: string
                         : vscode.l10n.t("Close the unfinished Cherry-pick?"),
                 detail: operation.expectedPhase.startsWith("abort")
                     ? vscode.l10n.t(
-                          "Discarding it stopped halfway and cannot go on. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.",
+                          "Discarding it stopped halfway. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.",
                           { folder: SAFETY_COPIES },
                       )
                     : vscode.l10n.t(
@@ -89,7 +89,19 @@ function checkAgainHint(): string {
 }
 
 /** After a refused step: what stopped it, and the ways to go on without closing. */
-function refusalDetails(options: TargetHistoryControlOptions, phase: string, cause: string) {
+function refusalDetails(
+    options: TargetHistoryControlOptions,
+    phase: string,
+    cause: string,
+    movedFrom?: string,
+) {
+    if (movedFrom)
+        return [
+            vscode.l10n.t(
+                "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.",
+                { commit: movedFrom.slice(0, 8) },
+            ),
+        ];
     return [
         vscode.l10n.t(
             "This stopped it: {message}\nIf you can fix that, for example a file that is open in another program or a full disk, cancel, fix it and try again.",
@@ -110,6 +122,7 @@ async function offerClose(
     options: TargetHistoryControlOptions,
     operation: UnfinishedTargetOperation,
     cause?: string,
+    movedFrom?: string,
 ): Promise<void> {
     const { question, detail } = closeQuestion(operation);
     const close = vscode.l10n.t("Close Operation");
@@ -119,7 +132,10 @@ async function offerClose(
             : vscode.l10n.t(
                   "IntelliGit could not go on with it. Closing it changes no commits and no files. Its changes may already be in your files.",
               );
-    const more = cause === undefined ? [] : refusalDetails(options, operation.expectedPhase, cause);
+    const more =
+        cause === undefined
+            ? []
+            : refusalDetails(options, operation.expectedPhase, cause, movedFrom);
     const answer = await vscode.window.showWarningMessage(
         question,
         { modal: true, detail: [first, ...more, checkAgainHint()].join("\n\n") },
@@ -179,16 +195,20 @@ function blockerMessage(blocker: TargetHistoryBlocker): string {
     }
 }
 
-/** Asks before anything is completed or discarded; an operation past completing gets its own question. */
+/**
+ * Asks before anything is completed or discarded. An operation that can no longer do what was
+ * `wanted` gets its own question.
+ */
 async function confirmReview(
-    options: TargetHistoryControlOptions,
+    wanted: TargetHistoryControlOptions["action"],
     review: TargetHistoryReview,
 ): Promise<boolean | "close"> {
     const discard = vscode.l10n.t("Discard Targeted Changes");
+    const complete = vscode.l10n.t("Complete Without Commit");
     const files = review.paths.join("\n");
-    if (options.action === review.action) {
+    if (wanted === review.action) {
         const abort = review.action === "abort";
-        const action = abort ? discard : vscode.l10n.t("Complete Without Commit");
+        const action = abort ? discard : complete;
         const message = abort
             ? vscode.l10n.t("Discard the reviewed changes from targeted history operation {id}?", {
                   id: review.id,
@@ -204,6 +224,20 @@ async function confirmReview(
         return answer === action;
     }
     const name = review.kind === "revert" ? "Revert" : "Cherry-pick";
+    if (review.action === "continue")
+        return (
+            (await vscode.window.showWarningMessage(
+                vscode.l10n.t(
+                    'The unfinished action "{name}" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?',
+                    { name },
+                ),
+                {
+                    modal: true,
+                    detail: [vscode.l10n.t("Its changes stay in your files."), files].join("\n\n"),
+                },
+                complete,
+            )) === complete
+        );
     if (review.expectedPhase.startsWith("abort"))
         return (
             (await vscode.window.showWarningMessage(
@@ -264,8 +298,9 @@ export async function controlTargetHistoryWithConfirmation(
             options.changelists,
             action,
             (review) => {
+                const wanted = action;
                 ({ action } = review);
-                return confirmReview(options, review);
+                return confirmReview(wanted, review);
             },
         );
     } catch (error) {
@@ -283,7 +318,7 @@ export async function controlTargetHistoryWithConfirmation(
         await closeOperation(options, result.operation);
         return true;
     }
-    const { outcome, id, reason } = result.result;
+    const { outcome, id, reason, movedFrom } = result.result;
     if (outcome === "applied" || outcome === "notApplied") {
         showTimedInformationMessage(
             action === "abort"
@@ -295,7 +330,7 @@ export async function controlTargetHistoryWithConfirmation(
     } else if (result.blocker) {
         vscode.window.showWarningMessage(blockerMessage(result.blocker));
     } else if (result.unfinished) {
-        await offerClose(options, result.unfinished, reason);
+        await offerClose(options, result.unfinished, reason, movedFrom);
     } else {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Targeted history operation {id} requires review: {message}", {

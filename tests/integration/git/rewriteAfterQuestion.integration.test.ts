@@ -925,6 +925,15 @@ describe("an operation that nobody can finish any more", () => {
             edit("one.txt"),
         ],
         [
+            "a Cherry-pick stopped after Git ran, then the file is edited, by Discard",
+            "abort",
+            async () => {
+                closedAt("publishTargetOwnership");
+                await applied(cherryPickToChangelist);
+            },
+            edit("one.txt"),
+        ],
+        [
             "a Cherry-pick stopped at its last step, then another file is staged",
             "continue",
             async () => {
@@ -1100,6 +1109,177 @@ describe("an operation that nobody can finish any more", () => {
         await expectFree();
     });
 
+    it.each(["publishTargetOwnership", "finishTargetOperation"] as const)(
+        "the command Discard asks to complete one that stopped at %s (#581)",
+        async (step) => {
+            closedAt(step);
+            await applied(cherryPickToChangelist);
+            await reopen();
+            const before = state();
+            reply.question = "The unfinished";
+            await control("abort");
+            expect(questions, "one question, not two").toHaveLength(1);
+            expect(questions[0]).toContain("can no longer be discarded");
+            expect(questions[0]).toContain("[Complete Without Commit]");
+            expect(pending(), "Cancel changed something").toBeDefined();
+
+            reply.question = "";
+            await control("abort");
+            expect(messages.join()).toBe("Targeted history completed without a commit.");
+            expect(state(), "the files were changed").toBe(before);
+            expect(closings()).toEqual([]);
+            await expectFree();
+        },
+    );
+
+    it.each(["continue", "abort"] as const)(
+        "asks at once what to do when completing it by %s ends in a review (#581)",
+        async (action) => {
+            write("windows.txt", "text\n");
+            git("add", "windows.txt");
+            git("commit", "-qm", "windows");
+            git("config", "core.autocrlf", "true");
+            rmSync(path.join(repo, "windows.txt"));
+            git("checkout", "--", "windows.txt");
+            closedAt("publishTargetOwnership");
+            await run(revertToChangelist, "HEAD");
+            await reopen();
+            // Git now reads the file that the Revert removed as another one than before.
+            git("config", "core.autocrlf", "false");
+            reply.question = 'The unfinished action "Revert" can no longer be completed';
+
+            await control(action);
+
+            expect(questions).toHaveLength(2);
+            expect(questions[1]).toContain("[Discard Targeted Changes] [Close Operation]");
+            expect(pending()?.phase).toBe("reviewRequired");
+            reply.question = "";
+            await control("continue");
+            expect(messages.join()).toBe("Targeted history changes discarded.");
+            expect(existsSync(path.join(repo, "windows.txt")), "the file is not back").toBe(true);
+            await expectFree();
+        },
+    );
+
+    it("offers only Close when its last step ends in a review (#581)", async () => {
+        closedAt("publishTargetOwnership");
+        await applied(cherryPickToChangelist);
+        await reopen();
+        const publish = ChangelistStore.prototype.publishTargetOwnership;
+        vi.spyOn(store, "publishTargetOwnership").mockImplementation(async (...args) => {
+            const published = await publish.apply(store, args);
+            write("one.txt", "typed meanwhile\n");
+            return published;
+        });
+
+        await control("continue");
+
+        expect(pending(), "it was not closed").toBeUndefined();
+        expect(questions).toHaveLength(2);
+        expect(closings()).toHaveLength(1);
+        await expectFree();
+    });
+
+    /** Another branch with the same files, so that the terminal can switch to it at any time. */
+    function switchAway(): void {
+        git("branch", "away", git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "away"));
+        git("switch", "-q", "away");
+    }
+
+    it.each([
+        ["continue", "with resolved conflicts"],
+        ["abort", "with resolved conflicts"],
+        ["continue", "whose Discard stopped"],
+        ["abort", "whose Discard stopped"],
+    ] as const)("%s says to switch back for one %s (#581)", async (action, which) => {
+        const discarding = which === "whose Discard stopped";
+        if (discarding) await halfDiscarded(cherryPickToChangelist, 9, true);
+        else {
+            await conflicted(cherryPickToChangelist);
+            resolve();
+        }
+        await reopen();
+        const start = git("rev-parse", "--short=8", "HEAD");
+        switchAway();
+        reply.question = "Close the";
+
+        await control(action);
+
+        expect(questions, "one question, not two").toHaveLength(1);
+        expect(questions[0]).toContain(`no longer at commit ${start}`);
+        expect(questions[0]).toContain("switch back");
+        expect(questions[0], "untrue after a switch").not.toMatch(
+            /cannot go on|no longer finish|Discard Uncommitted/,
+        );
+        expect(questions[0].includes("a file may be missing")).toBe(discarding);
+        expect(pending(), "Cancel closed it").toBeDefined();
+
+        git("switch", "-q", "main");
+        reply.question = "";
+        await control(action);
+        expect(closings()).toEqual([]);
+        await expectFree();
+    });
+
+    it("is not offered for closing while a rebase has moved the branch (#581)", async () => {
+        await conflicted(cherryPickToChangelist);
+        resolve();
+        switchAway();
+        mkdirSync(path.join(repo, ".git/rebase-merge"));
+        await control("continue");
+        expect(closings()).toEqual([]);
+        expect(messages.join()).toContain("Finish or abort the rebase");
+        expect(pending(), "it was closed").toBeDefined();
+    });
+
+    it("can be closed when nobody can tell what is in the way (#581)", async () => {
+        await STUCK[0][2]();
+        await reopen();
+        STUCK[0][3]();
+        const real = GitExecutor.prototype.run;
+        let asked = 0;
+        vi.spyOn(GitExecutor.prototype, "run").mockImplementation(function (
+            this: GitExecutor,
+            ...args
+        ) {
+            if (!args[0].includes("index.lock")) return real.apply(this, args);
+            asked++;
+            return Promise.reject(new Error("no answer"));
+        });
+        await control("abort");
+        expect(asked, "control: nobody looked").toBeGreaterThan(0);
+        expect(closings(), "nobody was asked").toHaveLength(1);
+        await expectFree();
+    });
+
+    it("stays open and says so when the lists change while Close asks (#581)", async () => {
+        await WAYS[2][1]();
+        await reopen();
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        const { destinationId } = pending()!;
+        let saved: Promise<unknown> | undefined;
+        during.confirm = () =>
+            void (saved = other.saveDraft(
+                repo,
+                destinationId,
+                other.draft(repo, destinationId),
+                "my words",
+            ));
+        const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
+        vi.spyOn(store, "acquireTargetOperationLease").mockImplementation(async (root) => {
+            await saved;
+            return acquire.call(store, root);
+        });
+
+        await control("abort");
+
+        expect(messages.join()).toContain("The operation was not closed: ");
+        expect(pending(), "it was closed").toBeDefined();
+        await control("abort");
+        await expectFree();
+    });
+
     it("names the index lock of a linked worktree (#581)", async () => {
         git("worktree", "add", "-q", "-b", "linked", "../linked", "main");
         repo = path.join(repo, "../linked");
@@ -1115,16 +1295,19 @@ describe("an operation that nobody can finish any more", () => {
 
     it.each([
         ["a rebase", "rebase-merge/x"],
+        ["a rebase of patches", "rebase-apply/x"],
         ["a merge", "MERGE_HEAD"],
         ["another Git command", "index.lock"],
         ["a cherry-pick", "CHERRY_PICK_HEAD"],
+        ["a cherry-pick of the same commit", "CHERRY_PICK_HEAD"],
         ["a series of commits", "sequencer/todo"],
-    ])("is not offered for closing while %s goes on (#581)", async (_, file) => {
+    ])("is not offered for closing while %s goes on (#581)", async (what, file) => {
         await halfDiscarded(cherryPickToChangelist, 3, true);
         await reopen();
         const target = path.join(repo, ".git", file);
         mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(target, `${git("rev-parse", "main")}\n`);
+        const same = what.endsWith("same commit") && pending()!.commit;
+        writeFileSync(target, `${same || git("rev-parse", "main")}\n`);
 
         await control("abort");
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants, writeFileSync } from "node:fs";
+import { constants as fsConstants, rmSync, writeFileSync } from "node:fs";
 import {
     mkdtemp,
     readFile,
@@ -4442,14 +4442,14 @@ describe("what was chosen for a commit before an unfinished operation was closed
             .map((message) => message.message)
             .join();
 
-    async function chooseWholeFile(listId: string): Promise<void> {
+    async function chooseWholeFile(listId: string, file = "file.txt"): Promise<void> {
         await host.handle({
             type: "changelistAction",
             repositoryRoot: root,
             revision: store.revision(root),
             action: "resetSelection",
             listId,
-            paths: ["file.txt"],
+            paths: [file],
         });
     }
 
@@ -4485,6 +4485,43 @@ describe("what was chosen for a commit before an unfinished operation was closed
         expect(await commitChecked(own(), "other.txt")).toEqual([]);
         expect(refusals()).toMatch(/needs? review/);
     });
+
+    it.each(["list", "all"])(
+        "a commit of %s takes a new, a deleted and a binary file once it was chosen again",
+        async (view) => {
+            const [name, , during] = WAYS[0];
+            const file = (name: string) => path.join(root, name);
+            const binary = Buffer.from([0, 1, 255]);
+            await writeFile(file("gone.txt"), "gone\n");
+            await writeFile(file("binary.dat"), Buffer.from([0, 2]));
+            const later = () => {
+                writeFileSync(file("new.txt"), "new\n");
+                rmSync(file("gone.txt"));
+                writeFileSync(file("binary.dat"), binary);
+            };
+            await closeStuck([name, false, during, later], undefined);
+            await observe();
+            const scope = view === "all" ? "all" : own();
+            for (const [status, changed] of [
+                ["A", "new.txt"],
+                ["D", "gone.txt"],
+                ["M", "binary.dat"],
+            ]) {
+                const head = git(["rev-parse", "HEAD"]);
+                await commitChecked(scope, changed);
+                expect(git(["rev-parse", "HEAD"]), `${changed} was not chosen`).toBe(head);
+                await chooseWholeFile(scope, changed);
+                await observe();
+                await commitChecked(scope, changed);
+                expect(refusals(), `${changed} was refused`).toBe("");
+                expect(git(["show", "--format=", "--name-status", "HEAD"]).trim()).toBe(
+                    `${status}\t${changed}`,
+                );
+            }
+            const blob = execFileSync("git", ["show", "HEAD:binary.dat"], { cwd: root });
+            expect(blob.equals(binary)).toBe(true);
+        },
+    );
 
     it("withdraws the known files when the changed files cannot be read", async () => {
         const [name, conflict, during] = WAYS[0];

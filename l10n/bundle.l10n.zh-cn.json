@@ -1029,7 +1029,7 @@
     "The operation was not closed: {message}": "操作未关闭：{message}",
     "The unfinished operation is closed.": "未完成的操作已关闭。",
     "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完成的操作已关闭。Git 没有忽略文件夹 {folder}，IntelliGit 在其中保存被替换的文件。在提交、储藏或回滚之前，请先把仍需要的内容复制出来。",
-    "Discarding it stopped halfway and cannot go on. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.": "放弃操作中途停止，无法继续。关闭不会更改任何提交或文件。有些文件可能已恢复为旧内容，也可能缺少某个文件。IntelliGit 移走的内容在文件夹 {folder} 中。请自行查看，因为 Git 和提交面板不会显示它。",
+    "Discarding it stopped halfway. Closing it changes no commits and no files. Some files may already be back to their old content, and a file may be missing. What IntelliGit moved away is in the folder {folder}. Look there yourself, because Git and the Commit panel do not show it.": "放弃操作中途停止。关闭不会更改任何提交或文件。有些文件可能已恢复为旧内容，也可能缺少某个文件。IntelliGit 移走的内容在文件夹 {folder} 中。请自行查看，因为 Git 和提交面板不会显示它。",
     "This stopped it: {message}\nIf you can fix that, for example a file that is open in another program or a full disk, cancel, fix it and try again.": "停止原因：{message}\n如果可以解决，例如文件在其他程序中打开或磁盘已满，请取消，解决后重试。",
     "IntelliGit could not go on with it. Closing it changes no commits and no files. Its changes may already be in your files.": "IntelliGit 无法继续。关闭不会更改任何提交或文件。其更改可能已在您的文件中。",
     "Resolve the conflicts first, then try again.": "请先解决冲突，然后重试。",
@@ -1040,5 +1040,8 @@
     "The unfinished action \"{name}\" can no longer be completed. What should happen to it?": "未完成的操作“{name}”已无法完成。要如何处理?",
     "\"{discard}\" takes its changes out of your files again. \"{close}\" changes no commits and no files.": "“{discard}”会将其更改从您的文件中移除。“{close}”不会更改任何提交或文件。",
     "This repository is no longer open in VS Code. Open it again, then try again.": "此仓库已不在 VS Code 中打开。请重新打开，然后重试。",
-    "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "如要放弃其更改，请取消并运行命令“放弃未提交的历史操作”。"
+    "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "如要放弃其更改，请取消并运行命令“放弃未提交的历史操作”。",
+    "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "停止原因：当前分支已不在此操作开始时的提交 {commit} 上。如果只是切换到了其他分支，请取消，切换回去后重试。",
+    "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已无法放弃未完成的操作“{name}”，只能完成它。要在不创建提交的情况下完成吗?",
+    "Its changes stay in your files.": "其更改会保留在你的文件中。"
 }

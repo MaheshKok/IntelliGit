@@ -44,6 +44,13 @@ export class PendingTargetOperationKindError extends Error {
     }
 }
 
+/** The branch is not at the commit an operation began at; switching back is all it may take. */
+class HeadMovedError extends Error {
+    constructor(readonly headBefore: string) {
+        super("The branch is no longer at the commit where the operation began.");
+    }
+}
+
 /** Host-only review identity binds explicit completion/discard consent to exact observed bytes. */
 export interface TargetHistoryReview extends UnfinishedTargetOperation {
     readonly action: "continue" | "abort";
@@ -66,20 +73,23 @@ export async function findTargetHistoryBlocker(
     result: TargetHistoryResult,
 ): Promise<TargetHistoryBlocker | undefined> {
     const git = executor.deriveFor(root);
-    if (action === "continue" && (await git.run(["ls-files", "-u", "-z"])).length)
-        return { reason: "conflicts" };
-    /** Whether Git is in the middle of something else than this very commit. */
-    const foreign = async (file: string, kind?: TargetOperationRecord["kind"]) => {
-        const commit = await readFile(path.join(gitDir, file), "utf8").catch(() => undefined);
-        return commit !== undefined && !(kind === pending.kind && commit.trim() === pending.commit);
-    };
+    // Resolving them would not help on another commit.
     if (
-        ["rebase-merge", "rebase-apply", "sequencer"].some((folder) =>
-            existsSync(path.join(gitDir, folder)),
+        action === "continue" &&
+        !result.movedFrom &&
+        (await git.run(["ls-files", "-u", "-z"])).length
+    )
+        return { reason: "conflicts" };
+    // Only a Revert into a changelist leaves its own commit here; a cherry-pick leaves nothing.
+    const reverting = await readFile(path.join(gitDir, "REVERT_HEAD"), "utf8").catch(
+        () => undefined,
+    );
+    if (
+        ["rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD"].some(
+            (name) => existsSync(path.join(gitDir, name)),
         ) ||
-        (await foreign("MERGE_HEAD")) ||
-        (await foreign("CHERRY_PICK_HEAD", "cherryPick")) ||
-        (await foreign("REVERT_HEAD", "revert"))
+        (reverting !== undefined &&
+            !(pending.kind === "revert" && reverting.trim() === pending.commit))
     )
         return { reason: "operation" };
     const lock = path.resolve(
@@ -97,6 +107,7 @@ export function refusedTargetHistory(id: string, error: unknown): TargetHistoryR
         outcome: error instanceof RepositoryLockBusyError ? "busy" : "appliedNeedsReview",
         reason: getErrorMessage(error),
         ...(error instanceof ChangedMeanwhileError ? { changed: true } : {}),
+        ...(error instanceof HeadMovedError ? { movedFrom: error.headBefore } : {}),
     };
 }
 
@@ -118,7 +129,11 @@ export async function captureTargetHistoryReview(
             expectedPhase: pending.phase,
             kind: pending.kind,
         };
-        if (!["cherryPick", "revert"].includes(pending.kind))
+        // A review after completing was chosen can be neither completed nor discarded.
+        if (
+            !["cherryPick", "revert"].includes(pending.kind) ||
+            (pending.phase === "reviewRequired" && pending.completion)
+        )
             throw new PendingTargetOperationKindError(expected);
         const git = executor.deriveFor(persistence.root);
         return await git.runWithinMutationGate(async () => {
@@ -127,7 +142,9 @@ export async function captureTargetHistoryReview(
                 expectedExitCodes: [0, 1],
             });
             if (head.stdout.toString("utf8").trim() !== pending.headBefore)
-                throw new PendingTargetOperationKindError(expected);
+                throw new PendingTargetOperationKindError(expected, {
+                    cause: new HeadMovedError(pending.headBefore),
+                });
             try {
                 const saved = await persistence.loadTargetOperationEvidence(pending.evidenceHash);
                 const paths = saved.paths.map((entry) => entry.path);

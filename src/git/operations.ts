@@ -431,19 +431,32 @@ export class GitOps {
             return handled(refusedTargetHistory(error.operation.id, error.cause));
         }
         if (!review) return { status: "noPending" };
-        // From any other phase an operation can never be completed, only discarded or closed.
-        if (!["conflicted", "gitApplied", "ownershipPublished"].includes(review.expectedPhase)) {
-            action = "abort";
+        // With open conflicts both steps are possible. Later an operation can only be completed, and
+        // from any other phase only discarded or closed.
+        if (review.expectedPhase !== "conflicted") {
+            action = ["gitApplied", "ownershipPublished"].includes(review.expectedPhase)
+                ? "continue"
+                : "abort";
             review = { ...review, action };
         }
         const answer = await confirm(review);
         if (answer === "close") return { status: "close", operation: review };
         if (!answer) return { status: "cancelled", id: review.id };
-        return handled(
-            await (action === "continue"
-                ? continueReviewedTargetHistoryOperation(git, persistence, store, review)
-                : abortReviewedTargetHistoryOperation(git, persistence, store, review)),
+        if (action === "abort")
+            return handled(
+                await abortReviewedTargetHistoryOperation(git, persistence, store, review),
+            );
+        const result = await continueReviewedTargetHistoryOperation(
+            git,
+            persistence,
+            store,
+            review,
         );
+        // Completing it ended in a review instead of an error, so ask at once what is left to do.
+        const now = store.get(directories.root).pendingTargetOperation;
+        if (!result.reason && now?.id === result.id && now.phase === "reviewRequired")
+            return this.controlTargetHistory(root, store, "abort", confirm);
+        return handled(result);
     }
     /**
      * Closes an operation nothing can finish, once no other one runs; Git and files stay as they are.
