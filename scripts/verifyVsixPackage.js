@@ -8,7 +8,7 @@ const JSZip = require("jszip");
 const { listFiles: vsceListFiles, PackageManager } = require("@vscode/vsce");
 
 const DEFAULT_CWD = path.resolve(__dirname, "..");
-const MAX_COMPRESSED_BYTES = 2.5 * 1024 * 1024;
+const MAX_COMPRESSED_BYTES = 3 * 1024 * 1024;
 // The complete 0.44.3 payload, including all static locales and the working-tree diff panel's
 // own webview bundle, measures 8.79 MiB (9,216,463 bytes). Checkout and Update and Compare with
 // Current add about 0.16 MiB more to the shared bundles.
