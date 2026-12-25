@@ -3,7 +3,8 @@ import { createElement } from "react";
 import type { Branch, GitWorktree } from "../../../types";
 import {
     isBranchAction,
-    type BranchAction,
+    isBranchViewAction,
+    type BranchMenuAction,
     type WorktreeAction,
 } from "../../protocol/commitGraphTypes";
 import type { MenuItem } from "../shared/components/ContextMenu";
@@ -17,30 +18,35 @@ type SeparatorAction = `sep-${string}`;
 /** Row action that only opens the tracked-branch submenu; it is never selected itself. */
 const TRACKED_BRANCH_ACTION = "trackedBranch";
 /** Tracked-branch submenu actions, which act on the selected local branch's upstream. */
-type UpstreamBranchAction = `upstream:${BranchAction}`;
+type UpstreamBranchAction = `upstream:${BranchMenuAction}`;
 /** Menu entry whose executable actions are limited to `A`, with typed separators and submenu rows. */
 type MenuEntry<A extends string> = Omit<MenuItem, "action" | "children"> & {
     action: A | SeparatorAction;
     children?: MenuEntry<UpstreamBranchAction>[];
 };
 /** Branch menu entry type that allows separators without widening executable actions. */
-type BranchMenuItem = MenuEntry<BranchAction | typeof TRACKED_BRANCH_ACTION | "deleteBranches">;
+type BranchMenuItem = MenuEntry<BranchMenuAction | typeof TRACKED_BRANCH_ACTION | "deleteBranches">;
 /** Worktree menu entry type that allows separators without widening executable actions. */
 type WorktreeMenuItem = Omit<MenuItem, "action"> & { action: WorktreeAction | SeparatorAction };
 
 const UPSTREAM_ACTION_PREFIX = "upstream:";
 
 /** Reads the branch action a tracked-branch submenu row carries, or `undefined` for other rows. */
-export function parseUpstreamBranchAction(action: string): BranchAction | undefined {
+export function parseUpstreamBranchAction(action: string): BranchMenuAction | undefined {
     if (!action.startsWith(UPSTREAM_ACTION_PREFIX)) return undefined;
     const value = action.slice(UPSTREAM_ACTION_PREFIX.length);
-    return isBranchAction(value) ? value : undefined;
+    return isBranchAction(value) || isBranchViewAction(value) ? value : undefined;
 }
 
 /** Inputs beyond the selected branch that shape its menu. */
 export interface BranchMenuOptions {
     /** Remote-tracking branch the selected local branch tracks, when it is in the branch list. */
     upstream?: Branch;
+    /**
+     * Looks up a local branch by name, so a remote branch's menu knows which local branch Checkout
+     * and Update would use. Without it, that row is offered and the host decides.
+     */
+    localBranch?: (name: string) => Branch | undefined;
     /** Platform used for shortcut labels and keys; defaults to the webview's platform. */
     isMac?: boolean;
 }
@@ -143,6 +149,11 @@ function composeGroups<A extends string>(groups: readonly MenuEntry<A>[][]): Men
     return items;
 }
 
+/** Whether a local branch is checked out in a worktree other than this window's. */
+function isCheckedOutElsewhere(branch: Branch): boolean {
+    return branch.isCheckedOutInWorktree === true && branch.isCurrentWorktree !== true;
+}
+
 /** The local name a remote branch checks out as, matching the host's checkout rule. */
 function remoteLocalName(remote: Branch): string {
     const prefix = remote.remote ? `${remote.remote}/` : undefined;
@@ -204,13 +215,21 @@ function getRemoteBranchMenuItems<A extends string>(
     remote: Branch,
     currentBranchName: string,
     isMac: boolean,
-    action: (value: BranchAction) => A,
+    action: (value: BranchMenuAction) => A,
+    localBranch?: BranchMenuOptions["localBranch"],
 ): MenuEntry<A>[] {
     const current = quoted(currentBranchName);
     const selected = quoted(remote.name);
     // Checkout resolves a remote branch to the local branch of the same name, so for the current
     // branch's own remote these rows would only check out what is already checked out.
     const checksOutCurrent = remoteLocalName(remote) === currentBranchName;
+    // Checkout and Update updates that same-name local branch from this remote branch, so it is
+    // offered only when the local branch is missing or tracks exactly this remote branch, and is
+    // not checked out in another worktree.
+    const local = localBranch?.(remoteLocalName(remote));
+    const canCheckoutAndUpdate =
+        !checksOutCurrent &&
+        (!local || (local.upstream === remote.name && !isCheckedOutElsewhere(local)));
     const checkoutGroup: MenuEntry<A>[] = [
         ...(checksOutCurrent
             ? []
@@ -227,8 +246,15 @@ function getRemoteBranchMenuItems<A extends string>(
                       action: action("checkoutAndRebase"),
                   },
               ]),
+        ...(canCheckoutAndUpdate
+            ? [{ label: t("branch.menu.checkoutAndUpdate"), action: action("checkoutAndUpdate") }]
+            : []),
     ];
     const compareGroup: MenuEntry<A>[] = [
+        {
+            label: t("branch.menu.compareWith", { branch: current }),
+            action: action("compareWithCurrent"),
+        },
         {
             label: t("branch.menu.showDiffWithWorkingTree"),
             action: action("showDiffWithWorkingTree"),
@@ -250,7 +276,16 @@ function getRemoteBranchMenuItems<A extends string>(
             action: action("createWorktreeFromBranch"),
         },
     ];
-    const pullGroup: MenuEntry<A>[] = [];
+    const pullGroup: MenuEntry<A>[] = [
+        {
+            label: t("branch.menu.pullIntoUsingRebase", { branch: current }),
+            action: action("pullIntoCurrentWithRebase"),
+        },
+        {
+            label: t("branch.menu.pullIntoUsingMerge", { branch: current }),
+            action: action("pullIntoCurrentWithMerge"),
+        },
+    ];
     const deleteGroup: MenuEntry<A>[] = [
         {
             label: t("branch.menu.delete"),
@@ -278,7 +313,7 @@ function getRemoteBranchMenuItems<A extends string>(
  * and delete; a branch checked out in another worktree offers Open Worktree in the worktree slot
  * and cannot be renamed or deleted here. A local branch whose upstream is in the branch list gets
  * a tracked-branch submenu with that remote branch's menu. Labels are localized while action IDs
- * stay aligned with the extension protocol's `BranchAction` union so the extension host can
+ * stay aligned with the extension protocol's `BranchMenuAction` union so the extension host can
  * safely switch on them.
  */
 export function getBranchMenuItems(
@@ -288,7 +323,13 @@ export function getBranchMenuItems(
 ): BranchMenuItem[] {
     const isMac = options.isMac ?? isMacWebview;
     if (branch.isRemote) {
-        return getRemoteBranchMenuItems(branch, currentBranchName, isMac, (action) => action);
+        return getRemoteBranchMenuItems(
+            branch,
+            currentBranchName,
+            isMac,
+            (action) => action,
+            options.localBranch,
+        );
     }
 
     const current = quoted(currentBranchName);
@@ -304,6 +345,7 @@ export function getBranchMenuItems(
                       currentBranchName,
                       isMac,
                       (action): UpstreamBranchAction => `${UPSTREAM_ACTION_PREFIX}${action}`,
+                      options.localBranch,
                   ),
               },
           ]
@@ -337,10 +379,9 @@ export function getBranchMenuItems(
         ]);
     }
 
-    const isCheckedOutElsewhere =
-        branch.isCheckedOutInWorktree === true && branch.isCurrentWorktree !== true;
+    const checkedOutElsewhere = isCheckedOutElsewhere(branch);
     const worktreeGroup: BranchMenuItem[] =
-        isCheckedOutElsewhere && branch.worktreePath
+        checkedOutElsewhere && branch.worktreePath
             ? [{ label: t("branch.menu.openWorktree"), action: "openWorktree" }]
             : !branch.isCheckedOutInWorktree
               ? [
@@ -350,7 +391,7 @@ export function getBranchMenuItems(
                     },
                 ]
               : [];
-    const mutationGroup: BranchMenuItem[] = isCheckedOutElsewhere
+    const mutationGroup: BranchMenuItem[] = checkedOutElsewhere
         ? []
         : [
               renameItem,
@@ -368,8 +409,13 @@ export function getBranchMenuItems(
             label: t("branch.menu.checkoutAndRebase", { branch: current }),
             action: "checkoutAndRebase",
         },
+        // Updating needs the upstream ref, and a branch checked out elsewhere cannot be checked out.
+        ...(upstream && !checkedOutElsewhere
+            ? [{ label: t("branch.menu.checkoutAndUpdate"), action: "checkoutAndUpdate" as const }]
+            : []),
     ];
     const compareGroup: BranchMenuItem[] = [
+        { label: t("branch.menu.compareWith", { branch: current }), action: "compareWithCurrent" },
         { label: t("branch.menu.showDiffWithWorkingTree"), action: "showDiffWithWorkingTree" },
     ];
     const integrateGroup: BranchMenuItem[] = [

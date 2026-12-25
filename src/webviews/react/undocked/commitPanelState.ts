@@ -1,3 +1,4 @@
+import type { CommitCompareView } from "../../protocol/commitCompare";
 import type {
     AmendBranchCommitSummary,
     Branch,
@@ -66,7 +67,8 @@ export type GraphAction =
     | { type: "loadError"; clearCommits: boolean }
     | { type: "selectCommit"; hash: string }
     | { type: "selectBranch"; branch: string | null }
-    | { type: "setFilterText"; text: string };
+    | { type: "setFilterText"; text: string }
+    | { type: "setCompare"; compare: CommitCompareView | null };
 
 /**
  * Commit-panel slice owned by the undocked app, mirroring working-tree, stash,

@@ -146,6 +146,7 @@ describe("BranchColumn integration", () => {
                 selectedBranch={null}
                 onSelectBranch={onSelectBranch}
                 onBranchAction={onBranchAction}
+                onCompareWithCurrent={vi.fn()}
                 onDeleteBranches={onDeleteBranches}
                 onWorktreeAction={onWorktreeAction}
             />,

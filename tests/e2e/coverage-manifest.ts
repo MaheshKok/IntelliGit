@@ -143,6 +143,24 @@ const COMMAND_ENTRIES = [
     },
     {
         kind: "command",
+        id: "intelligit.checkoutAndUpdate",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchCheckoutAndUpdate.spec.ts",
+    },
+    {
+        kind: "command",
+        id: "intelligit.pullIntoCurrentWithRebase",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchPullIntoCurrent.spec.ts",
+    },
+    {
+        kind: "command",
+        id: "intelligit.pullIntoCurrentWithMerge",
+        mutating: true,
+        coveredBySpec: "tests/e2e/branchPullIntoCurrent.spec.ts",
+    },
+    {
+        kind: "command",
         id: "intelligit.rebaseCurrentOnto",
         mutating: true,
         notCovered: COMMAND_NOT_COVERED,
@@ -634,6 +652,10 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "filterText", mutating: false },
     { kind: "webview", id: "loadMore", mutating: false },
     { kind: "webview", id: "filterBranch", mutating: false },
+    // Read-only history view. Runtime scenario: tests/e2e/branchCompareWithCurrent.spec.ts.
+    { kind: "webview", id: "compareWithCurrent", mutating: false },
+    { kind: "webview", id: "swapCompare", mutating: false },
+    { kind: "webview", id: "closeCompare", mutating: false },
     { kind: "webview", id: "branchAction", mutating: true, coveredBy: "branch-checkout" },
     { kind: "webview", id: "deleteBranches", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },

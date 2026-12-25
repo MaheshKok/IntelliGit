@@ -27,6 +27,17 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
+import {
+    readCommitGraphState,
+    readCommitsByObjectId,
+    readRangeLog,
+    readSymmetricDifference,
+    resolveCommitObjectId,
+    writeCommitGraph,
+    type CommitGraphState,
+    type RangeLogOptions,
+    type SymmetricDifferenceRead,
+} from "./commitRange";
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
@@ -103,7 +114,14 @@ import {
     type PullUpdateOptions,
     type PullUpdatePreparation,
     type PullUpdateResult,
+    type PullUpdateSource,
 } from "./updateWithLocalChanges";
+import {
+    createTrackingBranchWithinGate,
+    fastForwardAndCheckoutWithinGate,
+    type CreateTrackingBranchResult,
+    type FastForwardCheckoutResult,
+} from "./checkoutAndUpdate";
 
 type BranchRow = [
     refname: string,
@@ -784,6 +802,34 @@ export class GitOps {
         }
         const result = await this.executor.run(args);
         return parseCommitLog(result);
+    }
+    /** Resolves a full ref name or `HEAD` to its commit, or `undefined` when the ref is gone. */
+    resolveCommitObjectId(ref: string): Promise<string | undefined> {
+        return resolveCommitObjectId(this.executor, ref);
+    }
+    /** Reads one page of the commits `include` has and `exclude` lacks. */
+    getRangeLog(include: string, exclude: string, options: RangeLogOptions): Promise<Commit[]> {
+        return readRangeLog(this.executor, include, exclude, options);
+    }
+    /** Reads the listed commits in the listed order. */
+    getCommitsByObjectId(ids: readonly string[], signal?: AbortSignal): Promise<Commit[]> {
+        return readCommitsByObjectId(this.executor, ids, signal);
+    }
+    /** Lists the commits unique to each side of `left...right` in one walk. */
+    getSymmetricDifference(
+        left: string,
+        right: string,
+        options?: { signal?: AbortSignal; limit?: number },
+    ): Promise<SymmetricDifferenceRead> {
+        return readSymmetricDifference(this.executor, left, right, options);
+    }
+    /** Whether this repository has a commit-graph file Git can use. */
+    readCommitGraphState(): Promise<CommitGraphState> {
+        return readCommitGraphState(this.executor);
+    }
+    /** Writes a commit-graph file for every reachable commit. */
+    writeCommitGraph(): Promise<void> {
+        return writeCommitGraph(this.executor);
     }
     /**
      * Lists commits reachable from local branches but not from any remote-tracking ref.
@@ -1470,9 +1516,12 @@ export class GitOps {
         return this.executor.run(["pull", "--rebase"]);
     }
 
-    /** Captures read-only repository ownership and prerequisites before asking to save local work. */
-    async preparePullWithLocalChanges(): Promise<PullUpdatePreparation> {
-        return preparePullUpdate((args) => this.executor.run(args));
+    /**
+     * Captures read-only repository ownership and prerequisites before asking to save local work.
+     * A source other than the upstream lets a branch without one pass the preflight.
+     */
+    async preparePullWithLocalChanges(source?: PullUpdateSource): Promise<PullUpdatePreparation> {
+        return preparePullUpdate((args) => this.executor.run(args), source);
     }
 
     /**
@@ -1481,6 +1530,35 @@ export class GitOps {
      */
     async pullPreservingLocalChanges(options: PullUpdateOptions): Promise<PullUpdateResult> {
         return this.executor.runWithinMutationGate((run) => pullUpdateWithinGate(run, options));
+    }
+
+    /**
+     * Fast-forwards a local branch that is checked out nowhere to an already fetched tip, then
+     * checks it out, all under one mutation gate so the working tree is rewritten only once.
+     * A diverged or ahead branch is checked out unchanged and its relation is returned.
+     */
+    async fastForwardAndCheckout(
+        branch: string,
+        fetchedTip: string,
+    ): Promise<FastForwardCheckoutResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            fastForwardAndCheckoutWithinGate(run, { branch, fetchedTip }),
+        );
+    }
+
+    /**
+     * Creates a local branch at an already fetched tip, sets it to track `remote`/`remoteBranch`,
+     * and checks it out, all under one mutation gate.
+     */
+    async createTrackingBranch(request: {
+        branch: string;
+        fetchedTip: string;
+        remote: string;
+        remoteBranch: string;
+    }): Promise<CreateTrackingBranchResult> {
+        return this.executor.runWithinMutationGate((run) =>
+            createTrackingBranchWithinGate(run, request),
+        );
     }
 
     /**

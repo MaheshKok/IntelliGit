@@ -2456,3 +2456,40 @@ describe("Deleting a branch on the server (#563)", () => {
         expect(git(mine, "rev-parse", "refs/heads/develop")).toBe(deleted);
     });
 });
+
+describe("Merging a branch of the graph into the current one", () => {
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    it.each([
+        ["a local branch", "feature", "refs/heads/feature", "branch 'feature'"],
+        [
+            "a remote branch",
+            "origin/feature",
+            "refs/remotes/origin/feature",
+            "remote-tracking branch 'origin/feature'",
+        ],
+        [
+            "a branch with a tag of its name",
+            "feature",
+            "refs/heads/feature",
+            "branch 'heads/feature'",
+        ],
+    ])("merges %s and names it as Git does", async (kind, name, ref, named) => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        if (kind.includes("tag")) git(mine, "tag", "feature", "origin/develop");
+        const before = git(mine, "rev-parse", "main");
+
+        await views[0].send(rowClick(views[0], "branchAction", "mergeIntoCurrent", mine, name));
+        await vi.waitFor(() => expect(host.notices.join("\n")).toContain(`Merged ${name}`), {
+            timeout: LONGEST_WAIT_MS,
+        });
+
+        expect(git(mine, "log", "-1", "--format=%P").split(" ")).toEqual([
+            before,
+            git(mine, "rev-parse", ref),
+        ]);
+        expect(git(mine, "log", "-1", "--format=%s")).toContain(`Merge ${named}`);
+    });
+});

@@ -5,6 +5,7 @@
 import path from "node:path";
 import * as vscode from "vscode";
 import { runMergeCommand } from "./mergeCommand";
+import { runCheckoutAndUpdate, runPullIntoCurrent, type BranchSyncDeps } from "./branchSyncActions";
 import { GitExecutor } from "../git/executor";
 import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
 import { branchRevision } from "../git/branchRefs";
@@ -563,7 +564,9 @@ async function deleteSingleBranch(
  * Creates the branch tree command handlers registered by repository activation.
  *
  * The returned entries wire `intelligit.checkout`, `intelligit.newBranchFrom`,
- * `intelligit.checkoutAndRebase`, `intelligit.rebaseCurrentOnto`,
+ * `intelligit.checkoutAndRebase`, `intelligit.checkoutAndUpdate`,
+ * `intelligit.pullIntoCurrentWithRebase`, `intelligit.pullIntoCurrentWithMerge`,
+ * `intelligit.rebaseCurrentOnto`,
  * `intelligit.mergeIntoCurrent`, `intelligit.updateBranch`, `intelligit.pushBranch`,
  * `intelligit.renameBranch`, `intelligit.deleteBranch`, and the read-only
  * `intelligit.showDiffWithWorkingTree`. Handlers require a branch payload from the branch view and
@@ -588,6 +591,17 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
     const refreshRepository = async (): Promise<void> => {
         if (deps.refreshRepository) await deps.refreshRepository();
         else await vscode.commands.executeCommand("intelligit.refresh");
+    };
+
+    const syncDeps: BranchSyncDeps = {
+        executor,
+        gitOps,
+        getCurrentBranchName,
+        getCurrentBranches,
+        openConflictSession,
+        refreshConflictUi,
+        refreshRepository,
+        openWorktree: promptAndOpenWorktree,
     };
 
     /** Runs the prompt/service flow for branch-originated worktree creation commands. */
@@ -740,6 +754,18 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             },
         },
         {
+            id: "intelligit.checkoutAndUpdate",
+            handler: (item) => runCheckoutAndUpdate(syncDeps, item.branch),
+        },
+        {
+            id: "intelligit.pullIntoCurrentWithRebase",
+            handler: (item) => runPullIntoCurrent(syncDeps, item.branch, "rebase"),
+        },
+        {
+            id: "intelligit.pullIntoCurrentWithMerge",
+            handler: (item) => runPullIntoCurrent(syncDeps, item.branch, "merge"),
+        },
+        {
             id: "intelligit.rebaseCurrentOnto",
             handler: async (item) => {
                 const branch = item.branch;
@@ -776,7 +802,16 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 if (!validateBranchArg(name)) return;
                 await runMergeCommand(name, gitOps, {
                     targetBranch: getCurrentBranchName() || undefined,
-                    merge: () => executor.run(["merge", branchRevision(branch)]),
+                    merge: async () => {
+                        // Git writes the name it is given into the merge message and the conflict
+                        // markers, so it gets the shortest one that still means only this branch.
+                        const shortName = await executor.run([
+                            "rev-parse",
+                            "--abbrev-ref=strict",
+                            branchRevision(branch),
+                        ]);
+                        return executor.run(["merge", shortName.trim()]);
+                    },
                     refresh: refreshRepository,
                     refreshConflicts: refreshConflictUi,
                     openConflictSession,

@@ -53,6 +53,7 @@ import type {
     UnifiedOutbound,
 } from "../protocol/undockedMessages";
 import { useRebaseDialogController } from "./shared/hooks/useRebaseDialogController";
+import type { CommitCompareView } from "../protocol/commitCompare";
 
 // --- Helpers ----------------------------------------------------------------
 
@@ -83,6 +84,8 @@ interface GraphState {
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
+    /** The open "Compare with Current", or `null`. */
+    compare: CommitCompareView | null;
 }
 
 const initialGraphState: GraphState = {
@@ -100,6 +103,7 @@ const initialGraphState: GraphState = {
     commitChecks: new Map(),
     commitChecksEnabled: true,
     showCiColumn: false,
+    compare: null,
 };
 
 function graphReducer(state: GraphState, action: GraphAction): GraphState {
@@ -171,6 +175,8 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
+        case "setCompare":
+            return { ...state, compare: action.compare };
         default: {
             const exhaustive: never = action;
             return exhaustive;
@@ -242,6 +248,7 @@ function App(): React.ReactElement {
         commitChecks,
         commitChecksEnabled,
         showCiColumn,
+        compare,
     } = graphState;
     const loadingMore = useRef(false);
     const currentBranch = useMemo(
@@ -636,6 +643,10 @@ function App(): React.ReactElement {
                 handleLoadMore={actions.handleLoadMore}
                 handleSelectBranch={actions.handleSelectBranch}
                 handleBranchAction={actions.handleBranchAction}
+                compare={compare}
+                handleCompareWithCurrent={actions.handleCompareWithCurrent}
+                handleSwapCompare={actions.handleSwapCompare}
+                handleCloseCompare={actions.handleCloseCompare}
                 handleDeleteBranches={actions.handleDeleteBranches}
                 handleWorktreeAction={actions.handleWorktreeAction}
                 handleCommitAction={actions.handleCommitAction}

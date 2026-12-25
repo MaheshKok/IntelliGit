@@ -95,6 +95,8 @@ import type { CredentialStore } from "../services/commitChecks/credentialStore";
 import type { CommitChecksProvider, HostMap } from "../services/commitChecks/types";
 import { runGitOperationFromPanel, type CommitPanelGitOperation } from "./commitPanelActions";
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
+import { CommitCompareController } from "./commitCompareSession";
+import { startAsync } from "../utils/concurrency";
 
 /**
  * Hosts the commit graph webview used by the bottom panel and sidebar graph views.
@@ -122,6 +124,16 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     private loadingMore = false;
     private requestSeq = 0;
     private readonly PAGE_SIZE = 500;
+    /** "Compare with Current": while active, the graph's pages are the compared commits. */
+    private readonly compare = new CommitCompareController({
+        git: () => this.gitOps,
+        branches: () => this.branches,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
+    });
 
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
@@ -490,6 +502,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         });
                         await this.iconTheme.initIconThemeData();
                         await this.sendBranches();
+                        this.compare.repost();
                         await this.loadInitial();
                         this.postCommitDetailState();
                         if (this.view === webviewView) {
@@ -508,6 +521,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         break;
                     case "filterBranch":
                         this.currentBranch = this.assertNullableString(msg.branch, "branch");
+                        this.compare.leave();
                         this.commitCheckDemandSeq += 1;
                         this.filterText = "";
                         this._onBranchFilterChanged.fire(this.currentBranch);
@@ -525,6 +539,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "deleteBranches":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onDeleteBranches.fire(this.assertBranchSelection(msg));
+                        break;
+                    case "compareWithCurrent":
+                    case "swapCompare":
+                    case "closeCompare":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
+                        await this.compare.handleMessage(msg);
                         break;
                     case "worktreeAction":
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
@@ -783,6 +803,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.branches = branches;
         this.worktrees = worktrees;
         this.branchesRepoKey = repoKey;
+        this.compare.branchesChanged();
         // Cache-only until a view exists. `sendBranches` is asynchronous and this call does not
         // await it, so without this guard a call made before `resolveWebviewView` still posts --
         // the await lets the view attach first, and the `ready` handler then posts the identical
@@ -813,6 +834,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     async filterByBranch(branch: string | null): Promise<void> {
         this.commitCheckDemandSeq += 1;
+        this.compare.leave();
         this.currentBranch = branch;
         this.filterText = "";
         this.postToWebview({ type: "setSelectedBranch", branch });
@@ -843,6 +865,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.requestSeq += 1;
         this.currentBranch = null;
         this.filterText = "";
+        this.compare.reset();
         this.commitChecks.clearProviderResolution();
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
@@ -981,14 +1004,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         // it from the rows it opened on, not from the commit detail, which arrives separately.
         const pageRepoKey = this.rowsRepoKey();
         try {
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    historyFilterRevision(this.branches, this.currentBranch),
-                    this.filterText || undefined,
-                    0,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(0),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId === this.requestSeq && shouldContinue()) {
                 this.offset = commits.length;
@@ -997,7 +1015,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 this.postToWebview({
                     type: "loadCommits",
                     commits,
-                    hasMore: commits.length >= this.PAGE_SIZE,
+                    hasMore,
                     append: false,
                     unpushedHashes,
                     ...(pageRepoKey !== undefined && { repoKey: pageRepoKey }),
@@ -1027,14 +1045,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {
-            const [commits, unpushedHashes] = await Promise.all([
-                this.gitOps.getLog(
-                    this.PAGE_SIZE,
-                    historyFilterRevision(this.branches, this.currentBranch),
-                    this.filterText || undefined,
-                    this.offset,
-                ),
-                this.gitOps.getUnpushedCommitHashes(),
+            const [{ commits, hasMore }, unpushedHashes] = await Promise.all([
+                this.readPage(this.offset),
+                startAsync(() => this.gitOps.getUnpushedCommitHashes()),
             ]);
             if (requestId === this.requestSeq) {
                 this.offset += commits.length;
@@ -1042,7 +1055,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 this.postToWebview({
                     type: "loadCommits",
                     commits,
-                    hasMore: commits.length >= this.PAGE_SIZE,
+                    hasMore,
                     append: true,
                     unpushedHashes,
                 });
@@ -1060,6 +1073,18 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 this.loadingMore = false;
             }
         }
+    }
+
+    /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
+    private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
+        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
+            this.gitOps.getLog(
+                this.PAGE_SIZE,
+                historyFilterRevision(this.branches, this.currentBranch),
+                this.filterText || undefined,
+                offset,
+            ),
+        );
     }
 
     /**

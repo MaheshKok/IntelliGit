@@ -160,12 +160,20 @@ export class GitExecutor {
      * the gate; callers validate all arguments before entering this callback.
      */
     async runWithinMutationGate<T>(
-        operation: (run: (args: string[]) => Promise<string>) => Promise<T>,
+        operation: (
+            run: (
+                args: string[],
+                options?: Pick<GitBinaryRunOptions, "expectedExitCodes">,
+            ) => Promise<string>,
+        ) => Promise<T>,
     ): Promise<T> {
         const repoRoot = this.repoRoot;
         const ungated = new GitExecutor(repoRoot, undefined, { ...this.defaultEnv });
-        const run = async (args: string[]): Promise<string> => {
-            const output = (await ungated.runBinary(args)).stdout.toString("utf8");
+        const run = async (
+            args: string[],
+            options: Pick<GitBinaryRunOptions, "expectedExitCodes"> = {},
+        ): Promise<string> => {
+            const output = (await ungated.runBinary(args, options)).stdout.toString("utf8");
             notifyGitSuccessSafely(args);
             return output;
         };

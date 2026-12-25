@@ -10,6 +10,7 @@ import type { Branch } from "../../../types";
 import type {
     BranchAction,
     BranchActionTarget,
+    BranchRef,
     CommitAction,
     WorktreeAction,
 } from "../../protocol/commitGraphTypes";
@@ -58,6 +59,9 @@ export interface UndockedActions {
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    handleCompareWithCurrent: (branch: BranchRef) => void;
+    handleSwapCompare: () => void;
+    handleCloseCompare: () => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -134,6 +138,32 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         vscode.postMessage({ type: "filterBranch", branch: name });
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
+
+    const handleCompareWithCurrent = useCallback(
+        (branch: BranchRef) => {
+            if (!selectedRepositoryRoot) return;
+            loadingMore.current = false;
+            vscode.postMessage({
+                type: "compareWithCurrent",
+                branchName: branch.name,
+                isRemote: branch.isRemote,
+                repositoryRoot: selectedRepositoryRoot,
+            });
+        },
+        [loadingMore, selectedRepositoryRoot],
+    );
+
+    const handleSwapCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
+        loadingMore.current = false;
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [loadingMore, selectedRepositoryRoot]);
+
+    const handleCloseCompare = useCallback(() => {
+        if (!selectedRepositoryRoot) return;
+        loadingMore.current = false;
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: selectedRepositoryRoot });
+    }, [loadingMore, selectedRepositoryRoot]);
 
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget) => {
@@ -351,6 +381,9 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
+        handleCompareWithCurrent,
+        handleSwapCompare,
+        handleCloseCompare,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,

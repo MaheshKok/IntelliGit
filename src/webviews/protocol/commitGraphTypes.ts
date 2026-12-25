@@ -41,6 +41,7 @@ import type {
     PreviewCiLogMessage,
     RequestCommitCiDetailMessage,
 } from "./commitCiMessages";
+import type { CommitCompareInbound, CommitCompareOutbound } from "./commitCompare";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
 // `src/git/**` directly, which the webview architecture rule forbids. The protocol layer is the
@@ -64,6 +65,9 @@ export const BRANCH_ACTION_VALUES = [
     "checkout",
     "newBranchFrom",
     "checkoutAndRebase",
+    "checkoutAndUpdate",
+    "pullIntoCurrentWithRebase",
+    "pullIntoCurrentWithMerge",
     "showDiffWithWorkingTree",
     "rebaseCurrentOnto",
     "mergeIntoCurrent",
@@ -134,6 +138,23 @@ export type WorktreeAction = (typeof WORKTREE_ACTION_VALUES)[number];
  */
 export function isBranchAction(value: string): value is BranchAction {
     return BRANCH_ACTION_VALUES.includes(value as BranchAction);
+}
+
+/**
+ * Branch menu actions that change what the graph shows instead of running a command. The graph's
+ * own host handles them through dedicated messages, so they never become `intelligit.*` commands.
+ */
+const BRANCH_VIEW_ACTION_VALUES = ["compareWithCurrent"] as const;
+
+/** A branch menu action handled by the graph host itself; see {@link BRANCH_VIEW_ACTION_VALUES}. */
+export type BranchViewAction = (typeof BRANCH_VIEW_ACTION_VALUES)[number];
+
+/** Every action a branch menu row can carry: a command-backed or a view action. */
+export type BranchMenuAction = BranchAction | BranchViewAction;
+
+/** Narrows a menu action string to an action the graph host handles itself. */
+export function isBranchViewAction(value: string): value is BranchViewAction {
+    return BRANCH_VIEW_ACTION_VALUES.includes(value as BranchViewAction);
 }
 
 /**
@@ -308,7 +329,8 @@ export type CommitGraphOutbound =
     | CancelCiBisectMessage
     | OpenCommitChecksSettingsMessage
     | OpenCommitInChecksMessage
-    | FindCiBreakInChecksMessage;
+    | FindCiBreakInChecksMessage
+    | CommitCompareOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
 export type ReviewPromptDecision = "rated" | "declined" | "later";
@@ -500,4 +522,5 @@ export type CommitGraphInbound =
     | ChangedSinceGreenMessage
     | CiBisectProgressMessage
     | CiBisectResultMessage
-    | OpenChecksTabMessage;
+    | OpenChecksTabMessage
+    | CommitCompareInbound;

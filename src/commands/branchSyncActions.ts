@@ -1,0 +1,417 @@
+// Branch actions that fetch one remote branch and then integrate it: Checkout and Update, and
+// Pull into the current branch Using Rebase or Merge. Both reuse the Pull transaction for every
+// step that can meet local changes or conflicts, and refresh the views once, at the end.
+
+import * as vscode from "vscode";
+import type {
+    CreateTrackingBranchResult,
+    FastForwardCheckoutResult,
+} from "../git/checkoutAndUpdate";
+import type { GitExecutor } from "../git/executor";
+import type { GitOps } from "../git/operations";
+import type { PullUpdateStrategy } from "../git/updateWithLocalChanges";
+import type { Branch } from "../types";
+import { getErrorMessage } from "../utils/errors";
+import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
+import {
+    runWithNotificationProgress,
+    showTimedInformationMessage,
+    showTimedWarningMessage,
+} from "../utils/notifications";
+import {
+    checkoutBranch,
+    getLocalNameFromRemote,
+    resolveRemoteDeleteTarget,
+} from "../services/gitHelpers";
+import { pullFromPanel, type PanelPullDeps } from "../views/commitPanelActions";
+import { rejectWhenOperationInProgress } from "./operationFence";
+
+/** Repository-bound services captured by the branch command registration. */
+export interface BranchSyncDeps {
+    executor: GitExecutor;
+    gitOps: GitOps;
+    getCurrentBranchName: () => string | undefined;
+    getCurrentBranches: () => Branch[];
+    openConflictSession: (labels: {
+        sourceBranch?: string;
+        targetBranch?: string;
+    }) => Promise<void>;
+    refreshConflictUi: () => Promise<void>;
+    refreshRepository: () => Promise<void>;
+    openWorktree: (branchName: string, worktreePath: string) => Promise<void>;
+}
+
+/** A remote branch named by its remote and its branch name on that remote. */
+interface RemoteBranchTarget {
+    remote: string;
+    remoteBranch: string;
+    /** Short remote-tracking name, such as `origin/feature`. */
+    trackingName: string;
+}
+
+/** What Checkout and Update must do for the selected row, decided from loaded branch data only. */
+export type CheckoutUpdatePlan =
+    | { kind: "update-current"; branch: string }
+    | { kind: "open-worktree"; branch: string; path: string }
+    | { kind: "update"; branch: string; upstream: RemoteBranchTarget }
+    | { kind: "create"; remoteRow: Branch; upstream: RemoteBranchTarget }
+    | { kind: "refused"; message: string };
+
+/** Splits a validated short remote-tracking name into its remote and branch. */
+function toRemoteTarget(branch: Branch): RemoteBranchTarget | undefined {
+    const target = resolveRemoteDeleteTarget(branch);
+    return target ? { ...target, trackingName: branch.name } : undefined;
+}
+
+/** Plans the update of a local branch from the remote-tracking branch it is configured to track. */
+function planLocal(
+    branch: Branch,
+    branches: Branch[],
+    currentName: string | undefined,
+): CheckoutUpdatePlan {
+    if (branch.isCurrent || branch.name === currentName) {
+        return { kind: "update-current", branch: branch.name };
+    }
+    if (branch.isCheckedOutInWorktree && !branch.isCurrentWorktree && branch.worktreePath) {
+        return { kind: "open-worktree", branch: branch.name, path: branch.worktreePath };
+    }
+    if (!branch.upstream) {
+        return {
+            kind: "refused",
+            message: vscode.l10n.t(
+                "'{branch}' does not track a remote branch, so there is nothing to update it from. Use Checkout instead.",
+                { branch: branch.name },
+            ),
+        };
+    }
+    const upstreamRow = branches.find(
+        (candidate) => candidate.isRemote && candidate.name === branch.upstream,
+    );
+    const upstream = upstreamRow ? toRemoteTarget(upstreamRow) : undefined;
+    if (!upstream) {
+        return {
+            kind: "refused",
+            message: vscode.l10n.t(
+                "The upstream branch {upstream} of '{branch}' no longer exists. Use Checkout instead.",
+                { upstream: branch.upstream, branch: branch.name },
+            ),
+        };
+    }
+    return { kind: "update", branch: branch.name, upstream };
+}
+
+/**
+ * Decides what Checkout and Update does for a branch row.
+ *
+ * A remote row checks out the local branch of the same name when that branch tracks it, and
+ * creates it otherwise. A same-name local branch that tracks something else is refused, because
+ * updating it from this remote branch would change what it tracks.
+ */
+export function planCheckoutAndUpdate(
+    selected: Branch,
+    branches: Branch[],
+    currentName: string | undefined,
+): CheckoutUpdatePlan {
+    if (!selected.isRemote) return planLocal(selected, branches, currentName);
+    const upstream = toRemoteTarget(selected);
+    if (!upstream) {
+        return {
+            kind: "refused",
+            message: vscode.l10n.t("unable to determine remote target for '{branch}'", {
+                branch: selected.name,
+            }),
+        };
+    }
+    const localName = getLocalNameFromRemote(selected.name);
+    const local = branches.find((candidate) => !candidate.isRemote && candidate.name === localName);
+    if (!local) return { kind: "create", remoteRow: selected, upstream };
+    if (local.upstream !== selected.name) {
+        return {
+            kind: "refused",
+            message: vscode.l10n.t(
+                "The local branch '{branch}' tracks another branch, not {upstream}. Use New Branch from {upstream} instead.",
+                { branch: local.name, upstream: selected.name },
+            ),
+        };
+    }
+    return planLocal(local, branches, currentName);
+}
+
+/** Pull dependencies bound to the captured repository; conflicts open with the given labels. */
+function pullDeps(deps: BranchSyncDeps, sourceLabel?: string): PanelPullDeps {
+    return {
+        gitOps: deps.gitOps,
+        refreshData: deps.refreshRepository,
+        fireWorkingTreeChanged: () => undefined,
+        openConflictSession: async (context) => {
+            await deps.openConflictSession({
+                sourceBranch: sourceLabel ?? context.upstream,
+                targetBranch: context.branch,
+            });
+            await deps.refreshConflictUi();
+        },
+    };
+}
+
+/**
+ * Offers a plain checkout after the fetch failed. The offer is not awaited by the command, so the
+ * operation fence is checked again when the user accepts it.
+ */
+function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknown): void {
+    const checkoutOnly = vscode.l10n.t("Checkout Only");
+    void vscode.window
+        .showErrorMessage(
+            vscode.l10n.t("Could not fetch {branch}, so nothing was changed: {message}", {
+                branch: selected.isRemote ? selected.name : (selected.upstream ?? selected.name),
+                message: getErrorMessage(error),
+            }),
+            checkoutOnly,
+        )
+        .then(async (choice) => {
+            if (choice !== checkoutOnly) return;
+            if (await rejectWhenOperationInProgress(deps.gitOps)) return;
+            const result = await checkoutBranch(selected, deps.getCurrentBranches(), deps.executor);
+            if (result.kind === "openWorktree") {
+                await deps.openWorktree(result.branch, result.path);
+                return;
+            }
+            showTimedInformationMessage(
+                vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
+            );
+            await deps.refreshRepository();
+        })
+        .then(undefined, (checkoutError: unknown) => {
+            void vscode.window.showErrorMessage(
+                vscode.l10n.t("Checkout failed: {message}", {
+                    message: getErrorMessage(checkoutError),
+                }),
+            );
+        });
+}
+
+/** Fetches one remote branch into a private ref and returns the fetched commit. */
+function fetchUpstream(deps: BranchSyncDeps, upstream: RemoteBranchTarget): Promise<string> {
+    return deps.gitOps.fetchRemoteBranch(
+        assertValidRemoteName(upstream.remote),
+        assertValidBranchName(upstream.remoteBranch, "remote branch name"),
+    );
+}
+
+/** One progress notification for the whole fetch-then-checkout, so toasts do not stack up. */
+function withCheckoutProgress<T>(branch: string, task: () => Promise<T>): Promise<T> {
+    return runWithNotificationProgress(
+        vscode.l10n.t("Checking out and updating {branch}...", { branch }),
+        task,
+    );
+}
+
+/** Reports the gated fast-forward and checkout, then integrates a diverged branch through Pull. */
+async function updateAndCheckout(
+    deps: BranchSyncDeps,
+    selected: Branch,
+    plan: Extract<CheckoutUpdatePlan, { kind: "update" }>,
+): Promise<void> {
+    const values = { branch: plan.branch, upstream: plan.upstream.trackingName };
+    const outcome = await withCheckoutProgress(
+        plan.branch,
+        async (): Promise<
+            { fetchError: unknown } | { fetchedTip: string; result: FastForwardCheckoutResult }
+        > => {
+            let fetchedTip: string;
+            try {
+                fetchedTip = await fetchUpstream(deps, plan.upstream);
+            } catch (fetchError) {
+                return { fetchError };
+            }
+            try {
+                return {
+                    fetchedTip,
+                    result: await deps.gitOps.fastForwardAndCheckout(plan.branch, fetchedTip),
+                };
+            } catch (error) {
+                return {
+                    fetchedTip,
+                    result: { kind: "failed", phase: "fast-forward", fastForwarded: false, error },
+                };
+            }
+        },
+    );
+    if ("fetchError" in outcome) {
+        offerCheckoutOnly(deps, selected, outcome.fetchError);
+        return;
+    }
+    const { fetchedTip, result } = outcome;
+    if (result.kind === "diverged") {
+        // Pull refuses to integrate unless this branch is still checked out and its upstream is
+        // still the fetched commit. It refreshes once when it runs; a refused or cancelled Pull
+        // still leaves a new checkout.
+        const pull = await pullFromPanel(pullDeps(deps, plan.upstream.trackingName), {
+            source: { kind: "fetchedUpstream", branch: plan.branch, tip: fetchedTip },
+        });
+        if (pull === "not-started") await deps.refreshRepository();
+        return;
+    }
+    if (result.kind === "checked-out") {
+        showTimedInformationMessage(
+            {
+                equal: vscode.l10n.t("Checked out {branch}. It is already up to date.", values),
+                "fast-forward": vscode.l10n.t(
+                    "Checked out {branch} and updated it from {upstream}.",
+                    values,
+                ),
+                ahead: vscode.l10n.t(
+                    "Checked out {branch}. It is ahead of {upstream}, so there was nothing to update.",
+                    values,
+                ),
+            }[result.relation],
+        );
+    } else if (result.kind === "refused") {
+        showTimedWarningMessage(
+            {
+                missing: vscode.l10n.t(
+                    "The selected branch is no longer available. Refresh the repository and try again.",
+                ),
+                "checked-out": vscode.l10n.t(
+                    "'{branch}' is checked out in a worktree, so Checkout and Update left it unchanged.",
+                    values,
+                ),
+                symbolic: vscode.l10n.t(
+                    "'{branch}' is a symbolic reference to another branch, so Checkout and Update left it unchanged.",
+                    values,
+                ),
+            }[result.reason],
+        );
+    } else {
+        const message = getErrorMessage(result.error);
+        void vscode.window.showErrorMessage(
+            result.fastForwarded
+                ? vscode.l10n.t(
+                      "{branch} was updated from {upstream}, but checking it out failed: {message}",
+                      { ...values, message },
+                  )
+                : vscode.l10n.t("Checkout and Update failed: {message}", { message }),
+        );
+    }
+    // The fetch already moved the remote-tracking branch, so every outcome refreshes once.
+    await deps.refreshRepository();
+}
+
+/**
+ * Fetches a remote branch that has no local branch yet, then creates the local branch at the
+ * fetched commit, makes it track the remote branch and checks it out.
+ */
+async function createAndCheckout(
+    deps: BranchSyncDeps,
+    plan: Extract<CheckoutUpdatePlan, { kind: "create" }>,
+): Promise<void> {
+    const branch = getLocalNameFromRemote(plan.remoteRow.name);
+    const outcome = await withCheckoutProgress(
+        branch,
+        async (): Promise<{ fetchError: unknown } | CreateTrackingBranchResult> => {
+            let fetchedTip: string;
+            try {
+                fetchedTip = await fetchUpstream(deps, plan.upstream);
+            } catch (fetchError) {
+                return { fetchError };
+            }
+            try {
+                return await deps.gitOps.createTrackingBranch({
+                    branch,
+                    fetchedTip,
+                    remote: plan.upstream.remote,
+                    remoteBranch: plan.upstream.remoteBranch,
+                });
+            } catch (error) {
+                return { kind: "failed", phase: "create", error };
+            }
+        },
+    );
+    if ("fetchError" in outcome) {
+        offerCheckoutOnly(deps, plan.remoteRow, outcome.fetchError);
+        return;
+    }
+    if (outcome.kind === "checked-out") {
+        showTimedInformationMessage(vscode.l10n.t("Checked out {branch}", { branch }));
+    } else {
+        const values = { branch, upstream: plan.upstream.trackingName };
+        const message = getErrorMessage(outcome.error);
+        void vscode.window.showErrorMessage(
+            {
+                create: vscode.l10n.t("Checkout failed: {message}", { message }),
+                track: vscode.l10n.t(
+                    "{branch} was created, but setting it to track {upstream} failed: {message}",
+                    { ...values, message },
+                ),
+                checkout: vscode.l10n.t(
+                    "{branch} was created to track {upstream}, but checking it out failed: {message}",
+                    { ...values, message },
+                ),
+            }[outcome.phase],
+        );
+    }
+    // The fetch can have moved the remote-tracking branch, and a failure can leave a new branch.
+    await deps.refreshRepository();
+}
+
+/**
+ * Checkout and Update: fetches only the selected branch's upstream, fast-forwards the local branch
+ * when it is behind, and checks it out once. A diverged branch is checked out and then rebased or
+ * merged through Pull with `intelligit.updateStrategy`; the current branch is simply pulled.
+ */
+export async function runCheckoutAndUpdate(
+    deps: BranchSyncDeps,
+    selected: Branch | undefined,
+): Promise<void> {
+    if (!selected) return;
+    const plan = planCheckoutAndUpdate(
+        selected,
+        deps.getCurrentBranches(),
+        deps.getCurrentBranchName(),
+    );
+    switch (plan.kind) {
+        case "update-current":
+            // Pull refuses if another branch was checked out since the branch list was read.
+            await pullFromPanel(pullDeps(deps), {
+                source: { kind: "upstream", branch: plan.branch },
+            });
+            return;
+        case "open-worktree":
+            await deps.openWorktree(plan.branch, plan.path);
+            return;
+        case "refused":
+            showTimedWarningMessage(plan.message);
+            return;
+        case "create":
+            await createAndCheckout(deps, plan);
+            return;
+        case "update":
+            await updateAndCheckout(deps, selected, plan);
+            return;
+    }
+}
+
+/**
+ * Pull into the current branch Using Rebase or Using Merge: fetches only the selected remote
+ * branch and integrates it with the strategy the menu item names, ignoring
+ * `intelligit.updateStrategy`. The current branch needs no upstream of its own.
+ */
+export async function runPullIntoCurrent(
+    deps: BranchSyncDeps,
+    selected: Branch | undefined,
+    strategy: PullUpdateStrategy,
+): Promise<void> {
+    if (!selected?.isRemote) return;
+    const target = toRemoteTarget(selected);
+    if (!target) {
+        void vscode.window.showErrorMessage(
+            vscode.l10n.t("unable to determine remote target for '{branch}'", {
+                branch: selected.name,
+            }),
+        );
+        return;
+    }
+    await pullFromPanel(pullDeps(deps, selected.name), {
+        source: { kind: "remoteBranch", remote: target.remote, branch: target.remoteBranch },
+        strategy,
+    });
+}

@@ -46,7 +46,10 @@ const LOCAL: Branch = {
 const REMOTE: Branch = { ...LOCAL, hash: "b".repeat(40), isRemote: true, remote: "origin" };
 
 function handlers() {
-    const run = vi.fn(async (_args: string[]) => "");
+    const run = vi.fn(async (args: string[]) =>
+        // Git shortens a full ref only as far as it stays unambiguous.
+        args[1] === "--abbrev-ref=strict" ? `${args[2].replace("refs/", "")}\n` : "",
+    );
     const executor = {
         run,
         runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) => task(run),
@@ -79,7 +82,7 @@ describe("branch commands on a remote branch a local branch shadows", () => {
     });
 
     it.each([
-        ["intelligit.mergeIntoCurrent", ["merge", "refs/remotes/origin/feature"]],
+        ["intelligit.mergeIntoCurrent", ["merge", "remotes/origin/feature"]],
         ["intelligit.rebaseCurrentOnto", ["rebase", "refs/remotes/origin/feature"]],
     ])("%s gives Git the remote ref", async (id, args) => {
         const { executor, run } = handlers();
@@ -87,10 +90,10 @@ describe("branch commands on a remote branch a local branch shadows", () => {
         expect(executor.run).toHaveBeenCalledWith(args);
     });
 
-    it("gives Git the full ref of the local branch too", async () => {
+    it("gives Git an unambiguous name of the local branch too", async () => {
         const { executor, run } = handlers();
         await run("intelligit.mergeIntoCurrent", { branch: LOCAL });
-        expect(executor.run).toHaveBeenCalledWith(["merge", "refs/heads/origin/feature"]);
+        expect(executor.run).toHaveBeenCalledWith(["merge", "heads/origin/feature"]);
     });
 
     it("deletes both branches when both are selected", async () => {
