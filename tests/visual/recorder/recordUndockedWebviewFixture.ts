@@ -20,6 +20,8 @@
  * resets before use and disposes/resets every seam in `finally`.
  */
 
+import path from "node:path";
+
 import type * as vscode from "vscode";
 
 import { CredentialStore } from "../../../src/services/commitChecks/credentialStore";
@@ -110,6 +112,8 @@ export function buildUndockedProviderConstructorOptions(input: {
             },
         },
         options: {
+            // Like production, the root comes from the list; a Uri writes a Windows drive small.
+            repositories: [{ root: input.repoRoot, label: path.basename(input.repoRoot) }],
             selectedRepositoryRoot: input.repoRoot,
             commitChecksProviders: [],
         },

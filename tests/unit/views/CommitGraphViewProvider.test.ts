@@ -379,6 +379,10 @@ describe("Pull provider root binding", () => {
                         undefined,
                         createNoopNativeCommitInputBridge,
                     );
+                    provider.setRepositories(
+                        [{ root: rootA, label: "a", kind: "repository" }],
+                        rootA,
+                    );
                     const view = createInspectableFakeCommitGraphWebviewView();
                     provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
                     vi.spyOn(provider, "refreshData").mockImplementation(

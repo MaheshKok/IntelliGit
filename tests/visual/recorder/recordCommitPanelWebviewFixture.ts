@@ -218,7 +218,9 @@ export async function recordCommitPanelWebviewFixture(
     const provider = new CommitPanelViewProvider(
         createFakeExtensionUri(),
         gitOps,
-        createFakeUriFromPath(options.repoRoot),
+        // The panel's only root comes from this Uri. A Windows drive letter stays as Git spells it,
+        // so every platform records the same bytes.
+        Object.assign(createFakeUriFromPath(options.repoRoot), { fsPath: options.repoRoot }),
         createEmptyWorkspaceMemento(),
         createInertSecretStorage(),
         constructorOptions.shelfServiceForRepository,

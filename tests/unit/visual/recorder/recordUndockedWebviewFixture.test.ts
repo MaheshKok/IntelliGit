@@ -211,6 +211,7 @@ describe("undocked webview recorder", () => {
             buildUndockedProviderConstructorOptions({ repoRoot: "repo-root" }).commitChecksSettings,
         );
         expect(args[7]).toEqual({
+            repositories: [{ root: "repo-root", label: "repo-root" }],
             selectedRepositoryRoot: "repo-root",
             commitChecksProviders: [],
         });

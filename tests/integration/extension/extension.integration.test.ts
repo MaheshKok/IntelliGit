@@ -2712,6 +2712,7 @@ describe("extension integration", () => {
     });
 
     it("refreshes conflict UI after opening the VS Code merge editor", async () => {
+        const vscode = await import("vscode");
         const { activate } = await import("../../../src/extension");
         const context = {
             extensionUri: { fsPath: "/ext", path: "/ext" },
@@ -2728,10 +2729,10 @@ describe("extension integration", () => {
             filePath: "src/conflicted.ts",
         });
 
-        expect(executeCommandFallback).toHaveBeenCalledWith("git.openMergeEditor", {
-            fsPath: fixturePath("/repo/src/conflicted.ts"),
-            path: fixturePath("/repo/src/conflicted.ts"),
-        });
+        expect(executeCommandFallback).toHaveBeenCalledWith(
+            "git.openMergeEditor",
+            vscode.Uri.file(fixturePath("/repo/src/conflicted.ts")),
+        );
         expect(executeCommandFallback).not.toHaveBeenCalledWith("vscode.open", expect.anything());
         expect(latestCommitPanelProvider!.refreshSilent).toHaveBeenCalledTimes(1);
     });
@@ -3676,7 +3677,7 @@ describe("extension integration", () => {
             await receive({ type: "openMerge", filePath: "shared.ts" });
             expect(executeCommandFallback).toHaveBeenCalledWith(
                 "vscode.open",
-                expect.objectContaining({ fsPath: path.join(a, "shared.ts") }),
+                vscode.Uri.file(path.join(a, "shared.ts")),
             );
             session.dispose();
         } finally {
@@ -3785,6 +3786,7 @@ describe("extension integration", () => {
     );
 
     it("switches the active repository from the selector", async () => {
+        const vscode = await import("vscode");
         const { SELECTED_REPOSITORY_KEY } = await import("../../../src/activation/common");
         const { activate } = await import("../../../src/extension");
         const workspace = await fs.realpath(
@@ -3816,7 +3818,7 @@ describe("extension integration", () => {
             );
             expect(latestCommitGraphProvider!.setRepositoryLabel).toHaveBeenCalledWith("app-b");
             expect(latestCommitPanelProvider!.setRepositoryRootUri).toHaveBeenCalledWith(
-                expect.objectContaining({ fsPath: secondRepo }),
+                vscode.Uri.file(secondRepo),
             );
             expect(latestCommitPanelProvider!.refresh).toHaveBeenCalled();
             expect(latestCommitGraphProvider!.refresh).toHaveBeenCalled();
@@ -3832,7 +3834,7 @@ describe("extension integration", () => {
             );
             expect(latestCommitGraphProvider!.setRepositoryLabel).toHaveBeenCalledWith("app-a");
             expect(latestCommitPanelProvider!.setRepositoryRootUri).toHaveBeenCalledWith(
-                expect.objectContaining({ fsPath: firstRepo }),
+                vscode.Uri.file(firstRepo),
             );
         } finally {
             await removeScratchDirectories(workspace);
