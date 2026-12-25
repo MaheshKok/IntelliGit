@@ -24,6 +24,7 @@ import {
     buildInstalledExtensionLaunchArgs,
     buildPackageCliInvocation,
 } from "./hostFixtures/packageSmokeHelpers";
+import { ChangesPanel } from "./pageObjects/changesPanel";
 import { IntelliGitView } from "./pageObjects/intelliGitView";
 import { Workbench } from "./pageObjects/workbench";
 import { runGitRaw } from "../fixtures/repo/gitRun";
@@ -291,6 +292,56 @@ test.describe("installed VSIX package smoke", () => {
             );
             console.log(
                 "[package smoke] installed merge workbench resolves and stages a real conflict",
+            );
+            // On Windows the tab once refused Push and other actions, because VS Code and Git write
+            // the drive letter differently (#597). Only a real host on a real drive shows that.
+            await runGitRaw(workspacePath, ["commit", "-m", "Finish merge"], environment);
+            const remotePath = await mkdtemp(
+                path.join(tmpdir(), "intelligit-package-smoke-remote-"),
+            );
+            directoriesToClean.push(remotePath);
+            await runGitRaw(remotePath, ["init", "--bare"], environment);
+            await runGitRaw(workspacePath, ["remote", "add", "origin", remotePath], environment);
+            await runGitRaw(workspacePath, ["push", "-u", "origin", "main"], environment);
+            await writeFile(
+                path.join(workspacePath, "package-smoke.ts"),
+                "export const answer = 45;\n",
+            );
+            await workbench.runCommand("IntelliGit: Undock...");
+            await workbench.pickQuickPick("Undock in Editor Tab");
+            const tab = await intelliGitView.revealUndocked();
+            const changes = new ChangesPanel(tab);
+            await changes.stagePath("package-smoke.ts");
+            await changes.typeCommitMessage("Commit from the tab");
+            await changes.commit();
+            // A refusal shows only as a notification that goes away, so each one seen is kept.
+            const notices = new Set<string>();
+            const expectLastCommit = (repository: string): Promise<void> =>
+                expect
+                    .poll(
+                        async () => {
+                            const shown = window.locator(
+                                ".notifications-toasts .notification-toast",
+                            );
+                            for (const text of await shown.allInnerTexts()) notices.add(text);
+                            const log = ["log", "-1", "--format=%s", "--name-only", "main"];
+                            const last = await runGitRaw(repository, log, environment);
+                            const lines = last.split("\n").filter(Boolean);
+                            return lines[0] === "Commit from the tab"
+                                ? lines
+                                : [...lines, ...notices];
+                        },
+                        { timeout: 30_000 },
+                    )
+                    .toEqual(["Commit from the tab", "package-smoke.ts"]);
+            await expectLastCommit(workspacePath);
+            await tab
+                .getByTestId("commit-panel-tab-row")
+                .getByRole("button", { name: "Push", exact: true })
+                .click();
+            await expectLastCommit(remotePath);
+            console.log(
+                "[package smoke] installed IntelliGit tab commits and pushes a ticked file",
             );
         } catch (error) {
             if (mergeErrors.length) {
