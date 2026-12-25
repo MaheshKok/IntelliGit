@@ -2265,12 +2265,14 @@ export class UndockedViewProvider {
             if (!canUpdate()) return;
             this.files = this.fileStats.reset(files, statsBasis);
             void this.changeWorkflows
-                .get(this.selectedRepositoryRoot)
+                .get(repositoryRoot)
                 ?.reconcile(files)
                 .catch((error: unknown) => {
+                    // The tab may show another repository by now; coming back reconciles again.
+                    if (repositoryRoot !== this.selectedRepositoryRoot) return;
                     this.postToWebview({
                         type: "error",
-                        repositoryRoot: this.selectedRepositoryRoot,
+                        repositoryRoot,
                         message: getErrorMessage(error),
                     });
                 });

@@ -4042,6 +4042,27 @@ describe("view providers integration", () => {
             provider.dispose();
         });
 
+        it("drops a late changelist error of a repository the tab has left", async () => {
+            const { provider, host } = await openTab();
+            let fail!: (error: Error) => void;
+            vi.spyOn(host.changeWorkflow(repoA), "reconcile").mockReturnValue(
+                new Promise<void>((_resolve, reject) => {
+                    fail = reject;
+                }),
+            );
+            await host.refreshCommitPanelData();
+
+            await host.handleMessage({ type: "selectRepository", repositoryRoot: repoB });
+            expect(host.selectedRepositoryRoot).toBe(repoB);
+            fail(new Error("late"));
+            await flushMicrotasks();
+
+            expect(postMessageSpy).not.toHaveBeenCalledWith(
+                expect.objectContaining({ type: "error", message: "late" }),
+            );
+            provider.dispose();
+        });
+
         it("gives the tab's changelists the files of its repository", async () => {
             const { provider, host } = await openTab();
             const workflow = host.changeWorkflow(repoA);
