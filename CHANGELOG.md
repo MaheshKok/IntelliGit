@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.6] - 2026-12-26
+
+### Fixed
+
+- The branch list in the Git log and the Commit panel no longer goes back to an older state. Before, when two refreshes ran at the same time and the older one finished last, a branch you had just created or fetched disappeared again until the next refresh, and a deleted one came back.
+- A branch with its own worktree keeps its worktree mark while IntelliGit refreshes. Before, the mark could disappear for a moment, or until the next refresh if Git could not be read.
+
 ## [0.44.5] - 2026-12-25
 
 ### Fixed

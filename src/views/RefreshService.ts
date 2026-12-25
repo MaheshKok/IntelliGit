@@ -40,8 +40,14 @@ export interface RefreshServiceDeps {
     onBranchesUpdated: (branches: Branch[]) => void;
     onWorktreesUpdated?: (worktrees: GitWorktree[]) => void;
     getUndocked?: () => UndockedViewProvider | undefined;
-    /** Called before reading Git; the returned function shows the answer unless the tab moved on. */
-    beginUndockedRead?: () => (data: { branches: Branch[]; worktrees: GitWorktree[] }) => void;
+    /**
+     * Called before reading Git. `keepDocked` says whether the docked views take the answer, which
+     * they do unless they show a newer one; `showUndocked` shows it unless the tab moved on.
+     */
+    beginRead?: () => {
+        keepDocked: () => boolean;
+        showUndocked: (data: { branches: Branch[]; worktrees: GitWorktree[] }) => void;
+    };
 }
 
 /**
@@ -131,7 +137,7 @@ export class RefreshService implements vscode.Disposable {
         if (this.fullTimer) clearTimeout(this.fullTimer);
         this.fullTimer = setTimeout(() => {
             void (async () => {
-                const showInUndocked = this.deps.beginUndockedRead?.();
+                const read = this.deps.beginRead?.();
                 const rawBranches = await this.deps.gitOps.getBranches();
                 let worktrees: GitWorktree[] = [];
                 try {
@@ -141,18 +147,21 @@ export class RefreshService implements vscode.Disposable {
                 }
                 // Replaced while reading: the shared Git runner now points at another repository.
                 if (this.disposed) return;
-                const branches = this.deps.worktrees?.decorateBranches(rawBranches) ?? rawBranches;
+                const branches =
+                    this.deps.worktrees?.decorateBranches(rawBranches, worktrees) ?? rawBranches;
                 const commitGraphs = [
                     this.deps.commitGraph,
                     ...(this.deps.additionalCommitGraphs ?? []),
                 ];
-                this.deps.onBranchesUpdated(branches);
-                this.deps.onWorktreesUpdated?.(worktrees);
-                for (const graph of commitGraphs) {
-                    graph.setBranches(branches, worktrees, this.repoRoot);
+                if (read?.keepDocked() ?? true) {
+                    this.deps.onBranchesUpdated(branches);
+                    this.deps.onWorktreesUpdated?.(worktrees);
+                    for (const graph of commitGraphs) {
+                        graph.setBranches(branches, worktrees, this.repoRoot);
+                    }
+                    this.deps.commitPanel.setBranches(branches);
                 }
-                this.deps.commitPanel.setBranches(branches);
-                showInUndocked?.({ branches, worktrees });
+                read?.showUndocked({ branches, worktrees });
                 await Promise.all([
                     ...commitGraphs.map((graph) => graph.refresh()),
                     this.refreshCommitPanels(),

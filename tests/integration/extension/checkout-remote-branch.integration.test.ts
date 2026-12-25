@@ -459,15 +459,16 @@ function holdNextBranchRead(
     return { held, release };
 }
 
-/** Holds the answer to the next worktree read until `release`. */
-function holdNextWorktreeRead(): { held: Promise<void>; release: () => void } {
+/** Holds the answer to the next worktree read, of one service or of any, until `release`. */
+function holdNextWorktreeRead(service: WorktreeService = WorktreeService.prototype): {
+    held: Promise<void>;
+    release: () => void;
+} {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
-    const read = WorktreeService.prototype.refresh;
+    const read = service.refresh;
     const held = new Promise<void>((caught) => {
-        vi.spyOn(WorktreeService.prototype, "refresh").mockImplementationOnce(async function (
-            this: WorktreeService,
-        ) {
+        vi.spyOn(service, "refresh").mockImplementationOnce(async function (this: WorktreeService) {
             const worktrees = await read.call(this);
             caught();
             await released;
@@ -2538,4 +2539,246 @@ describe("Checkout and Update of a branch whose remote was rewritten", () => {
             expect(git(mine, "branch", "--show-current")).toBe("topic");
         },
     );
+});
+
+describe("Two refreshes at the same time (#580, #547)", () => {
+    const DOCKED = ["intelligit.commitGraph", "intelligit.sidebarGraph", "intelligit.commitPanel"];
+    const begin: Record<string, (repo: string) => unknown> = {
+        command: () => host.commands.get("intelligit.refresh")?.(),
+        watcher: refsChanged,
+    };
+    const ORDERS = [
+        ["command", "command"],
+        ["command", "watcher"],
+        ["watcher", "command"],
+        ["watcher", "watcher"],
+    ];
+
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    /** Like `holdNextWorktreeRead`, but the service itself still waits for Git's answer. */
+    function holdNextWorktreeList(service: WorktreeService = WorktreeService.prototype) {
+        let release = (): void => undefined;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const read = service.refresh;
+        const held = new Promise<void>((caught) => {
+            vi.spyOn(service, "refresh").mockImplementationOnce(function (this: WorktreeService) {
+                const { executor } = this as unknown as { executor: GitExecutor };
+                const run = executor.run;
+                vi.spyOn(executor, "run").mockImplementationOnce(async (...asked) => {
+                    const answer = await run.apply(executor, asked);
+                    caught();
+                    await released;
+                    return answer;
+                });
+                return read.call(this);
+            });
+        });
+        return { held, release };
+    }
+
+    /** Begins a refresh that has read everything from Git, but does not get the last answer. */
+    async function beginAndHold(
+        start: () => unknown,
+        { held, release } = holdNextWorktreeRead(),
+    ): Promise<() => Promise<void>> {
+        const reads = vi.spyOn(GitOps.prototype, "getBranches");
+        void start();
+        await held;
+        await vi.waitFor(
+            () =>
+                expect(reads.mock.settledResults.map(({ type }) => type)).not.toContain(
+                    "incomplete",
+                ),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        return async () => {
+            release();
+            // Nothing else is missing, so the lists are stored or dropped before the next macrotask.
+            await new Promise((resolve) => setImmediate(resolve));
+        };
+    }
+
+    /** The folder of each branch's worktree, as the page is told when it is loaded again. */
+    async function shownBranches(
+        view: Pick<ReturnType<typeof dock>, "rows" | "send">,
+    ): Promise<Record<string, string>> {
+        const sent = view.rows.length;
+        void view.send({ type: "ready" });
+        const row = await vi.waitFor(
+            () => {
+                const last = view.rows.slice(sent).findLast(({ type }) => type === "setBranches");
+                expect(last, "no branches were sent").toBeDefined();
+                return last;
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+        return Object.fromEntries(
+            (row?.branches as Branch[]).map(({ name, worktreePath }) => [
+                name,
+                worktreePath ? path.basename(worktreePath) : "no worktree",
+            ]),
+        );
+    }
+
+    /** Every docked view shows exactly these of the two branches, with these worktrees. */
+    async function expectShown(
+        views: ReturnType<typeof dock>[],
+        expected: Record<string, string>,
+    ): Promise<void> {
+        for (const [index, view] of views.entries())
+            expect.soft(await shownBranches(view), DOCKED[index]).toMatchObject(expected);
+    }
+
+    const untilNewest = (views: ReturnType<typeof dock>[], text: string) =>
+        vi.waitFor(
+            () => {
+                for (const view of views)
+                    expect(JSON.stringify(newest(view, "setBranches"))).toContain(text);
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+
+    const addNewer = (repo: string) =>
+        git(repo, "worktree", "add", "-q", "-b", "newer", `${repo}-newer`, "main");
+
+    it.each(ORDERS)(
+        "keeps the lists of the newer one when the older, by %s, ends after it, by %s",
+        async (older, newer) => {
+            const { mine, views } = await viewsOnMine(...DOCKED);
+            const endOlder = await beginAndHold(() => begin[older](mine));
+            addNewer(mine);
+            void begin[newer](mine);
+            await untilNewest(views, "mine-newer");
+            await endOlder();
+
+            await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+        },
+    );
+
+    it.each(ORDERS)(
+        "shows the older one, by %s, when the newer, by %s, could not read Git",
+        async (older, newer) => {
+            const { mine, views } = await viewsOnMine(...DOCKED);
+            addNewer(mine);
+            const endOlder = await beginAndHold(() => begin[older](mine));
+            const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const read = vi
+                .spyOn(GitOps.prototype, "getBranches")
+                .mockRejectedValue(new Error("unreadable"));
+            const failed = begin[newer](mine);
+            if (newer === "command") await expect(failed).rejects.toThrow("unreadable");
+            else
+                await vi.waitFor(
+                    () =>
+                        expect(log).toHaveBeenCalledWith(
+                            "[IntelliGit] Full refresh failed:",
+                            expect.objectContaining({ message: "unreadable" }),
+                        ),
+                    { timeout: LONGEST_WAIT_MS },
+                );
+            read.mockImplementation(readBranches);
+            await endOlder();
+
+            await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+        },
+    );
+
+    it.each(ORDERS)(
+        "shows the worktrees of the older one, by %s, while the newer, by %s, still reads",
+        async (older, newer) => {
+            const { mine, views } = await viewsOnMine(...DOCKED);
+            addNewer(mine);
+            const endOlder = await beginAndHold(() => begin[older](mine));
+            const endNewer = await beginAndHold(() => begin[newer](mine), holdNextWorktreeList());
+            await endOlder();
+            await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+
+            await endNewer();
+            await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+        },
+    );
+
+    it.each(["branches", "worktrees"])(
+        "keeps the lists of a refresh that ended before a start with slow %s did",
+        async (slow) => {
+            const { mine, theirs } = twins();
+            const { held, release } =
+                slow === "branches" ? holdNextBranchRead(mine) : holdNextWorktreeRead();
+            const started = start(mine, theirs);
+            await held;
+            const views = DOCKED.map((id) => dock(id));
+            for (const view of views) await view.send({ type: "ready" });
+            addNewer(mine);
+            await begin.command(mine);
+            await untilNewest(views, "mine-newer");
+            release();
+            await started;
+
+            await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+        },
+    );
+
+    it.each([
+        ["command", "is still open", false],
+        ["watcher", "is still open", false],
+        ["command", "was left again", true],
+        ["watcher", "was left again", true],
+    ])(
+        "drops a refresh by %s that began before another repository, which %s",
+        async (older, _state, back) => {
+            const { mine, theirs, views } = await viewsOnMine(...DOCKED);
+            const { Uri } = await import("vscode");
+            const edit = async (repo: string, name: string): Promise<void> => {
+                host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+                await untilNewest(views, name);
+            };
+            const endOlder = await beginAndHold(() => begin[older](mine));
+            addNewer(mine);
+            await edit(theirs, "theirs-tree");
+            if (back) await edit(mine, "mine-newer");
+            await endOlder();
+
+            await expectShown(
+                views,
+                back ? { newer: "mine-newer", treed: "mine-tree" } : { treed: "theirs-tree" },
+            );
+        },
+    );
+
+    it("shows the worktrees of the tab's older read while its newer one still reads", async () => {
+        const { mine, theirs } = twins();
+        await start(mine, theirs);
+        await openTab();
+        const reads = vi.spyOn(WorktreeService.prototype, "refresh");
+        void host.receive?.({ type: "selectRepository", repositoryRoot: theirs });
+        await vi.waitFor(() => expect(reads).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        const service = reads.mock.contexts[0] as WorktreeService;
+        // Else a hold on this service would be one on all of them.
+        reads.mockRestore();
+        const tab = { rows: host.posted, send: (message: object) => host.receive?.(message) };
+        await vi.waitFor(
+            async () =>
+                expect(await shownBranches(tab), "control").toMatchObject({ treed: "theirs-tree" }),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        host.agree = true;
+
+        // The tab reads its repository again after an action, and that one is not the active one.
+        const endOlder = await beginAndHold(
+            () => checkout("develop", theirs),
+            holdNextWorktreeRead(service),
+        );
+        const endNewer = await beginAndHold(
+            () => checkout("feature", theirs),
+            holdNextWorktreeList(service),
+        );
+        await endOlder();
+        expect(await shownBranches(tab)).toMatchObject({ treed: "theirs-tree" });
+
+        await endNewer();
+        expect(await shownBranches(tab)).toMatchObject({ treed: "theirs-tree" });
+    });
 });
