@@ -188,8 +188,10 @@ interface FakeUri {
     toString(): string;
 }
 
+/** Like the real one, `fsPath` writes a Windows drive letter small. */
 function fakeUriFile(value: string): FakeUri {
-    return { fsPath: value, path: value, toString: () => value };
+    const fsPath = value.replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+    return { fsPath, path: value, toString: () => value };
 }
 
 function fakeUriJoinPath(base: FakeUri, ...segments: string[]): FakeUri {

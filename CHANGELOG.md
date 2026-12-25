@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.5] - 2026-12-25
+
+### Fixed
+
+- On Windows, the IntelliGit tab works again. It refused Push, Pull, Fetch, Sync and every branch action, with only one repository too, and said "The requested repository is no longer available". A commit message you typed there is now still in the box when the tab opens again.
+- On Windows with several repositories in one window, the Commit panel keeps showing all of them. Before, it lost the others when you switched to another repository. Opening a file now also switches to its repository.
+- The cause of both was the drive letter: VS Code writes it as `d:` and Git as `D:`, and IntelliGit took them for two different folders.
+
 ## [0.44.4] - 2026-12-25
 
 ### Fixed
