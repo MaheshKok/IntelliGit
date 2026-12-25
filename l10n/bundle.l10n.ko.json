@@ -1027,5 +1027,6 @@
     "Close Operation": "작업 닫기",
     "Before your next commit, check your files again and click \"Select whole file\".": "다음 커밋 전에 파일을 다시 선택하고 \"전체 파일 선택\"을(를) 클릭하세요.",
     "The operation was not closed: {message}": "작업을 닫지 못했습니다: {message}",
-    "The unfinished operation is closed.": "완료되지 않은 작업을 닫았습니다."
+    "The unfinished operation is closed.": "완료되지 않은 작업을 닫았습니다.",
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "완료되지 않은 작업을 닫았습니다. IntelliGit이 교체된 파일을 보관하는 {folder} 폴더를 Git이 무시하지 않습니다. 커밋, 스태시 또는 롤백하기 전에 아직 필요한 파일을 다른 곳에 복사하세요."
 }

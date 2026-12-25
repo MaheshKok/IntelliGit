@@ -1027,5 +1027,6 @@
     "Close Operation": "Close Operation",
     "Before your next commit, check your files again and click \"Select whole file\".": "Before your next commit, check your files again and click \"Select whole file\".",
     "The operation was not closed: {message}": "The operation was not closed: {message}",
-    "The unfinished operation is closed.": "The unfinished operation is closed."
+    "The unfinished operation is closed.": "The unfinished operation is closed.",
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back."
 }

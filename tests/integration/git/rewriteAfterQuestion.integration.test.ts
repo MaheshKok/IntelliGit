@@ -1,10 +1,11 @@
 // The commands that rewrite commits, against real Git, while something changes before the answer
 // (#556, #579), Edit Commit Message with staged files (#576), and operations nobody can finish any
-// more (#581, #582).
+// more (#581, #582), and the safety copies a Discard leaves behind (#589).
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
@@ -13,6 +14,7 @@ import {
     renameSync,
     rmdirSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -971,6 +973,124 @@ describe("an operation that nobody can finish any more", () => {
         expect(closings(), "the discard was not finished").toEqual([]);
         await expectFree();
     });
+
+    const COPIES = ".intelligit-recovery";
+    const marker = (): string => path.join(repo, COPIES, ".gitignore");
+    /** The names and texts of all safety copies. */
+    const copies = (): string[] =>
+        existsSync(path.join(repo, COPIES))
+            ? readdirSync(path.join(repo, COPIES), { recursive: true, encoding: "utf8" })
+                  .filter((name) => /[\\/]\d+$/.test(name))
+                  .map((name) => `${name}: ${readFileSync(path.join(repo, COPIES, name), "utf8")}`)
+            : [];
+    const newFiles = (): string => git("status", "--porcelain", "-uall");
+
+    it("keeps the safety copies of a Discard when everything is committed, stashed or rolled back (#589)", async () => {
+        await conflicted(cherryPickToChangelist);
+        write("four.txt", "half resolved\n");
+        await control("abort");
+        const saved = copies();
+        expect(saved.join(), "control: there is no safety copy").toContain("half resolved");
+        write("new.txt", "new\n");
+        expect(newFiles()).toBe("?? new.txt");
+        const gitOps = new GitOps(new GitExecutor(repo, gate));
+
+        await gitOps.stashSave();
+        expect(copies(), "Stash took them").toEqual(saved);
+        git("stash", "pop", "-q");
+        git("add", "-A");
+        expect(git("diff", "--cached", "--name-only")).toBe("new.txt");
+        await gitOps.rollbackAll();
+        expect(copies(), "Rollback deleted them").toEqual(saved);
+    });
+
+    /** A folder of safety copies whose `.gitignore` cannot be used. */
+    const UNUSABLE: [string, () => void][] = [
+        ["cannot be written", () => mkdirSync(marker(), { recursive: true })],
+        [
+            "belongs to someone else and hides nothing",
+            () => {
+                mkdirSync(path.dirname(marker()), { recursive: true });
+                writeFileSync(marker(), "*.log\n");
+            },
+        ],
+        ...(process.platform === "win32"
+            ? []
+            : [
+                  [
+                      "is a link",
+                      () => {
+                          write("four.log", "*\n");
+                          mkdirSync(path.dirname(marker()), { recursive: true });
+                          symlinkSync(path.join(repo, "four.log"), marker());
+                      },
+                  ] as [string, () => void],
+              ]),
+    ];
+
+    describe.each(UNUSABLE)("when the .gitignore of the safety copies %s", (_, spoil) => {
+        it("a Discard moves nothing and can be repeated (#589)", async () => {
+            await conflicted(cherryPickToChangelist);
+            spoil();
+            const before = [state(), git("ls-files", "-u"), JSON.stringify(pending())];
+
+            await control("abort");
+
+            expect(messages.join()).toContain(COPIES);
+            expect([state(), git("ls-files", "-u"), JSON.stringify(pending())]).toEqual(before);
+            expect(copies()).toEqual([]);
+            await removeScratchDirectories(marker());
+            await control("abort");
+            await expectFree();
+        });
+
+        it("Close still closes and says to copy them first (#589)", async () => {
+            await conflicted(cherryPickToChangelist);
+            git("commit", "-q", "--amend", "--only", "-m", "by hand");
+            spoil();
+            await control("abort");
+            expect(messages.join()).toContain(`Git does not ignore the folder ${COPIES}`);
+            await expectFree();
+        });
+    });
+
+    it.each([
+        ["of someone else, which hides everything", "# mine\n*\n", "# mine\n*\n"],
+        ["that was cut off while it was written", "", "*\n"],
+    ])("a Discard works with a .gitignore %s (#589)", async (_, text, after) => {
+        await conflicted(cherryPickToChangelist);
+        mkdirSync(path.dirname(marker()));
+        writeFileSync(marker(), text);
+        await control("abort");
+        await expectFree();
+        expect(readFileSync(marker(), "utf8")).toBe(after);
+        expect(newFiles()).toBe("");
+    });
+
+    it("hides safety copies that an older version left halfway, before it goes on (#589)", async () => {
+        await halfDiscarded(cherryPickToChangelist, 1, true);
+        await reopen();
+        await removeScratchDirectories(path.join(repo, COPIES));
+        await control("abort");
+        await expectFree();
+        expect(copies(), "control: nothing was moved").toHaveLength(1);
+        expect(newFiles()).toBe("");
+    });
+
+    it.each([true, false])(
+        "Close hides safety copies only when there are some: %s (#589)",
+        async (some) => {
+            await conflicted(cherryPickToChangelist);
+            git("commit", "-q", "--amend", "--only", "-m", "by hand");
+            if (some) mkdirSync(path.join(repo, COPIES, "old"), { recursive: true });
+            if (some) write(`${COPIES}/old/0`, "old\n");
+            await control("abort");
+            await expectFree();
+            expect(existsSync(path.join(repo, COPIES))).toBe(some);
+            expect(newFiles()).not.toContain(COPIES);
+            expect(messages.join()).not.toContain(COPIES);
+        },
+    );
 
     it("is offered for closing when it needs review and the action was refused (#581)", async () => {
         await conflicted(cherryPickToChangelist);

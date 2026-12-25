@@ -1027,5 +1027,6 @@
     "Close Operation": "關閉操作",
     "Before your next commit, check your files again and click \"Select whole file\".": "下次提交之前，請重新勾選您的檔案並點擊「選取整個檔案」。",
     "The operation was not closed: {message}": "操作未關閉：{message}",
-    "The unfinished operation is closed.": "未完成的操作已關閉。"
+    "The unfinished operation is closed.": "未完成的操作已關閉。",
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完成的操作已關閉。Git 沒有忽略資料夾 {folder}，IntelliGit 在其中保存被取代的檔案。在提交、儲藏或復原之前，請先把仍需要的內容複製出來。"
 }

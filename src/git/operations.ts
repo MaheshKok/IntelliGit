@@ -5,6 +5,7 @@ import {
     abortReviewedTargetHistoryOperation,
     type TargetHistoryReview,
 } from "./targetHistoryRecovery";
+import { hideSafetyCopies, SAFETY_COPIES } from "./targetOperationRecovery";
 import { ChangelistPersistence } from "../changes/changelistPersistence";
 import {
     applyTargetHistoryOperation,
@@ -27,6 +28,7 @@ import {
     rm,
     writeFile,
 } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -417,24 +419,32 @@ export class GitOps {
             },
         };
     }
-    /** Closes an operation nothing can finish, once no other one runs; Git and files stay as they are. */
+    /**
+     * Closes an operation nothing can finish, once no other one runs; Git and files stay as they are.
+     * Resolves to true when Git still sees the safety copies of a Discard.
+     */
     async closeTargetOperation(
         root: string,
         store: ChangelistStore,
         expected: TargetOperationExpectedState,
-    ): Promise<void> {
+    ): Promise<boolean> {
         const git = this.executor.deriveFor(root);
         const ops = new GitOps(git);
         const directories = await ops.getGitDirectories();
         const lease = await store.acquireTargetOperationLease(directories.root);
         try {
-            await git.runWithinMutationGate(async () => {
+            return await git.runWithinMutationGate(async () => {
                 // Closing is the last way out, so without a status it goes on with the known files.
                 const changed = await ops.getStatus({ withStats: false }).catch(() => undefined);
                 await store.closeTargetOperation(
                     lease,
                     expected,
                     changed?.map((file) => file.path),
+                );
+                if (!existsSync(path.join(directories.root, SAFETY_COPIES))) return false;
+                return hideSafetyCopies(git, directories.root, expected.id).then(
+                    () => false,
+                    () => true,
                 );
             });
         } finally {

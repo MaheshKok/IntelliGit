@@ -28,11 +28,15 @@ import type {
 } from "../changes/targetOperation";
 import { changeFingerprint } from "../changes/parseDiff";
 import { assertRepoRelativePath } from "../utils/repoRelativePath";
+import { resolveNoFollowFlag } from "../shelf/noFollowFlag";
 import { ensureContainedParent } from "../shelf/recoveryPaths";
 import type { GitExecutor } from "./executor";
 import { RepositoryMutationGate } from "./repositoryMutationGate";
 import { RepositoryMutationCoordinator } from "./mutationCoordinator";
 import { RepositoryLock } from "./repositoryLock";
+
+/** Where a Discard moves the files it replaces, inside the repository. */
+export const SAFETY_COPIES = ".intelligit-recovery";
 
 type IndexTuple = Omit<TargetIndexEntry, "object">;
 /** Index blobs read per Git process; bounds memory when many large files are captured together. */
@@ -98,7 +102,7 @@ export async function captureTargetNativeEvidence(
             (file) =>
                 assertRepoRelativePath(file) !== file ||
                 file.split("/").some((part) => part.toLowerCase() === ".git") ||
-                file.startsWith(".intelligit-recovery/"),
+                file.startsWith(`${SAFETY_COPIES}/`),
         )
     )
         throw new Error("Unsupported recovery path.");
@@ -220,15 +224,19 @@ export async function abortTargetNativeOperation(
             const observed = await observe();
             assertObserved(current, observed, true);
             await assertNativeIdentity(executor, pending.kind, pending.commit, observed);
+            await hideSafetyCopies(executor, persistence.root, pending.id);
             const abortPaths = current.paths.map((entry, index): TargetAbortPathEvidence => ({
                 path: entry.path,
-                recoveryPath: `.intelligit-recovery/${pending.id}/${index}`,
+                recoveryPath: `${SAFETY_COPIES}/${pending.id}/${index}`,
                 expectedCurrent: entry.state,
                 desiredBefore: before.paths.find((saved) => saved.path === entry.path)!.state,
                 move: { state: "planned" },
                 install: { state: "pending" },
             }));
             await checkpoint({ ...observed, checkpoint: "abortPrepared", abortPaths });
+        } else if (current.checkpoint === "abortPrepared" || current.checkpoint === "abortPath") {
+            // An older version may have begun this one without hiding them.
+            await hideSafetyCopies(executor, persistence.root, pending.id);
         }
         if (current.checkpoint === "abortPrepared" || current.checkpoint === "abortPath") {
             await restoreAbortPaths(persistence, current, observe, checkpoint, fault);
@@ -300,6 +308,45 @@ export async function abortTargetNativeOperation(
         });
         await fault?.("afterFinish");
     });
+}
+
+/**
+ * Keeps an operation's safety copies out of Git's status, commits, stashes and clean, with a
+ * `.gitignore` in their folder. One that is already there stays as it is, except an empty one,
+ * which a write that was cut off leaves behind. Rejects unless Git then ignores the copies.
+ */
+export async function hideSafetyCopies(
+    executor: GitExecutor,
+    root: string,
+    operationId: string,
+): Promise<void> {
+    const marker = path.join(root, SAFETY_COPIES, ".gitignore");
+    try {
+        await ensureContainedParent(root, marker);
+        const found = await lstat(marker).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return undefined;
+            throw error;
+        });
+        if (found && !found.isFile()) throw new Error("It is not a file.");
+        if (!found?.size) {
+            const { O_APPEND, O_CREAT, O_WRONLY } = constants;
+            const handle = await open(
+                marker,
+                O_APPEND | O_CREAT | O_WRONLY | resolveNoFollowFlag(),
+            );
+            try {
+                await handle.writeFile("*\n");
+            } finally {
+                await handle.close();
+            }
+        }
+        await executor.run(["check-ignore", "-q", "--", `${SAFETY_COPIES}/${operationId}/0`]);
+    } catch (error) {
+        throw new Error(
+            `Git would treat the safety copies in ${SAFETY_COPIES} as new files. Check the .gitignore in that folder, then try again.`,
+            { cause: error },
+        );
+    }
 }
 
 /**

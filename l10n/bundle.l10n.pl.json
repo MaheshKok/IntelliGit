@@ -1027,5 +1027,6 @@
     "Close Operation": "Zamknij operację",
     "Before your next commit, check your files again and click \"Select whole file\".": "Przed następnym commitem zaznacz ponownie swoje pliki i kliknij „Wybierz cały plik”.",
     "The operation was not closed: {message}": "Operacja nie została zamknięta: {message}",
-    "The unfinished operation is closed.": "Niedokończona operacja jest zamknięta."
+    "The unfinished operation is closed.": "Niedokończona operacja jest zamknięta.",
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "Niedokończona operacja jest zamknięta. Git nie ignoruje folderu {folder}, w którym IntelliGit przechowuje zastąpione pliki. Skopiuj z niego to, czego jeszcze potrzebujesz, zanim zrobisz commit, stash lub wycofasz zmiany."
 }

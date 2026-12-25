@@ -1027,5 +1027,6 @@
     "Close Operation": "操作を閉じる",
     "Before your next commit, check your files again and click \"Select whole file\".": "次のコミットの前に、ファイルをもう一度チェックして「ファイル全体を選択」をクリックしてください。",
     "The operation was not closed: {message}": "操作は閉じられませんでした: {message}",
-    "The unfinished operation is closed.": "未完了の操作を閉じました。"
+    "The unfinished operation is closed.": "未完了の操作を閉じました。",
+    "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.": "未完了の操作を閉じました。IntelliGit が置き換え前のファイルを保管するフォルダー {folder} を、Git は無視していません。コミット、スタッシュ、ロールバックの前に、まだ必要なものを別の場所にコピーしてください。"
 }

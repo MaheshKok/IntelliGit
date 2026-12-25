@@ -4,6 +4,7 @@ import type { UnfinishedTargetOperation } from "../changes/targetOperation";
 import type { GitOps } from "../git/operations";
 import { RepositoryLockBusyError } from "../git/repositoryLock";
 import { PendingTargetOperationKindError } from "../git/targetHistoryRecovery";
+import { SAFETY_COPIES } from "../git/targetOperationRecovery";
 import { getErrorMessage } from "../utils/errors";
 import { showTimedInformationMessage } from "../utils/notifications";
 
@@ -87,8 +88,13 @@ async function offerClose(
         close,
     );
     if (answer !== close) return;
+    let exposed: boolean;
     try {
-        await options.gitOps.closeTargetOperation(options.root, options.changelists, operation);
+        exposed = await options.gitOps.closeTargetOperation(
+            options.root,
+            options.changelists,
+            operation,
+        );
     } catch (error) {
         vscode.window.showErrorMessage(
             error instanceof RepositoryLockBusyError
@@ -99,7 +105,14 @@ async function offerClose(
         );
         return;
     }
-    showTimedInformationMessage(vscode.l10n.t("The unfinished operation is closed."));
+    if (exposed)
+        void vscode.window.showWarningMessage(
+            vscode.l10n.t(
+                "The unfinished operation is closed. Git does not ignore the folder {folder}, where IntelliGit keeps your replaced files. Copy what you still need out of it before you commit, stash or roll back.",
+                { folder: SAFETY_COPIES },
+            ),
+        );
+    else showTimedInformationMessage(vscode.l10n.t("The unfinished operation is closed."));
     await refreshViews(options);
 }
 
