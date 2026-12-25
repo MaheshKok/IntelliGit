@@ -138,11 +138,15 @@ export class GitExecutor {
      * only — `process.env` is never mutated — and is forwarded on both the gated
      * (mutating) and ungated paths. It also wins over the executor's constructor
      * `defaultEnv`, so a per-call override still behaves as the innermost setting.
+     *
+     * The command and its lock belong to the repository that is active at the time of the call,
+     * also when `setRoot` changes it while the command waits.
      */
     async run(args: string[], options: Pick<GitBinaryRunOptions, "env"> = {}): Promise<string> {
+        const repoRoot = this.repoRoot;
         await this.processSemaphore.acquire();
         try {
-            const output = await this.runGated(args, options);
+            const output = await this.runGated(args, options, repoRoot);
             notifyGitSuccessSafely(args);
             return output;
         } finally {
@@ -184,10 +188,11 @@ export class GitExecutor {
     /** Routes mutating commands through the repository mutation gate; others run directly. */
     private async runGated(
         args: string[],
-        options: Pick<GitBinaryRunOptions, "env"> = {},
+        options: Pick<GitBinaryRunOptions, "env">,
+        repoRoot: string,
     ): Promise<string> {
         const runText = async (): Promise<string> =>
-            (await this.runBinary(args, options)).stdout.toString("utf8");
+            (await this.runBinary(args, options, repoRoot)).stdout.toString("utf8");
         if (!this.mutationGate || !isMutatingGitCommand(args)) return await runText();
 
         // Same environment as the command being gated: the probe resolves which
@@ -195,11 +200,11 @@ export class GitExecutor {
         // GIT_COMMON_DIR would otherwise have its mutation gated against the
         // wrong one.
         const commonDir = (
-            await this.runBinary(["rev-parse", "--git-common-dir"], options)
+            await this.runBinary(["rev-parse", "--git-common-dir"], options, repoRoot)
         ).stdout.toString("utf8");
         return await this.mutationGate.run(
-            this.repoRoot,
-            this.mutationGate.resolveCommonDir(this.repoRoot, commonDir),
+            repoRoot,
+            this.mutationGate.resolveCommonDir(repoRoot, commonDir),
             runText,
         );
     }
@@ -208,10 +213,12 @@ export class GitExecutor {
      * Runs Git without decoding stdout; output-file mode streams stdout and returns an empty buffer.
      * Status skips optional index refreshes by default so background status reads cannot take
      * the index lock from a concurrent mutation. Explicit environment settings still win.
+     * `repoRoot` is only for `run`; a caller that wants another repository uses `deriveFor`.
      */
     async runBinary(
         args: string[],
         options: GitBinaryRunOptions = {},
+        repoRoot = this.repoRoot,
     ): Promise<GitBinaryRunResult> {
         options.signal?.throwIfAborted();
         const expectedExitCodes = options.expectedExitCodes ?? [0];
@@ -231,7 +238,7 @@ export class GitExecutor {
         void resolveGitBinary();
         return new Promise<GitBinaryRunResult>((resolve, reject) => {
             const child = spawn(gitBinary, args, {
-                cwd: this.repoRoot,
+                cwd: repoRoot,
                 stdio: "pipe",
                 env,
             });
