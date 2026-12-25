@@ -46,6 +46,8 @@ export interface TargetHistoryRequest {
     readonly kind: "cherryPick" | "revert" | "undoCommit";
     readonly commit: string;
     readonly head: string;
+    /** Undo only: the branch checked out together with `head`, empty for none. It is never saved. */
+    readonly branch?: string;
     readonly target: ChangelistTarget;
     readonly mainline?: number;
     /** Explicit copy consent, guarded by the destination draft captured with the prompt. */
@@ -343,7 +345,7 @@ export async function preflightUndoCommit(
     executor: GitExecutor,
     persistence: ChangelistPersistence,
     store: ChangelistStore,
-    request: Pick<TargetHistoryRequest, "commit" | "head">,
+    request: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
 ): Promise<UndoCommitPreflight> {
     const git = executor.deriveFor(persistence.root);
     let lease: TargetOperationLease | undefined;
@@ -375,7 +377,7 @@ export async function preflightUndoCommit(
                       }),
                   )
                 : { reason: "noChanges" as const };
-            if (!refusal || !(await softResetFrom(git, persistence.gitDir, request.head, parent)))
+            if (!refusal || !(await softResetFrom(git, persistence.gitDir, request, parent)))
                 return { route: "targeted" };
             return { route: "plainReset", ...refusal };
         });
@@ -392,17 +394,54 @@ export async function preflightUndoCommit(
     }
 }
 
+/** The error message of an undo that was refused because its commit is already on a remote. */
+export const COMMIT_PUSHED = "The commit has already been pushed.";
+
+/** The error message of an undo that was refused because another branch is checked out now. */
+export const BRANCH_CHANGED = "Another branch was checked out.";
+
+/** The exact name of the branch checked out; empty when there is none. */
+export async function currentBranch(run: (args: string[]) => Promise<string>): Promise<string> {
+    // Unlike `rev-parse --symbolic-full-name`, this also answers when a tag is named HEAD.
+    return (await run(["branch", "--show-current"])).replace(/\n$/, "");
+}
+
+/** The rule of `GitOps.getUnpushedCommitHashes` for one commit: does a remote-tracking ref have it? */
+export async function isCommitPushed(
+    run: (args: string[]) => Promise<string>,
+    commit: string,
+): Promise<boolean> {
+    return !(await run(["rev-list", "--max-count=1", commit, "--not", "--remotes"])).trim();
+}
+
+/**
+ * Rejects with `BRANCH_CHANGED` when `branch` is not checked out any more, and with `COMMIT_PUSHED`
+ * when `commit`, the oldest one an undo would undo, was pushed. Checked before the operation is
+ * written down, because one that is refused later can stay pending, and again right before the move.
+ */
+async function assertUndoable(
+    git: GitExecutor,
+    { commit, branch }: Pick<TargetHistoryRequest, "commit" | "branch">,
+): Promise<void> {
+    const run = (args: string[]) => git.run(args);
+    if (branch !== undefined && (await currentBranch(run)) !== branch)
+        throw new Error(BRANCH_CHANGED);
+    if (await isCommitPushed(run, commit)) throw new Error(COMMIT_PUSHED);
+}
+
 /**
  * `reset --soft` to `parent` that moves HEAD only while it still names `head`, so a commit another
  * Git process made after HEAD was read is never dropped from the branch. False means Git finished
- * and refused because another process moved HEAD somewhere other than `parent`.
+ * and refused because another process moved HEAD somewhere other than `parent`. Rejects when the
+ * undo is not allowed any more.
  */
 async function softResetFrom(
     git: GitExecutor,
     gitDir: string,
-    head: string,
+    request: Pick<TargetHistoryRequest, "commit" | "head" | "branch">,
     parent: string,
 ): Promise<boolean> {
+    const { head } = request;
     // reset --soft refuses on unmerged stages or MERGE_HEAD, read just before the move as Git does.
     const unmerged = (await git.run(["ls-files", "-u", "-z"])).length > 0;
     const merging = await access(path.join(gitDir, "MERGE_HEAD")).then(
@@ -410,6 +449,7 @@ async function softResetFrom(
         () => false,
     );
     if (unmerged || merging) throw new Error("Cannot do a soft reset in the middle of a merge.");
+    await assertUndoable(git, request);
     // One transaction, so ORIG_HEAD changes only together with HEAD. Only a Git that finished with
     // 128 can have refused; a killed or failed run may have moved HEAD, so its error propagates.
     const { exitCode, stderr } = await git.runBinary(
@@ -446,10 +486,10 @@ async function observeNative(
         return { nativeError: false, actual: immediate };
     assertSameObservation(before, immediate);
     const nativeError = await runHistoryCommand(git, persistence.gitDir, run, intent, parent);
-    return {
-        nativeError,
-        actual: await captureTargetNativeEvidence(git, persistence, intent.id, paths),
-    };
+    const actual = await captureTargetNativeEvidence(git, persistence, intent.id, paths);
+    // Both refusals come before Undo's own move, so another process moved HEAD.
+    const refused = nativeError === COMMIT_PUSHED || nativeError === BRANCH_CHANGED;
+    return { nativeError: refused && actual.head !== before.head ? false : nativeError, actual };
 }
 
 /**
@@ -466,7 +506,7 @@ async function runHistoryCommand(
     const mainline = intent.mainline === undefined ? [] : ["--mainline", String(intent.mainline)];
     try {
         if (intent.kind === "undoCommit")
-            return (await softResetFrom(git, gitDir, intent.head, parent)) ? undefined : false;
+            return (await softResetFrom(git, gitDir, intent, parent)) ? undefined : false;
         await run([
             intent.kind === "cherryPick" ? "cherry-pick" : "revert",
             "--no-commit",
@@ -516,7 +556,7 @@ async function readHistorySnapshots(
  */
 async function admittedPaths(
     git: GitExecutor,
-    request: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "mainline">,
+    request: Pick<TargetHistoryRequest, "kind" | "commit" | "head" | "branch" | "mainline">,
 ): Promise<{ paths: string[]; whole: Set<string>; parent: string }> {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.commit))
         throw new Error("History commit must be an exact object ID.");
@@ -543,6 +583,7 @@ async function admittedPaths(
         );
         if (ancestor.exitCode !== 0)
             throw new Error("The selected commit is not in the current branch history.");
+        await assertUndoable(git, request);
     }
     const result = await git.runBinary([
         "diff-tree",

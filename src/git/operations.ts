@@ -785,7 +785,10 @@ export class GitOps {
         const result = await this.executor.run(args);
         return parseCommitLog(result);
     }
-    /** Lists commits reachable from local branches but not from any remote-tracking ref. */
+    /**
+     * Lists commits reachable from local branches but not from any remote-tracking ref.
+     * `isCommitPushed` is the same rule for one commit.
+     */
     async getUnpushedCommitHashes(): Promise<string[]> {
         try {
             // Commits reachable from local branches but not from any remote-tracking ref.
