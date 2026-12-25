@@ -1765,6 +1765,10 @@ export async function activateRepositoryMode(
         refreshAfterMutation: () => getRefreshService().refreshCommitPanels(),
     });
 
+    // Before the first read, so a change made outside while it runs is not missed.
+    context.subscriptions.push({ dispose: () => refreshService.dispose() });
+    registerRefreshServiceWatchers();
+
     const initialReadSeq = repositoryChangeSeq;
     const initialRead = ++listReadSeq;
     let initialWorktrees: GitWorktree[] = [];
@@ -1782,12 +1786,10 @@ export async function activateRepositoryMode(
     refreshService.refreshMergeConflicts().catch((err) => {
         console.error("Initial merge conflicts refresh failed:", err);
     });
-    registerRefreshServiceWatchers();
 
     context.subscriptions.push(
         fileCountBadgeSubscription,
         commitMessageGenerationCoordinator,
-        { dispose: () => refreshService.dispose() },
         commitGraph,
         commitInfo,
         commitPanel,

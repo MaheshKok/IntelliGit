@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -2720,6 +2721,89 @@ describe("Two refreshes at the same time (#580, #547)", () => {
             await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
         },
     );
+
+    /**
+     * Leaves `refsChanged` as the only report of a change. The one macOS sends also covers changes
+     * made shortly before anybody listened, which other systems do not report.
+     */
+    function withoutFileWatcher(): void {
+        const watch = vi.spyOn(fs, "watch").mockImplementation(() => {
+            throw new Error("not watched");
+        });
+        syncBuiltinESMExports();
+        onTestFinished(() => {
+            watch.mockRestore();
+            syncBuiltinESMExports();
+        });
+    }
+
+    it.each([
+        ["branches", "after a refresh"],
+        ["worktrees", "after a refresh"],
+        ["branches", "without one"],
+        ["worktrees", "without one"],
+    ])("shows a branch made outside during a start with slow %s, %s", async (slow, when) => {
+        withoutFileWatcher();
+        const { mine, theirs } = twins();
+        const { held, release } =
+            slow === "branches" ? holdNextBranchRead(mine) : holdNextWorktreeRead();
+        const started = start(mine, theirs);
+        await held;
+        const views = DOCKED.map((id) => dock(id));
+        for (const view of views) await view.send({ type: "ready" });
+        if (when === "after a refresh") await begin.command(mine);
+        git(mine, "branch", "latest", "main");
+        refsChanged(mine);
+        release();
+        await started;
+
+        await untilNewest(views, '"latest"');
+        await expectShown(views, { latest: "no worktree", treed: "mine-tree" });
+    });
+
+    it("keeps the newer lists when an older refresh by watcher gets its branches last", async () => {
+        // Its refresh for the new branch would hide a step back.
+        withoutFileWatcher();
+        const { mine, views } = await viewsOnMine(...DOCKED);
+        const { held, release } = holdNextBranchRead(mine);
+        begin.watcher(mine);
+        await held;
+        addNewer(mine);
+        await begin.command(mine);
+        const worktrees = vi.spyOn(WorktreeService.prototype, "refresh");
+        release();
+        await vi.waitFor(
+            () =>
+                expect(worktrees.mock.settledResults.map(({ type }) => type)).toEqual([
+                    "fulfilled",
+                ]),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+
+        await expectShown(views, { newer: "mine-newer", treed: "mine-tree" });
+    });
+
+    it("still loads the commits again when the lists of an older command are dropped", async () => {
+        const { mine, views } = await viewsOnMine(
+            "intelligit.commitGraph",
+            "intelligit.sidebarGraph",
+        );
+        let older: unknown;
+        const endOlder = await beginAndHold(() => (older = begin.command(mine)));
+        await begin.command(mine);
+        const sent = views.map((view) => view.rows.length);
+        await endOlder();
+        await older;
+
+        for (const [index, view] of views.entries())
+            expect
+                .soft(
+                    view.rows.slice(sent[index]).map(({ type }) => type),
+                    DOCKED[index],
+                )
+                .toContain("loadCommits");
+    });
 
     it.each([
         ["command", "is still open", false],
