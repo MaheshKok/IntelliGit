@@ -262,6 +262,7 @@ import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate"
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
 import { ShelfService } from "../../../src/services/shelfService";
 import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
+import { RefreshService } from "../../../src/views/RefreshService";
 import {
     BRANCH_ACTION_VALUES,
     COMMIT_ACTION_VALUES,
@@ -314,6 +315,9 @@ function pushBranch(theirs: string, branch: string): void {
     git(theirs, "push", "-q", "origin", branch);
 }
 
+/** VS Code's storage waits for this before it keeps the selected repository. */
+let beforeSelectionIsSaved: (() => Promise<void>) | undefined;
+
 /** Starts the real extension on `folders`, with the first one as the active repository. */
 async function start(...folders: string[]): Promise<void> {
     const memento = (...entries: [string, unknown][]) => {
@@ -321,7 +325,10 @@ async function start(...folders: string[]): Promise<void> {
         return {
             get: (key: string, fallback?: unknown) =>
                 values.has(key) ? values.get(key) : fallback,
-            update: async (key: string, value: unknown) => void values.set(key, value),
+            update: async (key: string, value: unknown) => {
+                if (key === SELECTED_REPOSITORY_KEY) await beforeSelectionIsSaved?.();
+                values.set(key, value);
+            },
             keys: () => [...values.keys()],
             setKeysForSync: () => undefined,
         };
@@ -1050,7 +1057,15 @@ async function viewsOnMine(
     ...viewIds: string[]
 ): Promise<{ mine: string; theirs: string; views: ReturnType<typeof dock>[] }> {
     const { mine, theirs } = twins();
-    await start(mine, theirs);
+    return { mine, theirs, views: await viewsOnFirst([mine, theirs], viewIds) };
+}
+
+/** Like `viewsOnMine`, but for clones that are there already. */
+async function viewsOnFirst(
+    folders: string[],
+    viewIds: string[],
+): Promise<ReturnType<typeof dock>[]> {
+    await start(...folders);
     const views = viewIds.map((viewId) => dock(viewId));
     for (const view of views) await view.send({ type: "ready" });
     await vi.waitFor(
@@ -1065,7 +1080,7 @@ async function viewsOnMine(
     host.notices.length = 0;
     host.ran.length = 0;
     host.agree = true;
-    return { mine, theirs, views };
+    return views;
 }
 
 /** The last message of this type the view was sent. */
@@ -3123,16 +3138,20 @@ describe("Commit details that load while the repository changes (#574)", () => {
 describe("A repository that cannot be read when it becomes active (#552)", () => {
     afterEach(() => {
         host.agree = false;
+        beforeSelectionIsSaved = undefined;
     });
 
     type Views = ReturnType<typeof dock>[];
 
     const told = () =>
         host.notices.filter((notice) => notice.includes("Repository views could not be refreshed"));
-    const message = (repo: string): string =>
-        `error: Repository views could not be refreshed: cannot read ${path.basename(repo)}`;
+    const because = (reason: string): string =>
+        `error: Repository views could not be refreshed: ${reason}`;
+    const message = (repo: string): string => because(`cannot read ${path.basename(repo)}`);
     const untilTold = (repo: string) =>
         vi.waitFor(() => expect(told()).toEqual([message(repo)]), { timeout: LONGEST_WAIT_MS });
+
+    const cannotRead = (repo: string) => new Error(`cannot read ${path.basename(repo)}`);
 
     /** Reading the branches of these repositories fails, each time only after its promise. */
     function failBranches(...failing: [repo: string, after?: Promise<void>][]) {
@@ -3144,9 +3163,20 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             const found = failing.find(([repo]) => areSameRepositoryRoot(root, repo));
             if (!found) return readBranches.call(this);
             await found[1];
-            throw new Error(`cannot read ${path.basename(found[0])}`);
+            throw cannotRead(found[0]);
         });
     }
+
+    /** Waits until the change to `repo` ended with its error, told or not. */
+    const untilFailed = (repo: string) =>
+        vi.waitFor(
+            () =>
+                expect(console.error).toHaveBeenCalledWith(
+                    "[IntelliGit] Failed to read the selected repository:",
+                    cannotRead(repo),
+                ),
+            { timeout: LONGEST_WAIT_MS },
+        );
 
     /** Names of the branches a view lists now, and for a graph the subjects of the commits. */
     const listed = (views: Views) =>
@@ -3173,13 +3203,44 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             { timeout: LONGEST_WAIT_MS },
         );
 
+    /** Waits until these graphs show commits of `repo`; its branches come before them. */
+    const untilCommitsOf = (graphs: Views, repo: string) =>
+        vi.waitFor(
+            () => {
+                for (const graph of graphs) {
+                    const page = newest(graph, "loadCommits");
+                    expect(areSameRepositoryRoot(String(page?.repoKey), repo)).toBe(true);
+                    expect(page?.commits).not.toEqual([]);
+                }
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+
+    /** From now on: which lists the views were sent empty. */
+    function emptiedFromNow(views: Views): () => string[] {
+        const sent = views.map(({ rows }) => rows.length);
+        return () =>
+            views.flatMap(({ rows }, index) =>
+                rows
+                    .slice(sent[index])
+                    .filter(({ type, branches, commits }) => {
+                        const list = type === "setBranches" ? branches : commits;
+                        return Array.isArray(list) && list.length === 0;
+                    })
+                    .map(({ type }) => `${DOCKED_LISTS[index]} ${type}`),
+            );
+    }
+
     it("empties the lists of the one before, says so once, and recovers", async () => {
         const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
         const read = failBranches([theirs]);
+        const log = vi.spyOn(GitOps.prototype, "getLog");
         await focusFileOf(theirs);
         await untilTold(theirs);
 
         await expectEmpty(views);
+        expect(log, "an emptied list was loaded").not.toHaveBeenCalled();
+        expect(host.notices).toEqual([message(theirs)]);
         for (const view of views.slice(0, 2))
             for (const type of ["setBranches", "loadCommits"])
                 expect(
@@ -3257,7 +3318,7 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
         const late = new Promise<void>((resolve) => (release = resolve));
         const read = failBranches([theirs, late], [mine]);
         await focusFileOf(theirs);
-        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1), { timeout: LONGEST_WAIT_MS });
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
         await focusFileOf(mine);
         await untilTold(mine);
         release();
@@ -3283,7 +3344,7 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
         const sent = graph.rows.length;
         const since = (type: string) => graph.rows.slice(sent).filter((row) => row.type === type);
         await focusFileOf(theirs);
-        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1), { timeout: LONGEST_WAIT_MS });
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
         read.mockImplementation(readBranches);
         refsChanged(theirs);
         await vi.waitFor(() => expect(since("loadCommits")).not.toEqual([]), {
@@ -3297,6 +3358,167 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             expect(row.commits ?? row.branches, `${row.type} was emptied`).not.toEqual([]);
             expect(areSameRepositoryRoot(String(row.repoKey), theirs), "other rows").toBe(true);
         }
+    });
+
+    it("says it only for the last of three", async () => {
+        const { mine, theirs } = twins();
+        const third = path.join(path.dirname(mine), "third");
+        git(mine, "clone", "-q", mine, third);
+        const views = await viewsOnFirst([mine, theirs, third], DOCKED_LISTS);
+        let release = (): void => undefined;
+        const late = new Promise<void>((resolve) => (release = resolve));
+        const read = failBranches([theirs, late], [third]);
+        await focusFileOf(theirs);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        await focusFileOf(third);
+        await untilTold(third);
+        release();
+        await untilFailed(theirs);
+
+        expect(told()).toEqual([message(third)]);
+        await expectEmpty(views);
+        for (const view of views.slice(0, 2))
+            expect(areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), third)).toBe(
+                true,
+            );
+    });
+
+    it("says nothing when the first one is back before the error", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const before = listed(views);
+        let release = (): void => undefined;
+        const late = new Promise<void>((resolve) => (release = resolve));
+        const read = failBranches([theirs, late]);
+        const emptied = emptiedFromNow(views);
+        await focusFileOf(theirs);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        await focusFileOf(mine);
+        release();
+        await untilFailed(theirs);
+
+        expect(told()).toEqual([]);
+        expect(emptied()).toEqual([]);
+        await vi.waitFor(() => expect(listed(views)).toEqual(before), {
+            timeout: LONGEST_WAIT_MS,
+        });
+    });
+
+    /** Selects the first repository again; the write of the choice waits, and then may fail. */
+    async function selectWithSlowSave(fails: boolean) {
+        let end = (): void => undefined;
+        const ended = new Promise<void>((resolve) => (end = resolve));
+        let selected: unknown;
+        await new Promise<void>((asked) => {
+            beforeSelectionIsSaved = async () => {
+                asked();
+                await ended;
+                if (fails) throw new Error("cannot save");
+            };
+            selected = host.commands.get("intelligit.selectRepository")?.();
+        });
+        return async (): Promise<void> => {
+            end();
+            await selected;
+        };
+    }
+
+    it.each([
+        ["the choice cannot be saved", true],
+        ["its branches cannot be read then", false],
+    ])(
+        "keeps its own lists when they came before the switch asked for them: %s",
+        async (_, save) => {
+            const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+            const graphs = views.slice(0, 2);
+            await focusFileOf(theirs);
+            await untilCommitsOf(graphs, theirs);
+            const end = await selectWithSlowSave(save);
+            refsChanged(mine);
+            await untilCommitsOf(graphs, mine);
+            const emptied = emptiedFromNow(views);
+            failBranches([mine]);
+            await end();
+
+            expect(told()).toEqual([save ? because("cannot save") : message(mine)]);
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(emptied()).toEqual([]);
+            await untilCommitsOf(graphs, mine);
+        },
+    );
+
+    it("empties the lists of the one before when the choice cannot be saved", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const graphs = views.slice(0, 2);
+        await focusFileOf(theirs);
+        await untilCommitsOf(graphs, theirs);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const end = await selectWithSlowSave(true);
+        await end();
+
+        expect(host.notices.filter((notice) => notice.startsWith("error"))).toEqual([
+            because("cannot save"),
+        ]);
+        await expectEmpty(views);
+        await host.commands.get("intelligit.refresh")?.();
+        await untilCommitsOf(graphs, mine);
+    });
+
+    it("fills its emptied lists from a read that began before the error", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        await focusFileOf(theirs);
+        await untilCommitsOf(views.slice(0, 2), theirs);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const end = await selectWithSlowSave(true);
+        const { held, release } = holdNextBranchRead(mine, { all: true });
+        refsChanged(mine);
+        await held;
+        await end();
+        await expectEmpty(views);
+        release();
+
+        await vi.waitFor(
+            () => {
+                for (const { view, branches } of listed(views))
+                    expect(branches, view).toContain("develop");
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+        await untilCommitsOf(views.slice(0, 2), mine);
+    });
+
+    it("keeps its branches when the choice cannot be saved after they came", async () => {
+        const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const [graph] = views;
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        beforeSelectionIsSaved = () => Promise.reject(new Error("cannot save"));
+        const emptied = emptiedFromNow(views);
+        await changeTo(theirs, views);
+        await vi.waitFor(() => expect(told()).toEqual([because("cannot save")]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+
+        expect(emptied().filter((list) => list.endsWith("setBranches"))).toEqual([]);
+        expect(listed([graph])[0].commits, "commits of the one before").toEqual([]);
+        await host.commands.get("intelligit.refresh")?.();
+        await untilCommitsOf(views.slice(0, 2), theirs);
+    });
+
+    it("keeps its lists when only a later step fails", async () => {
+        const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const emptied = emptiedFromNow(views);
+        vi.spyOn(RefreshService.prototype, "refreshMergeConflicts").mockImplementation(async () => {
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            throw new Error("cannot read conflicts");
+        });
+        await focusFileOf(theirs);
+        await vi.waitFor(() => expect(told()).toEqual([because("cannot read conflicts")]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(emptied()).toEqual([]);
+        await untilCommitsOf(views.slice(0, 2), theirs);
     });
 
     it("control: a failed refresh of the same repository keeps its lists", async () => {
