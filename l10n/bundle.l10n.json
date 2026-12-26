@@ -526,11 +526,12 @@
     "OK": "OK",
     "Delete Anyway": "Delete Anyway",
     "Delete branch {branch}?": "Delete branch {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (on {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Delete Branches supports at most {count} branches at once.",
     "Delete these branches?": "Delete these branches?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.",
-    "Delete failed: unable to determine remote target for '{branch}'.": "Delete failed: unable to determine remote target for '{branch}'.",
     "Deleting remote branch {remote}/{remoteBranch}...": "Deleting remote branch {remote}/{remoteBranch}...",
     "Deleted {remote}/{remoteBranch}": "Deleted {remote}/{remoteBranch}",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.",
@@ -689,6 +690,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "Interactive rebase is not available for ranges containing merge commits.",
     "Interactive rebase could not inspect the repository.": "Interactive rebase could not inspect the repository.",
     "unable to determine remote target for '{branch}'": "unable to determine remote target for '{branch}'",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
     "Cannot delete the current branch: {branch}": "Cannot delete the current branch: {branch}",
     "Cannot delete unmerged branches: {branches}": "Cannot delete unmerged branches: {branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "partially deleted {count} branch(es), but failed to delete {branch}: {message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?",
-    "Its changes stay in your files.": "Its changes stay in your files."
+    "Its changes stay in your files.": "Its changes stay in your files.",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled."
 }

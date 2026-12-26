@@ -25,6 +25,7 @@ vi.mock("../../../src/utils/notifications", () => ({
 
 import {
     PackedObjectIds,
+    type CommitGraphState,
     type RangeLogOptions,
     type SymmetricDifferenceRead,
 } from "../../../src/git/commitRange";
@@ -88,6 +89,11 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
     let listing = deferred<SymmetricDifferenceRead>();
     const listingSignals: AbortSignal[] = [];
     const sideFor = (include: string) => (include === tips.current ? options.right : options.left);
+    /** The facade the commit-graph offer pins to the compared repository. */
+    const pinned = {
+        readCommitGraphState: vi.fn(async (): Promise<CommitGraphState> => "absent"),
+        writeCommitGraph: vi.fn(async () => undefined),
+    };
     const git = {
         resolveCommitObjectId: vi.fn(async (ref: string) =>
             ref === "HEAD" ? tips.current : tips.selected,
@@ -109,12 +115,12 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
             gitDir: "/r/.git",
             commonDir: "/r/.git",
         })),
-        readCommitGraphState: vi.fn(async () => "absent" as const),
-        writeCommitGraph: vi.fn(async () => undefined),
+        deriveFor: vi.fn((_root: string) => pinned),
     };
     return {
         git: git as unknown as CommitCompareHostGit & typeof git,
         mocks: git,
+        pinned,
         tips,
         listingSignals,
         finishListing(read?: SymmetricDifferenceRead) {
@@ -266,6 +272,45 @@ describe("CommitCompareSession", () => {
         expect(session.view()).toBeNull();
     });
 
+    it("stops the listing of other tips when it goes back to tips already listed", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        await session.page(0, 3, "");
+        fake.finishListing();
+        await flush();
+
+        fake.tips.current = MOVED;
+        fake.nextListing();
+        await session.page(0, 3, "");
+        expect(fake.listingSignals[1].aborted).toBe(false);
+
+        fake.tips.current = CURRENT;
+        await session.page(0, 3, "");
+        expect(fake.listingSignals[1].aborted).toBe(true);
+        expect(fake.mocks.getSymmetricDifference).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops its reads but stays open, and lists again on the next first page", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        let pageSignal: AbortSignal | undefined;
+        fake.mocks.getRangeLog.mockImplementationOnce(async (_i, _e, opts) => {
+            pageSignal = opts.signal;
+            return LEFT.slice(0, 3).map(commit);
+        });
+        await session.page(0, 3, "");
+        session.stopReads();
+        expect(pageSignal?.aborted).toBe(true);
+        expect(fake.listingSignals[0].aborted).toBe(true);
+        expect(session.isActive).toBe(true);
+        expect(session.view()?.count).toEqual({ kind: "counting" });
+
+        fake.nextListing();
+        await session.page(0, 3, "");
+        expect(fake.mocks.getSymmetricDifference).toHaveBeenCalledTimes(2);
+        expect(fake.listingSignals[1].aborted).toBe(false);
+    });
+
     it("rejects a first page that a newer first page superseded", async () => {
         const fake = createGit({ left: LEFT, right: RIGHT });
         const { session } = createSession(fake);
@@ -358,7 +403,7 @@ describe("CommitCompareController", () => {
         vi.clearAllMocks();
     });
 
-    function createController(branches: Branch[]) {
+    function createController(branches: Branch[], repoKey?: () => string | undefined) {
         const fake = createGit({ left: LEFT, right: RIGHT });
         const posted: CommitCompareInbound[] = [];
         const reload = vi.fn(async () => undefined);
@@ -369,6 +414,7 @@ describe("CommitCompareController", () => {
             post: (message) => posted.push(message),
             reload,
             invalidateDemand,
+            repoKey,
         });
         return { controller, fake, posted, reload, invalidateDemand };
     }
@@ -395,6 +441,29 @@ describe("CommitCompareController", () => {
         expect(reload).toHaveBeenCalledTimes(3);
         expect(invalidateDemand).toHaveBeenCalledTimes(3);
         expect(controller.isActive).toBe(false);
+    });
+
+    it("names the compared repository in every banner it posts", async () => {
+        const { controller, fake, posted } = createController(
+            [branch("main", { isCurrent: true }), branch("feature")],
+            () => "/repo",
+        );
+        await controller.handleMessage({
+            type: "compareWithCurrent",
+            branchName: "feature",
+            isRemote: false,
+        });
+        expect(posted.at(-1)).toMatchObject({ reloads: true, repoKey: "/repo" });
+        await controller.readPage(0, 3, "", async () => []);
+        fake.finishListing();
+        await flush();
+        expect(posted.at(-1)).toMatchObject({
+            reloads: false,
+            repoKey: "/repo",
+            compare: { count: { kind: "counted" } },
+        });
+        await controller.handleMessage({ type: "swapCompare" });
+        expect(posted.at(-1)).toMatchObject({ reloads: true, repoKey: "/repo" });
     });
 
     it.each([
@@ -503,35 +572,64 @@ describe("offerCommitGraphAfterSlowCompare", () => {
     });
 
     it("offers once per repository and writes only when the user asks", async () => {
-        const { git } = createGit({ left: LEFT, right: RIGHT });
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
         vscodeMock.showInformationMessage.mockResolvedValueOnce("Write Commit-Graph");
         await offerCommitGraphAfterSlowCompare(git, 2_400);
         expect(vscodeMock.showInformationMessage).toHaveBeenCalledWith(
             expect.stringContaining("took 2.4 s"),
             "Write Commit-Graph",
         );
-        expect(git.writeCommitGraph).toHaveBeenCalledTimes(1);
+        expect(pinned.writeCommitGraph).toHaveBeenCalledTimes(1);
         expect(notifications.info).toHaveBeenCalledWith("Wrote the commit-graph file.");
 
         await offerCommitGraphAfterSlowCompare(git, 2_400);
         expect(vscodeMock.showInformationMessage).toHaveBeenCalledTimes(1);
     });
 
+    it("checks and writes in the compared repository, also after a switch", async () => {
+        const { git, mocks, pinned } = createGit({ left: LEFT, right: RIGHT });
+        const answer = deferred<string | undefined>();
+        vscodeMock.showInformationMessage.mockReturnValueOnce(answer.promise);
+        const offer = offerCommitGraphAfterSlowCompare(git, 2_000);
+        await vi.waitFor(() => expect(vscodeMock.showInformationMessage).toHaveBeenCalled());
+        // The host's facade now follows another repository.
+        mocks.getGitDirectories.mockResolvedValue({
+            root: "/other",
+            gitDir: "/other/.git",
+            commonDir: "/other/.git",
+        });
+        answer.resolve("Write Commit-Graph");
+        await offer;
+        expect(mocks.deriveFor.mock.calls).toEqual([["/r"]]);
+        expect(pinned.readCommitGraphState).toHaveBeenCalledTimes(1);
+        expect(pinned.writeCommitGraph).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers once when two slow comparisons finish together", async () => {
+        const { git } = createGit({ left: LEFT, right: RIGHT });
+        vscodeMock.showInformationMessage.mockResolvedValue(undefined);
+        await Promise.all([
+            offerCommitGraphAfterSlowCompare(git, 2_000),
+            offerCommitGraphAfterSlowCompare(git, 2_100),
+        ]);
+        expect(vscodeMock.showInformationMessage).toHaveBeenCalledTimes(1);
+    });
+
     it("does not offer when a commit-graph exists, and writes nothing when dismissed", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.readCommitGraphState.mockResolvedValueOnce("present" as never);
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.readCommitGraphState.mockResolvedValueOnce("present");
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showInformationMessage).not.toHaveBeenCalled();
 
         resetCommitGraphOffersForTests();
         vscodeMock.showInformationMessage.mockResolvedValueOnce(undefined);
         await offerCommitGraphAfterSlowCompare(git, 2_000);
-        expect(git.writeCommitGraph).not.toHaveBeenCalled();
+        expect(pinned.writeCommitGraph).not.toHaveBeenCalled();
     });
 
     it("offers again after a failed commit-graph check", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.readCommitGraphState.mockRejectedValueOnce(new Error("config broke"));
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.readCommitGraphState.mockRejectedValueOnce(new Error("config broke"));
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showInformationMessage).not.toHaveBeenCalled();
         await offerCommitGraphAfterSlowCompare(git, 2_000);
@@ -539,8 +637,8 @@ describe("offerCommitGraphAfterSlowCompare", () => {
     });
 
     it("reports a failed write", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.writeCommitGraph.mockRejectedValueOnce(new Error("lock exists"));
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.writeCommitGraph.mockRejectedValueOnce(new Error("lock exists"));
         vscodeMock.showInformationMessage.mockResolvedValueOnce("Write Commit-Graph");
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showErrorMessage).toHaveBeenCalledWith(

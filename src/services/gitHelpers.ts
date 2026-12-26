@@ -6,6 +6,12 @@ import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import { branchRevision } from "../git/branchRefs";
+import {
+    findServerBranchOfTrackingRef,
+    findTrackedServerBranch,
+    type BranchMappingConfig,
+    type ServerBranchMatch,
+} from "../git/serverBranchMapping";
 import type { Branch } from "../types";
 import { getErrorMessage } from "../utils/errors";
 import { EMPTY_TREE_HASH } from "../utils/constants";
@@ -142,23 +148,106 @@ export function resolveTrackedRemoteBranch(
 }
 
 /**
- * Parses a remote branch tree item into the target used by `git push --delete`.
- *
- * Only remote branches with a valid remote name and branch path are accepted;
- * local branches and malformed remote refs return `null` for safe UI handling.
+ * The branch on a server that an action fetches, pulls or deletes, or why the action is refused.
  */
-export function resolveRemoteDeleteTarget(
-    branch: Branch,
-): { remote: string; remoteBranch: string } | null {
-    if (!branch.isRemote) return null;
-    const parts = branch.name.split("/");
-    if (parts.length < 2) return null;
+export type ServerBranchResolution =
+    | { kind: "resolved"; remote: string; remoteBranch: string }
+    | { kind: "refused"; message: string };
 
-    const remote = branch.remote ?? parts[0];
-    const remoteBranch = parts.slice(1).join("/");
-    if (!isValidRemoteName(remote) || !isValidBranchNameValue(remoteBranch)) return null;
+/**
+ * Names the branch on the server that a remote-tracking branch such as `origin/topic` shows: the
+ * one the remotes' fetch refspecs map to it, which is `topic` on `origin` with Git's default
+ * refspec. When no refspec or several map a branch to it, the action is refused, not guessed.
+ */
+export function resolveServerBranch(
+    trackingName: string,
+    config: BranchMappingConfig,
+): ServerBranchResolution {
+    const match = findServerBranchOfTrackingRef(config, `refs/remotes/${trackingName}`);
+    return fromServerBranchMatch(match, trackingName);
+}
 
-    return { remote, remoteBranch };
+/**
+ * Names the branch on the server that a local branch tracks: the one its tracking settings name,
+ * or without them, the one shown by `trackingName`, the remote-tracking branch picked for it.
+ */
+export function resolveTrackedServerBranch(
+    localBranch: string,
+    trackingName: string,
+    config: BranchMappingConfig,
+): ServerBranchResolution {
+    const tracking = findTrackedServerBranch(config, localBranch);
+    if (tracking.kind === "found") {
+        return validServerBranch(tracking.remote, tracking.branch, localBranch);
+    }
+    if (tracking.kind === "untracked") return resolveServerBranch(trackingName, config);
+    return { kind: "refused", message: unclearTrackingMessage(localBranch) };
+}
+
+/**
+ * Why the checked-out branch is not pulled, when its tracking settings name several branches or
+ * something other than a branch. A plain `git pull` would integrate whatever they name, while
+ * IntelliGit's actions integrate exactly one branch. Tracking one local branch is fine.
+ */
+export function unclearTrackingRefusal(
+    localBranch: string,
+    config: BranchMappingConfig,
+): string | undefined {
+    const tracking = findTrackedServerBranch(config, localBranch);
+    return tracking.kind === "unclear" ? unclearTrackingMessage(localBranch) : undefined;
+}
+
+function unclearTrackingMessage(localBranch: string): string {
+    return vscode.l10n.t(
+        "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        { branch: localBranch },
+    );
+}
+
+/** Takes the branch a remote-tracking branch shows, or says why it shows no single one. */
+function fromServerBranchMatch(
+    match: ServerBranchMatch,
+    trackingName: string,
+): ServerBranchResolution {
+    if (match.kind === "found") return validServerBranch(match.remote, match.branch, trackingName);
+    if (match.kind === "none") {
+        return {
+            kind: "refused",
+            message: vscode.l10n.t(
+                "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.",
+                { branch: trackingName },
+            ),
+        };
+    }
+    return {
+        kind: "refused",
+        message: vscode.l10n.t(
+            "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.",
+            {
+                branch: trackingName,
+                candidates: match.candidates
+                    .map(({ remote, ref }) => `${ref} (${remote})`)
+                    .join(", "),
+            },
+        ),
+    };
+}
+
+/** Refuses names that Git could read as options or that IntelliGit does not pass to Git. */
+function validServerBranch(
+    remote: string,
+    remoteBranch: string,
+    label: string,
+): ServerBranchResolution {
+    if (isValidRemoteName(remote) && isValidBranchNameValue(remoteBranch)) {
+        return { kind: "resolved", remote, remoteBranch };
+    }
+    return {
+        kind: "refused",
+        message: vscode.l10n.t("unable to determine remote target for '{branch}'", {
+            branch: label,
+        }),
+    };
 }
 
 /**
@@ -512,11 +601,14 @@ export async function deleteOnServer(
  * branch prompts modally and is refused when the server branch has commits that the
  * deleted branch did not have in the row the user clicked. All Git failures are
  * displayed to the user, and successful mutations request an IntelliGit refresh.
+ * `config` must be read before the local branch was deleted, as Git deletes its tracking settings
+ * with it.
  */
 export async function showDeletedBranchActions(
     branch: Branch,
     currentBranches: Branch[],
     executor: GitExecutor,
+    config: BranchMappingConfig,
 ): Promise<void> {
     const restoreLabel = vscode.l10n.t("Restore");
     const deleteTrackedLabel = vscode.l10n.t("Delete Tracked Branch");
@@ -561,12 +653,22 @@ export async function showDeletedBranchActions(
     }
 
     if (action === deleteTrackedLabel && tracked) {
-        assertValidRemoteName(tracked.remote);
-        assertValidBranchName(tracked.remoteBranch, "remote branch name");
+        const trackingName = `${tracked.remote}/${tracked.remoteBranch}`;
+        const server = resolveTrackedServerBranch(branch.name, trackingName, config);
+        if (server.kind === "refused") {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Delete tracked branch failed: {message}", {
+                    message: server.message,
+                }),
+            );
+            return;
+        }
+        assertValidRemoteName(server.remote);
+        assertValidBranchName(server.remoteBranch, "remote branch name");
         const confirm = await vscode.window.showWarningMessage(
             vscode.l10n.t("Delete tracked branch '{remote}/{remoteBranch}'?", {
-                remote: tracked.remote,
-                remoteBranch: tracked.remoteBranch,
+                remote: server.remote,
+                remoteBranch: server.remoteBranch,
             }),
             { modal: true },
             deleteTrackedLabel,
@@ -576,26 +678,25 @@ export async function showDeletedBranchActions(
         try {
             await runWithNotificationProgress(
                 vscode.l10n.t("Deleting tracked branch {remote}/{remoteBranch}...", {
-                    remote: tracked.remote,
-                    remoteBranch: tracked.remoteBranch,
+                    remote: server.remote,
+                    remoteBranch: server.remoteBranch,
                 }),
                 async () => {
-                    const name = `${tracked.remote}/${tracked.remoteBranch}`;
                     const known = currentBranches.find(
-                        (item) => item.isRemote && item.name === name,
+                        (item) => item.isRemote && item.name === trackingName,
                     )?.hash;
                     // Not `branch.hash`: the deleted branch can have had commits the user never saw.
                     const seen = requireSeenHash(branch.seenHash);
                     const unseen =
                         known && (await executor.run(["rev-list", "-n", "1", known, `^${seen}`]));
                     if (unseen?.trim()) throw unseenCommitsError();
-                    await deleteOnServer(executor, tracked, known);
+                    await deleteOnServer(executor, server, known);
                 },
             );
             showTimedInformationMessage(
                 vscode.l10n.t("Deleted tracked branch {remote}/{remoteBranch}", {
-                    remote: tracked.remote,
-                    remoteBranch: tracked.remoteBranch,
+                    remote: server.remote,
+                    remoteBranch: server.remoteBranch,
                 }),
             );
             await vscode.commands.executeCommand("intelligit.refresh");

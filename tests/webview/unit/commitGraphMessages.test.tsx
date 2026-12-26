@@ -211,7 +211,7 @@ describe("useCommitGraphMessages", () => {
                     );
                 });
                 post({ type: "setCompare", compare, reloads });
-                expect(dispatch).toHaveBeenCalledWith({ type: "setCompare", compare });
+                expect(dispatch).toHaveBeenCalledWith({ type: "setCompare", compare, reloads });
                 post({
                     type: "loadCommits",
                     append: false,

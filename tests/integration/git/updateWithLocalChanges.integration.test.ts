@@ -655,6 +655,40 @@ describe("pull with local changes using real Git", () => {
         expect(git(local, "stash", "list")).toBe("");
     });
 
+    it.each([
+        ["checked out when Pull started", undefined, false],
+        ["the menu showed as current", "main", true],
+    ] as const)(
+        "names the branch checked out instead of the one %s",
+        async (_name, into, fromMenu) => {
+            const source = {
+                kind: "remoteBranch",
+                remote: "origin",
+                branch: "main",
+                into,
+            } as const;
+            const preparation = await ops.preparePullWithLocalChanges(source);
+            if (preparation.kind !== "ready") throw new Error(`not ready: ${preparation.kind}`);
+            git(local, "checkout", "-q", "-b", "other");
+            const head = git(local, "rev-parse", "HEAD");
+            const result = await ops.pullPreservingLocalChanges({
+                expected: preparation.context,
+                saveLocalChanges: true,
+                strategy: "merge",
+                source,
+            });
+            expect(result).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+                branchChange: { checkedOut: "other", expected: "main", fromMenu },
+            });
+            expect(git(local, "rev-parse", "HEAD")).toBe(head);
+            expect(git(local, "rev-parse", "refs/remotes/origin/main")).not.toBe(
+                git(upstream, "rev-parse", "HEAD"),
+            );
+        },
+    );
+
     it("a gone upstream refuses the plain Pull by name instead of failing to resolve it", async () => {
         git(local, "checkout", "-b", "gone");
         git(local, "push", "-u", "origin", "gone");

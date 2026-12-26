@@ -284,11 +284,12 @@
     "OK": "OK",
     "Delete Anyway": "Usuń mimo wszystko",
     "Delete branch {branch}?": "Usunąć gałąź {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Usunąć gałąź {branch}? Na {remote} jest to gałąź {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (na {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Usuwanie gałęzi obsługuje maksymalnie {count} gałęzi naraz.",
     "Delete these branches?": "Usunąć te gałęzie?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Gałąź {branch} ma niezintegrowane zatwierdzenia względem gałęzi bieżącej. Usunąć mimo to? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z gałęzi bieżącej.",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "Gałąź {branch} ma niezintegrowane zatwierdzenia względem '{target}'. Usunąć mimo to? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z '{target}'.",
-    "Delete failed: unable to determine remote target for '{branch}'.": "Nie udało się usunąć: nie można określić zdalnego celu dla '{branch}'.",
     "Deleting remote branch {remote}/{remoteBranch}...": "Usuwanie zdalnej gałęzi {remote}/{remoteBranch}...",
     "Deleted {remote}/{remoteBranch}": "Usunięto {remote}/{remoteBranch}",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "Gałąź „{branch}” ma niescalone zatwierdzenia. Czy nadal chcesz ją usunąć? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z bieżącej gałęzi.",
@@ -565,6 +566,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "Interaktywny rebase nie jest dostępny dla zakresów zawierających zatwierdzenia scalenia.",
     "Interactive rebase could not inspect the repository.": "Interaktywny rebase nie mógł sprawdzić repozytorium.",
     "unable to determine remote target for '{branch}'": "nie można ustalić zdalnego celu dla '{branch}'",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "Żadne ustawienie fetch zdalnego repozytorium nie przypisuje gałęzi z serwera do {branch}, więc IntelliGit nie może ustalić, która to gałąź.",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "Ustawienia fetch przypisują do {branch} więcej niż jedną gałąź z serwera ({candidates}), więc IntelliGit nie może ustalić, która to gałąź.",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "Ustawienie śledzenia gałęzi „{branch}” nie wskazuje dokładnie jednej gałęzi zdalnej, więc IntelliGit nie może ustalić, która gałąź na serwerze to jest.",
     "Cannot delete the current branch: {branch}": "Nie można usunąć bieżącej gałęzi: {branch}",
     "Cannot delete unmerged branches: {branches}": "Nie można usunąć niescalonych gałęzi: {branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "częściowo usunięto {count} gałęzi, ale nie udało się usunąć {branch}: {message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "Aby zamiast tego odrzucić jej zmiany, anuluj i uruchom polecenie „Odrzuć niezatwierdzoną akcję historii”.",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "To ją zatrzymało: bieżąca gałąź nie wskazuje już commita {commit}, od którego się zaczęła. Jeśli tylko przełączono gałąź, anuluj, wróć do poprzedniej i spróbuj ponownie.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit nie może już odrzucić niedokończonej akcji „{name}”, może ją tylko ukończyć. Ukończyć ją bez tworzenia commita?",
-    "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach."
+    "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach.",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane."
 }

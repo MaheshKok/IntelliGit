@@ -133,6 +133,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         invalidateDemand: () => {
             this.commitCheckDemandSeq += 1;
         },
+        repoKey: () => this.rowsRepoKey(),
     });
 
     private branches: Branch[] = [];
@@ -447,6 +448,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         webviewView.onDidDispose(() => {
             if (this.view === webviewView) {
                 this.commitCheckDemandSeq += 1;
+                // A comparison's Git reads end with the view, and their abort is no error.
+                this.requestSeq += 1;
+                this.compare.stopReads();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -1058,10 +1062,13 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      * The loading guard prevents duplicate webview `loadMore` messages from racing the same
      * offset, while `requestSeq` still discards results that lose to a full reload or filter
      * change before they complete. Nothing is added to the page of another repository, which stays
-     * shown until the rows of the new one arrive.
+     * shown until the rows of the new one arrive. Nothing is added either while a first page is
+     * loading (`offset` is 0 until it arrives): the webview asks again after its rows.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore || this.pageRepoKey !== this.rowsRepoKey()) return;
+        if (this.loadingMore || this.offset === 0 || this.pageRepoKey !== this.rowsRepoKey()) {
+            return;
+        }
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {
@@ -1473,6 +1480,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     dispose(): void {
         this.commitCheckDemandSeq += 1;
+        this.requestSeq += 1;
+        this.compare.stopReads();
         this.ciDetailLoops.dispose();
         this.ciBisectRuns.dispose();
         this.iconTheme.dispose();

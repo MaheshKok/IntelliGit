@@ -1232,7 +1232,10 @@ function onlyLocks(repo: string): () => void {
 const subjects = (repo: string): string[] =>
     git(repo, "log", "--format=%s", "main").split("\n").slice(0, 2);
 
-/** The click on a row of `repo`, named after the repository the view's rows came with. */
+/**
+ * The click on a row of `repo`, named after the repository the view's rows came with. A branch
+ * menu also sends the current branch it showed, as the webview does.
+ */
 function rowClick(
     view: ReturnType<typeof dock>,
     type: string,
@@ -1244,7 +1247,8 @@ function rowClick(
     // A page of more commits carries no name: it belongs to the list it is added to.
     const rows = view.rows.findLast((row) => row.type === list && !row.append);
     const click = { type, action, repositoryRoot: rows?.repoKey };
-    const row = (rows?.branches as Branch[] | undefined)?.find((item) => item.name === branch);
+    const shown = rows?.branches as Branch[] | undefined;
+    const row = shown?.find((item) => item.name === branch);
     if (type === "deleteBranches") return { ...click, branches: [row] };
     if (type === "worktreeAction") return { ...click, path: `${repo}-tree` };
     if (type === "branchAction")
@@ -1253,6 +1257,7 @@ function rowClick(
             branchName: branch,
             isRemote: branch.startsWith("origin/"),
             seenHash: row?.hash,
+            seenCurrentBranch: shown?.find((item) => item.isCurrent)?.name ?? "",
         };
     return { ...click, hash: git(repo, "rev-parse", TARGETS[action] ?? "main") };
 }
@@ -2516,6 +2521,98 @@ describe("Merging a branch of the graph into the current one", () => {
         ]);
         expect(git(mine, "log", "-1", "--format=%s")).toContain(`Merge ${named}`);
     });
+});
+
+describe("Merge, Rebase and Pull into on the current branch the menu named (#591)", () => {
+    const MOVED =
+        "warning: IntelliGit: 'develop' is checked out now, not 'main' as the menu showed, so nothing was changed.";
+
+    afterEach(() => {
+        host.agree = false;
+        host.meanwhile = undefined;
+    });
+
+    /** Every ref, and whether Git has a merge or rebase going. */
+    const refsOf = (repo: string): string =>
+        [
+            git(repo, "for-each-ref", "--format=%(refname) %(objectname)"),
+            existsSync(path.join(repo, ".git", "MERGE_HEAD")),
+            isPaused(repo),
+        ].join("\n");
+
+    it.each(["mergeIntoCurrent", "rebaseCurrentOnto"])(
+        "%s changes nothing once a terminal has checked out another branch",
+        async (action) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const click = rowClick(views[0], "branchAction", action, mine);
+            git(mine, "checkout", "-q", "develop");
+            const before = refsOf(mine);
+
+            await views[0].send(click);
+            await vi.waitFor(() => expect(host.notices).toContain(MOVED), {
+                timeout: LONGEST_WAIT_MS,
+            });
+
+            expect(host.notices.filter((notice) => notice.startsWith("question:"))).toEqual([]);
+            expect(refsOf(mine)).toBe(before);
+        },
+    );
+
+    it.each(["mergeIntoCurrent", "rebaseCurrentOnto"])(
+        "%s changes nothing when a terminal checks out another branch while it asks",
+        async (action) => {
+            const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+            const before = refsOf(mine);
+            host.meanwhile = () => git(mine, "checkout", "-q", "develop");
+
+            await views[0].send(rowClick(views[0], "branchAction", action, mine));
+            await vi.waitFor(() => expect(host.notices).toContain(MOVED), {
+                timeout: LONGEST_WAIT_MS,
+            });
+
+            expect(host.notices[0]).toMatch(/^question: /);
+            expect(git(mine, "branch", "--show-current"), "control").toBe("develop");
+            expect(refsOf(mine)).toBe(before);
+        },
+    );
+
+    it.each(["pullIntoCurrentWithRebase", "pullIntoCurrentWithMerge"])(
+        "%s from the tab pulls only into the branch the menu named",
+        async (action) => {
+            const { mine, theirs } = repositories("feature");
+            git(mine, "branch", "-q", "develop");
+            git(theirs, "commit", "-q", "--allow-empty", "-m", "later");
+            git(theirs, "push", "-q", "origin", "feature");
+            await start(mine);
+            await openTab();
+            git(mine, "checkout", "-q", "develop");
+            const before = refsOf(mine);
+            const pull = (seenCurrentBranch: string) =>
+                click({
+                    type: "branchAction",
+                    action,
+                    branchName: "origin/feature",
+                    isRemote: true,
+                    seenCurrentBranch,
+                    repositoryRoot: mine,
+                });
+
+            // Named like Merge and Rebase do, not as a generic change.
+            expect(await pull("main")).toBe(MOVED);
+            expect(refsOf(mine), "it fetched or pulled").toBe(before);
+
+            await pull("develop");
+            // `develop` has no commit of its own, so both strategies fast-forward it.
+            await vi.waitFor(
+                () =>
+                    expect(git(mine, "log", "-1", "--format=%s", "develop"), "control").toBe(
+                        "later",
+                    ),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            expect(git(mine, "rev-parse", "main")).toBe(git(mine, "rev-parse", "origin/main"));
+        },
+    );
 });
 
 describe("Checkout and Update of a branch whose remote was rewritten", () => {

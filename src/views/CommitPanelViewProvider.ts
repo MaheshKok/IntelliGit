@@ -1686,9 +1686,12 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
     }
     /**
      * Appends embedded graph commits while coalescing duplicate pagination requests.
+     *
+     * Nothing is added while a first page is loading (`offset` is 0 until it arrives), as in the
+     * Git log: a page read from 0 would repeat the newest commits below the old rows.
      */
     private async loadMoreGraphCommits(runtime: CommitPanelRepositoryRuntime): Promise<void> {
-        if (runtime.loadingMore) return;
+        if (runtime.loadingMore || runtime.offset === 0) return;
         runtime.loadingMore = true;
         const requestId = ++runtime.requestSeq;
         try {

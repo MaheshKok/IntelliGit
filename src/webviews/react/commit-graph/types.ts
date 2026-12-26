@@ -55,4 +55,11 @@ export type CommitGraphPanelAction =
     | { type: "selectCommit"; hash: string }
     | { type: "selectBranch"; branch: string | null }
     | { type: "setFilterText"; text: string }
-    | { type: "setCompare"; compare: CommitCompareView | null };
+    | {
+          type: "setCompare";
+          compare: CommitCompareView | null;
+          /** A new first page follows; the rows shown now are of the previous comparison. */
+          reloads: boolean;
+          /** The compared repository, when the host names one. */
+          repoKey?: string;
+      };

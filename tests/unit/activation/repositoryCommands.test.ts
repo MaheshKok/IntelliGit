@@ -725,6 +725,40 @@ describe("registerRepositoryCommands", () => {
         },
     );
 
+    // Merge, Rebase and Pull into refuse once another branch is checked out than the menu named.
+    it.each([
+        ["a click that names its repository", { repositoryRoot: "/repo" }],
+        ["a call that names none", {}],
+    ])("passes on the current branch the menu showed from %s (#591)", async (_name, scope) => {
+        const gitOps = makeGitOps();
+        gitOps.getActiveOperation = vi.fn(async () => "none");
+        gitOps.getBranches = vi.fn(async () => [
+            { name: "main", isCurrent: true, isRemote: false },
+            { name: "topic", isCurrent: false, isRemote: false },
+        ]) as never;
+        const deps = makeDeps(gitOps);
+        deps.isKnownRepositoryRoot = () => true;
+        registerRepositoryCommands(deps);
+        const run = (seenCurrentBranch: unknown) =>
+            mocks.commands.get("intelligit.mergeIntoCurrent")?.({
+                ...scope,
+                branch: { name: "topic", isRemote: false },
+                seenCurrentBranch,
+            });
+
+        await run("");
+        const handler = mocks.branchHandlers.get("intelligit.mergeIntoCurrent");
+        expect(handler).toHaveBeenCalledWith(
+            expect.objectContaining({
+                branch: expect.objectContaining({ name: "topic" }),
+                seenCurrentBranch: "",
+            }),
+        );
+        handler?.mockClear();
+        await expect(run(7)).rejects.toThrow("seenCurrentBranch");
+        expect(mocks.branchHandlers.get("intelligit.mergeIntoCurrent")).not.toHaveBeenCalled();
+    });
+
     it("opens explicit known-root conflicts after the active repository changes", async () => {
         const gitOps = makeGitOps();
         const scoped = makeGitOps();

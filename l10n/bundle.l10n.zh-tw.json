@@ -284,11 +284,12 @@
     "OK": "好的",
     "Delete Anyway": "無論如何都要刪除",
     "Delete branch {branch}?": "刪除分支 {branch}？",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "刪除分支 {branch}？在 {remote} 上，它是分支 {remoteBranch}。",
+    "{branch} (on {remote}: {remoteBranch})": "{branch}（在 {remote} 上：{remoteBranch}）",
     "Delete Branches supports at most {count} branches at once.": "刪除分支一次最多支援 {count} 個分支。",
     "Delete these branches?": "刪除這些分支？",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "分支 {branch} 包含相對於目前分支未合併的提交。是否仍然刪除？這可能會永久丟失當前分支無法存取的提交。",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "分支 {branch} 相對於 '{target}' 有未合併的提交。是否仍然刪除？這可能會永久丟失無法從 '{target}' 訪問的提交。",
-    "Delete failed: unable to determine remote target for '{branch}'.": "刪除失敗：無法確定「{branch}」的遠端目標。",
     "Deleting remote branch {remote}/{remoteBranch}...": "正在刪除遠端分支 {remote}/{remoteBranch}...",
     "Deleted {remote}/{remoteBranch}": "已刪除 {remote}/{remoteBranch}",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "分支“{branch}”包含未合併的提交。您是否仍要刪除它？這可能會永久丟失當前分支無法存取的提交。",
@@ -565,6 +566,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "互動式變基不適用於包含合併提交的範圍。",
     "Interactive rebase could not inspect the repository.": "互動式變基無法檢查存放庫。",
     "unable to determine remote target for '{branch}'": "無法確定 '{branch}' 的遠端目標",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "沒有任何遠端的擷取設定將伺服器上的分支對應到 {branch}，因此 IntelliGit 無法確定它是哪個分支。",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "擷取設定將伺服器上的多個分支對應到 {branch}（{candidates}），因此 IntelliGit 無法確定是哪一個。",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "「{branch}」的追蹤設定沒有指明遠端上恰好一個分支，因此 IntelliGit 無法確定它是伺服器上的哪個分支。",
     "Cannot delete the current branch: {branch}": "無法刪除目前分支：{branch}",
     "Cannot delete unmerged branches: {branches}": "無法刪除未合併的分支：{branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "已部分刪除 {count} 個分支，但刪除 {branch} 失敗：{message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "如要捨棄其變更，請取消並執行命令「捨棄未提交的歷史操作」。",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "停止原因：目前的分支已不在此操作開始時的提交 {commit} 上。如果只是切換到其他分支，請取消，切換回去後再試一次。",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已無法捨棄未完成的操作「{name}」，只能完成它。要在不建立提交的情況下完成嗎?",
-    "Its changes stay in your files.": "其變更會保留在你的檔案中。"
+    "Its changes stay in your files.": "其變更會保留在你的檔案中。",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "目前檢出的是「{current}」，而不是選單中顯示的「{seen}」，因此未做任何變更。",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在「{seen}」上開始的，但目前檢出的是「{current}」，因此未拉取任何內容。"
 }

@@ -31,6 +31,20 @@ describe("readBranchActionRequest", () => {
             readBranchActionRequest({ action: "checkout", branchName: "main", isRemote: "false" }),
         ).toThrow("Expected boolean for 'isRemote'");
     });
+
+    it("keeps the current branch the menu showed, which is empty for a detached HEAD", () => {
+        const click = { action: "mergeIntoCurrent", branchName: "feature", isRemote: false };
+        for (const seenCurrentBranch of ["main", ""]) {
+            expect(readBranchActionRequest({ ...click, seenCurrentBranch })).toEqual({
+                ...click,
+                seenCurrentBranch,
+            });
+        }
+        expect(readBranchActionRequest(click)).not.toHaveProperty("seenCurrentBranch");
+        expect(() => readBranchActionRequest({ ...click, seenCurrentBranch: null })).toThrow(
+            "Expected string for 'seenCurrentBranch'",
+        );
+    });
 });
 
 describe("assertBoolean", () => {

@@ -284,11 +284,12 @@
     "OK": "ХОРОШО",
     "Delete Anyway": "Удалить в любом случае",
     "Delete branch {branch}?": "Удалить ветку {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Удалить ветку {branch}? На {remote} это ветка {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (на {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Удаление веток поддерживает не более {count} веток за раз.",
     "Delete these branches?": "Удалить эти ветки?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "В ветке {branch} есть неслитые коммиты относительно текущей ветки. Удалить в любом случае? Это может привести к безвозвратной потере коммитов, недоступных из текущей ветки.",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "В ветке {branch} есть неслитые коммиты относительно '{target}'. Удалить в любом случае? Это может привести к безвозвратной потере коммитов, недоступных из '{target}'.",
-    "Delete failed: unable to determine remote target for '{branch}'.": "Удаление не удалось: не удалось определить удаленный целевой объект для '{branch}'.",
     "Deleting remote branch {remote}/{remoteBranch}...": "Удаление удаленной ветки {remote}/{remoteBranch}...",
     "Deleted {remote}/{remoteBranch}": "Удалено {remote}/{remoteBranch}",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "В ветке '{branch}' есть неслитые коммиты. Вы все еще хотите ее удалить? Это может привести к безвозвратной потере коммитов, недоступных из текущей ветки.",
@@ -565,6 +566,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "Интерактивное перебазирование недоступно для диапазонов, содержащих коммиты слияния.",
     "Interactive rebase could not inspect the repository.": "Интерактивному перебазированию не удалось проверить репозиторий.",
     "unable to determine remote target for '{branch}'": "не удается определить удаленную цель для '{branch}'",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "Ни одна настройка fetch удалённого репозитория не сопоставляет {branch} ветку на сервере, поэтому IntelliGit не может определить, какая это ветка.",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "Настройки fetch сопоставляют {branch} несколько веток на сервере ({candidates}), поэтому IntelliGit не может определить, какая из них имеется в виду.",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "Настройка отслеживания ветки '{branch}' не указывает ровно одну ветку удалённого репозитория, поэтому IntelliGit не может определить, какая это ветка на сервере.",
     "Cannot delete the current branch: {branch}": "Не удается удалить текущую ветку: {branch}",
     "Cannot delete unmerged branches: {branches}": "Не удается удалить неслитые ветки: {branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "частично удалено веток: {count}, но не удалось удалить {branch}: {message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "Чтобы вместо этого отбросить изменения, нажмите «Отмена» и выполните команду «Отменить незафиксированное действие с историей».",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "Вот что помешало: текущая ветка больше не указывает на коммит {commit}, с которого всё началось. Если вы просто переключились на другую ветку, нажмите «Отмена», вернитесь на прежнюю и попробуйте снова.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit больше не может отменить незавершённое действие «{name}», его можно только завершить. Завершить без создания коммита?",
-    "Its changes stay in your files.": "Его изменения останутся в ваших файлах."
+    "Its changes stay in your files.": "Его изменения останутся в ваших файлах.",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Сейчас извлечена ветка '{current}', а не '{seen}', как показывало меню, поэтому ничего не изменено.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено."
 }

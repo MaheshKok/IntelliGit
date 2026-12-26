@@ -107,8 +107,18 @@ describe("pull with local changes contract", () => {
         expect(run.mock.calls.some(([args]) => ["stash", "pull"].includes(args[0]))).toBe(false);
     });
 
-    it("changed branch after consent refuses before saving", async () => {
+    it("changed branch after consent refuses before saving and names the branch", async () => {
         branch = "another";
+        expect(await update()).toEqual({
+            kind: "refused",
+            reason: "context-changed",
+            branchChange: { checkedOut: "another", expected: "main", fromMenu: false },
+        });
+        expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
+    });
+
+    it("another repository stays a plain context change, whatever its branch", async () => {
+        expected = { ...expected, repositoryRoot: path.join(root, "other"), branch: "elsewhere" };
         expect(await update()).toEqual({ kind: "refused", reason: "context-changed" });
         expect(run.mock.calls.some(([args]) => args[0] === "stash")).toBe(false);
     });
@@ -389,33 +399,49 @@ describe("pull with local changes contract", () => {
 
     it("the current branch's Pull is refused once another branch is checked out", async () => {
         const source = { kind: "upstream", branch: "feature" } as const;
-        expect(await preparePullUpdate(run, source)).toEqual({
+        const refused = {
             kind: "refused",
             reason: "context-changed",
-        });
-        expect(await update(true, "rebase", source)).toEqual({
-            kind: "refused",
-            reason: "context-changed",
-        });
+            branchChange: { checkedOut: "main", expected: "feature", fromMenu: false },
+        };
+        expect(await preparePullUpdate(run, source)).toEqual(refused);
+        expect(await update(true, "rebase", source)).toEqual(refused);
         expect(await update(true, "rebase", { kind: "upstream", branch: "main" })).toMatchObject({
             kind: "complete",
         });
     });
 
+    it("Pull into the branch the menu named is refused once another branch is checked out", async () => {
+        const source = { kind: "remoteBranch", remote: "origin", branch: "release" } as const;
+        for (const into of ["feature", ""]) {
+            // Named, so the user is told which branch is checked out instead.
+            const refused = {
+                kind: "refused",
+                reason: "context-changed",
+                branchChange: { checkedOut: "main", expected: into, fromMenu: true },
+            };
+            expect(await preparePullUpdate(run, { ...source, into })).toEqual(refused);
+            expect(await update(true, "rebase", { ...source, into })).toEqual(refused);
+        }
+        expect(run.mock.calls.some(([args]) => ["stash", "pull"].includes(args[0]))).toBe(false);
+        expect(await update(true, "rebase", { ...source, into: "main" })).toMatchObject({
+            kind: "complete",
+        });
+    });
+
     it.each([
-        ["another branch was checked out", { ...fetchedSource, branch: "feature" }],
-        ["another fetch moved the upstream", { ...fetchedSource, tip: other }],
+        [
+            "another branch was checked out",
+            { ...fetchedSource, branch: "feature" },
+            { branchChange: { checkedOut: "main", expected: "feature", fromMenu: false } },
+        ],
+        ["another fetch moved the upstream", { ...fetchedSource, tip: other }, {}],
     ] as const)(
         "an already fetched upstream is refused before saving when %s",
-        async (_name, source) => {
-            expect(await preparePullUpdate(run, source)).toEqual({
-                kind: "refused",
-                reason: "context-changed",
-            });
-            expect(await update(true, "rebase", source)).toEqual({
-                kind: "refused",
-                reason: "context-changed",
-            });
+        async (_name, source, named) => {
+            const refused = { kind: "refused", reason: "context-changed", ...named };
+            expect(await preparePullUpdate(run, source)).toEqual(refused);
+            expect(await update(true, "rebase", source)).toEqual(refused);
             expect(
                 run.mock.calls.some(([args]) => ["stash", "rebase", "merge"].includes(args[0])),
             ).toBe(false);

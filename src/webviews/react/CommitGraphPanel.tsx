@@ -155,6 +155,8 @@ interface CommitGraphPanelState {
     branchesRepoKey?: string;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
+    /** The repository of the open comparison, which Swap and Close name; its rows may be late. */
+    compareRepoKey?: string;
 }
 
 const initialCommitGraphPanelState: CommitGraphPanelState = {
@@ -255,8 +257,12 @@ function commitGraphPanelReducer(
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
-        case "setCompare":
-            return { ...state, compare: action.compare };
+        case "setCompare": {
+            const next = { ...state, compare: action.compare, compareRepoKey: action.repoKey };
+            // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
+            // shown, paged or cherry-picked under the new banner; a count update keeps them.
+            return action.reloads ? { ...next, commits: [], hasMore: false } : next;
+        }
         default: {
             const exhaustive: never = action;
             return exhaustive;
@@ -304,6 +310,7 @@ export function CommitGraphPanel({
         pageRepoKey,
         branchesRepoKey,
         compare,
+        compareRepoKey,
     } = state;
     const [branchWidth, setBranchWidth] = useState(() => {
         try {
@@ -497,22 +504,23 @@ export function CommitGraphPanel({
 
     const handleSwapCompare = useCallback(() => {
         loadingMore.current = false;
-        vscode.postMessage({ type: "swapCompare", repositoryRoot: pageRepoKey });
-    }, [vscode, pageRepoKey]);
+        vscode.postMessage({ type: "swapCompare", repositoryRoot: compareRepoKey });
+    }, [vscode, compareRepoKey]);
 
     const handleCloseCompare = useCallback(() => {
         loadingMore.current = false;
-        vscode.postMessage({ type: "closeCompare", repositoryRoot: pageRepoKey });
-    }, [vscode, pageRepoKey]);
+        vscode.postMessage({ type: "closeCompare", repositoryRoot: compareRepoKey });
+    }, [vscode, compareRepoKey]);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branch: BranchActionTarget) => {
+        (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName: branch.name,
                 isRemote: branch.isRemote,
                 seenHash: branch.hash,
+                seenCurrentBranch,
                 repositoryRoot: branchesRepoKey,
             });
         },

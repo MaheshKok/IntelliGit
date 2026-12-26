@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { GitOps } from "../git/operations";
 import type {
+    PullBranchChange,
     PullUpdateContext,
     PullUpdateRefusal,
     PullUpdateResult,
@@ -23,6 +24,7 @@ import { logShelfOperation, logShelfWarning } from "../services/shelfObservabili
 import type { TargetShelfMutationResult } from "../services/shelfTargetRestore";
 import type { ChangelistStore } from "../changes/changelistStore";
 import { prepareShelfRestore, type ShelfRestoreRequest } from "../commands/shelfRestoreTarget";
+import { currentBranchChangedMessage } from "../commands/seenCurrentBranch";
 import { promptRebaseAfterPushRejection } from "../services/gitHelpers";
 import { assertValidBranchName } from "../utils/gitRefs";
 import type {
@@ -113,10 +115,23 @@ function pullRefusalMessage(reason: PullUpdateRefusal): string {
     return messages[reason];
 }
 
+/** Names the branch checked out now, when Pull refused because it is not the one Pull was for. */
+function pullBranchChangeMessage({ checkedOut, expected, fromMenu }: PullBranchChange): string {
+    if (fromMenu) return currentBranchChangedMessage(checkedOut, expected);
+    return vscode.l10n.t(
+        "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.",
+        { seen: expected, current: checkedOut },
+    );
+}
+
 /** Shows a truthful Git outcome without awaiting nonmodal notifications or retrying mutations. */
 function reportPullOutcome(result: PullUpdateResult): void {
     if (result.kind === "refused") {
-        showTimedWarningMessage(pullRefusalMessage(result.reason));
+        showTimedWarningMessage(
+            "branchChange" in result
+                ? pullBranchChangeMessage(result.branchChange)
+                : pullRefusalMessage(result.reason),
+        );
         return;
     }
     if (result.kind === "confirmation-required") {

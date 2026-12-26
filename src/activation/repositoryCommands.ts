@@ -65,6 +65,7 @@ import {
     type CommitPanelGitOperation,
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
+import { assertString } from "../views/messageValidation";
 import type { RefreshService } from "../views/RefreshService";
 import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
@@ -738,11 +739,14 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         item &&
                         typeof item === "object" &&
                         ("branch" in item || "branches" in item || "branchNames" in item)
-                            ? (item as {
-                                  branch?: Branch;
-                                  branches?: Branch[];
-                                  branchNames?: string[];
-                              })
+                            ? {
+                                  ...(item as {
+                                      branch?: Branch;
+                                      branches?: Branch[];
+                                      branchNames?: string[];
+                                  }),
+                                  ...readSeenCurrentBranch(item),
+                              }
                             : { branch: undefined };
                     return await captured.handler(validated);
                 } finally {
@@ -768,6 +772,15 @@ export function findPayloadBranch(
     return branches.find(
         (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
     );
+}
+
+/**
+ * Reads the current branch the branch menu showed from a command payload. Merge, Rebase and Pull
+ * into refuse once another branch is checked out; a payload from elsewhere carries none.
+ */
+function readSeenCurrentBranch(item: object): { seenCurrentBranch?: string } {
+    const seen = "seenCurrentBranch" in item ? item.seenCurrentBranch : undefined;
+    return seen === undefined ? {} : { seenCurrentBranch: assertString(seen, "seenCurrentBranch") };
 }
 
 /** Resolves the originating panel's trusted root before any prompt, gate or Git mutation. */
@@ -823,6 +836,7 @@ async function runScopedBranchCommand(
             ...(payload.branchNames
                 ? { branchNames: payload.branchNames.map((name) => resolveBranch(name).name) }
                 : {}),
+            ...readSeenCurrentBranch(item),
         };
         const refresh = async (): Promise<void> => {
             if (deps.refreshRepository) await deps.refreshRepository(repositoryRoot);

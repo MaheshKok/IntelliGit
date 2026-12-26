@@ -160,7 +160,12 @@ export function useCommitGraphMessages(params: {
                     // Opening, swapping or closing a comparison replaces the rows, like a
                     // branch change; a count update alone keeps the selection.
                     if (data.reloads) selectFirstOnNextLoadRef.current = true;
-                    dispatch({ type: "setCompare", compare: data.compare });
+                    dispatch({
+                        type: "setCompare",
+                        compare: data.compare,
+                        reloads: data.reloads,
+                        repoKey: data.repoKey,
+                    });
                     break;
                 case "setCommitDetail":
                     // Every commit list receives the detail another list selected; ring that row.

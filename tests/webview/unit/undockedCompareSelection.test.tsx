@@ -91,6 +91,7 @@ describe("undocked comparison selection", () => {
                 expect(graphDispatch).toHaveBeenCalledWith({
                     type: "setCompare",
                     compare: COMPARE,
+                    reloads,
                 });
                 post({
                     type: "loadCommits",
