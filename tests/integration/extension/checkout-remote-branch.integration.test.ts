@@ -3190,8 +3190,8 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             };
         });
 
-    const expectEmpty = (views: Views) =>
-        vi.waitFor(
+    async function expectEmpty(views: Views): Promise<void> {
+        await vi.waitFor(
             () =>
                 expect(listed(views)).toEqual(
                     DOCKED_LISTS.map((view, index) => ({
@@ -3202,6 +3202,13 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
                 ),
             { timeout: LONGEST_WAIT_MS },
         );
+        // Added to its rows, an empty page would leave the old ones there.
+        for (const [index, view] of views.slice(0, 2).entries())
+            expect(
+                newest(view, "loadCommits"),
+                `${DOCKED_LISTS[index]} replaces its rows and waits for no more`,
+            ).toMatchObject({ append: false, hasMore: false });
+    }
 
     /** Waits until these graphs show commits of `repo`; its branches come before them. */
     const untilCommitsOf = (graphs: Views, repo: string) =>
