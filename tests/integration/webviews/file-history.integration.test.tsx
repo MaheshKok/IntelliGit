@@ -392,3 +392,122 @@ describe("standalone file history message and shared viewer contract", () => {
         ).toBeNull();
     });
 });
+
+describe("selection and folder history in the shared window", () => {
+    const selectionState: FileHistoryState = {
+        ...state,
+        ref: "c".repeat(40),
+        branches: [],
+        hasMore: false,
+        labels: { ...labels, lines: "Lines 3–4" },
+        scope: { kind: "selection", startLine: 3, endLine: 4, notices: ["Unsaved notice"] },
+    };
+    const folderState: FileHistoryState = {
+        ...state,
+        path: "src",
+        hasMore: false,
+        labels: { ...labels, files: "Changed files", noChanges: "No changes here" },
+        scope: { kind: "folder" },
+        entries: state.entries.map(
+            ({ pathAtRevision: _path, status: _status, ...commit }) => commit,
+        ),
+    };
+    const folderFiles = [
+        { path: "src/a.ts", status: "modified" },
+        { path: "src/b.ts", previousPath: "src/old.ts", status: "renamed" },
+    ];
+
+    it("pins selection history to its lines and shows what it leaves out", () => {
+        message({ type: "historyState", state: selectionState });
+        expect(document.querySelector("select")).toBeNull();
+        expect(document.querySelector('button[aria-label="refresh"]')).toBeNull();
+        expect(document.querySelector(".file-history-scope")?.textContent).toBe("Lines 3–4");
+        expect(document.querySelector('[role="note"]')?.textContent).toBe("Unsaved notice");
+        expect(selection().hashes).toEqual([selectionState.entries[0].hash]);
+    });
+
+    it("shows cancellable progress before the first page and while loading more", () => {
+        message({ type: "historyLoading", message: "Searching history…", cancellable: true });
+        expect(document.querySelector('[role="status"]')?.textContent).toContain(
+            "Searching history…",
+        );
+        button("Cancel");
+        expect(postMessage).toHaveBeenCalledWith({ type: "historyCancel" });
+        message({ type: "historyError", message: "History search cancelled." });
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+            "History search cancelled.",
+        );
+
+        message({ type: "historyState", state: { ...selectionState, hasMore: true } });
+        button("more");
+        message({ type: "historyLoading", message: "Searching history…", cancellable: true });
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+        expect(document.querySelector(".file-history-more")).toBeNull();
+        expect(document.querySelector(".file-history-progress button")?.textContent).toBe("Cancel");
+        message({ type: "historyState", state: { ...selectionState, hasMore: true } });
+        expect(document.querySelector(".file-history-progress")).toBeNull();
+        expect(document.querySelector(".file-history-more")).not.toBeNull();
+    });
+
+    it("lists a folder comparison's files and previews another file of the same comparison", () => {
+        message({ type: "historyState", state: folderState });
+        const first = selection();
+        expect(first.hashes).toEqual([folderState.entries[0].hash]);
+        expect(document.querySelector(".file-history-placeholder")?.textContent).toContain(
+            "Loading",
+        );
+        message({
+            type: "historyDiff",
+            requestId: first.requestId,
+            files: folderFiles,
+            file: "src/a.ts",
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        const files = document.querySelectorAll<HTMLElement>(
+            '[aria-label="Changed files"] [role="option"]',
+        );
+        expect([...files].map((file) => file.textContent)).toEqual(["Ma.ts", "Rb.ts← old.ts"]);
+        expect(files[0].getAttribute("aria-selected")).toBe("true");
+        expect(document.body.textContent).toContain("a-preview");
+
+        act(() => files[1].dispatchEvent(new MouseEvent("click", { bubbles: true })));
+        const second = selection() as ReturnType<typeof selection> & { file?: string };
+        expect(second).toMatchObject({ hashes: first.hashes, file: "src/b.ts" });
+        expect(second.requestId).toBeGreaterThan(first.requestId);
+        expect(document.body.textContent).not.toContain("a-preview");
+        message({
+            type: "historyDiff",
+            requestId: first.requestId,
+            files: folderFiles,
+            file: "src/a.ts",
+            data: { leftLabel: "stale-preview", segments: [] },
+        });
+        expect(document.body.textContent).not.toContain("stale-preview");
+        message({
+            type: "historyDiff",
+            requestId: second.requestId,
+            files: folderFiles,
+            file: "src/b.ts",
+            data: { leftLabel: "b-preview", segments: [] },
+        });
+        expect(document.body.textContent).toContain("b-preview");
+        expect(
+            document
+                .querySelectorAll('[aria-label="Changed files"] [role="option"]')[1]
+                .getAttribute("aria-selected"),
+        ).toBe("true");
+
+        button("actions");
+        const actions = [...document.querySelectorAll('[role="menuitem"]')].map(
+            (item) => item.textContent,
+        );
+        expect(actions).toEqual(["copy", "affected", "local"]);
+    });
+
+    it("says when a folder comparison changed no files under the folder", () => {
+        message({ type: "historyState", state: folderState });
+        message({ type: "historyDiff", requestId: selection().requestId, files: [] });
+        expect(document.body.textContent).toContain("No changes here");
+        expect(document.querySelector('[data-testid="shared-viewer"]')).toBeNull();
+    });
+});

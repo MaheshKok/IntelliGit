@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ne peut plus abandonner l'action inachevée « {name} », seulement la terminer. La terminer sans créer de commit ?",
     "Its changes stay in your files.": "Ses modifications restent dans vos fichiers.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "« {current} » est maintenant extrait, et non « {seen} » comme l’indiquait le menu ; rien n’a été modifié.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré.",
+    "Searching history…": "Recherche dans l’historique…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "L’historique des lignes sélectionnées est trop volumineux pour être chargé entièrement. Sélectionnez moins de lignes.",
+    "History search cancelled.": "Recherche dans l’historique annulée.",
+    "No history found.": "Aucun historique trouvé.",
+    "Lines {start}–{end}": "Lignes {start}–{end}",
+    "Changed files": "Fichiers modifiés",
+    "No changes in this folder.": "Aucune modification dans ce dossier.",
+    "Select lines in a local file to show their Git history.": "Sélectionnez des lignes dans un fichier local pour afficher leur historique Git.",
+    "The selected lines are not committed yet, so they have no history.": "Les lignes sélectionnées ne sont pas encore validées et n’ont donc pas d’historique.",
+    "This file has unsaved changes. History uses the saved file.": "Ce fichier contient des modifications non enregistrées. L’historique utilise le fichier enregistré.",
+    "This file is not committed yet, so it has no history.": "Ce fichier n’est pas encore validé et n’a donc pas d’historique.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Des modifications locales ont déplacé les lignes sélectionnées. L’historique suit les lignes {start}–{end} du dernier commit.",
+    "Select a local folder to show Git history.": "Sélectionnez un dossier local pour afficher son historique Git.",
+    "The selected folder is outside its Git repository.": "Le dossier sélectionné se trouve hors de son dépôt Git."
 }

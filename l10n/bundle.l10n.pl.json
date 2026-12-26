@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit nie może już odrzucić niedokończonej akcji „{name}”, może ją tylko ukończyć. Ukończyć ją bez tworzenia commita?",
     "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane.",
+    "Searching history…": "Przeszukiwanie historii…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "Historia zaznaczonych wierszy jest zbyt duża, aby wczytać ją w całości. Zaznacz mniej wierszy.",
+    "History search cancelled.": "Przeszukiwanie historii anulowane.",
+    "No history found.": "Nie znaleziono historii.",
+    "Lines {start}–{end}": "Wiersze {start}–{end}",
+    "Changed files": "Zmienione pliki",
+    "No changes in this folder.": "Brak zmian w tym folderze.",
+    "Select lines in a local file to show their Git history.": "Zaznacz wiersze w pliku lokalnym, aby wyświetlić ich historię Git.",
+    "The selected lines are not committed yet, so they have no history.": "Zaznaczone wiersze nie zostały jeszcze zatwierdzone, więc nie mają historii.",
+    "This file has unsaved changes. History uses the saved file.": "Ten plik ma niezapisane zmiany. Historia korzysta z zapisanego pliku.",
+    "This file is not committed yet, so it has no history.": "Ten plik nie został jeszcze zatwierdzony, więc nie ma historii.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Zmiany lokalne przesunęły zaznaczone wiersze. Historia śledzi wiersze {start}–{end} z ostatniego commita.",
+    "Select a local folder to show Git history.": "Wybierz folder lokalny, aby wyświetlić historię Git.",
+    "The selected folder is outside its Git repository.": "Wybrany folder znajduje się poza swoim repozytorium Git."
 }

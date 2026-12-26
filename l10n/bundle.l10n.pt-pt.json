@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "O IntelliGit já não pode descartar a ação não concluída \"{name}\", apenas concluí-la. Concluir sem criar um commit?",
     "Its changes stay in your files.": "As alterações dela permanecem nos seus ficheiros.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Agora o checkout é de '{current}', não de '{seen}' como o menu mostrava, por isso nada foi alterado.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', por isso nada foi puxado."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', por isso nada foi puxado.",
+    "Searching history…": "A pesquisar no histórico…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "O histórico das linhas selecionadas é demasiado grande para ser carregado por completo. Selecione menos linhas.",
+    "History search cancelled.": "Pesquisa no histórico cancelada.",
+    "No history found.": "Não foi encontrado histórico.",
+    "Lines {start}–{end}": "Linhas {start}–{end}",
+    "Changed files": "Ficheiros alterados",
+    "No changes in this folder.": "Sem alterações nesta pasta.",
+    "Select lines in a local file to show their Git history.": "Selecione linhas num ficheiro local para mostrar o respetivo histórico do Git.",
+    "The selected lines are not committed yet, so they have no history.": "As linhas selecionadas ainda não foram confirmadas, pelo que não têm histórico.",
+    "This file has unsaved changes. History uses the saved file.": "Este ficheiro tem alterações não guardadas. O histórico utiliza o ficheiro guardado.",
+    "This file is not committed yet, so it has no history.": "Este ficheiro ainda não foi confirmado, pelo que não tem histórico.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Alterações locais moveram as linhas selecionadas. O histórico segue as linhas {start}–{end} do último commit.",
+    "Select a local folder to show Git history.": "Selecione uma pasta local para mostrar o histórico do Git.",
+    "The selected folder is outside its Git repository.": "A pasta selecionada está fora do respetivo repositório Git."
 }
