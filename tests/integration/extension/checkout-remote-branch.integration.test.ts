@@ -3934,9 +3934,76 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             const read = failBranches([theirs]);
 
             expect.soft(await errorOf(start(mine, theirs)), "the start failed").toBeUndefined();
-            const reads = read.mock.calls.length;
-            expect(reads, "control: read by the switch and by the start").toBeGreaterThan(1);
+            expect(read, "control: the switch read it").toHaveBeenCalled();
+            // The commit panel reads the branches too, so only this line proves the start's read.
+            expect(console.error, "control: the start read it").toHaveBeenCalledWith(
+                "Initial branches refresh failed:",
+                cannotRead(theirs),
+            );
             expect(told()).toEqual([message(theirs)]);
+        });
+
+        it.each(STARTS)("%s: ends with an error that is not Git's", async (how) => {
+            const { mine } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const broken = new Error("cannot show the branches");
+            vi.spyOn(WorktreeService.prototype, "decorateBranches").mockImplementation(() => {
+                throw broken;
+            });
+            const ghosts = vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts");
+
+            expect.soft(await startOn(how, mine)).toBe(broken);
+            // A failed `start` waits for nothing; its repository must not be opened in the next test.
+            await vi.waitFor(
+                () =>
+                    expect(ghosts.mock.settledResults.map(({ type }) => type)).toEqual([
+                        "fulfilled",
+                    ]),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        });
+
+        it("says nothing when another repository became active while the worktrees were read", async () => {
+            const { mine, theirs } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const worktrees = holdNextWorktreeRead();
+            const started = errorOf(start(mine, theirs));
+            await worktrees.held;
+            const views = await open();
+            // The switch's read waits; the next read of `theirs`, the start's, fails.
+            let reads = 0;
+            let releaseSwitch = (): void => undefined;
+            const switchReleased = new Promise<void>((resolve) => (releaseSwitch = resolve));
+            let switchCaught = (): void => undefined;
+            const switchHeld = new Promise<void>((resolve) => (switchCaught = resolve));
+            vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (
+                this: GitOps,
+            ) {
+                const root = await this.getRepositoryRoot();
+                if (!areSameRepositoryRoot(root, theirs)) return readBranches.call(this);
+                reads++;
+                if (reads === 2) throw cannotRead(theirs);
+                const branches = await readBranches.call(this);
+                if (reads === 1) {
+                    switchCaught();
+                    await switchReleased;
+                }
+                return branches;
+            });
+            await focusFileOf(theirs);
+            await switchHeld;
+            worktrees.release();
+
+            expect.soft(await started, "the start failed").toBeUndefined();
+            expect(console.error, "control: the start read after the switch").toHaveBeenCalledWith(
+                "Initial branches refresh failed:",
+                cannotRead(theirs),
+            );
+            expect.soft(told(), "the start read for a repository it no longer shows").toEqual([]);
+            releaseSwitch();
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            await untilFilled(views);
+            expect.soft(told()).toEqual([]);
         });
 
         it("a command that was still looking for repositories gets the error of the start", async () => {
@@ -3962,6 +4029,53 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
 
             expect.soft(await selectWith(select)).toBe(broken);
             expect(register, "nothing is registered again").toHaveBeenCalledTimes(registered);
+        });
+
+        it("a command run while the start is still going gets its error too", async () => {
+            const { mine } = twins();
+            const { commands } = await import("vscode");
+            // Like VS Code, which knows each command once, until it is disposed.
+            const register = vi
+                .spyOn(commands, "registerCommand")
+                .mockImplementation((id, handler) => {
+                    if (host.commands.has(id)) throw new Error(`command '${id}' already exists`);
+                    host.commands.set(id, handler);
+                    return { dispose: () => host.commands.delete(id) };
+                });
+            await startBefore(mine);
+            const select = host.commands.get("intelligit.selectRepository");
+            const last = vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts");
+            // The first read waits, so the start is still going; then the branches cannot be shown.
+            const { held, release } = holdNextBranchRead(mine);
+            const first = errorOf(select?.());
+            await held;
+            const registered = register.mock.calls.length;
+            const discovery = vi.spyOn(GitOps.prototype, "getGitDirectories");
+            const second = errorOf(select?.());
+            await vi.waitFor(
+                () => {
+                    expect(discovery).toHaveBeenCalled();
+                    expect(
+                        discovery.mock.settledResults.every(({ type }) => type !== "incomplete"),
+                    ).toBe(true);
+                },
+                { timeout: LONGEST_WAIT_MS },
+            );
+            // Time for the second command to reach the start that is still going.
+            await settle();
+            const broken = new Error("cannot show the branches");
+            vi.spyOn(WorktreeService.prototype, "decorateBranches").mockImplementation(() => {
+                throw broken;
+            });
+            release();
+
+            expect.soft(await first, "control: the start failed").toBe(broken);
+            expect.soft(await second).toBe(broken);
+            expect(register, "nothing is registered again").toHaveBeenCalledTimes(registered);
+            await vi.waitFor(
+                () => expect(last.mock.settledResults.at(-1)?.type).toBe("fulfilled"),
+                { timeout: LONGEST_WAIT_MS },
+            );
         });
     });
 });
