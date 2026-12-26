@@ -273,6 +273,30 @@ describe("A click in the docked graph names the repository of its row (#544)", (
         pick("Copy Revision Number");
         expect(named("commitAction"), "the commits are still those of A").toEqual(["/A"]);
     });
+
+    it("Swap and Close name the compared repository, also before its commits arrive", async () => {
+        showBranches("/B");
+        receive({
+            type: "setCompare",
+            compare: {
+                selected: "feature",
+                selectedIsRemote: false,
+                current: "main",
+                direction: "selected",
+                count: { kind: "counting" },
+                boundary: [],
+            },
+            reloads: true,
+            repoKey: "/B",
+        });
+        await flush();
+        const button = (label: string) =>
+            document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+        act(() => button("Swap Branches").click());
+        expect(named("swapCompare"), "no commits of B have arrived").toEqual(["/B"]);
+        act(() => button("Close Comparison").click());
+        expect(named("closeCompare")).toEqual(["/B"]);
+    });
 });
 
 describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(

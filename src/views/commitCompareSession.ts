@@ -449,6 +449,8 @@ export interface CommitCompareHost {
     readonly reload: () => Promise<void>;
     /** Drops the visible rows' commit-check demand before the rows change. */
     readonly invalidateDemand: () => void;
+    /** The repository requests are checked against, posted with the comparison's state. */
+    readonly repoKey?: () => string | undefined;
 }
 
 /**
@@ -586,7 +588,13 @@ export class CommitCompareController {
     private post(reloads: boolean): void {
         const compare = this.session.view();
         this.postedCurrent = compare?.current;
-        this.host.post({ type: "setCompare", compare, reloads });
+        const repoKey = this.host.repoKey?.();
+        this.host.post({
+            type: "setCompare",
+            compare,
+            reloads,
+            ...(repoKey !== undefined && { repoKey }),
+        });
     }
 }
 

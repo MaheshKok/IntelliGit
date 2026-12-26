@@ -164,6 +164,7 @@ export function useCommitGraphMessages(params: {
                         type: "setCompare",
                         compare: data.compare,
                         reloads: data.reloads,
+                        repoKey: data.repoKey,
                     });
                     break;
                 case "setCommitDetail":

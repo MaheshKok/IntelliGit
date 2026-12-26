@@ -1541,7 +1541,8 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         expect(pages).toEqual([expect.objectContaining({ append: false })]);
     }
 
-    async function resolveCardGraph() {
+    /** A Git log over the seeded repository; `repoKey` names it, as the active repository does. */
+    async function resolveCardGraph(repoKey?: string) {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
         );
@@ -1549,10 +1550,10 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             createFakeExtensionUri(),
             gitOps,
             new CredentialStore(createInertSecretStorage()),
-            buildProviderOptions("card"),
+            { ...buildProviderOptions("card"), ...(repoKey && { ciRepoKey: () => repoKey }) },
         );
         const view = createInspectableFakeCommitGraphWebviewView();
-        provider.setBranches(await gitOps.getBranches());
+        provider.setBranches(await gitOps.getBranches(), [], repoKey);
         provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
         await view.receiveMessage({ type: "ready" });
         return { provider, gitOps, ...view };
@@ -1602,6 +1603,31 @@ describe("CommitGraphViewProvider Compare with Current", () => {
                 reloads: true,
             });
             expect(loadedCommitHashes(posted)).toEqual(unscoped);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("names the compared repository in each banner state, for Swap and Close to send back", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph("/repo");
+        try {
+            await receiveMessage({
+                type: "compareWithCurrent",
+                branchName: FIXTURE_REFS.feature,
+                isRemote: false,
+                repositoryRoot: "/repo",
+            });
+            expect(compareMessages(posted).at(0)).toMatchObject({
+                reloads: true,
+                repoKey: "/repo",
+            });
+            await receiveMessage({ type: "swapCompare", repositoryRoot: "/repo" });
+            expect(compareMessages(posted).at(-1)).toMatchObject({
+                compare: { direction: "current" },
+                repoKey: "/repo",
+            });
+            await receiveMessage({ type: "closeCompare", repositoryRoot: "/repo" });
+            expect(compareMessages(posted).at(-1)).toMatchObject({ compare: null });
         } finally {
             provider.dispose();
         }

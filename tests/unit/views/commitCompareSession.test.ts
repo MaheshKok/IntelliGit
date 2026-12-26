@@ -403,7 +403,7 @@ describe("CommitCompareController", () => {
         vi.clearAllMocks();
     });
 
-    function createController(branches: Branch[]) {
+    function createController(branches: Branch[], repoKey?: () => string | undefined) {
         const fake = createGit({ left: LEFT, right: RIGHT });
         const posted: CommitCompareInbound[] = [];
         const reload = vi.fn(async () => undefined);
@@ -414,6 +414,7 @@ describe("CommitCompareController", () => {
             post: (message) => posted.push(message),
             reload,
             invalidateDemand,
+            repoKey,
         });
         return { controller, fake, posted, reload, invalidateDemand };
     }
@@ -440,6 +441,29 @@ describe("CommitCompareController", () => {
         expect(reload).toHaveBeenCalledTimes(3);
         expect(invalidateDemand).toHaveBeenCalledTimes(3);
         expect(controller.isActive).toBe(false);
+    });
+
+    it("names the compared repository in every banner it posts", async () => {
+        const { controller, fake, posted } = createController(
+            [branch("main", { isCurrent: true }), branch("feature")],
+            () => "/repo",
+        );
+        await controller.handleMessage({
+            type: "compareWithCurrent",
+            branchName: "feature",
+            isRemote: false,
+        });
+        expect(posted.at(-1)).toMatchObject({ reloads: true, repoKey: "/repo" });
+        await controller.readPage(0, 3, "", async () => []);
+        fake.finishListing();
+        await flush();
+        expect(posted.at(-1)).toMatchObject({
+            reloads: false,
+            repoKey: "/repo",
+            compare: { count: { kind: "counted" } },
+        });
+        await controller.handleMessage({ type: "swapCompare" });
+        expect(posted.at(-1)).toMatchObject({ reloads: true, repoKey: "/repo" });
     });
 
     it.each([

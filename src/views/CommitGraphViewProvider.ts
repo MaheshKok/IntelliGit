@@ -133,6 +133,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         invalidateDemand: () => {
             this.commitCheckDemandSeq += 1;
         },
+        repoKey: () => this.rowsRepoKey(),
     });
 
     private branches: Branch[] = [];

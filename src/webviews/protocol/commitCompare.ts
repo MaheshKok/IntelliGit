@@ -61,4 +61,9 @@ export type CommitCompareInbound = {
     compare: CommitCompareView | null;
     /** True when a new first page follows, so the list selects its first row. */
     reloads: boolean;
+    /**
+     * The compared repository, for a host that checks the repository of each request. Swap and
+     * Close send it back: right after a repository switch the rows shown may still be of the last.
+     */
+    repoKey?: string;
 };

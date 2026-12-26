@@ -60,4 +60,6 @@ export type CommitGraphPanelAction =
           compare: CommitCompareView | null;
           /** A new first page follows; the rows shown now are of the previous comparison. */
           reloads: boolean;
+          /** The compared repository, when the host names one. */
+          repoKey?: string;
       };
