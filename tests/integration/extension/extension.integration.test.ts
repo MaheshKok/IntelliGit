@@ -3848,6 +3848,56 @@ describe("extension integration", () => {
         }
     });
 
+    it.each([
+        ["a file that exists", true],
+        ["a file that was deleted with its folder", false],
+    ])("switches repositories in a workspace opened through a link: %s", async (_name, exists) => {
+        const vscode = await import("vscode");
+        const { activate } = await import("../../../src/extension");
+        const scratch = await fs.realpath(
+            await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-linked-workspace-")),
+        );
+        const workspace = path.join(scratch, "real");
+        const opened = path.join(scratch, "opened");
+        const firstRepo = path.join(workspace, "app-a");
+        const secondRepo = path.join(workspace, "app-b");
+        try {
+            await fs.mkdir(path.join(firstRepo, ".git"), { recursive: true });
+            await fs.mkdir(path.join(secondRepo, ".git"), { recursive: true });
+            if (exists) {
+                await fs.mkdir(path.join(secondRepo, "src"));
+                await fs.writeFile(path.join(secondRepo, "src", "a.ts"), "");
+            }
+            // A junction needs no extra rights on Windows; elsewhere this is a symbolic link.
+            await fs.symlink(workspace, opened, "junction");
+            workspaceFolders = [{ uri: { fsPath: opened, path: opened } }];
+            gitOpsState.isRepository.mockImplementation(async (root: string) =>
+                [firstRepo, secondRepo].includes(root),
+            );
+            gitOpsState.getRepositoryRoot.mockImplementation(async (root: string) => root);
+            await activate({
+                extensionUri: { fsPath: "/ext", path: "/ext" },
+                subscriptions: [],
+                workspaceState: createWorkspaceState(),
+            } as unknown as MockExtensionContext);
+            expect(latestCommitGraphProvider!.setRepositoryLabel).toHaveBeenLastCalledWith("app-a");
+
+            const uri = {
+                ...vscode.Uri.file(path.join(opened, "app-b", "src", "a.ts")),
+                scheme: "file",
+            };
+            for (const listener of activeTextEditorListeners) listener({ document: { uri } });
+
+            await vi.waitFor(() =>
+                expect(latestCommitPanelProvider!.setRepositoryRootUri).toHaveBeenCalledWith(
+                    vscode.Uri.file(secondRepo),
+                ),
+            );
+        } finally {
+            await removeScratchDirectories(scratch);
+        }
+    });
+
     it("covers commit-context guarded/error branches", async () => {
         const { activate } = await import("../../../src/extension");
         const context = {
