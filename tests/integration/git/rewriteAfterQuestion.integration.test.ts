@@ -99,6 +99,8 @@ import { POSIX_PERMISSIONS_ENFORCED } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const scratch: string[] = [];
+/** The real releases of locks that a test kept; without them their heartbeats outlive the test. */
+const keptReleases: (() => Promise<void>)[] = [];
 let repo: string;
 let store: ChangelistStore;
 let gate: RepositoryMutationGate;
@@ -176,6 +178,7 @@ beforeEach(() => {
 afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    await Promise.all(keptReleases.splice(0).map((release) => release()));
     await removeScratchDirectories(...scratch.splice(0));
 });
 
@@ -1793,6 +1796,7 @@ describe("an operation that nobody can finish any more", () => {
                 const release = await acquire.call(this, directory);
                 const { lockFileName } = this as unknown as { lockFileName: string };
                 if (lockFileName !== path.basename(name)) return release;
+                keptReleases.push(release);
                 return () => Promise.reject(new Error(`EPERM: unlink ${lockFileName}`));
             });
     }
