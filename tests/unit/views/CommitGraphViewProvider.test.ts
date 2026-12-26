@@ -764,6 +764,25 @@ describe("CommitGraphViewProvider default branch scope (#226)", () => {
         );
     });
 
+    it("tells of a branch filter before it reloads the page, as a pick in the graph does (#605)", async () => {
+        const { provider, posted } = await resolveGraphOnSeededRepo("card");
+        const told: { branch: string | null; postedBefore: number }[] = [];
+        provider.onBranchFilterChanged((branch) =>
+            told.push({ branch, postedBefore: posted.length }),
+        );
+
+        await provider.filterByBranch(FIXTURE_REFS.feature);
+
+        expect(
+            told.map(({ branch }) => branch),
+            "the details were not cleared",
+        ).toEqual([FIXTURE_REFS.feature]);
+        expect(
+            loadedCommitHashes(posted.slice(told[0].postedBefore)),
+            "the details were cleared after the new page arrived",
+        ).not.toEqual([]);
+    });
+
     it("moves the sidebar onto the new branch after a checkout", async () => {
         const { provider, gitOps, posted } = await resolveGraphOnSeededRepo();
         const branches = await gitOps.getBranches();

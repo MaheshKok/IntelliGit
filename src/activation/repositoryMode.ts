@@ -1812,7 +1812,6 @@ export async function activateRepositoryMode(
         getCurrentBranchName,
         commitGraphFilterByBranch: (branchName) => commitGraph.filterByBranch(branchName),
         setActiveRepository,
-        clearSelection,
         refreshActiveRepository,
         refreshRepository: async (root) => {
             if (areSameRepositoryRoot(root, repoRoot)) await refreshService.refreshAll();

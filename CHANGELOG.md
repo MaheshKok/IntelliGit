@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.15] - 2026-12-26
+
+### Fixed
+
+- With two repositories open, clicking a commit in the Git Log or the sidebar graph just after you switch repositories, while the old commits are still on screen, no longer shows "Failed to load commit: … bad object". That click is now ignored; click again once the new repository's commits appear.
+- "Filter by Branch" from the Command Palette now keeps the commit details empty. Before, details that were still loading for the previously selected commit could appear again.
+
 ## [0.44.14] - 2026-12-26
 
 ### Fixed

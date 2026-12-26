@@ -4041,7 +4041,7 @@ describe("extension integration", () => {
         );
     });
 
-    it("clears selected commit details before applying a branch filter command", async () => {
+    it("clears selected commit details when a branch filter command applies", async () => {
         const { activate } = await import("../../../src/extension");
         const context = {
             extensionUri: { fsPath: "/ext", path: "/ext" },
@@ -4055,6 +4055,11 @@ describe("extension integration", () => {
         if (!latestSidebarGraphProvider) throw new Error("Expected sidebar graph provider");
         const filterByBranch = registeredCommands.get("intelligit.filterByBranch");
         if (!filterByBranch) throw new Error("Missing intelligit.filterByBranch command");
+        const graph = latestCommitGraphProvider;
+        // The real provider tells of the filter before it reloads its page (#605).
+        graph.filterByBranch.mockImplementationOnce(async () =>
+            graph.emitBranchFilterChanged("main"),
+        );
 
         await filterByBranch("main");
 
@@ -4070,9 +4075,6 @@ describe("extension integration", () => {
             "the branch tree's filter command re-scoped the sidebar graph, which must always " +
                 "show the checked-out branch (#226)",
         ).not.toHaveBeenCalled();
-        expect(
-            latestCommitGraphProvider.clearCommitDetail.mock.invocationCallOrder[0],
-        ).toBeLessThan(latestCommitGraphProvider.filterByBranch.mock.invocationCallOrder[0]);
     });
 
     it("suppresses stale commit detail errors after the selection is cleared", async () => {

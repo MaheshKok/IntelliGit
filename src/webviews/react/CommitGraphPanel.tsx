@@ -458,9 +458,9 @@ export function CommitGraphPanel({
     const handleSelectCommit = useCallback(
         (hash: string) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash });
+            vscode.postMessage({ type: "selectCommit", hash, repositoryRoot: pageRepoKey });
         },
-        [vscode],
+        [vscode, pageRepoKey],
     );
 
     const handleFilterText = useCallback(

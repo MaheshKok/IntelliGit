@@ -190,6 +190,8 @@ export type CommitGraphOutbound =
     | {
           /** Selection event for the commit whose detail panes should be loaded. */
           type: "selectCommit";
+          /** `repoKey` of the page the row came with; the host drops another repository's quietly. */
+          repositoryRoot?: string;
           /** Full Git object ID from `Commit.hash`; stable across graph refreshes. */
           hash: string;
       }

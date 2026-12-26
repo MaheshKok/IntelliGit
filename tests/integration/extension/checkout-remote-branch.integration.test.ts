@@ -3135,7 +3135,22 @@ describe("Commit details that load while the repository changes (#574)", () => {
             if (docked) await host.commands.get("intelligit.selectRepository")?.();
             else await goTo(mine);
         };
-        const select = (hash: string) => void pages[0].send?.({ type: "selectCommit", hash });
+        /** A click on a commit of `repo`, named as the docked rows of `repo` name it (#605). */
+        const select = (hash: string, repo = mine): void => {
+            if (!docked) return void pages[0].send?.({ type: "selectCommit", hash });
+            void vi
+                .waitFor(
+                    () => {
+                        const repositoryRoot = newest(views[0], "loadCommits")?.repoKey;
+                        expect(areSameRepositoryRoot(String(repositoryRoot), repo)).toBe(true);
+                        return repositoryRoot;
+                    },
+                    { timeout: LONGEST_WAIT_MS },
+                )
+                .then((repositoryRoot) =>
+                    views[0].send({ type: "selectCommit", hash, repositoryRoot }),
+                );
+        };
         return { mine, theirs, pages, goTo, selectAgain, select };
     }
 
@@ -3304,7 +3319,7 @@ describe("Commit details that load while the repository changes (#574)", () => {
             await held;
             await goTo(theirs);
             const other = git(theirs, "rev-parse", "main");
-            select(other);
+            select(other, theirs);
             await untilShownIn(pages, other);
 
             await expectDropped(pages, end);
