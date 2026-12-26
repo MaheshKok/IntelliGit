@@ -13,6 +13,7 @@ import { registerReviewPrompt } from "./services/reviewPrompt";
 import { warnIfGitTooOld } from "./services/gitVersionCheck";
 import { activateE2eControlChannel } from "./e2e/controlChannel";
 import { setDiffViewerExtensionUri } from "./diff/diffViewerOpener";
+import { setPushDialogExtensionUri } from "./views/PushDialogPanel";
 import { registerDiffViewSwitch } from "./diff/diffViewSwitch";
 import { registerEditableDiffEditorProvider } from "./views/EditableDiffEditorProvider";
 import { assertWorkspaceExtensionHost } from "./activation/workspaceHost";
@@ -41,6 +42,7 @@ export async function activate(vscodeContext: vscode.ExtensionContext): Promise<
     const context = queueGlobalStateWrites(vscodeContext);
     if (!assertWorkspaceExtensionHost(context)) return;
     setDiffViewerExtensionUri(context.extensionUri);
+    setPushDialogExtensionUri(context.extensionUri);
     const e2eControlChannel = activateE2eControlChannel(context);
     context.subscriptions.push({ dispose: () => e2eControlChannel.dispose() });
 

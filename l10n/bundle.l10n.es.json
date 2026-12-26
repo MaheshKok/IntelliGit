@@ -93,7 +93,6 @@
     "Enter your GitLab Personal Access Token (requires read_repository scope)": "Introduce tu token de acceso personal de GitLab (requiere permisos de lectura del repositorio).",
     "Failed to initialize repository. Check folder permissions.": "No se pudo inicializar el repositorio. Compruebe los permisos de la carpeta.",
     "Fetching your GitHub repositories...": "Obteniendo tus repositorios de GitHub...",
-    "Force push rewrites the remote branch history. Continue?": "El envío forzado reescribe el historial de la rama remota. ¿Continuar?",
     "Git repositories found.": "Se encontraron repositorios Git.",
     "GitLab authentication": "Autenticación de GitLab",
     "Graph": "Gráfico",
@@ -1080,5 +1079,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ya no puede descartar la acción sin terminar «{name}», solo completarla. ¿Completarla sin crear un commit?",
     "Its changes stay in your files.": "Sus cambios se quedan en tus archivos.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Ahora hay checkout de '{current}', no de '{seen}' como mostraba el menú, así que no se cambió nada.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull se inició en '{seen}', pero ahora hay checkout de '{current}', así que no se extrajo nada."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull se inició en '{seen}', pero ahora hay checkout de '{current}', así que no se extrajo nada.",
+    "Check out a branch before pushing; HEAD is detached.": "Cambia a una rama antes de hacer Push; HEAD está separado.",
+    "Push Commits to {repository}": "Enviar commits a {repository}",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "No se sabe que {target} exista en el remoto, así que no hay nada que sobrescribir con un envío forzado.",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "La rama o su destino de envío cambió desde que el diálogo los leyó. Revisa los commits y vuelve a enviar.",
+    "Force push {branch} to {target}?": "¿Forzar el envío de {branch} a {target}?",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} se establecerá en {commit} con --force-with-lease. Git rechaza el envío si {target} ya no está en {lease}, el commit que leyó IntelliGit; de lo contrario, se descartan los commits de esa rama que {branch} no contiene.",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} cambió en el servidor desde que IntelliGit lo leyó, por lo que no se forzó el envío. Primero obtén y revisa los commits nuevos."
 }

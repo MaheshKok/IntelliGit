@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const vscodeMock = vi.hoisted(() => ({
     l10n: {
@@ -15,9 +15,18 @@ const vscodeMock = vi.hoisted(() => ({
         showInformationMessage: vi.fn(),
         showErrorMessage: vi.fn(),
     },
+    workspace: {
+        getConfiguration: vi.fn(() => ({
+            get: <T>(key: string, fallback: T): T =>
+                key === "commitAndPush.showPushDialog" ? (settings.showPushDialog as T) : fallback,
+        })),
+    },
 }));
+const settings = vi.hoisted(() => ({ showPushDialog: true }));
+const pushDialog = vi.hoisted(() => ({ open: vi.fn(async (_options: unknown) => undefined) }));
 
 vi.mock("vscode", () => vscodeMock);
+vi.mock("../../../src/views/PushDialogPanel", () => ({ openPushDialog: pushDialog.open }));
 
 vi.mock("../../../src/utils/notifications", () => ({
     runWithNotificationProgress: vi.fn(
@@ -52,6 +61,7 @@ import {
 } from "../../../src/views/commitPanelActions";
 import type { CommitPanelGitOperation } from "../../../src/views/commitPanelActions";
 import type { GitOps } from "../../../src/git/operations";
+import { runWithNotificationProgress } from "../../../src/utils/notifications";
 import { readPullUpdateStrategy } from "../../../src/services/updateStrategy";
 
 vi.mock("../../../src/services/updateStrategy", () => ({
@@ -225,7 +235,7 @@ describe("runGitOperationFromPanel", () => {
         expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
     });
 
-    it("publishes an unpublished branch even when the working tree is dirty", async () => {
+    it("opens the Push dialog without reading the working tree", async () => {
         const gitOps = makeGitOps();
         const deps = makeDeps(gitOps);
         vi.mocked(gitOps.hasUncommittedChanges).mockRejectedValueOnce(
@@ -235,12 +245,9 @@ describe("runGitOperationFromPanel", () => {
         await runGitOperationFromPanel(deps, "push");
 
         expect(gitOps.hasUncommittedChanges).not.toHaveBeenCalled();
-        expect(deps.publishBranch).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
-        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
-            "There are uncommitted changes, please commit or stash them first.",
-        );
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
+        expect(pushDialog.open).toHaveBeenCalledOnce();
+        expect(gitOps.push).not.toHaveBeenCalled();
+        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalled();
     });
 
     it.each<CommitPanelGitOperation>(["pull", "sync"])(
@@ -486,91 +493,65 @@ describe("runGitOperationFromPanel", () => {
         expect(vscodeMock.window.showInformationMessage).not.toHaveBeenCalled();
     });
 
-    it("runs publish branch instead of raw push when the current branch is unpublished", async () => {
-        const gitOps = makeGitOps();
+    it("opens the Push dialog for the checked-out branch instead of pushing", async () => {
+        const gitOps = makeGitOps("origin/main");
         const deps = makeDeps(gitOps);
 
         await runGitOperationFromPanel(deps, "push");
 
-        expect(deps.publishBranch).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
-        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalled();
-        expect(gitOps.push).not.toHaveBeenCalled();
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
-        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledTimes(1);
-    });
-
-    it("falls back to the publish command when no scoped publish callback is supplied", async () => {
-        const gitOps = makeGitOps();
-        const deps = makeDeps(gitOps);
-        const { publishBranch: _publishBranch, ...depsWithoutPublish } = deps;
-
-        await runGitOperationFromPanel(depsWithoutPublish, "push");
-
-        expect(vscodeMock.commands.executeCommand).toHaveBeenCalledWith("intelligit.publishBranch");
-        expect(gitOps.push).not.toHaveBeenCalled();
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
-        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledTimes(1);
-    });
-
-    it("pushes a published branch even when the working tree is dirty", async () => {
-        const gitOps = makeGitOps("origin/main");
-        const deps = makeDeps(gitOps);
-        vi.mocked(gitOps.hasUncommittedChanges).mockRejectedValueOnce(
-            new Error("status should not run"),
+        expect(pushDialog.open).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ gitOps, force: false }),
         );
-
-        await runGitOperationFromPanel(deps, "push");
-
-        expect(gitOps.hasUncommittedChanges).not.toHaveBeenCalled();
-        expect(gitOps.push).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
-            "There are uncommitted changes, please commit or stash them first.",
-        );
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
-        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledTimes(1);
-    });
-
-    it("force pushes only after the rewrite is confirmed", async () => {
-        const gitOps = makeGitOps("origin/main");
-        const deps = makeDeps(gitOps);
-        vscodeMock.window.showWarningMessage.mockResolvedValueOnce("Force Push");
-
-        await runGitOperationFromPanel(deps, "push", true);
-
-        expect(vscodeMock.window.showWarningMessage).toHaveBeenCalledWith(
-            "Force push rewrites the remote branch history. Continue?",
-            { modal: true },
-            "Force Push",
-        );
-        expect(gitOps.push).toHaveBeenCalledWith(true);
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
-    });
-
-    it("leaves the remote untouched when the force-push confirmation is declined", async () => {
-        const gitOps = makeGitOps("origin/main");
-        const deps = makeDeps(gitOps);
-        vscodeMock.window.showWarningMessage.mockResolvedValueOnce(undefined);
-
-        await runGitOperationFromPanel(deps, "push", true);
-
+        expect(gitOps.getBranches).not.toHaveBeenCalled();
         expect(gitOps.push).not.toHaveBeenCalled();
+        // The dialog refreshes once its push lands; opening it changes nothing.
         expect(deps.refreshData).not.toHaveBeenCalled();
         expect(deps.fireWorkingTreeChanged).not.toHaveBeenCalled();
     });
 
-    it("pushes without force when force is not requested", async () => {
+    it("opens the Push dialog with Force push checked instead of confirming a bare force push", async () => {
         const gitOps = makeGitOps("origin/main");
         const deps = makeDeps(gitOps);
 
-        await runGitOperationFromPanel(deps, "push");
+        await runGitOperationFromPanel(deps, "push", true);
 
-        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
-            "Force push rewrites the remote branch history. Continue?",
-            { modal: true },
-            "Force Push",
+        expect(pushDialog.open).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ gitOps, force: true }),
         );
-        expect(gitOps.push).toHaveBeenCalledWith(false);
+        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalled();
+        expect(gitOps.push).not.toHaveBeenCalled();
+    });
+
+    it("hands the dialog a refresh of the panel, the graph and working-tree listeners", async () => {
+        const deps = makeDeps(makeGitOps("origin/main"));
+        await runGitOperationFromPanel(deps, "push");
+        const options = pushDialog.open.mock.calls[0][0] as {
+            refresh: () => Promise<void>;
+            publish: () => Promise<void>;
+        };
+
+        await options.refresh();
+        expect(deps.refreshData).toHaveBeenCalledOnce();
+        expect(deps.refreshGraphData).toHaveBeenCalledOnce();
+        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledOnce();
+
+        await options.publish();
+        expect(deps.publishBranch).toHaveBeenCalledOnce();
+        expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
+        expect(deps.refreshData).toHaveBeenCalledTimes(2);
+    });
+
+    it("publishes through the publish command when no scoped publish callback is supplied", async () => {
+        const deps = makeDeps(makeGitOps());
+        const { publishBranch: _publishBranch, ...depsWithoutPublish } = deps;
+        await runGitOperationFromPanel(depsWithoutPublish, "push");
+        const options = pushDialog.open.mock.calls[0][0] as { publish: () => Promise<void> };
+
+        await options.publish();
+
+        expect(vscodeMock.commands.executeCommand).toHaveBeenCalledWith("intelligit.publishBranch");
+        expect(deps.refreshData).toHaveBeenCalledOnce();
+        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledOnce();
     });
 
     it("does not offer publish branch automatically after a local-only commit", async () => {
@@ -589,94 +570,164 @@ describe("runGitOperationFromPanel", () => {
         expect(deps.maybeOfferPublishBranch).not.toHaveBeenCalled();
     });
 
-    it("commits and routes push through publish branch when the current branch is unpublished", async () => {
-        const gitOps = makeGitOps();
-        const deps = makeDeps(gitOps);
-
-        await commitAndPushFromPanel(deps, "feat: publish", false);
-
-        expect(gitOps.commit).toHaveBeenCalledWith("feat: publish", false);
-        expect(gitOps.commitAndPush).not.toHaveBeenCalled();
-        expect(deps.publishBranch).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
-        expect(deps.postCommitted).toHaveBeenCalledTimes(1);
-        expect(deps.refreshData).toHaveBeenCalledTimes(1);
-        expect(deps.fireWorkingTreeChanged).toHaveBeenCalledTimes(1);
-    });
-
-    it("signals commit completion once when push rejects after a local commit", async () => {
+    it("Commit and Push commits, refreshes, then opens the Push dialog", async () => {
         const gitOps = makeGitOps("origin/main");
         const deps = makeDeps(gitOps);
-        vi.mocked(gitOps.push).mockRejectedValueOnce(new Error("push failed"));
 
-        await expect(commitAndPushFromPanel(deps, "feat: push rejection", false)).rejects.toThrow(
-            "push failed",
+        await commitAndPushFromPanel(deps, "feat: review", false);
+
+        expect(gitOps.commit).toHaveBeenCalledWith("feat: review", false);
+        expect(runWithNotificationProgress).toHaveBeenCalledWith(
+            "Committing...",
+            expect.any(Function),
         );
-
-        expect(gitOps.commit).toHaveBeenCalledWith("feat: push rejection", false);
-        expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+        expect(deps.refreshData).toHaveBeenCalledOnce();
+        expect(deps.refreshGraphData).toHaveBeenCalledOnce();
+        expect(pushDialog.open).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ gitOps, force: false }),
+        );
+        expect(vi.mocked(deps.refreshData).mock.invocationCallOrder[0]).toBeLessThan(
+            pushDialog.open.mock.invocationCallOrder[0],
+        );
+        expect(gitOps.push).not.toHaveBeenCalled();
+        expect(gitOps.commitAndPush).not.toHaveBeenCalled();
+        expect(deps.postCommitted).toHaveBeenCalledOnce();
     });
 
-    it("commits selected files and routes requested push through publish branch", async () => {
-        const gitOps = makeGitOps();
+    it("Commit and Push of selected files opens the Push dialog after the commit", async () => {
+        const gitOps = makeGitOps("origin/main");
         const deps = makeDeps(gitOps);
 
         await commitSelectedFromPanel(deps, {
-            message: "feat: publish selected",
+            message: "feat: review selected",
             amend: false,
             push: true,
             paths: ["src/a.ts"],
         });
 
-        expect(gitOps.getStatus).toHaveBeenCalledWith({ withStats: false });
-        expect(gitOps.stageFiles).toHaveBeenCalledWith(["src/a.ts"]);
-        expect(gitOps.commit).toHaveBeenCalledWith("feat: publish selected", false, ["src/a.ts"]);
-        expect(gitOps.commitAndPush).not.toHaveBeenCalled();
-        expect(deps.publishBranch).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
-        expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+        expect(gitOps.commit).toHaveBeenCalledWith("feat: review selected", false, ["src/a.ts"]);
+        expect(pushDialog.open).toHaveBeenCalledOnce();
+        expect(gitOps.push).not.toHaveBeenCalled();
+        expect(deps.refreshData).toHaveBeenCalledOnce();
+        expect(deps.postCommitted).toHaveBeenCalledOnce();
     });
 
-    it("pushes after a selected-file commit even when other files remain dirty", async () => {
-        const gitOps = makeGitOps("origin/main");
-        const deps = makeDeps(gitOps);
-        vi.mocked(gitOps.hasUncommittedChanges).mockRejectedValueOnce(
-            new Error("status should not run"),
-        );
-
-        await commitSelectedFromPanel(deps, {
-            message: "feat: partial commit",
-            amend: false,
-            push: true,
-            paths: ["src/a.ts"],
+    describe("with commitAndPush.showPushDialog off", () => {
+        beforeEach(() => {
+            settings.showPushDialog = false;
+        });
+        afterEach(() => {
+            settings.showPushDialog = true;
         });
 
-        expect(gitOps.getStatus).toHaveBeenCalledWith({ withStats: false });
-        expect(gitOps.stageFiles).toHaveBeenCalledWith(["src/a.ts"]);
-        expect(gitOps.commit).toHaveBeenCalledWith("feat: partial commit", false, ["src/a.ts"]);
-        expect(gitOps.hasUncommittedChanges).not.toHaveBeenCalled();
-        expect(gitOps.push).toHaveBeenCalledTimes(1);
-        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
-            "There are uncommitted changes, please commit or stash them first.",
-        );
-    });
+        it("commits and routes push through publish branch when the current branch is unpublished", async () => {
+            const gitOps = makeGitOps();
+            const deps = makeDeps(gitOps);
 
-    it("signals commit completion once when push rejects after a selected-file commit", async () => {
-        const gitOps = makeGitOps("origin/main");
-        const deps = makeDeps(gitOps);
-        vi.mocked(gitOps.push).mockRejectedValueOnce(new Error("push failed"));
+            await commitAndPushFromPanel(deps, "feat: publish", false);
 
-        await expect(
-            commitSelectedFromPanel(deps, {
-                message: "feat: push rejection",
+            expect(gitOps.commit).toHaveBeenCalledWith("feat: publish", false);
+            expect(runWithNotificationProgress).toHaveBeenCalledWith(
+                "Committing and pushing...",
+                expect.any(Function),
+            );
+            expect(pushDialog.open).not.toHaveBeenCalled();
+            expect(gitOps.commitAndPush).not.toHaveBeenCalled();
+            expect(deps.publishBranch).toHaveBeenCalledTimes(1);
+            expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
+            expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+            expect(deps.refreshData).toHaveBeenCalledTimes(1);
+            expect(deps.fireWorkingTreeChanged).toHaveBeenCalledTimes(1);
+        });
+
+        it("pushes the published branch right after the commit", async () => {
+            const gitOps = makeGitOps("origin/main");
+            const deps = makeDeps(gitOps);
+
+            await commitAndPushFromPanel(deps, "feat: push", false);
+
+            expect(gitOps.push).toHaveBeenCalledExactlyOnceWith();
+            expect(pushDialog.open).not.toHaveBeenCalled();
+            expect(vscodeMock.window.showInformationMessage).toHaveBeenCalledWith(
+                "Pushed successfully.",
+            );
+            expect(deps.refreshData).toHaveBeenCalledOnce();
+        });
+
+        it("signals commit completion once when push rejects after a local commit", async () => {
+            const gitOps = makeGitOps("origin/main");
+            const deps = makeDeps(gitOps);
+            vi.mocked(gitOps.push).mockRejectedValueOnce(new Error("push failed"));
+
+            await expect(
+                commitAndPushFromPanel(deps, "feat: push rejection", false),
+            ).rejects.toThrow("push failed");
+
+            expect(gitOps.commit).toHaveBeenCalledWith("feat: push rejection", false);
+            expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+        });
+
+        it("commits selected files and routes requested push through publish branch", async () => {
+            const gitOps = makeGitOps();
+            const deps = makeDeps(gitOps);
+
+            await commitSelectedFromPanel(deps, {
+                message: "feat: publish selected",
                 amend: false,
                 push: true,
                 paths: ["src/a.ts"],
-            }),
-        ).rejects.toThrow("push failed");
+            });
 
-        expect(gitOps.commit).toHaveBeenCalledWith("feat: push rejection", false, ["src/a.ts"]);
-        expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+            expect(gitOps.getStatus).toHaveBeenCalledWith({ withStats: false });
+            expect(gitOps.stageFiles).toHaveBeenCalledWith(["src/a.ts"]);
+            expect(gitOps.commit).toHaveBeenCalledWith("feat: publish selected", false, [
+                "src/a.ts",
+            ]);
+            expect(gitOps.commitAndPush).not.toHaveBeenCalled();
+            expect(deps.publishBranch).toHaveBeenCalledTimes(1);
+            expect(vscodeMock.commands.executeCommand).not.toHaveBeenCalled();
+            expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+        });
+
+        it("pushes after a selected-file commit even when other files remain dirty", async () => {
+            const gitOps = makeGitOps("origin/main");
+            const deps = makeDeps(gitOps);
+            vi.mocked(gitOps.hasUncommittedChanges).mockRejectedValueOnce(
+                new Error("status should not run"),
+            );
+
+            await commitSelectedFromPanel(deps, {
+                message: "feat: partial commit",
+                amend: false,
+                push: true,
+                paths: ["src/a.ts"],
+            });
+
+            expect(gitOps.commit).toHaveBeenCalledWith("feat: partial commit", false, ["src/a.ts"]);
+            expect(gitOps.hasUncommittedChanges).not.toHaveBeenCalled();
+            expect(gitOps.push).toHaveBeenCalledTimes(1);
+            expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
+                "There are uncommitted changes, please commit or stash them first.",
+            );
+        });
+
+        it("signals commit completion once when push rejects after a selected-file commit", async () => {
+            const gitOps = makeGitOps("origin/main");
+            const deps = makeDeps(gitOps);
+            vi.mocked(gitOps.push).mockRejectedValueOnce(new Error("push failed"));
+
+            await expect(
+                commitSelectedFromPanel(deps, {
+                    message: "feat: push rejection",
+                    amend: false,
+                    push: true,
+                    paths: ["src/a.ts"],
+                }),
+            ).rejects.toThrow("push failed");
+
+            expect(gitOps.commit).toHaveBeenCalledWith("feat: push rejection", false, ["src/a.ts"]);
+            expect(deps.postCommitted).toHaveBeenCalledTimes(1);
+        });
     });
 
     it("stages and commits both sides of a checked rename", async () => {

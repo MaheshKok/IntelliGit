@@ -93,7 +93,6 @@
     "Enter your GitLab Personal Access Token (requires read_repository scope)": "Wprowadź swój osobisty token dostępu GitLab (wymaga zakresu read_repository)",
     "Failed to initialize repository. Check folder permissions.": "Nie udało się zainicjować repozytorium. Sprawdź uprawnienia do folderu.",
     "Fetching your GitHub repositories...": "Pobieranie repozytoriów GitHub...",
-    "Force push rewrites the remote branch history. Continue?": "Wymuszone wypchnięcie nadpisuje historię gałęzi zdalnej. Kontynuować?",
     "Git repositories found.": "Znaleziono repozytoria Git.",
     "GitLab authentication": "Uwierzytelnianie GitLab",
     "Graph": "Wykres",
@@ -1080,5 +1079,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit nie może już odrzucić niedokończonej akcji „{name}”, może ją tylko ukończyć. Ukończyć ją bez tworzenia commita?",
     "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane.",
+    "Check out a branch before pushing; HEAD is detached.": "Przełącz się na gałąź przed wypchnięciem; HEAD jest odłączony.",
+    "Push Commits to {repository}": "Wypchnij commity do {repository}",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "Nie wiadomo, czy {target} istnieje w repozytorium zdalnym, więc nie ma czego nadpisać wymuszonym wypchnięciem.",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "Gałąź lub jej cel wypchnięcia zmieniły się od odczytania ich przez okno dialogowe. Przejrzyj commity i wypchnij ponownie.",
+    "Force push {branch} to {target}?": "Wymusić wypchnięcie {branch} do {target}?",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} zostanie ustawiona na {commit} z --force-with-lease. Git odrzuci wypchnięcie, jeśli {target} nie wskazuje już {lease}, commitu odczytanego przez IntelliGit; w przeciwnym razie commity na niej, których nie zawiera {branch}, zostaną odrzucone.",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} zmieniła się na serwerze od odczytu przez IntelliGit, więc nie wykonano wymuszonego wypchnięcia. Najpierw pobierz i przejrzyj nowe commity."
 }

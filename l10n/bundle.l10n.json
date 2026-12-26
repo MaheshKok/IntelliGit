@@ -205,7 +205,6 @@
     "Fetch failed: {message}": "Fetch failed: {message}",
     "Fetching...": "Fetching...",
     "Fetching your GitHub repositories...": "Fetching your GitHub repositories...",
-    "Force push rewrites the remote branch history. Continue?": "Force push rewrites the remote branch history. Continue?",
     "Git repositories found.": "Git repositories found.",
     "GitHub check": "GitHub check",
     "Checks unavailable": "Checks unavailable",
@@ -1080,5 +1079,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?",
     "Its changes stay in your files.": "Its changes stay in your files.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.",
+    "Check out a branch before pushing; HEAD is detached.": "Check out a branch before pushing; HEAD is detached.",
+    "Push Commits to {repository}": "Push Commits to {repository}",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "{target} is not known to exist on the remote, so there is nothing to force-push over.",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "The branch or its push target changed since the dialog read them. Review the commits and push again.",
+    "Force push {branch} to {target}?": "Force push {branch} to {target}?",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first."
 }

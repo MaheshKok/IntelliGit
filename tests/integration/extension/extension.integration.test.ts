@@ -1018,6 +1018,18 @@ vi.mock("../../../src/views/CommitGraphViewProvider", () => ({
     CommitGraphViewProvider: MockCommitGraphViewProvider,
 }));
 
+// The Push dialog is a webview of its own, covered by its own suites; these tests see what the
+// branch commands hand it, and a dialog that cannot open reports the way a failed push does.
+const openPushDialog = vi.hoisted(() =>
+    vi.fn(async (options: { branch?: string }) => {
+        if (options.branch === "force-fail") throw new Error("push boom");
+    }),
+);
+vi.mock("../../../src/views/PushDialogPanel", () => ({
+    openPushDialog,
+    setPushDialogExtensionUri: vi.fn(),
+}));
+
 vi.mock("../../../src/views/CommitInfoViewProvider", () => ({
     CommitInfoViewProvider: MockCommitInfoViewProvider,
 }));
@@ -3268,9 +3280,10 @@ describe("extension integration", () => {
             });
             await waitForAsync();
 
-            // Argv-level, not merely "the executor ran": activation and refresh work also reaches
-            // the executor, so a bare call count would pass even if the push never happened.
-            expect(executorRun).toHaveBeenCalledWith(expect.arrayContaining(["push"]));
+            // Push is not fenced by the rebase: its dialog opens for the branch the row showed.
+            expect(openPushDialog).toHaveBeenCalledWith(
+                expect.objectContaining({ branch: "main" }),
+            );
             expect(showErrorMessage).not.toHaveBeenCalled();
         });
 

@@ -583,12 +583,18 @@ export const FLOW_MATRIX: readonly FlowRow[] = [
     {
         id: "push",
         scenario: "ahead-only",
-        action: async ({ frame, fixtureWorkspace, before }) => {
+        action: async ({ frame, fixtureWorkspace, before, intelliGitView }) => {
             await expect(frame.getByTestId("push-ahead-count")).toHaveText("↑1");
             await frame
                 .getByTestId("commit-panel-tab-row")
                 .getByRole("button", { name: "Push", exact: true })
                 .click();
+            // Push opens the Push dialog: the one outgoing commit, then the dialog's own Push.
+            const dialog = await intelliGitView.revealPushDialog();
+            await expect(dialog.getByTestId("push-dialog-commits").getByRole("option")).toHaveText([
+                new RegExp(LOCAL_ONLY_COMMIT_MESSAGE),
+            ]);
+            await dialog.getByRole("button", { name: "Push", exact: true }).click();
             await expect
                 .poll(() => origin.refOid(fixtureWorkspace, before.originRef), {
                     timeout: FLOW_COMPLETION_TIMEOUT_MS,

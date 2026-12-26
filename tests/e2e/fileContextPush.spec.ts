@@ -10,6 +10,7 @@ import {
     launchFixtureWorkspace,
 } from "./hostFixtures/electronLaunchHelpers";
 import { resolveVSCodeExecutable } from "./hostFixtures/resolveVSCodeExecutable";
+import { IntelliGitView } from "./pageObjects/intelliGitView";
 
 test.use({ scenario: "clean" });
 
@@ -69,6 +70,12 @@ test("pushes the selected file repository without changing branch, status, or se
         await expect(pushAction).toBeVisible();
         await pushAction.hover();
         await page.keyboard.press("Enter");
+        // Push opens the Push dialog for the file's repository; its Push sends the branch.
+        const dialog = await new IntelliGitView(page).revealPushDialog();
+        await expect(dialog.getByTestId("push-dialog-commits").getByRole("option")).toHaveText([
+            /Advance local branch for file Push E2E/,
+        ]);
+        await dialog.getByRole("button", { name: "Push", exact: true }).click();
 
         await expect
             .poll(() => runGit(originRoot, gitEnv, ["rev-parse", branchRef]))

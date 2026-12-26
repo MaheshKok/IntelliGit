@@ -1,0 +1,332 @@
+.push-dialog {
+    --push-accent: var(--vscode-gitDecoration-addedResourceForeground, #73c991);
+    --push-danger: var(--vscode-errorForeground, #f48771);
+    --push-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+    --push-muted: var(--vscode-descriptionForeground);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(100% - 32px, 960px);
+    height: min(100% - 32px, 680px);
+    margin: 16px auto;
+    padding: 16px 18px 14px;
+    border: 1px solid var(--push-border);
+    border-top: 2px solid var(--push-accent);
+    color: var(--vscode-foreground);
+    background:
+        radial-gradient(
+            120% 60% at 0% 0%,
+            color-mix(in srgb, var(--push-accent) 7%, transparent),
+            transparent 60%
+        ),
+        var(--vscode-editor-background);
+    box-shadow: 0 8px 28px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.28));
+    animation: push-dialog-in 160ms ease-out;
+}
+@keyframes push-dialog-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+@keyframes push-row-in {
+    from {
+        opacity: 0;
+        transform: translateX(-4px);
+    }
+}
+.push-dialog h1 {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+.push-dialog h2 {
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--push-muted);
+    border-bottom: 1px solid var(--push-border);
+}
+.push-dialog button,
+.push-dialog select,
+.push-dialog input:not([type="checkbox"]) {
+    min-height: 26px;
+    border-radius: 2px;
+    font: inherit;
+}
+.push-dialog select,
+.push-dialog input:not([type="checkbox"]) {
+    padding: 2px 6px;
+    border: 1px solid var(--vscode-input-border, var(--push-border));
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+}
+.push-dialog input[aria-invalid="true"] {
+    border-color: var(--vscode-inputValidation-errorBorder, var(--push-danger));
+}
+.push-dialog button {
+    padding: 3px 14px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    cursor: pointer;
+}
+.push-dialog button:disabled,
+.push-dialog select:disabled,
+.push-dialog input:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.push-dialog button:focus-visible,
+.push-dialog select:focus-visible,
+.push-dialog input:focus-visible,
+.push-dialog [role="listbox"]:focus-visible {
+    outline: 2px solid var(--vscode-focusBorder);
+    outline-offset: -2px;
+}
+.push-dialog__target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--push-border);
+    background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
+}
+.push-dialog__branch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+}
+.push-dialog__branch svg {
+    color: var(--push-accent);
+}
+.push-dialog__arrow,
+.push-dialog__colon {
+    color: var(--push-muted);
+}
+.push-dialog__target input {
+    flex: 1 1 180px;
+    min-width: 120px;
+    max-width: 360px;
+}
+.push-dialog__new {
+    padding: 1px 7px;
+    border-radius: 9px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--vscode-badge-foreground);
+    background: var(--vscode-badge-background);
+}
+.push-dialog__field-error {
+    margin-top: -4px;
+    color: var(--push-danger);
+}
+.push-dialog__panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    flex: 1 1 auto;
+    min-height: 0;
+    border: 1px solid var(--push-border);
+}
+.push-dialog__pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+.push-dialog__pane + .push-dialog__pane {
+    border-left: 1px solid var(--push-border);
+}
+.push-dialog__scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+.push-dialog__commits,
+.push-dialog__files {
+    list-style: none;
+}
+.push-dialog__commits li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    padding: 4px 10px;
+    cursor: default;
+    animation: push-row-in 180ms ease-out both;
+}
+.push-dialog__commits li:hover:not([aria-selected="true"]) {
+    background: var(--vscode-list-hoverBackground);
+}
+.push-dialog__commits li[aria-selected="true"] {
+    color: var(--vscode-list-activeSelectionForeground);
+    background: var(--vscode-list-activeSelectionBackground);
+}
+.push-dialog__subject {
+    grid-column: 1;
+    grid-row: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.push-dialog__hash {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    padding: 0;
+    background: transparent;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    color: var(--push-muted);
+}
+.push-dialog__meta {
+    grid-column: 1;
+    grid-row: 2;
+    overflow: hidden;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--push-muted);
+}
+[aria-selected="true"] .push-dialog__meta,
+[aria-selected="true"] .push-dialog__hash {
+    color: inherit;
+    opacity: 0.8;
+}
+.push-dialog__more {
+    display: block;
+    margin: 6px 10px 10px;
+    color: var(--vscode-textLink-foreground);
+    background: transparent;
+    border: 0;
+    padding: 0;
+}
+.push-dialog__files li {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    padding: 2px 10px;
+    white-space: nowrap;
+}
+.push-dialog__status {
+    flex: none;
+    width: 12px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+}
+.push-dialog__status--A,
+.push-dialog__status--C {
+    color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.push-dialog__status--M,
+.push-dialog__status--T {
+    color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+.push-dialog__status--D {
+    color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.push-dialog__status--R {
+    color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+.push-dialog__file-name {
+    flex: none;
+}
+.push-dialog__folder {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    color: var(--push-muted);
+}
+.push-dialog__empty {
+    padding: 14px 10px;
+    color: var(--push-muted);
+}
+.push-dialog__note {
+    padding: 4px 10px;
+    color: var(--push-muted);
+}
+.push-dialog__error {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px;
+    color: var(--push-danger);
+    background: var(--vscode-inputValidation-errorBackground);
+    border: 1px solid var(--vscode-inputValidation-errorBorder, var(--push-danger));
+}
+.push-dialog__error span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+.push-dialog__error button,
+.push-dialog__secondary {
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+}
+.push-dialog__footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px 16px;
+}
+.push-dialog__options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+}
+.push-dialog__check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+.push-dialog__force-hint {
+    font-size: 11px;
+    color: var(--push-danger);
+}
+.push-dialog__actions {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+}
+.push-dialog__primary {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+}
+.push-dialog__primary:hover:not(:disabled) {
+    background: var(--vscode-button-hoverBackground);
+}
+.push-dialog__secondary:hover:not(:disabled),
+.push-dialog__error button:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+.push-dialog__danger {
+    color: var(--vscode-button-foreground);
+    background: color-mix(in srgb, var(--push-danger) 70%, var(--vscode-button-background));
+}
+@media (max-width: 620px) {
+    .push-dialog {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 12px;
+        border-width: 0;
+        border-top-width: 2px;
+    }
+    .push-dialog__panes {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr);
+    }
+    .push-dialog__pane + .push-dialog__pane {
+        border-left: 0;
+        border-top: 1px solid var(--push-border);
+    }
+}

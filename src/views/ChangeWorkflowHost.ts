@@ -24,7 +24,7 @@ import type { WorkingFile } from "../types";
 import { PartialChangesPanel } from "./PartialChangesPanel";
 import { assertChangeBuffersSaved } from "./changeDirtyBuffers";
 import { assertRepoPathArray, assertString } from "./messageValidation";
-import { commitSelectedFromPanel, runGitOperationFromPanel } from "./commitPanelActions";
+import { commitSelectedFromPanel, pushAfterCommitFromPanel } from "./commitPanelActions";
 import { showDiffFromPanel } from "./panelFileActions";
 import { unfinishedOperationMessage } from "./targetHistoryControl";
 import { getErrorMessage } from "../utils/errors";
@@ -1890,7 +1890,7 @@ export class ChangeWorkflowHost {
         if (commit === undefined) return false;
         await this.consumeSelection(consumed, id);
         await this.afterCommit(id, message.message);
-        if (message.push === true) await runGitOperationFromPanel(this.deps.actions, "push");
+        if (message.push === true) await pushAfterCommitFromPanel(this.deps.actions, true);
         return true;
     }
 
@@ -2002,7 +2002,7 @@ export class ChangeWorkflowHost {
         );
         await this.consumeSelection(consumed, id);
         await this.afterCommit(id, message.message);
-        if (message.push === true) await runGitOperationFromPanel(this.deps.actions, "push");
+        if (message.push === true) await pushAfterCommitFromPanel(this.deps.actions, true);
     }
 
     private async commitWithInclusion(
