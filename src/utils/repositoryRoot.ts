@@ -37,3 +37,32 @@ export function isInsideRepositoryRoot(root: string, filePath: string): boolean 
         relative !== ".." && !relative.startsWith(`..${rules.sep}`) && !rules.isAbsolute(relative)
     );
 }
+
+/** Opened workspace folders that lead somewhere else, such as a link, with the real path of each. */
+let realPathByOpenedFolder = new Map<string, string>();
+
+/**
+ * Replaces what {@link realSpelling} knows by the current workspace folders and their real paths.
+ *
+ * A folder that is its own real path is left out, so paths below it keep their exact spelling.
+ */
+export function setOpenedFolders(folders: readonly (readonly [string, string])[]): void {
+    realPathByOpenedFolder = new Map(
+        folders.filter(([folder, realPath]) => !areSameRepositoryRoot(folder, realPath)),
+    );
+}
+
+/**
+ * Spells a path the way repository roots are spelled when it was reached through an opened
+ * folder; any other path comes back unchanged. Reads no disk, so deleted files work too.
+ */
+export function realSpelling(filePath: string): string {
+    let folder = "";
+    for (const candidate of realPathByOpenedFolder.keys())
+        if (candidate.length > folder.length && isInsideRepositoryRoot(candidate, filePath))
+            folder = candidate;
+    const realPath = realPathByOpenedFolder.get(folder);
+    if (realPath === undefined) return filePath;
+    const rules = isWindowsRepositoryRoot(folder) ? path.win32 : path;
+    return rules.join(realPath, rules.relative(folder, filePath));
+}

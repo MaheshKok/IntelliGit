@@ -213,6 +213,17 @@ async function createProvider() {
     return { coordinator, gitOps, provider, workspaceState };
 }
 
+type Provider = Awaited<ReturnType<typeof createProvider>>["provider"];
+
+/** Selects a repository as the picker does, without the reload that then fills the panel. */
+function selectRepository(provider: Provider, root: string): void {
+    vi.spyOn(
+        provider as unknown as { reloadSelectedRepository(): Promise<void> },
+        "reloadSelectedRepository",
+    ).mockResolvedValue();
+    void provider.setActiveRepositoryRoot(root);
+}
+
 async function send(message: unknown): Promise<void> {
     await messageHandler?.(message);
 }
@@ -511,6 +522,23 @@ describe("UndockedViewProvider commit-message generation", () => {
         provider.dispose();
     });
 
+    it("drops the old repository's generation when another repository is selected", async () => {
+        const { coordinator, provider } = await createProvider();
+        await send({
+            type: "generateCommitMessage",
+            repositoryRoot: REPO_A,
+            requestId: "switch-away",
+            paths: ["src/a.ts"],
+            amend: false,
+        });
+        const submission = coordinator.submit.mock.calls[0]?.[0] as { host: unknown };
+
+        selectRepository(provider, REPO_B);
+
+        expect(coordinator.dropHostRoot.mock.calls).toEqual([[submission.host, REPO_A]]);
+        provider.dispose();
+    });
+
     it("invalidates a selected root removed from the repository catalog", async () => {
         const { coordinator, gitOps, provider } = await createProvider();
         const pendingOperation = createDeferred<"none">();
@@ -662,7 +690,7 @@ describe("UndockedViewProvider commit-message generation", () => {
         coordinator.acquireCommitLease
             .mockReturnValueOnce(commitRelease)
             .mockReturnValueOnce(pushRelease);
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
+        selectRepository(provider, REPO_B);
         gitOps.deriveFor.mockClear();
 
         commitOnlyFromPanel.mockImplementationOnce(
@@ -703,7 +731,7 @@ describe("UndockedViewProvider commit-message generation", () => {
         repoBGitOps.hasAnyCommits.mockResolvedValue(false);
         repoBGitOps.getActiveOperation.mockResolvedValue("merge");
 
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
+        selectRepository(provider, REPO_B);
         await (
             provider as unknown as { refreshCommitPanelData: () => Promise<void> }
         ).refreshCommitPanelData();
@@ -728,13 +756,13 @@ describe("UndockedViewProvider commit-message generation", () => {
         postMessage.mockClear();
         const pendingStatus = createDeferred<unknown[]>();
         gitOps.rootGitOps.getStatus.mockImplementationOnce(() => pendingStatus.promise);
-        provider.setRepositoryRootUri({ fsPath: REPO_A, path: REPO_A } as never);
+        selectRepository(provider, REPO_A);
         const refresh = (
             provider as unknown as { refreshCommitPanelData: () => Promise<void> }
         ).refreshCommitPanelData();
         await vi.waitFor(() => expect(gitOps.rootGitOps.getStatus).toHaveBeenCalledTimes(1));
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
-        provider.setRepositoryRootUri({ fsPath: REPO_A, path: REPO_A } as never);
+        selectRepository(provider, REPO_B);
+        selectRepository(provider, REPO_A);
         pendingStatus.resolve([
             { path: "src/a.ts", status: "M", staged: false, additions: 1, deletions: 0 },
         ]);
@@ -787,8 +815,8 @@ describe("UndockedViewProvider commit-message generation", () => {
         await vi.waitFor(() =>
             expect(gitOps.rootGitOps.getActiveOperation).toHaveBeenCalledTimes(1),
         );
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
-        provider.setRepositoryRootUri({ fsPath: REPO_A, path: REPO_A } as never);
+        selectRepository(provider, REPO_B);
+        selectRepository(provider, REPO_A);
         pendingOperation.resolve("none");
         await selectStash;
         expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "update" }));
@@ -798,7 +826,7 @@ describe("UndockedViewProvider commit-message generation", () => {
     it("posts captured roots for the undocked UI's exact-root filtered commit-panel events", async () => {
         const { provider } = await createProvider();
 
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
+        selectRepository(provider, REPO_B);
         await (
             provider as unknown as { refreshCommitPanelData: () => Promise<void> }
         ).refreshCommitPanelData();
@@ -848,7 +876,7 @@ describe("UndockedViewProvider commit-message generation", () => {
     it("persists a terminal draft to its accepted root after the selected root switches", async () => {
         const { provider, workspaceState } = await createProvider();
 
-        provider.setRepositoryRootUri({ fsPath: REPO_B, path: REPO_B } as never);
+        selectRepository(provider, REPO_B);
         await send({
             type: "saveCommitDraft",
             repositoryRoot: REPO_A,

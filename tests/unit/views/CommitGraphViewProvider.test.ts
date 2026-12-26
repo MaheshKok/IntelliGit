@@ -362,8 +362,17 @@ describe("Pull provider root binding", () => {
                         ...args[7],
                         executor,
                         nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge,
+                        repositories: [
+                            { root: rootA, label: "a" },
+                            { root: rootB, label: "b" },
+                        ],
                     };
                     const provider = new UndockedViewProvider(...args);
+                    // B's own reload after the switch is not the late Pull refresh under test.
+                    vi.spyOn(
+                        provider as unknown as { reloadSelectedRepository(): Promise<void> },
+                        "reloadSelectedRepository",
+                    ).mockResolvedValue();
                     resetCreatedWebviewPanelsForTests();
                     provider.open();
                     const panel = getCreatedWebviewPanels().at(-1)!;
@@ -372,8 +381,7 @@ describe("Pull provider root binding", () => {
                         "refreshCommitPanelData",
                     ).mockImplementation(refresh);
                     pull = () => panel.receiveMessage({ type: "pull" });
-                    switchProvider = () =>
-                        provider.setRepositoryRootUri(vscodeRuntime.Uri.file(rootB));
+                    switchProvider = () => void provider.setActiveRepositoryRoot(rootB);
                     dispose = () => provider.dispose();
                 } else {
                     const provider = new CommitPanelViewProvider(

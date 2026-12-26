@@ -1,3 +1,6 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const vscodeMock = vi.hoisted(() => ({
@@ -17,6 +20,8 @@ import {
     NativeCommitInputBridge,
     normalizedPath,
 } from "../../../src/views/nativeCommitInputBridge";
+import { discoverGitRepositories } from "../../../src/services/repositoryDiscovery";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 type FakeBox = VsCodeGitRepository["inputBox"] & {
     readonly writes?: string[];
@@ -823,5 +828,79 @@ describe("NativeCommitInputBridge", () => {
         current.setFromPanel(ROOT, "D");
 
         expect(writes).toEqual([]);
+    });
+
+    it("mirrors both ways when VS Code Git names the root through the opened link", async () => {
+        const scratch = await fs.realpath(
+            await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-linked-box-")),
+        );
+        try {
+            const real = path.join(scratch, "real");
+            const opened = path.join(scratch, "opened");
+            await fs.mkdir(real);
+            await fs.symlink(real, opened, "junction");
+            await discoverGitRepositories([opened], {
+                maxDepth: 0,
+                resolveGitRepository: async () => null,
+            });
+            const repository = makeRepository(path.join(opened, "app"));
+            api = makeApi(repository);
+            const current = makeBridge();
+            current.attach(path.join(real, "app"));
+            await flushResolve();
+            current.tick();
+
+            expect(onNativeChange.mock.calls).toEqual([[path.join(real, "app"), ""]]);
+
+            current.setFromPanel(path.join(real, "app"), "typed in the panel");
+
+            expect(repository.inputBox.value).toBe("typed in the panel");
+
+            current.setVisible(true);
+            onNativeChange.mockClear();
+            setNativeValue(repository, "typed in the box");
+            current.tick();
+
+            expect(onNativeChange.mock.calls).toEqual([
+                [path.join(real, "app"), "typed in the box"],
+            ]);
+        } finally {
+            await removeScratchDirectories(scratch);
+        }
+    });
+
+    it("detaches only its own root after a link to another one took its place", async () => {
+        const scratch = await fs.realpath(
+            await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-replaced-box-")),
+        );
+        try {
+            const kept = path.join(scratch, "kept");
+            const replaced = path.join(scratch, "replaced");
+            await fs.mkdir(kept);
+            await fs.mkdir(replaced);
+            const keptRepository = makeRepository(kept);
+            api = { repositories: [keptRepository, makeRepository(replaced)] };
+            const current = makeBridge();
+            current.attach(kept);
+            current.attach(replaced);
+            await flushResolve();
+            current.tick();
+
+            await fs.rmdir(replaced);
+            await fs.symlink(kept, replaced, "junction");
+            await discoverGitRepositories([replaced], {
+                maxDepth: 0,
+                resolveGitRepository: async () => null,
+            });
+            api.repositories = [keptRepository];
+            current.detach(replaced);
+
+            current.setFromPanel(kept, "still mirrored");
+            expect(keptRepository.inputBox.value).toBe("still mirrored");
+            current.setFromPanel(replaced, "no longer mirrored");
+            expect(recordFor(replaced)).toEqual({ base: "", pending: false });
+        } finally {
+            await removeScratchDirectories(scratch);
+        }
     });
 });

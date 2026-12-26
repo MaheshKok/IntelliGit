@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { realSpelling } from "../utils/repositoryRoot";
 
 /** Minimal activated API exported by VS Code's built-in Git extension. */
 export interface VsCodeGitExtension {
@@ -22,6 +23,7 @@ export interface VsCodeGitApi {
 
 /** Git repository handle exposing the native Source Control input box. */
 export interface VsCodeGitRepository {
+    /** Keeps the name of a folder opened through a link; IntelliGit's own roots are real paths. */
     rootUri: vscode.Uri;
     inputBox: { value: string };
     onDidChangeState?: (listener: () => unknown) => vscode.Disposable;
@@ -130,7 +132,7 @@ export class NativeCommitInputBridge {
 
     private tickRoot(root: string): void {
         const repository = this.api?.repositories.find(
-            (candidate) => normalizedPath(candidate.rootUri.fsPath) === root,
+            (candidate) => normalizedPath(realSpelling(candidate.rootUri.fsPath)) === root,
         );
         if (!repository) return;
 
@@ -249,7 +251,7 @@ export class NativeCommitInputBridge {
 
         try {
             const repository = this.api?.repositories.find(
-                (candidate) => normalizedPath(candidate.rootUri.fsPath) === key,
+                (candidate) => normalizedPath(realSpelling(candidate.rootUri.fsPath)) === key,
             );
             if (!repository || !record || record.base === undefined) {
                 const placeholder = record ?? { pending: false };

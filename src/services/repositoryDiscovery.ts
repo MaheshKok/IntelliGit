@@ -3,6 +3,7 @@ import * as path from "path";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import { mapWithConcurrency } from "../utils/concurrency";
+import { setOpenedFolders } from "../utils/repositoryRoot";
 
 // Bound on concurrent `git rev-parse` resolutions during discovery. High enough to
 // hide subprocess latency across many repositories, low enough not to swamp the OS.
@@ -279,6 +280,8 @@ export async function discoverGitRepositories(
     options: DiscoverGitRepositoriesOptions = {},
 ): Promise<DiscoveredRepository[]> {
     const roots = await Promise.all(workspaceRoots.map(normalizeRoot));
+    // Before the slow scan, so an older discovery that ends last cannot undo a newer one.
+    setOpenedFolders(workspaceRoots.map((folder, index) => [folder, roots[index]]));
     const seen = new Map<string, DiscoveredRepository>();
     const resolveGitRepository = options.resolveGitRepository ?? defaultResolveGitRepository;
     // Phase 1 — cheap filesystem walk that only collects candidate directories. Each

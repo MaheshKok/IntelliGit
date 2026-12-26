@@ -549,7 +549,7 @@ export class UndockedViewProvider {
                 this.selectedRepositoryRoot,
             );
         }
-        this.applyRepositoryRoot(selected, { reset: changed, updateExecutor: changed });
+        this.applyRepositoryRoot(selected, changed);
         if (shouldContinue) {
             this.sendRepositories();
             void this.reloadSelectedRepository(shouldContinue).catch((err) => {
@@ -581,25 +581,6 @@ export class UndockedViewProvider {
     }
 
     /**
-     * Switches the undocked panel to a new active repository and clears repository-scoped caches.
-     *
-     * The panel keeps its VS Code window alive, but graph, working-tree, stash, and detail caches
-     * are reset so subsequent refreshes cannot display rows from the previous repository.
-     */
-    setRepositoryRootUri(repoRootUri: vscode.Uri): void {
-        const repository =
-            this.findRepository(repoRootUri.fsPath) ?? this.repositoryFromRoot(repoRootUri.fsPath);
-        if (repository.root !== this.selectedRepositoryRoot) {
-            this.beginRepositorySwitch();
-            this.commitMessageGenerationCoordinator?.dropHostRoot(
-                this.commitMessageGenerationHost,
-                this.selectedRepositoryRoot,
-            );
-        }
-        this.applyRepositoryRoot(repository, { reset: true, updateExecutor: false });
-    }
-
-    /**
      * Switches the dedicated undocked runtime to a known repository root.
      *
      * Unknown roots are rejected before the executor moves. Successful switches reset repository
@@ -618,7 +599,7 @@ export class UndockedViewProvider {
             );
         }
         const shouldContinue = this.beginRepositorySwitch();
-        this.applyRepositoryRoot(repository, { reset: true, updateExecutor: true });
+        this.applyRepositoryRoot(repository, true);
         if (!shouldContinue()) return;
         // Re-key the webview before the fallible preference write: the host already serves the
         // new root and drops requests keyed to the old one, so a failed write must not leave the
@@ -666,18 +647,16 @@ export class UndockedViewProvider {
         });
     }
 
-    private applyRepositoryRoot(
-        repository: RepositoryViewIdentity,
-        options: { reset: boolean; updateExecutor: boolean },
-    ): void {
+    private applyRepositoryRoot(repository: RepositoryViewIdentity, reset: boolean): void {
         this.selectedRepositoryRoot = repository.root;
         this.repoRootUri = vscode.Uri.file(repository.root);
         this.repositoryLabel = repository.label;
         this.shelfService = this.shelfServiceForRepository?.(repository.root);
         this.subscribeToShelfRewrites(this.shelfService);
         if (this.panel) this.panel.title = `IntelliGit — ${repository.label}`;
-        if (options.updateExecutor) this.executor?.setRoot(repository.root);
-        if (options.reset) this.resetRepositoryScopedState();
+        if (!reset) return;
+        this.executor?.setRoot(repository.root);
+        this.resetRepositoryScopedState();
     }
 
     private resetRepositoryScopedState(): void {

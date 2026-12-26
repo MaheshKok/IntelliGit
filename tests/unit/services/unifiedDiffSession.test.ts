@@ -575,6 +575,62 @@ describe("unified diff session snapshots", () => {
         descriptor.onSessionDisposed?.();
     });
 
+    /** Opens one working-tree comparison the way the panel and the editor commands both do. */
+    const openComparison = (repoRoot: string, uri: string, title: string): Promise<void> =>
+        openEditableDiff(
+            {
+                repoRoot,
+                path: "src/example.ts",
+                left: { kind: "ref", ref: "HEAD" },
+                right: { kind: "worktree" },
+                languageId: "typescript",
+                title,
+                fileUri: { fsPath: uri, toString: () => uri } as never,
+            },
+            vi.fn(async () => undefined),
+            beginEditableDiffSession,
+        );
+    const refreshedTitles = (): string[] =>
+        (
+            mocks.refreshEditableDiffEditor.mock.calls as unknown as Array<
+                [unknown, { title: string }]
+            >
+        )
+            .map(([, descriptor]) => descriptor.title)
+            .sort();
+    const closeOpenedEditors = (): void => {
+        const opened = mocks.openEditableDiffEditor.mock.calls as unknown as Array<
+            [unknown, { onSessionDisposed?: () => void }]
+        >;
+        for (const [, descriptor] of opened) descriptor.onSessionDisposed?.();
+    };
+
+    it("lets only the newest comparison refresh an editor when Windows spells the root two ways", async () => {
+        const uri = "file:///c%3A/work/repo/src/example.ts";
+        // The panel reads the root back from a Uri; the editor commands pass on what Git printed.
+        await openComparison("c:\\work\\repo", uri, "Panel diff");
+        await openComparison("C:/work/repo", uri, "Compare with branch");
+
+        for (const { repoRoot, listener } of mocks.subscriptions)
+            listener({ repoRoot, source: "git-state" });
+
+        await vi.waitFor(() => expect(refreshedTitles()).toContain("Compare with branch"));
+        expect(refreshedTitles()).toEqual(["Compare with branch"]);
+        closeOpenedEditors();
+    });
+
+    it("keeps both editors of one file refreshing when one was opened through a link", async () => {
+        await openComparison(REPO_ROOT, "file:///repo/src/example.ts", "Real path");
+        await openComparison(REPO_ROOT, "file:///link/src/example.ts", "Through a link");
+
+        for (const { repoRoot, listener } of mocks.subscriptions)
+            listener({ repoRoot, source: "git-state" });
+
+        await vi.waitFor(() => expect(refreshedTitles()).toContain("Through a link"));
+        expect(refreshedTitles()).toEqual(["Real path", "Through a link"]);
+        closeOpenedEditors();
+    });
+
     it("leaves a live read-only panel session refreshable after opening an editable diff", async () => {
         setDiffViewerExtensionUri(extensionUri);
         mocks.worktreeText = "read-only before\n";
