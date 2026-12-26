@@ -88,7 +88,6 @@ interface RepositoryCommandsDeps {
     commitGraphFilterByBranch: (branchName: string | null) => Promise<void>;
     getCurrentBranchName: () => string | undefined;
     setActiveRepository: (repository: DiscoveredRepository) => Promise<void>;
-    clearSelection: (options?: { loading?: boolean }) => void;
     refreshActiveRepository: () => Promise<void>;
     refreshRepository?: (repositoryRoot: string) => Promise<void>;
     refreshService: () => RefreshService;
@@ -253,7 +252,6 @@ function registerWindowAndRepositoryCommands(deps: RepositoryCommandsDeps): void
         getRepoRoot,
         setRepositories,
         setActiveRepository,
-        clearSelection,
         refreshActiveRepository,
         showUndockedGitLog,
         pickUndockTargetAndOpen,
@@ -502,7 +500,6 @@ function registerWindowAndRepositoryCommands(deps: RepositoryCommandsDeps): void
         vscode.commands.registerCommand(
             "intelligit.filterByBranch",
             async (branchName?: string) => {
-                clearSelection({ loading: true });
                 await deps.commitGraphFilterByBranch(branchName ?? null);
             },
         ),

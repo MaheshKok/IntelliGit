@@ -240,6 +240,7 @@ export function NativeCommitGraph({
                         vscode.postMessage({
                             type: "selectCommit",
                             hash: nextSelectedHash,
+                            repositoryRoot: data.repoKey,
                         });
                     }
                     break;
@@ -299,9 +300,9 @@ export function NativeCommitGraph({
     const handleSelectCommit = useCallback(
         (hash: string) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash });
+            vscode.postMessage({ type: "selectCommit", hash, repositoryRoot: repoKey });
         },
-        [vscode],
+        [vscode, repoKey],
     );
 
     const handleFilterText = useCallback(

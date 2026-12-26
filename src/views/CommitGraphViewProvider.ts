@@ -515,6 +515,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         }
                         break;
                     case "selectCommit":
+                        // A click on rows another repository is replacing: nothing to tell (#605).
+                        if (msg.repositoryRoot !== this.rowsRepoKey()) break;
                         this._onCommitSelected.fire(this.assertGitHash(msg.hash, "hash"));
                         break;
                     case "loadMore":
@@ -841,6 +843,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.compare.leave();
         this.currentBranch = branch;
         this.filterText = "";
+        // As a pick in the graph does: the details clear, and one still loading is dropped (#605).
+        this._onBranchFilterChanged.fire(branch);
         this.postToWebview({ type: "setSelectedBranch", branch });
         this.postToWebview({ type: "setFilterText", text: "" });
         await this.loadInitial();

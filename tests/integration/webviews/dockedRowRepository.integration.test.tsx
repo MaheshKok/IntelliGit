@@ -504,6 +504,25 @@ describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
             pick("Copy Revision Number");
             expect(named("commitAction"), "a menu opened on a row of B").toEqual(["/B"]);
         });
+
+        // #605: the host drops a selection made on rows another repository has replaced.
+        it("a selection names the page its row came with (#605)", async () => {
+            await show(view);
+            // A page of more commits carries no name: its rows belong to the list it is added to.
+            showCommits({ append: true }, "b".repeat(40), PARENT);
+            await flush();
+            postMessage.mockClear();
+            act(() => row("its parent", COMMIT_ROW).click());
+            expect(named("selectCommit"), "a click on a row of A").toEqual(["/A"]);
+
+            showCommits({ repoKey: "/B" }, HASH, PARENT);
+            await flush();
+            act(() => row("its parent", COMMIT_ROW).click());
+            expect(
+                named("selectCommit"),
+                "B's first commit, selected on its own, then a click on a row of B",
+            ).toEqual(["/B", "/B"]);
+        });
     },
 );
 
