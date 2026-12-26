@@ -133,6 +133,7 @@
     "commit.menu.createPatch": "Patch erstellen…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Checkout-Revision",
+    "commit.menu.compareVersions": "Versionen vergleichen",
     "commit.menu.resetCurrentToHere": "Aktuellen Branch hierher zurücksetzen…",
     "commit.menu.revertCommit": "Commit zurücknehmen",
     "commit.menu.pushAllUpToHere": "Alles bis hierher pushen…",
@@ -248,6 +249,22 @@
     "commitInfo.filesChanged": {
         "one": "{count} Datei geändert",
         "other": "{count} geänderte Dateien"
+    },
+    "commitInfo.scope.changesTo": "Änderungen gegenüber",
+    "commitInfo.scope.parent": "Eltern-Commit {number} ({hash})",
+    "commitInfo.scope.versions": "Änderungen zwischen {older} und {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Gemeinsame Änderungen von {count} Commit ({oldest}..{newest})",
+        "other": "Gemeinsame Änderungen von {count} Commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Nur {count} Datei wird angezeigt.",
+        "other": "Nur die ersten {count} Dateien werden angezeigt."
+    },
+    "commitInfo.scope.versionsTitle": "Versionen vergleichen",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} ausgewählter Commit",
+        "other": "{count} ausgewählte Commits"
     },
     "commitPanel.noChanges": "Keine Änderungen",
     "commitPanel.changes": "Änderungen",

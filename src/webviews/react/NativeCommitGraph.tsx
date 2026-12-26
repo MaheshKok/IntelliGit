@@ -12,7 +12,7 @@ import React, {
     useReducer,
     useState,
 } from "react";
-import { CommitList } from "./CommitList";
+import { CommitList, type CompareVersionsRequest } from "./CommitList";
 import type { Branch, Commit, CommitChecksSnapshot } from "../../types";
 import type {
     CommitAction,
@@ -297,11 +297,18 @@ export function NativeCommitGraph({
     }, [sendReady, vscode]);
 
     const handleSelectCommit = useCallback(
-        (hash: string) => {
+        (hash: string, selection?: string[]) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash });
+            vscode.postMessage({ type: "selectCommit", hash, ...(selection && { selection }) });
         },
         [vscode],
+    );
+
+    const handleCompareVersions = useCallback(
+        (request: CompareVersionsRequest) => {
+            vscode.postMessage({ type: "compareVersions", ...request, repositoryRoot: repoKey });
+        },
+        [vscode, repoKey],
     );
 
     const handleFilterText = useCallback(
@@ -406,6 +413,7 @@ export function NativeCommitGraph({
                 onFilterText={handleFilterText}
                 onLoadMore={handleLoadMore}
                 onCommitAction={handleCommitAction}
+                onCompareVersions={handleCompareVersions}
                 commitChecks={commitChecks}
                 onRequestCommitChecks={commitChecksEnabled ? handleRequestCommitChecks : undefined}
                 onOpenCommitCheckUrl={commitChecksEnabled ? handleOpenCommitCheckUrl : undefined}
