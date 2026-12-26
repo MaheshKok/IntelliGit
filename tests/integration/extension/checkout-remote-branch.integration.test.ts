@@ -3878,12 +3878,15 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             const views = await open();
             await host.commands.get("intelligit.refresh")?.();
             await untilFilled(views);
-            const before = listed(views);
+            // The refresh may still be sending pages, so this asks what the start sends, not a snapshot.
+            const emptied = emptiedFromNow(views);
             release();
 
             expect.soft(await started, "the start failed").toBeUndefined();
-            expect.soft(listed(views)).toEqual(before);
+            await settle();
+            expect.soft(emptied(), "the start empties no list").toEqual([]);
             expect.soft(told(), "the views are up to date").toEqual([]);
+            await untilFilled(views);
         });
 
         it("says nothing when another repository became active before the error", async () => {
@@ -3895,12 +3898,16 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             const views = await open();
             await changeTo(theirs, views);
             await untilFilled(views);
-            const before = listed(views);
+            // The switch may still be sending pages, so this asks what the start sends, not a snapshot.
+            const emptied = emptiedFromNow(views);
             release();
 
             expect.soft(await started, "the start failed").toBeUndefined();
-            expect.soft(listed(views)).toEqual(before);
+            await settle();
+            expect.soft(emptied(), "the start empties no list").toEqual([]);
             expect.soft(told()).toEqual([]);
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            await untilFilled(views);
         });
 
         it("says nothing while another repository that became active is still read", async () => {
