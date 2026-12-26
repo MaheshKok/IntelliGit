@@ -227,6 +227,124 @@ describe("An open menu of the tab (#544)", () => {
     });
 });
 
+it("a changed branch list leaves alone what the user is doing in the tab (#546)", async () => {
+    const show = (...names: string[]) =>
+        receive({
+            type: "setBranches",
+            branches: names.map((name) => ({
+                name,
+                hash: HASH,
+                isRemote: false,
+                isCurrent: name === "main",
+                ahead: 0,
+                behind: 0,
+            })),
+            worktrees: [],
+        });
+    const row = (name: string) => rowWith(name, ".branch-row");
+    const mouse = (name: string, kind: string, init: MouseEventInit = {}) =>
+        act(() => {
+            row(name).dispatchEvent(
+                new MouseEvent(kind, { bubbles: true, cancelable: true, ...init }),
+            );
+        });
+    show("main", "develop", "old", "team/one");
+    await flush();
+    mouse("team", "click");
+    mouse("develop", "click");
+    receive({ type: "setSelectedBranch", branch: "develop" });
+    mouse("one", "click", { ctrlKey: true });
+    mouse("develop", "contextmenu");
+    const column = row("develop").parentElement!;
+    let search: HTMLInputElement | null = null;
+    for (let box: Element = column; !search; box = box.parentElement!)
+        search = box.querySelector("input");
+    const kept = [row("develop"), row("one"), search, rowWith("commit of A", COMMIT_ROW), column];
+    // Every box from the rows up to the page: the one that scrolls is among them.
+    const boxes = [column, kept[3]].flatMap((element) => {
+        const parents: Element[] = [];
+        for (let box: Element | null = element; box; box = box.parentElement) parents.push(box);
+        return parents;
+    });
+    for (const box of boxes) box.scrollTop = 7;
+    const menu = () =>
+        [...document.querySelectorAll(".intelligit-context-item")].map((item) => item.textContent);
+    const opened = menu();
+    expect(opened.length, "control: the menu is open").toBeGreaterThan(0);
+
+    show("main", "another", "develop", "team/new", "team/one");
+    receive({ ...COMMITS, commits: [...COMMITS.commits] });
+    await flush();
+
+    expect(row("another"), "the new list is there").toBeDefined();
+    expect(() => row("old")).toThrow();
+    expect(menu(), "the open menu").toEqual(opened);
+    expect(row("new"), "a new branch in the open folder").toBeDefined();
+    expect(row("team").getAttribute("aria-expanded"), "the open folder").toBe("true");
+    expect(row("develop").className, "the branch whose history is shown").toContain("selected");
+    expect(row("one").className, "the branch selected with Ctrl").toContain("selected");
+    expect(row("another").className).not.toContain("selected");
+    for (const element of kept) expect(element.isConnected, "the same element").toBe(true);
+    expect([...new Set(boxes.map((box) => box.scrollTop))], "scroll positions").toEqual([7]);
+
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+            search,
+            "team",
+        );
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(() => row("develop"), "control: the filter works").toThrow();
+    show("main", "another", "develop", "team/new", "team/newer", "team/one");
+    await flush();
+    expect(search.value, "the filter").toBe("team");
+    expect(row("newer"), "a new branch that matches").toBeDefined();
+    expect(() => row("develop"), "a branch the filter hides").toThrow();
+});
+
+it("a reload of the same repository keeps the CI badges of the tab (#546)", async () => {
+    const newest = "e".repeat(40);
+    const title = (hash: string) =>
+        document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${hash}"]`)?.title;
+    const requests = () =>
+        postMessage.mock.calls
+            .map(([message]) => message as { type: string; hashes: string[] })
+            .filter(({ type }) => type === "requestVisibleCommitChecks");
+    const answerNewestRequest = () => {
+        for (const hash of requests().at(-1)?.hashes ?? [])
+            receive({
+                type: "setCommitChecks",
+                snapshot: { hash, state: "success", summary: `CI of ${hash}`, items: [] },
+            });
+    };
+    answerNewestRequest();
+    await flush();
+    expect(title(HASH), "control: the badge is there").toBe(`CI of ${HASH}`);
+    postMessage.mockClear();
+
+    showBranches();
+    receive({ ...COMMITS, commits: [...COMMITS.commits] });
+    await flush();
+    // Only the top row counts as visible here, so only it is asked for.
+    expect(requests(), "the unchanged list is asked for once more").toMatchObject([
+        { hashes: [HASH] },
+    ]);
+    expect(title(HASH), "the badge while it is asked for again").toBe(`CI of ${HASH}`);
+
+    showBranches();
+    receive({
+        ...COMMITS,
+        commits: [{ ...COMMITS.commits[0], hash: newest }, ...COMMITS.commits],
+    });
+    await flush();
+    expect(title(HASH), "the badge below a new commit").toBe(`CI of ${HASH}`);
+    expect(title(newest), "a commit nobody answered for").toBe("Commit Checks");
+
+    answerNewestRequest();
+    await flush();
+    expect([title(newest), title(HASH)]).toEqual([`CI of ${newest}`, `CI of ${HASH}`]);
+});
+
 it("the CI badge of the tab does not outlive a change of repository (#558)", async () => {
     const title = () =>
         document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${HASH}"]`)?.title;

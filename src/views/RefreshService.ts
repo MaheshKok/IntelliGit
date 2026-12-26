@@ -39,7 +39,7 @@ export interface RefreshServiceDeps {
     worktrees?: WorktreeService;
     onBranchesUpdated: (branches: Branch[]) => void;
     onWorktreesUpdated?: (worktrees: GitWorktree[]) => void;
-    getUndocked?: () => UndockedViewProvider | undefined;
+    getUndocked?: () => Pick<UndockedViewProvider, "refreshSilent"> | undefined;
     /**
      * Called before reading Git. `keepDocked` says whether the docked views take the answer, which
      * they do unless they show a newer one; `showUndocked` shows it unless the tab moved on.
