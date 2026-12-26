@@ -1051,6 +1051,7 @@
     "Wrote the commit-graph file.": "Se escribió el archivo commit-graph.",
     "Writing the commit-graph failed: {message}": "No se pudo escribir el commit-graph: {message}",
     "Comparison closed: {branch} no longer exists.": "Comparación cerrada: {branch} ya no existe.",
+    "merge base {commit}": "base de fusión {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "No se puede comparar {branch}: no está en la lista de ramas.",
     "Cannot compare the current branch with itself.": "No se puede comparar la rama actual consigo misma.",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "Una acción de deshacer commit, cherry-pick, revert o restauración en una lista de cambios aún no ha terminado. Para terminarla o cerrarla, ejecute el comando «Completar acción del historial sin confirmar».",

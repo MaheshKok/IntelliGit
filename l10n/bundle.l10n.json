@@ -1051,6 +1051,7 @@
     "Wrote the commit-graph file.": "Wrote the commit-graph file.",
     "Writing the commit-graph failed: {message}": "Writing the commit-graph failed: {message}",
     "Comparison closed: {branch} no longer exists.": "Comparison closed: {branch} no longer exists.",
+    "merge base {commit}": "merge base {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "Cannot compare {branch}: it is not in the branch list.",
     "Cannot compare the current branch with itself.": "Cannot compare the current branch with itself.",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".",

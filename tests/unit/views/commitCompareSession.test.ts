@@ -45,6 +45,7 @@ import { startAsync } from "../../../src/utils/concurrency";
 const SELECTED = "1".repeat(40);
 const CURRENT = "2".repeat(40);
 const MOVED = "3".repeat(40);
+const MERGE_BASE = "4".repeat(40);
 
 function oid(index: number): string {
     return index.toString(16).padStart(40, "0");
@@ -116,6 +117,15 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
             commonDir: "/r/.git",
         })),
         deriveFor: vi.fn((_root: string) => pinned),
+        // The Files view's reads.
+        getMergeBase: vi.fn(async () => MERGE_BASE as string | undefined),
+        getCompareFiles: vi.fn(async (_base: string, tip: string) => ({
+            files: [{ path: tip === tips.current ? "current.txt" : "selected.txt", status: "M" }],
+            truncated: false,
+            renameDetectionSkipped: false,
+        })),
+        getCompareFileStats: vi.fn(async () => new Map()),
+        getFileContentAtRef: vi.fn(async () => ""),
     };
     return {
         git: git as unknown as CommitCompareHostGit & typeof git,
@@ -596,6 +606,124 @@ describe("CommitCompareController", () => {
         });
         controller.reset();
         expect(posted.at(-1)).toEqual({ type: "setCompare", compare: null, reloads: false });
+    });
+
+    describe("Files view", () => {
+        type FilesMessage = Extract<CommitCompareInbound, { type: "setCompareFiles" }>;
+        const filesPosts = (posted: CommitCompareInbound[]): FilesMessage[] =>
+            posted.filter((message): message is FilesMessage => message.type === "setCompareFiles");
+        const listedPaths = (message: FilesMessage | undefined): string[] =>
+            message?.files.kind === "listed" ? message.files.files.map((file) => file.path) : [];
+
+        async function comparing() {
+            const context = createController([
+                branch("main", { isCurrent: true }),
+                branch("feature"),
+            ]);
+            await context.controller.handleMessage({
+                type: "compareWithCurrent",
+                branchName: "feature",
+                isRemote: false,
+            });
+            return context;
+        }
+
+        it("starts on the Log view and pages the log without any Files read", async () => {
+            const { controller, fake, posted } = await comparing();
+            expect(posted.at(-1)).toMatchObject({ compare: { view: "log" } });
+            await controller.readPage(0, 3, "", async () => []);
+            fake.finishListing();
+            await flush();
+            await controller.readPage(3, 3, "", async () => []);
+            await controller.handleMessage({ type: "requestCompareFiles" });
+            await flush();
+            expect(fake.mocks.getMergeBase).not.toHaveBeenCalled();
+            expect(fake.mocks.getCompareFiles).not.toHaveBeenCalled();
+            expect(filesPosts(posted)).toEqual([]);
+        });
+
+        it("switches views, lists the files once asked, and follows a swap", async () => {
+            const { controller, fake, posted, reload } = await comparing();
+            await controller.readPage(0, 3, "", async () => []);
+            await controller.handleMessage({ type: "showCompareView", view: "files" });
+            expect(posted.at(-1)).toMatchObject({
+                type: "setCompare",
+                reloads: false,
+                compare: { view: "files", direction: "selected" },
+            });
+            expect(reload).toHaveBeenCalledTimes(1);
+            await controller.handleMessage({ type: "requestCompareFiles" });
+            await flush();
+            // The tips come from the Log view's first page; only the merge base is resolved.
+            expect(fake.mocks.resolveCommitObjectId).toHaveBeenCalledTimes(2);
+            expect(fake.mocks.getCompareFiles).toHaveBeenCalledWith(
+                MERGE_BASE,
+                SELECTED,
+                expect.any(AbortSignal),
+            );
+            expect(listedPaths(filesPosts(posted).at(-1))).toEqual(["selected.txt"]);
+
+            await controller.handleMessage({ type: "swapCompare" });
+            await flush();
+            expect(
+                posted.find(
+                    (message) =>
+                        message.type === "setCompare" && message.compare?.direction === "current",
+                ),
+            ).toMatchObject({
+                compare: { view: "files" },
+            });
+            expect(filesPosts(posted).at(-1)?.direction).toBe("current");
+            expect(listedPaths(filesPosts(posted).at(-1))).toEqual(["current.txt"]);
+
+            await controller.handleMessage({ type: "showCompareView", view: "log" });
+            expect(posted.at(-1)).toMatchObject({ compare: { view: "log" } });
+        });
+
+        it("re-reads the files when a refresh moves a tip", async () => {
+            const { controller, fake, posted } = await comparing();
+            await controller.handleMessage({ type: "showCompareView", view: "files" });
+            await controller.handleMessage({ type: "requestCompareFiles" });
+            await flush();
+            expect(fake.mocks.getCompareFiles).toHaveBeenCalledTimes(1);
+            await controller.readPage(0, 3, "", async () => []);
+            await flush();
+            // The first page resolved the same tips the Files view resolved.
+            expect(fake.mocks.getCompareFiles).toHaveBeenCalledTimes(1);
+            fake.tips.selected = MOVED;
+            await controller.readPage(0, 3, "", async () => []);
+            await flush();
+            expect(fake.mocks.getCompareFiles).toHaveBeenLastCalledWith(
+                MERGE_BASE,
+                MOVED,
+                expect.any(AbortSignal),
+            );
+            expect(filesPosts(posted).at(-1)?.files.kind).toBe("listed");
+        });
+
+        it("returns to the Log view when closed or another branch is compared", async () => {
+            const { controller, posted } = await comparing();
+            await controller.handleMessage({ type: "showCompareView", view: "files" });
+            await controller.handleMessage({ type: "closeCompare" });
+            await controller.handleMessage({ type: "showCompareView", view: "files" });
+            expect(posted.at(-1)).toEqual({ type: "setCompare", compare: null, reloads: true });
+            await controller.handleMessage({
+                type: "compareWithCurrent",
+                branchName: "feature",
+                isRemote: false,
+            });
+            expect(posted.at(-1)).toMatchObject({ compare: { view: "log" } });
+        });
+
+        it("refuses an unknown view", async () => {
+            const { controller } = await comparing();
+            await expect(
+                controller.handleMessage({
+                    type: "showCompareView",
+                    view: "graph" as unknown as "log",
+                }),
+            ).rejects.toThrow(/Invalid comparison view/);
+        });
     });
 });
 

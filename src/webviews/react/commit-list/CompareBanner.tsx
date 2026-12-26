@@ -1,25 +1,39 @@
 // The commit list's banner while "Compare with Current" is open: which side's own commits are
-// listed, how many there are, and the swap and close buttons. It sits on its own row under the
-// filter bar, whose branch-scope label it replaces because the comparison replaces the filter.
+// listed, how many there are, the Log and Files tabs, and the swap and close buttons. It sits on
+// its own row under the filter bar, whose branch-scope label it replaces because the comparison
+// replaces the filter.
 
-import React from "react";
+import React, { useRef } from "react";
 import { LuArrowLeftRight, LuGitCompareArrows, LuX } from "react-icons/lu";
-import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitCompareView, CommitCompareViewMode } from "../../protocol/commitCompare";
 import { t } from "../shared/i18n";
 import {
+    COMPARE_BANNER_ACTIONS_STYLE,
     COMPARE_BANNER_BUTTON_CLASS,
     COMPARE_BANNER_BUTTON_STYLE,
     COMPARE_BANNER_CSS,
     COMPARE_BANNER_COUNT_STYLE,
     COMPARE_BANNER_LABEL_STYLE,
     COMPARE_BANNER_STYLE,
+    COMPARE_BANNER_TABBED_LABEL_STYLE,
+    COMPARE_BANNER_TABBED_STYLE,
+    COMPARE_VIEW_TAB_CLASS,
+    COMPARE_VIEW_TABS_STYLE,
+    COMPARE_VIEW_TAB_STYLE,
 } from "./styles";
 
 interface Props {
     compare: CommitCompareView;
     onSwap: () => void;
     onClose: () => void;
+    /** Switches between the Log and Files views; the tabs show only when set. */
+    onShowView?: (view: CommitCompareViewMode) => void;
 }
+
+const VIEWS: readonly { view: CommitCompareViewMode; labelKey: string }[] = [
+    { view: "log", labelKey: "commit.compare.view.log" },
+    { view: "files", labelKey: "commit.compare.view.files" },
+];
 
 function quoted(name: string): string {
     return `'${name}'`;
@@ -45,8 +59,55 @@ function countText(compare: CommitCompareView): string {
     }
 }
 
+/** The Log and Files tabs; arrow keys move between them, as in any tab list. */
+function CompareViewTabs({
+    view,
+    onShowView,
+}: {
+    view: CommitCompareViewMode;
+    onShowView: (view: CommitCompareViewMode) => void;
+}): React.ReactElement {
+    const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+    const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
+        const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+        if (step === 0) return;
+        event.preventDefault();
+        const next = (index + step + VIEWS.length) % VIEWS.length;
+        tabs.current[next]?.focus();
+        onShowView(VIEWS[next].view);
+    };
+    return (
+        <div role="tablist" aria-label={t("commit.compare.view")} style={COMPARE_VIEW_TABS_STYLE}>
+            {VIEWS.map((tab, index) => {
+                const selected = tab.view === view;
+                return (
+                    <button
+                        key={tab.view}
+                        ref={(element) => {
+                            tabs.current[index] = element;
+                        }}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        tabIndex={selected ? 0 : -1}
+                        data-testid={`commit-compare-view-${tab.view}`}
+                        className={COMPARE_VIEW_TAB_CLASS}
+                        onClick={() => {
+                            if (!selected) onShowView(tab.view);
+                        }}
+                        onKeyDown={(event) => onKeyDown(event, index)}
+                        style={COMPARE_VIEW_TAB_STYLE}
+                    >
+                        {t(tab.labelKey)}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
 /** Renders the comparison banner; the names follow the listed direction. */
-export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactElement {
+export function CompareBanner({ compare, onSwap, onClose, onShowView }: Props): React.ReactElement {
     const [has, lacks] =
         compare.direction === "selected"
             ? [compare.selected, compare.current]
@@ -57,7 +118,8 @@ export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactE
         <div
             data-testid="commit-compare-banner"
             data-compare-direction={compare.direction}
-            style={COMPARE_BANNER_STYLE}
+            data-compare-view={compare.view}
+            style={onShowView ? COMPARE_BANNER_TABBED_STYLE : COMPARE_BANNER_STYLE}
         >
             <style>{COMPARE_BANNER_CSS}</style>
             <LuGitCompareArrows
@@ -65,10 +127,11 @@ export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactE
                 aria-hidden="true"
                 style={{ flexShrink: 0, color: "var(--vscode-icon-foreground)" }}
             />
+            {onShowView ? <CompareViewTabs view={compare.view} onShowView={onShowView} /> : null}
             {/* One live region, so a swap announces the new branch names, not only the count. */}
             <span
                 aria-live="polite"
-                style={COMPARE_BANNER_LABEL_STYLE}
+                style={onShowView ? COMPARE_BANNER_TABBED_LABEL_STYLE : COMPARE_BANNER_LABEL_STYLE}
                 title={`${label} · ${count}`}
             >
                 {label}
@@ -79,26 +142,29 @@ export function CompareBanner({ compare, onSwap, onClose }: Props): React.ReactE
                     {count}
                 </span>
             </span>
-            <button
-                type="button"
-                className={COMPARE_BANNER_BUTTON_CLASS}
-                aria-label={t("commit.compare.swap")}
-                title={t("commit.compare.swap")}
-                onClick={onSwap}
-                style={COMPARE_BANNER_BUTTON_STYLE}
-            >
-                <LuArrowLeftRight size={14} aria-hidden="true" />
-            </button>
-            <button
-                type="button"
-                className={COMPARE_BANNER_BUTTON_CLASS}
-                aria-label={t("commit.compare.close")}
-                title={t("commit.compare.close")}
-                onClick={onClose}
-                style={COMPARE_BANNER_BUTTON_STYLE}
-            >
-                <LuX size={14} aria-hidden="true" />
-            </button>
+            {/* Kept together, so a wrapping banner never strands Close on a line of its own. */}
+            <span style={COMPARE_BANNER_ACTIONS_STYLE}>
+                <button
+                    type="button"
+                    className={COMPARE_BANNER_BUTTON_CLASS}
+                    aria-label={t("commit.compare.swap")}
+                    title={t("commit.compare.swap")}
+                    onClick={onSwap}
+                    style={COMPARE_BANNER_BUTTON_STYLE}
+                >
+                    <LuArrowLeftRight size={14} aria-hidden="true" />
+                </button>
+                <button
+                    type="button"
+                    className={COMPARE_BANNER_BUTTON_CLASS}
+                    aria-label={t("commit.compare.close")}
+                    title={t("commit.compare.close")}
+                    onClick={onClose}
+                    style={COMPARE_BANNER_BUTTON_STYLE}
+                >
+                    <LuX size={14} aria-hidden="true" />
+                </button>
+            </span>
         </div>
     );
 }

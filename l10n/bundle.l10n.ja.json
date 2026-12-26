@@ -1051,6 +1051,7 @@
     "Wrote the commit-graph file.": "commit-graph ファイルを書き込みました。",
     "Writing the commit-graph failed: {message}": "commit-graph の書き込みに失敗しました: {message}",
     "Comparison closed: {branch} no longer exists.": "比較を閉じました: {branch} はもう存在しません。",
+    "merge base {commit}": "マージベース {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "{branch} を比較できません: ブランチ一覧にありません。",
     "Cannot compare the current branch with itself.": "現在のブランチを自身と比較することはできません。",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "変更リストへのコミットの取り消し、チェリーピック、リバート、または復元がまだ完了していません。完了するか閉じるには、コマンド「未コミットの履歴操作を完了」を実行してください。",

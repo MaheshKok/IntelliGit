@@ -653,6 +653,7 @@ function App(): React.ReactElement {
                 handleCompareWithCurrent={actions.handleCompareWithCurrent}
                 handleSwapCompare={actions.handleSwapCompare}
                 handleCloseCompare={actions.handleCloseCompare}
+                handleCompareRequest={actions.handleCompareRequest}
                 handleDeleteBranches={actions.handleDeleteBranches}
                 handleWorktreeAction={actions.handleWorktreeAction}
                 handleCommitAction={actions.handleCommitAction}
