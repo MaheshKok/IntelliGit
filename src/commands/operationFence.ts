@@ -145,8 +145,8 @@ export async function rejectWhenChangelistOperationUnfinished(
     gitOps: Pick<GitOps, "getGitDirectories">,
     changelists: Pick<ChangelistStore, "connect" | "get">,
 ): Promise<boolean> {
-    // Read before the command's questions, not under its lock: an operation started in another
-    // window while a confirmation is open is not seen.
+    // Not under the command's lock, so not atomic with its Git run. Update and Pull into ask their
+    // question inside pullFromPanel, after this check.
     const { root, gitDir } = await gitOps.getGitDirectories();
     try {
         await changelists.connect(root, gitDir);
