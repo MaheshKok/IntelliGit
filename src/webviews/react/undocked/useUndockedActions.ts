@@ -16,6 +16,8 @@ import type {
 } from "../../protocol/commitGraphTypes";
 import type { CommitLogFilters } from "../../protocol/logFilters";
 import type { UnifiedOutbound } from "../../protocol/undockedMessages";
+import type { OpenCommitFileDiffMessage } from "../../protocol/commitChanges";
+import type { CompareVersionsRequest } from "../CommitList";
 import { isAppliedSearchText } from "../commit-list/logFilterModel";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import type {
@@ -56,7 +58,8 @@ export interface UseUndockedActionsParams {
 /** Callback set consumed by the undocked layout and child panes. */
 export interface UndockedActions {
     handleSelectRepository: (repositoryRoot: string) => void;
-    handleSelectCommit: (hash: string) => void;
+    handleSelectCommit: (hash: string, selection?: string[]) => void;
+    handleCompareVersions: (request: CompareVersionsRequest) => void;
     handleFilterText: (text: string) => void;
     handleLogFilters: (filters: CommitLogFilters) => void;
     handlePickLogPaths: () => void;
@@ -73,7 +76,7 @@ export interface UndockedActions {
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
-    handleOpenDiff: (commitHash: string, filePath: string) => void;
+    handleOpenDiff: (request: OpenCommitFileDiffMessage) => void;
     handleRequestCommitChecks: (hashes: string[], force?: boolean) => void;
     handleOpenCommitCheckUrl: (url: string) => void;
     handleSignInForCommitChecks: (host: string) => void;
@@ -118,11 +121,23 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
 
-    const handleSelectCommit = useCallback((hash: string) => {
+    const handleSelectCommit = useCallback((hash: string, selection?: string[]) => {
         graphDispatch({ type: "selectCommit", hash });
-        vscode.postMessage({ type: "selectCommit", hash });
+        vscode.postMessage({ type: "selectCommit", hash, ...(selection && { selection }) });
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
+
+    const handleCompareVersions = useCallback(
+        (request: CompareVersionsRequest) => {
+            if (!selectedRepositoryRoot) return;
+            vscode.postMessage({
+                type: "compareVersions",
+                ...request,
+                repositoryRoot: selectedRepositoryRoot,
+            });
+        },
+        [selectedRepositoryRoot],
+    );
 
     const handleFilterText = useCallback((text: string) => {
         graphDispatch({ type: "setFilterText", text });
@@ -240,8 +255,8 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         [selectedRepositoryRoot],
     );
 
-    const handleOpenDiff = useCallback((commitHash: string, filePath: string) => {
-        vscode.postMessage({ type: "openCommitFileDiff", commitHash, filePath });
+    const handleOpenDiff = useCallback((request: OpenCommitFileDiffMessage) => {
+        vscode.postMessage(request);
     }, []);
 
     const handleRequestCommitChecks = useCallback(
@@ -399,6 +414,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     return {
         handleSelectRepository,
         handleSelectCommit,
+        handleCompareVersions,
         handleFilterText,
         handleLogFilters,
         handlePickLogPaths,

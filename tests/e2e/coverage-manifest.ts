@@ -670,6 +670,10 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "commitAction", mutating: true, coveredBy: "interactive-rebase" },
     { kind: "webview", id: "openCommitFileDiff", mutating: false },
+    // Read-only history views. Runtime scenario: tests/e2e/compareVersions.spec.ts.
+    { kind: "webview", id: "compareVersions", mutating: false },
+    { kind: "webview", id: "selectCommitParent", mutating: false },
+    { kind: "webview", id: "requestCommitFileStats", mutating: false },
     { kind: "webview", id: "requestVisibleCommitChecks", mutating: false },
     { kind: "webview", id: "openCommitCheckUrl", mutating: false },
     { kind: "webview", id: "requestCommitCiDetail", mutating: false },

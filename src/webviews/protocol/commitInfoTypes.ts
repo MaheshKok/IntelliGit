@@ -28,11 +28,13 @@ import type {
     StartCiBisectInChecksMessage,
     StartCiBisectMessage,
 } from "./commitCiMessages";
+import type { CommitChangesPaneOutbound, CommitFileStatsMessage } from "./commitChanges";
 
 /**
  * Commit info messages sent from the standalone Changed Files webview to the host.
  *
- * The standalone pane asks the host to open committed file diffs and, from its Checks tab,
+ * The standalone pane asks the host to open committed file diffs, to compare a merge commit with
+ * another parent and to count the lines of a comparison's visible rows and, from its Checks tab,
  * to fetch or stop fetching a commit's CI detail, open CI settings, open a CI link and sign
  * in to a CI host. The host validates every hash, path, URL and host before acting.
  */
@@ -47,14 +49,7 @@ export type CommitInfoOutbound =
           pageId: string;
       }
     | CiBisectRelayReceivedMessage
-    | {
-          /** Command asking the host to open a committed file diff. */
-          type: "openCommitFileDiff";
-          /** Full Git object ID from the rendered `CommitDetail`. */
-          commitHash: string;
-          /** Repository-relative path from commit file Git output; host validates before use. */
-          filePath: string;
-      }
+    | CommitChangesPaneOutbound
     | RequestCommitCiDetailMessage
     | CancelCommitCiDetailMessage
     | PreviewCiLogMessage
@@ -124,4 +119,5 @@ export type CommitInfoInbound =
     | OpenChecksTabMessage
     | StartCiBisectInChecksMessage
     | CiBisectProgressMessage
-    | CiBisectResultMessage;
+    | CiBisectResultMessage
+    | CommitFileStatsMessage;

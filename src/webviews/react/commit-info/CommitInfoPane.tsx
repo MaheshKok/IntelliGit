@@ -19,6 +19,15 @@ import {
     type TreeEntry as GenericTreeEntry,
 } from "../shared/fileTree";
 import { ChecksTab, type ChecksLoadedCommit } from "./checks/ChecksTab";
+import type { OpenCommitFileDiffMessage } from "../../protocol/commitChanges";
+import {
+    ChangesScopeBar,
+    changesListId,
+    ComparedCommitsBody,
+    commitsScope,
+    fileDiffRequest,
+} from "./ChangesScope";
+import { useCommitFileStats } from "./useCommitFileStats";
 import {
     isChecksTabEnabled,
     OPEN_CHECKS_TAB_EVENT,
@@ -85,7 +94,8 @@ interface CommitInfoPaneProps {
     folderIcon?: ThemeTreeIcon;
     folderExpandedIcon?: ThemeTreeIcon;
     folderIconsByName?: ThemeFolderIconMap;
-    onOpenDiff?: (commitHash: string, filePath: string) => void;
+    /** Opens a row's diff between the two sides the list compares. */
+    onOpenDiff?: (request: OpenCommitFileDiffMessage) => void;
     /** Repository the host answers CI requests for; the Files | Checks tabs show only when set. */
     ciRepoKey?: string;
     /** False when CI checks are turned off in settings; the Checks tab then says so. */
@@ -105,6 +115,18 @@ const VISUALLY_HIDDEN_STYLE: React.CSSProperties = {
     whiteSpace: "nowrap",
     border: 0,
 };
+
+/**
+ * The repository the Checks tab asks, when it shows: it needs one and its switch on, and a
+ * comparison of other commits than the selected one has no checks of its own.
+ */
+function checksRepoKeyFor(
+    ciRepoKey: string | undefined,
+    detail: CommitDetail | null,
+): string | undefined {
+    if (!isChecksTabEnabled() || (detail && commitsScope(detail))) return undefined;
+    return ciRepoKey;
+}
 
 function sumCommitFileStats(files: CommitFile[]): FileStats {
     return files.reduce<FileStats>(
@@ -197,18 +219,20 @@ export function CommitInfoPane({
         window.addEventListener(OPEN_CHECKS_TAB_EVENT, showChecks);
         return () => window.removeEventListener(OPEN_CHECKS_TAB_EVENT, showChecks);
     }, []);
-    const checksAvailable = ciRepoKey !== undefined && isChecksTabEnabled();
+    const checksRepoKey = checksRepoKeyFor(ciRepoKey, detail);
+    const checksAvailable = checksRepoKey !== undefined;
     const showChecks = checksAvailable && tab === "checks";
     const tabsId = useId();
     const shownTab: CommitInfoTab = showChecks ? "checks" : "files";
 
-    const detailHash = detail?.hash ?? null;
+    // Folders and the selected file belong to the list shown, which a comparison replaces.
+    const detailHash = detail ? changesListId(detail) : null;
+    const { files, onVisible: requestFileStats } = useCommitFileStats(detail);
     const tree = useMemo<TreeEntry[]>(() => {
-        const files = detail?.files ?? [];
         return groupByDir
             ? buildFileTree(files)
             : files.map((file) => ({ type: "file" as const, file }));
-    }, [detail?.files, groupByDir]);
+    }, [files, groupByDir]);
     const defaultExpandedDirs = useMemo(() => new Set(collectDirPaths(tree)), [tree]);
     const expandedDirs =
         expandedDirsState.commitHash === detailHash ? expandedDirsState.dirs : defaultExpandedDirs;
@@ -298,7 +322,7 @@ export function CommitInfoPane({
             >
                 {showChecks ? (
                     <ChecksTab
-                        repoKey={ciRepoKey}
+                        repoKey={checksRepoKey}
                         hash={detail.hash}
                         parentHashes={detail.parentHashes}
                         enabled={commitChecksEnabled}
@@ -308,6 +332,7 @@ export function CommitInfoPane({
                     <CommitChangedFilesPanel
                         repositoryRoot={repositoryRoot}
                         detail={detail}
+                        files={files}
                         tree={tree}
                         expandedDirs={expandedDirs}
                         selectedFilePath={selectedFilePath}
@@ -321,6 +346,7 @@ export function CommitInfoPane({
                         onToggleDir={toggleDir}
                         onSelectFile={selectFile}
                         onOpenDiff={onOpenDiff}
+                        onFileVisible={requestFileStats}
                     />
                 )}
             </Box>
@@ -494,6 +520,7 @@ const SKELETON_BAR_STYLE: React.CSSProperties = {
 function CommitChangedFilesPanel({
     repositoryRoot,
     detail,
+    files,
     tree,
     expandedDirs,
     selectedFilePath,
@@ -507,9 +534,12 @@ function CommitChangedFilesPanel({
     onToggleDir,
     onSelectFile,
     onOpenDiff,
+    onFileVisible,
 }: {
     repositoryRoot?: string;
     detail: CommitDetail;
+    /** The listed files with the line counts loaded so far. */
+    files: CommitFile[];
     tree: TreeEntry[];
     expandedDirs: Set<string>;
     selectedFilePath: string | null;
@@ -522,9 +552,17 @@ function CommitChangedFilesPanel({
     onToggleGroupByDir: () => void;
     onToggleDir: (path: string) => void;
     onSelectFile: (path: string) => void;
-    onOpenDiff?: (commitHash: string, filePath: string) => void;
+    onOpenDiff?: (request: OpenCommitFileDiffMessage) => void;
+    onFileVisible: (file: CommitFile) => void;
 }): React.ReactElement {
-    const stats = sumCommitFileStats(detail.files);
+    // Totals of a list still counting its rows would read as final; they show once all are in.
+    const stats = files.every(
+        (file) => file.statsState === undefined || file.statsState === "ready",
+    )
+        ? sumCommitFileStats(files)
+        : undefined;
+    // Cherry-pick, revert and compare actions act on one commit, which a comparison is not.
+    const comparesCommits = commitsScope(detail) !== undefined;
 
     return (
         <>
@@ -545,6 +583,7 @@ function CommitChangedFilesPanel({
                     />
                 }
             />
+            {!filesCollapsed && <ChangesScopeBar detail={detail} />}
             {!filesCollapsed && (
                 <Box flex="1 1 auto" overflowY="auto" minH="40px" py="4px">
                     <FileTreeRows
@@ -559,15 +598,22 @@ function CommitChangedFilesPanel({
                         fileWiring={(file) => ({
                             isSelected: selectedFilePath === file.path,
                             onSelect: () => onSelectFile(file.path),
-                            onActivate: () => onOpenDiff?.(detail.hash, file.path),
-                            vscodeContext: JSON.stringify({
-                                webviewSection: "commitInfoFile",
-                                filePath: file.path,
-                                commitHash: detail.hash,
-                                commitShortHash: detail.shortHash,
-                                ...(repositoryRoot ? { repositoryRoot } : {}),
-                                preventDefaultContextMenuItems: true,
-                            }),
+                            ...(file.statsState === "pending"
+                                ? { onVisible: () => onFileVisible(file) }
+                                : {}),
+                            onActivate: () => onOpenDiff?.(fileDiffRequest(detail, file)),
+                            vscodeContext: JSON.stringify(
+                                comparesCommits
+                                    ? { preventDefaultContextMenuItems: true }
+                                    : {
+                                          webviewSection: "commitInfoFile",
+                                          filePath: file.path,
+                                          commitHash: detail.hash,
+                                          commitShortHash: detail.shortHash,
+                                          ...(repositoryRoot ? { repositoryRoot } : {}),
+                                          preventDefaultContextMenuItems: true,
+                                      },
+                            ),
                         })}
                     />
                 </Box>
@@ -641,9 +687,23 @@ function CommitDetailsPanel({
                 onToggle={onToggleDetail}
             />
             {!detailCollapsed && (
-                <CommitDetailsBody detail={detail} branchRefs={branchRefs} tagRefs={tagRefs} />
+                <CommitDetailsContent detail={detail} branchRefs={branchRefs} tagRefs={tagRefs} />
             )}
         </Box>
+    );
+}
+
+/** A comparison lists the commits it covers; any other detail describes the selected commit. */
+function CommitDetailsContent(props: {
+    detail: CommitDetail;
+    branchRefs: string[];
+    tagRefs: string[];
+}): React.ReactElement {
+    const compared = commitsScope(props.detail);
+    return compared ? (
+        <ComparedCommitsBody scope={compared} fileCount={props.detail.files.length} />
+    ) : (
+        <CommitDetailsBody {...props} />
     );
 }
 
