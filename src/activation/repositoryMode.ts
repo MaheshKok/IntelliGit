@@ -782,6 +782,16 @@ export async function activateRepositoryMode(
         sidebarGraph.clearCommitsOfOtherRepository();
     };
 
+    /** Tells the user that the active repository could not be read, and shows no other one's lists. */
+    const showReadFailure = (err: unknown): void => {
+        clearListsOfOtherRepository();
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Repository views could not be refreshed: {message}", {
+                message: getErrorMessage(err),
+            }),
+        );
+    };
+
     /**
      * Stores the lists and shows them in the docked views, unless these show a newer read. Lists
      * asked for before the repository changed (`readSeq`) are dropped, because the change loads its
@@ -954,12 +964,7 @@ export async function activateRepositoryMode(
         } catch (err) {
             console.error("[IntelliGit] Failed to read the selected repository:", err);
             if (!shouldContinue()) return;
-            clearListsOfOtherRepository();
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Repository views could not be refreshed: {message}", {
-                    message: getErrorMessage(err),
-                }),
-            );
+            showReadFailure(err);
         }
     };
 
@@ -1840,15 +1845,29 @@ export async function activateRepositoryMode(
     context.subscriptions.push({ dispose: () => refreshService.dispose() });
     registerRefreshServiceWatchers();
 
-    const initialReadSeq = repositoryChangeSeq;
-    const initialRead = ++listReadSeq;
-    let initialWorktrees: GitWorktree[] = [];
-    try {
-        initialWorktrees = await worktreeService.refresh();
-    } catch (err) {
-        console.error("Initial worktrees refresh failed:", err);
-    }
-    showRepositoryData(initialReadSeq, initialRead, await gitOps.getBranches(), initialWorktrees);
+    /** The first read. When Git fails, the start goes on: the next change or refresh reads again. */
+    const readFirstLists = async (): Promise<void> => {
+        const initialReadSeq = repositoryChangeSeq;
+        const initialRead = ++listReadSeq;
+        let initialWorktrees: GitWorktree[] = [];
+        try {
+            initialWorktrees = await worktreeService.refresh();
+        } catch (err) {
+            console.error("Initial worktrees refresh failed:", err);
+        }
+        try {
+            const initialBranches = await gitOps.getBranches();
+            showRepositoryData(initialReadSeq, initialRead, initialBranches, initialWorktrees);
+        } catch (err) {
+            console.error("Initial branches refresh failed:", err);
+            // A switch tells of its own errors. Lists of this repository are from a newer read, or
+            // were emptied by a switch that told the user already.
+            if (initialReadSeq === repositoryChangeSeq && dockedListsRoot !== repoRoot) {
+                showReadFailure(err);
+            }
+        }
+    };
+    await readFirstLists();
     void headChecks?.onRepositoryChanged();
 
     commitPanel.refreshSilent().catch((err) => {
@@ -1862,6 +1881,7 @@ export async function activateRepositoryMode(
         fileCountBadgeSubscription,
         commitMessageGenerationCoordinator,
         commitGraph,
+        sidebarGraph,
         commitInfo,
         commitPanel,
         mergeConflicts,

@@ -3853,8 +3853,20 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             };
             for (const subscription of subscriptions.splice(0)) await subscription.dispose();
 
-            const left = Object.entries(disposals).filter(([, { mock }]) => !mock.calls.length);
-            expect(left.map(([name]) => name)).toEqual([]);
+            // Counted per object: disposing one of the two graphs twice would not do.
+            const disposed = Object.entries(disposals).map(([name, { mock }]) => [
+                name,
+                new Set(mock.contexts).size,
+            ]);
+            expect(Object.fromEntries(disposed)).toEqual({
+                badge: 1,
+                commitGraph: 2,
+                commitInfo: 1,
+                commitPanel: 1,
+                messages: 1,
+                conflicts: 1,
+                worktrees: 1,
+            });
         });
 
         it.each(STARTS)("%s: a newer read keeps its lists when the first fails", async (how) => {
@@ -3891,6 +3903,26 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             expect.soft(told()).toEqual([]);
         });
 
+        it("says nothing while another repository that became active is still read", async () => {
+            const { mine, theirs } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const first = holdNextBranchRead(mine, { error: cannotRead(mine) });
+            const started = errorOf(start(mine, theirs));
+            await first.held;
+            const views = await open();
+            const second = holdNextBranchRead(theirs);
+            await focusFileOf(theirs);
+            await second.held;
+            first.release();
+
+            expect.soft(await started, "the start failed").toBeUndefined();
+            expect.soft(told(), "the switch tells of its own errors").toEqual([]);
+            second.release();
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            await untilFilled(views);
+            expect.soft(told()).toEqual([]);
+        });
+
         it("says it once when the open file's repository cannot be read either time", async () => {
             const { mine, theirs } = twins();
             const vscode = await import("vscode");
@@ -3907,22 +3939,29 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             expect(told()).toEqual([message(theirs)]);
         });
 
-        it("a command that was still looking for repositories does not start it again", async () => {
+        it("a command that was still looking for repositories gets the error of the start", async () => {
             const { mine } = twins();
             const { commands } = await import("vscode");
             // Like VS Code, which knows each command once, until it is disposed.
-            vi.spyOn(commands, "registerCommand").mockImplementation((id, handler) => {
-                if (host.commands.has(id)) throw new Error(`command '${id}' already exists`);
-                host.commands.set(id, handler);
-                return { dispose: () => host.commands.delete(id) };
-            });
+            const register = vi
+                .spyOn(commands, "registerCommand")
+                .mockImplementation((id, handler) => {
+                    if (host.commands.has(id)) throw new Error(`command '${id}' already exists`);
+                    host.commands.set(id, handler);
+                    return { dispose: () => host.commands.delete(id) };
+                });
             await startBefore(mine);
             const select = host.commands.get("intelligit.selectRepository");
-            const read = failBranches([mine]);
-            await selectWith(select);
-            read.mockImplementation(readBranches);
+            // Not a read: that one no longer ends a start.
+            const broken = new Error("cannot watch");
+            vi.spyOn(RefreshService.prototype, "registerFileWatchers").mockImplementation(() => {
+                throw broken;
+            });
+            expect(await selectWith(select), "control: the start failed").toBe(broken);
+            const registered = register.mock.calls.length;
 
-            expect(await selectWith(select)).toBeUndefined();
+            expect.soft(await selectWith(select)).toBe(broken);
+            expect(register, "nothing is registered again").toHaveBeenCalledTimes(registered);
         });
     });
 });
