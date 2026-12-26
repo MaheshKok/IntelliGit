@@ -151,6 +151,7 @@ describe("registerRepositoryViewEvents commit-file-diff wiring (spec 3.7)", () =
             commitPanel: fakeCommitPanel as unknown as CommitPanelViewProvider,
             commitInfo: fakeCommitInfo as unknown as CommitInfoViewProvider,
             getRepoRoot: () => "/repo",
+            getRepositoryChangeSeq: () => 0,
             getCurrentBranches: () => [],
             getCurrentWorktrees: () => [],
             refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
@@ -264,6 +265,7 @@ describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
         // Every load waits until the test settles it, so a test can land two picks' responses in
         // the order a slow `git show` would.
         const gitOps = {
+            deriveFor: () => gitOps,
             getCommitDetail: vi.fn(
                 (hash: string) =>
                     new Promise<CommitDetail>((resolve) => pendingDetails.set(hash, resolve)),
@@ -279,6 +281,7 @@ describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
             commitPanel: commitPanel as unknown as CommitPanelViewProvider,
             commitInfo: commitInfo as unknown as CommitInfoViewProvider,
             getRepoRoot: () => "/repo",
+            getRepositoryChangeSeq: () => 0,
             getCurrentBranches: () => [],
             getCurrentWorktrees: () => [],
             refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
@@ -433,6 +436,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
                 clear: vi.fn(),
             } as unknown as CommitInfoViewProvider,
             getRepoRoot: () => "/repo",
+            getRepositoryChangeSeq: () => 0,
             getCurrentBranches: () => [local, remote],
             getCurrentWorktrees: () => [],
             refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,

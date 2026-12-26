@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.7] - 2026-12-26
+
+### Fixed
+
+- With several repositories open, commit details now always belong to the repository you are looking at. Before, if you switched while a commit was still loading, its details could show up over the other repository, sometimes with every file at +0 -0, or you got "Failed to load commit" for a commit you had already left. The Git log, the sidebar, the Commit panel and the IntelliGit tab all had this.
+- When the repository you switch to cannot be read, IntelliGit now says so and empties the branch and commit lists. Before, the rows of the previous repository stayed on screen under the new name, without a word. A refresh of the same repository that fails still keeps your rows.
+
 ## [0.44.6] - 2026-12-26
 
 ### Fixed

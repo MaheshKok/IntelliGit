@@ -1031,9 +1031,29 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Git log error: {message}", { message }),
                 );
+                // On this error the page keeps its rows while it waits for more of them.
+                this.clearCommitsOfOtherRepository();
                 this.postToWebview({ type: "loadError", message });
             }
         }
+    }
+
+    /**
+     * Empties the commit list if its rows are not of the active repository, whose own could not be
+     * read. No more commits are loaded until its first page arrives.
+     */
+    clearCommitsOfOtherRepository(): void {
+        const repoKey = this.rowsRepoKey();
+        if (this.pageRepoKey === repoKey) return;
+        this.pageRepoKey = undefined;
+        this.postToWebview({
+            type: "loadCommits",
+            commits: [],
+            hasMore: false,
+            append: false,
+            unpushedHashes: [],
+            repoKey,
+        });
     }
 
     /**

@@ -168,6 +168,7 @@ vi.mock("../../../src/views/CommitGraphViewProvider", () => ({
         setBranches = vi.fn();
         resetFilters = vi.fn();
         clearCommitDetail = vi.fn();
+        clearCommitsOfOtherRepository = vi.fn();
         clearChecksCache = vi.fn();
         refresh = vi.fn(async () => undefined);
         onOpenCommitInChecks = event();
@@ -386,9 +387,13 @@ describe("repository switch", () => {
         const commitInfo = commitInfoInstances.at(-1);
         commitInfo?.clear.mockClear();
 
-        await expect(
-            deps.setActiveRepository({ root: "/repo-b", label: "repo-b" }),
-        ).rejects.toThrow("preference write failed");
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await deps.setActiveRepository({ root: "/repo-b", label: "repo-b" });
+        expect(logged).toHaveBeenCalledWith(
+            "[IntelliGit] Failed to read the selected repository:",
+            new Error("preference write failed"),
+        );
+        logged.mockRestore();
 
         // The Changed Files and Git Log panes key Checks requests by the host's current root, so
         // a selection left showing /repo-a after the host moved to /repo-b would load forever.

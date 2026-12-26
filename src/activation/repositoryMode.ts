@@ -406,6 +406,8 @@ export async function activateRepositoryMode(
     let listReadSeq = 0;
     /** The newest read the docked views show. A read that fails never gets here. */
     let dockedStoredRead = 0;
+    /** The repository whose branches and worktrees the docked views show. */
+    let dockedListsRoot: string | undefined;
     /** The newest read in the two lists above; reads with a lower number come too late. */
     let undockedStoredRead = 0;
     /** Whether the two lists above belong to the tab's repository. */
@@ -415,6 +417,7 @@ export async function activateRepositoryMode(
      * state or, with a shared Git runner, another repository.
      */
     const setUndockedRepositoryRoot = (root: string): void => {
+        if (root !== undockedSelectedRepositoryRoot) undockedCommitDetailRequestSeq++;
         undockedSelectedRepositoryRoot = root;
         undockedStoredRead = ++listReadSeq;
         undockedListsLoaded = false;
@@ -722,7 +725,25 @@ export async function activateRepositoryMode(
     const keepDockedRead = (read: number): boolean => {
         if (read < dockedStoredRead) return false;
         dockedStoredRead = read;
+        dockedListsRoot = repoRoot;
         return true;
+    };
+
+    /**
+     * Empties the docked lists that are of another repository, because the active one could not be
+     * read. This is no read, so one that still runs can show its lists afterwards.
+     */
+    const clearListsOfOtherRepository = (): void => {
+        if (dockedListsRoot !== repoRoot) {
+            dockedListsRoot = repoRoot;
+            currentWorktrees = [];
+            currentBranches = [];
+            commitGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
+            sidebarGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
+            commitPanel.setBranches(currentBranches);
+        }
+        commitGraph.clearCommitsOfOtherRepository();
+        sidebarGraph.clearCommitsOfOtherRepository();
     };
 
     /**
@@ -836,7 +857,8 @@ export async function activateRepositoryMode(
      *
      * Updates the shared executor, provider labels/root URIs, merge-conflict tree,
      * persisted workspace selection, and refresh service watchers
-     * before loading fresh data for the selected repository.
+     * before loading fresh data for the selected repository. When that fails, the lists of the
+     * previous one are emptied and the user is told, unless a later switch took over.
      */
     const setActiveRepository = async (
         repository: DiscoveredRepository,
@@ -879,24 +901,29 @@ export async function activateRepositoryMode(
         // which already names the new repository, so a selection left from the old one would
         // wait forever on requests the host drops.
         clearSelection();
-        if (!options.persistSelectionAfterBranchData) {
-            if (!shouldContinue()) return;
-            // react-doctor-disable-next-line react-doctor/async-defer-await
-            await context.workspaceState?.update(SELECTED_REPOSITORY_KEY, repoRoot);
-            if (!shouldContinue()) return;
-        }
         const persistSelectionAfterBranchDataApplied = options.persistSelectionAfterBranchData
             ? async (): Promise<void> => {
                   await persistActiveEditorSelection(repoRoot, shouldContinue);
               }
             : undefined;
-        if (
-            !(await refreshActiveRepositoryWithGuard(
+        try {
+            if (!options.persistSelectionAfterBranchData) {
+                // react-doctor-disable-next-line react-doctor/async-defer-await
+                await context.workspaceState?.update(SELECTED_REPOSITORY_KEY, repoRoot);
+            }
+            await refreshActiveRepositoryWithGuard(
                 shouldContinue,
                 persistSelectionAfterBranchDataApplied,
-            ))
-        ) {
-            return;
+            );
+        } catch (err) {
+            console.error("[IntelliGit] Failed to read the selected repository:", err);
+            if (!shouldContinue()) return;
+            clearListsOfOtherRepository();
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Repository views could not be refreshed: {message}", {
+                    message: getErrorMessage(err),
+                }),
+            );
         }
     };
 
@@ -1161,12 +1188,16 @@ export async function activateRepositoryMode(
             }),
             undocked.onCommitSelected(async (hash) => {
                 const requestId = ++undockedCommitDetailRequestSeq;
+                const isCurrent = (): boolean => requestId === undockedCommitDetailRequestSeq;
                 try {
-                    const detail = await undockedGitOps.getCommitDetail(hash);
-                    if (requestId === undockedCommitDetailRequestSeq) {
+                    const detail = await undockedGitOps
+                        .deriveFor(getUndockedSelectedRepositoryRoot())
+                        .getCommitDetail(hash, isCurrent);
+                    if (isCurrent()) {
                         undocked?.setCommitDetail(detail);
                     }
                 } catch (err) {
+                    if (!isCurrent()) return;
                     const msg = getErrorMessage(err);
                     vscode.window.showErrorMessage(
                         vscode.l10n.t("Failed to load commit: {message}", { message: msg }),
@@ -1715,6 +1746,7 @@ export async function activateRepositoryMode(
             commitPanel,
             commitInfo,
             getRepoRoot,
+            getRepositoryChangeSeq: () => repositoryChangeSeq,
             getCurrentBranches,
             getCurrentWorktrees,
             refreshService: getRefreshService,
