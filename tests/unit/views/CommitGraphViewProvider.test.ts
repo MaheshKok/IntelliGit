@@ -134,8 +134,11 @@ function createInspectableFakeCommitGraphWebviewView(): {
     readonly webviewView: vscode.WebviewView;
     readonly posted: unknown[];
     receiveMessage(message: unknown): Promise<void>;
+    /** Closes the view as VS Code does: every `onDidDispose` listener runs once. */
+    dispose(): void;
 } {
     let messageHandler: ((message: unknown) => unknown) | undefined;
+    const disposeListeners: (() => void)[] = [];
     const posted: unknown[] = [];
 
     const webview = {
@@ -156,13 +159,19 @@ function createInspectableFakeCommitGraphWebviewView(): {
     const webviewView = {
         webview,
         visible: true,
-        onDidDispose: () => ({ dispose(): void {} }),
+        onDidDispose: (listener: () => void) => {
+            disposeListeners.push(listener);
+            return { dispose(): void {} };
+        },
         onDidChangeVisibility: () => ({ dispose(): void {} }),
     } as unknown as vscode.WebviewView;
 
     return {
         webviewView,
         posted,
+        dispose: () => {
+            for (const listener of disposeListeners.splice(0)) listener();
+        },
         receiveMessage: async (message: unknown): Promise<void> => {
             if (!messageHandler) {
                 throw new Error(
@@ -1444,7 +1453,96 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         );
     }
 
-    async function resolveCardGraph() {
+    /** Holds a comparison read until it is aborted, as a long-running `git` process would. */
+    function heldUntilAborted(signal: AbortSignal | undefined): Promise<never> {
+        return new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () =>
+                reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+            );
+        });
+    }
+
+    /**
+     * Opens a comparison whose listing never finishes, then starts a search whose first page never
+     * arrives. Returns the two reads' signals and the search, which settles once they are stopped.
+     */
+    async function holdComparisonReads(
+        gitOps: GitOps,
+        receiveMessage: (message: unknown) => Promise<void>,
+        repositoryRoot?: string,
+    ) {
+        const signals: { listing?: AbortSignal; page?: AbortSignal } = {};
+        vi.spyOn(gitOps, "getSymmetricDifference").mockImplementation((_l, _r, options) => {
+            signals.listing = options?.signal;
+            return heldUntilAborted(options?.signal);
+        });
+        await receiveMessage({
+            type: "compareWithCurrent",
+            branchName: FIXTURE_REFS.feature,
+            isRemote: false,
+            repositoryRoot,
+        });
+        vi.spyOn(gitOps, "getRangeLog").mockImplementation((_i, _e, options) => {
+            signals.page = options.signal;
+            return heldUntilAborted(options.signal);
+        });
+        const search = receiveMessage({ type: "filterText", text: "fixture" });
+        await vi.waitFor(() => expect(signals.page).toBeDefined());
+        expect(signals.listing?.aborted).toBe(false);
+        return { signals, search };
+    }
+
+    /** An IntelliGit tab over the seeded repository, with its posts recorded. */
+    function openUndockedTab(gitOps: GitOps) {
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        return { provider, panel, posted };
+    }
+
+    /**
+     * Asks for more commits while a new search reads its first page (#565). The host must wait for
+     * that page: read from offset 0 again, the newest commits would be added below the old rows.
+     */
+    async function loadMoreDuringFirstPage(
+        gitOps: GitOps,
+        send: (message: unknown) => Promise<void>,
+        posted: () => readonly unknown[],
+    ): Promise<void> {
+        const readLog = gitOps.getLog.bind(gitOps);
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const getLog = vi.spyOn(gitOps, "getLog").mockImplementationOnce(async (...args) => {
+            await released;
+            return readLog(...args);
+        });
+        const before = posted().length;
+        const search = send({ type: "filterText", text: "a" });
+        await vi.waitFor(() => expect(getLog).toHaveBeenCalledTimes(1));
+        await send({ type: "loadMore" });
+        release();
+        await search;
+        expect(getLog.mock.calls.map((call) => call[3])).toEqual([0]);
+        const pages = posted()
+            .slice(before)
+            .filter((message) => isRecord(message) && message.type === "loadCommits");
+        expect(pages).toEqual([expect.objectContaining({ append: false })]);
+    }
+
+    /** A Git log over the seeded repository; `repoKey` names it, as the active repository does. */
+    async function resolveCardGraph(repoKey?: string) {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
         );
@@ -1452,13 +1550,13 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             createFakeExtensionUri(),
             gitOps,
             new CredentialStore(createInertSecretStorage()),
-            buildProviderOptions("card"),
+            { ...buildProviderOptions("card"), ...(repoKey && { ciRepoKey: () => repoKey }) },
         );
         const view = createInspectableFakeCommitGraphWebviewView();
-        provider.setBranches(await gitOps.getBranches());
+        provider.setBranches(await gitOps.getBranches(), [], repoKey);
         provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
         await view.receiveMessage({ type: "ready" });
-        return { provider, ...view };
+        return { provider, gitOps, ...view };
     }
 
     it("lists each side's own commits, counts both and restores the graph when closed", async () => {
@@ -1505,6 +1603,31 @@ describe("CommitGraphViewProvider Compare with Current", () => {
                 reloads: true,
             });
             expect(loadedCommitHashes(posted)).toEqual(unscoped);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("names the compared repository in each banner state, for Swap and Close to send back", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph("/repo");
+        try {
+            await receiveMessage({
+                type: "compareWithCurrent",
+                branchName: FIXTURE_REFS.feature,
+                isRemote: false,
+                repositoryRoot: "/repo",
+            });
+            expect(compareMessages(posted).at(0)).toMatchObject({
+                reloads: true,
+                repoKey: "/repo",
+            });
+            await receiveMessage({ type: "swapCompare", repositoryRoot: "/repo" });
+            expect(compareMessages(posted).at(-1)).toMatchObject({
+                compare: { direction: "current" },
+                repoKey: "/repo",
+            });
+            await receiveMessage({ type: "closeCompare", repositoryRoot: "/repo" });
+            expect(compareMessages(posted).at(-1)).toMatchObject({ compare: null });
         } finally {
             provider.dispose();
         }
@@ -1564,6 +1687,76 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             ).toMatchObject({ compare: { direction: "current" } });
         } finally {
             showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("stops a comparison's Git reads when the docked view closes, without an error", async () => {
+        const { provider, gitOps, receiveMessage, dispose } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const { signals, search } = await holdComparisonReads(gitOps, receiveMessage);
+            dispose();
+            expect(signals.listing?.aborted).toBe(true);
+            expect(signals.page?.aborted).toBe(true);
+            await search;
+            expect(showErrorMessage).not.toHaveBeenCalled();
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("stops a comparison's Git reads when the IntelliGit tab closes, without an error", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const { provider, panel } = openUndockedTab(gitOps);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            provider.setBranches(await gitOps.getBranches());
+            const { signals, search } = await holdComparisonReads(
+                gitOps,
+                (message) => panel.receiveMessage(message),
+                workspace.root,
+            );
+            panel.dispose();
+            expect(signals.listing?.aborted).toBe(true);
+            expect(signals.page?.aborted).toBe(true);
+            await search;
+            expect(showErrorMessage).not.toHaveBeenCalled();
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("the docked graph adds no commits while a first page loads (#565)", async () => {
+        const { provider, gitOps, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            await loadMoreDuringFirstPage(gitOps, receiveMessage, () => posted);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("the IntelliGit tab adds no commits while a first page loads (#565)", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const { provider, panel, posted } = openUndockedTab(gitOps);
+        try {
+            await panel.receiveMessage({ type: "filterText", text: "" });
+            await loadMoreDuringFirstPage(
+                gitOps,
+                (message) => panel.receiveMessage(message),
+                posted,
+            );
+        } finally {
             provider.dispose();
         }
     });

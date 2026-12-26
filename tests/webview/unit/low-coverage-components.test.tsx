@@ -374,6 +374,7 @@ describe("low coverage components", () => {
         expect(onBranchAction).toHaveBeenCalledWith(
             "renameBranch",
             expect.objectContaining({ name: "main", isRemote: false, hash: "feed1234" }),
+            "main",
         );
 
         const searchInput = container.querySelector(

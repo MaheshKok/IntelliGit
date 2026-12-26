@@ -131,7 +131,11 @@ describe("app logic coverage", () => {
         const postMessage = vi.fn();
         type BranchColumnMockProps = {
             onSelectBranch: (branch: string | null) => void;
-            onBranchAction: (action: BranchAction, branch: BranchRef) => void;
+            onBranchAction: (
+                action: BranchAction,
+                branch: BranchRef,
+                seenCurrentBranch: string,
+            ) => void;
         };
         type CommitListMockProps = {
             onSelectCommit: (hash: string) => void;
@@ -151,7 +155,11 @@ describe("app logic coverage", () => {
                     <button
                         id="branch-action"
                         onClick={() =>
-                            props.onBranchAction("checkout", { name: "main", isRemote: false })
+                            props.onBranchAction(
+                                "mergeIntoCurrent",
+                                { name: "feature", isRemote: false },
+                                "main",
+                            )
                         }
                     />
                 </div>
@@ -226,7 +234,12 @@ describe("app logic coverage", () => {
         expect(types).toContain("filterBranch");
         expect(
             postMessage.mock.calls.map((c) => c[0]).find((m) => m?.type === "branchAction"),
-        ).toMatchObject({ action: "checkout", branchName: "main", isRemote: false });
+        ).toMatchObject({
+            action: "mergeIntoCurrent",
+            branchName: "feature",
+            isRemote: false,
+            seenCurrentBranch: "main",
+        });
         expect(types).toContain("commitAction");
         expect(types.filter((t) => t === "loadMore")).toHaveLength(1);
         expect(types).toContain("filterText");

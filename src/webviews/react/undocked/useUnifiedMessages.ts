@@ -232,7 +232,11 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             // Opening, swapping or closing replaces the rows, like a branch change; a count
             // update alone keeps the selection.
             if (data.reloads) context.selectFirstOnNextLoadRef.current = true;
-            context.graphDispatch({ type: "setCompare", compare: data.compare });
+            context.graphDispatch({
+                type: "setCompare",
+                compare: data.compare,
+                reloads: data.reloads,
+            });
             return;
         case "loadError":
             context.graphDispatch({

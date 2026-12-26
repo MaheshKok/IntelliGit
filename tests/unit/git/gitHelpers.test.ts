@@ -51,11 +51,14 @@ import {
     isRebaseablePushRejection,
     promptRebaseAfterPushRejection,
     resolveTrackedRemoteBranch,
-    resolveRemoteDeleteTarget,
+    resolveServerBranch,
+    resolveTrackedServerBranch,
+    unclearTrackingRefusal,
     checkoutBranch,
     deleteOnServer,
     buildCommitFilePatch,
 } from "../../../src/services/gitHelpers";
+import { parseBranchMappingConfig } from "../../../src/git/serverBranchMapping";
 import type { Branch } from "../../../src/types";
 import type { GitOps } from "../../../src/git/operations";
 import type { GitExecutor } from "../../../src/git/executor";
@@ -405,49 +408,157 @@ describe("resolveTrackedRemoteBranch", () => {
     });
 });
 
-describe("resolveRemoteDeleteTarget", () => {
-    it("resolves remote branch from remote branch object", () => {
-        const branch = makeBranch({
-            name: "origin/feature",
-            isRemote: true,
+/** Branch mapping settings as Git reports them. */
+function mapping(...entries: [string, string][]) {
+    return parseBranchMappingConfig(entries.map(([key, value]) => `${key}\n${value}\0`).join(""));
+}
+
+/** Git's default fetch refspec for each remote. */
+function defaultFetch(...remotes: string[]): [string, string][] {
+    return remotes.map((remote) => [
+        `remote.${remote}.fetch`,
+        `+refs/heads/*:refs/remotes/${remote}/*`,
+    ]);
+}
+
+const TEAM_FETCH: [string, string] = [
+    "remote.origin.fetch",
+    "+refs/heads/team/*:refs/remotes/origin/*",
+];
+
+describe("resolveServerBranch", () => {
+    it.each([
+        ["origin/feature", "origin", "feature"],
+        ["upstream/release/v2", "upstream", "release/v2"],
+    ])("maps %s as before with the default refspec", (name, remote, remoteBranch) => {
+        expect(resolveServerBranch(name, mapping(...defaultFetch("origin", "upstream")))).toEqual({
+            kind: "resolved",
+            remote,
+            remoteBranch,
+        });
+    });
+
+    it("maps a branch the fetch setting renames to its name on the server", () => {
+        expect(resolveServerBranch("origin/topic", mapping(TEAM_FETCH))).toEqual({
+            kind: "resolved",
             remote: "origin",
+            remoteBranch: "team/topic",
         });
-        const result = resolveRemoteDeleteTarget(branch);
-        expect(result).toEqual({ remote: "origin", remoteBranch: "feature" });
     });
 
-    it("falls back to parsing name when remote not set", () => {
-        const branch = makeBranch({
-            name: "upstream/release/v2",
-            isRemote: true,
+    it("refuses, and says why, when no fetch setting or several map to the branch", () => {
+        expect(resolveServerBranch("origin/topic", mapping())).toEqual({
+            kind: "refused",
+            message:
+                "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.",
         });
-        const result = resolveRemoteDeleteTarget(branch);
-        expect(result).toEqual({ remote: "upstream", remoteBranch: "release/v2" });
-    });
-
-    it("returns null for local branches", () => {
-        const branch = makeBranch({ isRemote: false });
-        const result = resolveRemoteDeleteTarget(branch);
-        expect(result).toBeNull();
-    });
-
-    it("returns null for single-part name", () => {
-        const branch = makeBranch({ name: "main", isRemote: true });
-        const result = resolveRemoteDeleteTarget(branch);
-        expect(result).toBeNull();
-    });
-
-    it("returns null for unsafe remote delete targets", () => {
         expect(
-            resolveRemoteDeleteTarget(
-                makeBranch({ name: "--receive-pack/feature", isRemote: true }),
-            ),
-        ).toBeNull();
-        expect(
-            resolveRemoteDeleteTarget(
-                makeBranch({ name: "origin/--upload-pack=/tmp/pwn", isRemote: true }),
-            ),
-        ).toBeNull();
+            resolveServerBranch("origin/topic", mapping(...defaultFetch("origin"), TEAM_FETCH)),
+        ).toEqual({
+            kind: "refused",
+            message:
+                "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.",
+        });
+    });
+
+    it("refuses unsafe remote and branch names", () => {
+        const unsafe = mapping(...defaultFetch("--receive-pack"), [
+            "remote.origin.fetch",
+            "+refs/heads/--upload-pack=*:refs/remotes/origin/pwn*",
+        ]);
+        for (const name of ["--receive-pack/feature", "origin/pwn/tmp/x"]) {
+            expect(resolveServerBranch(name, unsafe)).toEqual({
+                kind: "refused",
+                message: "unable to determine remote target for '{branch}'",
+            });
+        }
+    });
+});
+
+describe("resolveTrackedServerBranch", () => {
+    it("takes the branch the tracking settings name over the remote-tracking name", () => {
+        const config = mapping(
+            ...defaultFetch("origin"),
+            ["branch.topic.remote", "origin"],
+            ["branch.topic.merge", "refs/heads/team/topic"],
+        );
+        expect(resolveTrackedServerBranch("topic", "origin/topic", config)).toEqual({
+            kind: "resolved",
+            remote: "origin",
+            remoteBranch: "team/topic",
+        });
+    });
+
+    it("maps the remote-tracking branch back without tracking settings", () => {
+        expect(resolveTrackedServerBranch("topic", "origin/topic", mapping(TEAM_FETCH))).toEqual({
+            kind: "resolved",
+            remote: "origin",
+            remoteBranch: "team/topic",
+        });
+    });
+
+    it("refuses tracking settings that name no single branch on a remote", () => {
+        const config = mapping(
+            ...defaultFetch("origin"),
+            ["branch.topic.remote", "origin"],
+            ["branch.topic.merge", "refs/heads/a"],
+            ["branch.topic.merge", "refs/heads/b"],
+        );
+        expect(resolveTrackedServerBranch("topic", "origin/a", config)).toEqual({
+            kind: "refused",
+            message:
+                "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        });
+    });
+
+    it("refuses a tracked remote that is not a remote name", () => {
+        const config = mapping(
+            ["branch.topic.remote", "https://example.test/repo.git"],
+            ["branch.topic.merge", "refs/heads/topic"],
+        );
+        expect(resolveTrackedServerBranch("topic", "origin/topic", config)).toMatchObject({
+            kind: "refused",
+        });
+    });
+
+    it("refuses a branch that tracks a local branch, as nothing on a server is meant", () => {
+        const config = mapping(
+            ...defaultFetch("origin"),
+            ["branch.topic.remote", "."],
+            ["branch.topic.merge", "refs/heads/main"],
+        );
+        expect(resolveTrackedServerBranch("topic", "origin/topic", config)).toMatchObject({
+            kind: "refused",
+        });
+    });
+});
+
+describe("unclearTrackingRefusal", () => {
+    it.each([
+        ["no tracking setting", []],
+        ["one branch on a remote", [["branch.main.remote", "origin"]]],
+        [
+            "the same branch twice",
+            [
+                ["branch.main.remote", "origin"],
+                ["branch.main.merge", "refs/heads/main"],
+            ],
+        ],
+        ["a local branch", [["branch.main.remote", "."]]],
+    ] as [string, [string, string][]][])("lets the current branch pull with %s", (_name, more) => {
+        const config = mapping(["branch.main.merge", "refs/heads/main"], ...more);
+        expect(unclearTrackingRefusal("main", config)).toBeUndefined();
+    });
+
+    it("refuses a tracking setting that names two branches", () => {
+        const config = mapping(
+            ["branch.main.remote", "origin"],
+            ["branch.main.merge", "refs/heads/main"],
+            ["branch.main.merge", "refs/heads/other"],
+        );
+        expect(unclearTrackingRefusal("main", config)).toBe(
+            "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        );
     });
 });
 

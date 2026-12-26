@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -141,6 +141,24 @@ describe("commit range reads with real Git", () => {
             skip: 0,
         });
         expect(swapped.map((commit) => commit.hash)).toEqual([tips.main1]);
+    });
+
+    it("reads a range while a file is named like one of its object IDs", async () => {
+        const named = path.join(directory, tips.feature3);
+        await writeFile(named, "same name as a commit\n");
+        try {
+            const page = await readRangeLog(executor, tips.feature3, tips.main1, {
+                maxCount: 10,
+                skip: 0,
+            });
+            expect(page.map((commit) => commit.message)).toEqual([
+                "feature three",
+                "feature two",
+                "feature one",
+            ]);
+        } finally {
+            await rm(named);
+        }
     });
 
     it("reads commits by object ID in the listed order", async () => {

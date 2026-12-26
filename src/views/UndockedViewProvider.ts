@@ -876,6 +876,9 @@ export class UndockedViewProvider {
         this.panel.onDidDispose(() => {
             this.fileStats.dispose();
             this.commitCheckDemandSeq += 1;
+            // A comparison's Git reads end with the tab, and their abort is no error.
+            this.requestSeq += 1;
+            this.compare.stopReads();
             this.ciDetailLoops.dispose();
             this.ciBisectRuns.dispose();
             this.rangeDiffGrant.clear();
@@ -1971,9 +1974,12 @@ export class UndockedViewProvider {
     }
     /**
      * Appends the next graph page while preventing duplicate pagination against one offset.
+     *
+     * Nothing is added while a first page is loading (`offset` is 0 until it arrives): a page read
+     * from 0 would repeat the newest commits below the old rows. The webview asks again after them.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore) return;
+        if (this.loadingMore || this.offset === 0) return;
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {

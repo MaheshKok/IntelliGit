@@ -12,7 +12,8 @@ export interface MergeLabels {
 /** Repository-scoped callbacks shared by native and branch-tree Merge commands. */
 interface MergeCommandOptions {
     targetBranch?: string;
-    merge: (branch: string) => Promise<unknown>;
+    /** Runs the merge. A message it resolves to means it refused to start; that message is shown. */
+    merge: (branch: string) => Promise<string | void>;
     refresh: () => Promise<void>;
     refreshConflicts: () => Promise<void>;
     openConflictSession: (labels: MergeLabels) => Promise<void>;
@@ -36,8 +37,9 @@ export async function runMergeCommand(
         mergeLabel,
     );
     if (confirm !== mergeLabel || (options.beforeMerge && !(await options.beforeMerge()))) return;
+    let refusal: string | void;
     try {
-        await options.merge(branch);
+        refusal = await options.merge(branch);
     } catch (error) {
         try {
             const conflicts = await gitOps.getConflictFilesDetailed();
@@ -69,6 +71,10 @@ export async function runMergeCommand(
         await vscode.window.showErrorMessage(
             vscode.l10n.t("Merge failed: {message}", { message: getErrorMessage(error) }),
         );
+        return;
+    }
+    if (refusal) {
+        showTimedWarningMessage(refusal);
         return;
     }
     showTimedInformationMessage(vscode.l10n.t("Merged {branch}", { branch }));

@@ -284,11 +284,12 @@
     "OK": "わかりました",
     "Delete Anyway": "とにかく削除する",
     "Delete branch {branch}?": "ブランチ{branch}を削除しますか？",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "ブランチ {branch} を削除しますか？ {remote} 上ではブランチ {remoteBranch} です。",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} ({remote} 上: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "ブランチの削除で一度に処理できるブランチは最大 {count} 件です。",
     "Delete these branches?": "これらのブランチを削除しますか？",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "ブランチ {branch} には、現在のブランチに対してマージされていないコミットがあります。それでも削除しますか？削除すると、現在のブランチから到達できないコミットが完全に失われる可能性があります。",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "ブランチ {branch} には、'{target}' に対してマージされていないコミットがあります。それでも削除しますか？削除すると、'{target}' から到達できないコミットが完全に失われる可能性があります。",
-    "Delete failed: unable to determine remote target for '{branch}'.": "削除に失敗しました: '{branch}' のリモートターゲットを特定できません。",
     "Deleting remote branch {remote}/{remoteBranch}...": "リモートブランチ {remote}/{remoteBranch} を削除しています...",
     "Deleted {remote}/{remoteBranch}": "{remote}/{remoteBranch} を削除しました。",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "ブランチ「{branch}」にはマージされていないコミットがあります。それでも削除しますか？削除すると、現在のブランチからアクセスできないコミットが完全に失われる可能性があります。",
@@ -565,6 +566,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "マージコミットを含む範囲では、インタラクティブなリベースは利用できません。",
     "Interactive rebase could not inspect the repository.": "インタラクティブなリベースでリポジトリを検査できませんでした。",
     "unable to determine remote target for '{branch}'": "'{branch}' のリモートターゲットを特定できません",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "どのリモートのフェッチ設定も、サーバー上のブランチを {branch} に対応付けていないため、IntelliGit はどのブランチか判断できません。",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "フェッチ設定がサーバー上の複数のブランチを {branch} に対応付けているため ({candidates})、IntelliGit はどれか判断できません。",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "'{branch}' の追跡設定がリモート上のブランチをちょうど 1 つ指定していないため、IntelliGit はサーバー上のどのブランチか判断できません。",
     "Cannot delete the current branch: {branch}": "現在のブランチは削除できません: {branch}",
     "Cannot delete unmerged branches: {branches}": "マージされていないブランチは削除できません: {branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "{count} 個のブランチを部分的に削除しましたが、{branch} を削除できませんでした: {message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "代わりに変更を破棄するには、キャンセルしてコマンド「未コミットの履歴操作を破棄」を実行してください。",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "停止した原因: 現在のブランチは、この操作を始めたコミット {commit} にありません。別のブランチに切り替えただけの場合は、キャンセルして元のブランチに戻り、もう一度お試しください。",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "未完了の操作「{name}」は、IntelliGit ではもう破棄できず、完了することだけができます。コミットを作成せずに完了しますか?",
-    "Its changes stay in your files.": "変更はファイルに残ります。"
+    "Its changes stay in your files.": "変更はファイルに残ります。",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "メニューに表示されていた '{seen}' ではなく、現在は '{current}' がチェックアウトされているため、何も変更しませんでした。",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。"
 }

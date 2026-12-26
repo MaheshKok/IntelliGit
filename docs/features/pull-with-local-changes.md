@@ -58,6 +58,8 @@ A remote branch without a local branch is fetched and checked out as a new track
 
 **Pull into the current branch Using Rebase / Using Merge** on a remote branch fetches that branch and rebases the current branch onto it, or merges it in, through the Pull steps above. The menu item decides rebase or merge; `intelligit.updateStrategy` is not read, and the current branch does not need an upstream.
 
+It pulls only into the branch the menu named. If another branch is checked out by the time it runs, for example from a terminal, nothing changes and you are told so. The menu's Merge and Rebase items for the current branch work the same way.
+
 ## Boundaries of this version
 
 - **Sync** still refuses local changes. This workflow does not push or create a commit.

@@ -193,6 +193,13 @@ const defaultExecutorRunImpl = async (args: string[]) => {
 };
 const executorRun = vi.fn(defaultExecutorRunImpl);
 const defaultExecutorRunBinaryImpl = async (args: string[]) => {
+    // The settings that name branches on the server: Git's default fetch refspec for `origin`.
+    if (args[0] === "config" && args.includes("--get-regexp")) {
+        return {
+            stdout: Buffer.from("remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"),
+            truncated: false,
+        };
+    }
     const range = args.at(-1) ?? "";
     const baseHash = range.split("^", 1)[0] || "a".repeat(40);
     if (args[0] === "log") {
@@ -2603,7 +2610,7 @@ describe("extension integration", () => {
         expect(executorRun).not.toHaveBeenCalledWith([
             "fetch",
             "origin",
-            "main:main",
+            "refs/heads/main:refs/heads/main",
             "--recurse-submodules=no",
             "--progress",
             "--prune",
@@ -2629,7 +2636,7 @@ describe("extension integration", () => {
             if (
                 args[0] === "fetch" &&
                 args[1] === "origin" &&
-                args[2] === "feature-remote:feature-remote"
+                args[2] === "refs/heads/feature-remote:refs/heads/feature-remote"
             ) {
                 throw new Error(divergentError);
             }
@@ -2900,7 +2907,7 @@ describe("extension integration", () => {
         expect(executorRun).toHaveBeenCalledWith([
             "fetch",
             "origin",
-            "feature-remote:feature-remote",
+            "refs/heads/feature-remote:refs/heads/feature-remote",
             "--recurse-submodules=no",
             "--progress",
             "--prune",

@@ -284,11 +284,12 @@
     "OK": "OK",
     "Delete Anyway": "Trotzdem löschen",
     "Delete branch {branch}?": "Branch {branch} löschen?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Branch {branch} löschen? Auf {remote} ist das der Branch {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (auf {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Branches löschen unterstützt höchstens {count} Branches auf einmal.",
     "Delete these branches?": "Diese Branches löschen?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Der Branch {branch} enthält nicht zusammengeführte Commits im Vergleich zum aktuellen Branch. Trotzdem löschen? Dadurch können Commits, die vom aktuellen Branch aus nicht erreichbar sind, dauerhaft verloren gehen.",
     "Branch {branch} has unmerged commits relative to '{target}'. Delete anyway? This may permanently lose commits not reachable from '{target}'.": "Branch {branch} enthält nicht zusammengeführte Commits relativ zu '{target}'. Trotzdem löschen? Dadurch könnten Commits, die von '{target}' aus nicht erreichbar sind, dauerhaft verloren gehen.",
-    "Delete failed: unable to determine remote target for '{branch}'.": "Löschvorgang fehlgeschlagen: Das Remote-Ziel für '{branch}' konnte nicht ermittelt werden.",
     "Deleting remote branch {remote}/{remoteBranch}...": "Remote-Branch {remote}/{remoteBranch} wird gelöscht...",
     "Deleted {remote}/{remoteBranch}": "Gelöscht {remote}/{remoteBranch}",
     "Branch '{branch}' has unmerged commits. Do you still want to delete it? This may permanently lose commits not reachable from the current branch.": "Der Branch '{branch}' enthält nicht zusammengeführte Commits. Möchten Sie ihn trotzdem löschen? Dadurch könnten Commits, die vom aktuellen Branch aus nicht erreichbar sind, dauerhaft verloren gehen.",
@@ -565,6 +566,9 @@
     "Interactive rebase is not available for ranges containing merge commits.": "Interaktives Rebase ist für Bereiche mit Merge-Commits nicht verfügbar.",
     "Interactive rebase could not inspect the repository.": "Interaktives Rebase konnte das Repository nicht prüfen.",
     "unable to determine remote target for '{branch}'": "Remote-Ziel für '{branch}' konnte nicht ermittelt werden",
+    "No remote's fetch setting maps a branch on the server to {branch}, so IntelliGit cannot tell which branch it is.": "Keine Fetch-Einstellung eines Remotes ordnet {branch} einen Branch auf dem Server zu. Daher kann IntelliGit nicht erkennen, welcher Branch es ist.",
+    "The fetch settings map more than one branch on the server to {branch} ({candidates}), so IntelliGit cannot tell which one it is.": "Die Fetch-Einstellungen ordnen {branch} mehr als einen Branch auf dem Server zu ({candidates}). Daher kann IntelliGit nicht erkennen, welcher es ist.",
+    "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.": "Die Tracking-Einstellung von '{branch}' nennt nicht genau einen Branch auf einem Remote. Daher kann IntelliGit nicht erkennen, welcher Branch auf dem Server es ist.",
     "Cannot delete the current branch: {branch}": "Der aktuelle Branch kann nicht gelöscht werden: {branch}",
     "Cannot delete unmerged branches: {branches}": "Nicht gemergte Branches können nicht gelöscht werden: {branches}",
     "partially deleted {count} branch(es), but failed to delete {branch}: {message}": "{count} Branch(es) teilweise gelöscht, aber {branch} konnte nicht gelöscht werden: {message}",
@@ -1074,5 +1078,7 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "Um die Änderungen stattdessen zu verwerfen, brechen Sie ab und führen Sie den Befehl „Nicht committete Verlaufsaktion verwerfen“ aus.",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "Das hat es aufgehalten: Der aktuelle Branch steht nicht mehr auf dem Commit {commit}, bei dem es begann. Wenn Sie nur den Branch gewechselt haben, brechen Sie ab, wechseln Sie zurück und versuchen Sie es erneut.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "Die unvollständige Aktion „{name}“ kann IntelliGit nicht mehr verwerfen, nur noch abschließen. Ohne einen Commit abschließen?",
-    "Its changes stay in your files.": "Die Änderungen bleiben in Ihren Dateien."
+    "Its changes stay in your files.": "Die Änderungen bleiben in Ihren Dateien.",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Jetzt ist '{current}' ausgecheckt, nicht '{seen}' wie im Menü angezeigt, daher wurde nichts geändert.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Der Pull wurde auf '{seen}' gestartet, aber jetzt ist '{current}' ausgecheckt, daher wurde nichts gepullt."
 }

@@ -58,7 +58,11 @@ export interface UndockedActions {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    handleBranchAction: (
+        action: BranchAction,
+        branch: BranchActionTarget,
+        seenCurrentBranch: string,
+    ) => void;
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
@@ -166,7 +170,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
     }, [loadingMore, selectedRepositoryRoot]);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branch: BranchActionTarget) => {
+        (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             if (!selectedRepositoryRoot) return;
             vscode.postMessage({
                 type: "branchAction",
@@ -174,6 +178,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
                 branchName: branch.name,
                 isRemote: branch.isRemote,
                 seenHash: branch.hash,
+                seenCurrentBranch,
                 repositoryRoot: selectedRepositoryRoot,
             });
         },
