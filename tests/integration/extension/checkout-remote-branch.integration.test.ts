@@ -3,7 +3,7 @@ import fs, { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync 
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 import { withWindowsHeadroom } from "../../setup/platformTimeouts";
 import type { Branch } from "../../../src/types";
@@ -492,6 +492,15 @@ function settle(): Promise<void> {
 }
 
 const MISSING = "The selected branch is no longer available. Refresh the repository and try again.";
+
+// `GitOps` takes VS Code from here for its warnings; without it they reach no user.
+beforeAll(async () => {
+    const vscode = await import("vscode");
+    vi.stubGlobal("require", (id: string) => {
+        if (id === "vscode") return vscode;
+        throw new Error(`${id} is not there`);
+    });
+});
 
 afterEach(async () => {
     vi.restoreAllMocks();
@@ -3066,15 +3075,31 @@ describe("Commit details that load while the repository changes (#574)", () => {
         },
     );
 
-    it.each(PLACES)("%s: an error is not told after the change", async (place) => {
-        const { mine, theirs, pages, goTo, select } = await open(place);
+    it.each(EACH_COMMAND)(
+        "%s: an error of %s is not told after the change",
+        async (place, command) => {
+            const { mine, theirs, pages, goTo, select } = await open(place);
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, command, true);
+            select(hash);
+            await held;
+            await goTo(theirs);
+
+            await expectDropped(pages, end);
+        },
+    );
+
+    it.each(PLACES)("%s, control: missing line counts are told without a change", async (place) => {
+        const { mine, pages, select } = await open(place);
         const hash = ownCommit(mine);
-        const { held, end } = holdDetails(hash, "--no-patch", true);
+        const { held, end } = holdDetails(hash, "--numstat", true);
         select(hash);
         await held;
-        await goTo(theirs);
+        host.notices.length = 0;
+        await end();
 
-        await expectDropped(pages, end);
+        expect(host.notices.join()).toContain("Some commit change stats may be unavailable.");
+        expect(shownDetails(pages)).toEqual(pages.map(() => [`${hash} own.txt +0 -0`]));
     });
 
     it.each(PLACES.flatMap((place) => [false, true].map((fails) => [place, fails] as const)))(

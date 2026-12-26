@@ -177,7 +177,7 @@ export function registerRepositoryViewEvents(
             requestId === commitDetailRequestSeq && changeSeq === getRepositoryChangeSeq();
         try {
             // Bound to one repository: the details take several Git commands.
-            const detail = await gitOps.deriveFor(getRepoRoot()).getCommitDetail(hash);
+            const detail = await gitOps.deriveFor(getRepoRoot()).getCommitDetail(hash, isCurrent);
             if (isCurrent()) {
                 commitGraph.setCommitDetail(detail);
                 sidebarGraph.setCommitDetail(detail);

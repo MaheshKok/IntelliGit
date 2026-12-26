@@ -1188,15 +1188,16 @@ export async function activateRepositoryMode(
             }),
             undocked.onCommitSelected(async (hash) => {
                 const requestId = ++undockedCommitDetailRequestSeq;
+                const isCurrent = (): boolean => requestId === undockedCommitDetailRequestSeq;
                 try {
                     const detail = await undockedGitOps
                         .deriveFor(getUndockedSelectedRepositoryRoot())
-                        .getCommitDetail(hash);
-                    if (requestId === undockedCommitDetailRequestSeq) {
+                        .getCommitDetail(hash, isCurrent);
+                    if (isCurrent()) {
                         undocked?.setCommitDetail(detail);
                     }
                 } catch (err) {
-                    if (requestId !== undockedCommitDetailRequestSeq) return;
+                    if (!isCurrent()) return;
                     const msg = getErrorMessage(err);
                     vscode.window.showErrorMessage(
                         vscode.l10n.t("Failed to load commit: {message}", { message: msg }),
