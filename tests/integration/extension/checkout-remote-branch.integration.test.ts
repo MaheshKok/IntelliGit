@@ -741,15 +741,10 @@ describe("The undocked tab's branch list (#480)", () => {
         await refreshed;
         await settle();
 
+        // The tab's own repository is read again every few seconds, the active one or not (#546).
+        await untilShown("made-later");
         for (const list of shownLists().slice(before))
             expect(list).not.toContain(`origin/${BRANCH}`);
-        // While the other repository is the active one, the tab keeps its old list. Nothing reads
-        // its repository again until the user opens a file of it, runs a branch action in the tab
-        // or selects it anew.
-        expect(shown()).toContain("main");
-        expect(shown().includes("made-later")).toBe(back);
-        await edit(first.mine);
-        await untilShown("made-later");
     });
 
     it("keeps the newer list when an older refresh ends after the tab was filled", async () => {
@@ -3633,49 +3628,259 @@ describe("The undocked tab on another repository than the active one (#546)", ()
             }[]
         ).map((commit) => commit.message);
 
-    /** The first repository is the active one, the tab shows the second. */
+    /** The refresh that comes every five seconds. */
+    const polls = () => vi.spyOn(RefreshService.prototype, "refreshCommitPanels");
+
+    /** Waits for the next poll and returns what it sent the tab and asked Git for. */
+    async function onePoll() {
+        const poll = polls().mockClear();
+        await vi.waitFor(() => expect(poll).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        const branchReads = vi.spyOn(GitOps.prototype, "getBranches").mockClear();
+        const worktreeReads = vi.spyOn(WorktreeService.prototype, "refresh").mockClear();
+        const sent = host.posted.length;
+        await poll.mock.results[0].value;
+        return {
+            messages: host.posted.slice(sent),
+            branchReads: branchReads.mock.calls.length,
+            worktreeReads: worktreeReads.mock.calls.length,
+        };
+    }
+
+    /** The first repository is the active one, which the graph shows; the tab shows the second. */
     async function openOnSecond(prepare: (mine: string) => void = () => undefined) {
         const first = repositories();
         const second = repositories("there-before");
         git(second.mine, "branch", "own-branch");
         prepare(second.mine);
         await start(first.mine, second.mine);
+        const graph = dock("intelligit.commitGraph");
+        await graph.send({ type: "ready" });
         await openTab();
-        // It reads the tab's commits every five seconds, and would hide that nothing else does.
-        vi.spyOn(RefreshService.prototype, "refreshCommitPanels").mockResolvedValue();
         await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
         await untilShown("own-branch");
-        await vi.waitFor(() => expect(shownCommits()).toContain("there-before"), {
-            timeout: LONGEST_WAIT_MS,
-        });
-        return { first, second };
-    }
-
-    it.each([
-        ["reported by the test", refsChanged],
-        ["seen by the real file watcher", () => undefined],
-    ])("shows a fetched branch and its commit without a click, %s", async (_name, report) => {
-        const { second } = await openOnSecond();
-        pushBranch(second.theirs, "fetched-later");
-        git(second.mine, "fetch", "-q");
-        report(second.mine);
-
         await vi.waitFor(
             () => {
-                expect(shown(), "the branch").toContain("origin/fetched-later");
-                expect(shownCommits(), "its commit").toContain("fetched-later");
+                expect(shownCommits()).toContain("there-before");
+                expect(newest(graph, "loadCommits")).toBeDefined();
             },
             { timeout: LONGEST_WAIT_MS },
         );
+        return { first, second, graph };
+    }
+
+    /** The next poll has read the lists of the tab, but gets no answer before `release`. */
+    async function holdPoll(): Promise<() => void> {
+        const reads = vi.spyOn(GitOps.prototype, "getBranches");
+        const { held, release } = holdNextWorktreeRead();
+        let caught = false;
+        void held.then(() => (caught = true));
+        await vi.waitFor(() => expect(caught, "a poll reads the tab's lists").toBe(true), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await vi.waitFor(
+            () =>
+                expect(reads.mock.settledResults.map(({ type }) => type)).not.toContain(
+                    "incomplete",
+                ),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        // Another poll would hide what the held one does.
+        polls().mockResolvedValue();
+        return release;
+    }
+
+    it("shows two fetches and their commits without a click, and only there", async () => {
+        const { second, graph } = await openOnSecond();
+        const docked = graph.rows.length;
+        for (const branch of ["fetched-first", "fetched-later"]) {
+            pushBranch(second.theirs, branch);
+            git(second.mine, "fetch", "-q");
+        }
+
+        await vi.waitFor(
+            () => {
+                expect(shown(), "the branches").toEqual(
+                    expect.arrayContaining(["origin/fetched-first", "origin/fetched-later"]),
+                );
+                expect(shownCommits(), "the newest commit").toContain("fetched-later");
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+        expect(graph.rows.slice(docked), "messages to the docked graph").toEqual([]);
     });
 
-    it("drops a deleted branch that was packed, seen by the real file watcher", async () => {
+    it("drops a deleted branch that was packed", async () => {
         const { second } = await openOnSecond((mine) => git(mine, "pack-refs", "--all"));
         git(second.mine, "branch", "-q", "-D", "own-branch");
 
         await vi.waitFor(() => expect(shown(), "the branch").not.toContain("own-branch"), {
             timeout: LONGEST_WAIT_MS,
         });
+    });
+
+    it("shows a fetch made right before another repository became the active one", async () => {
+        const { first, second, graph } = await openOnSecond();
+        await changeTo(second.mine, [graph]);
+        pushBranch(second.theirs, "fetched-later");
+        git(second.mine, "fetch", "-q");
+        await changeTo(first.mine, [graph]);
+
+        await untilShown("origin/fetched-later");
+    });
+
+    it("costs nothing more than on the active repository when nothing changed", async () => {
+        const { first, second } = await openOnSecond();
+        const types = ({ messages }: { messages: { type: string }[] }) =>
+            messages.map(({ type }) => type);
+        await onePoll();
+        const other = await onePoll();
+        const again = await onePoll();
+        expect(again.messages, "the page is sent the same once more").toEqual(other.messages);
+        expect(shown()).toContain("own-branch");
+
+        await host.receive?.({ type: "selectRepository", repositoryRoot: first.mine });
+        await vi.waitFor(() => expect(shown()).toEqual(["main", "origin/main"]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await onePoll();
+        const active = await onePoll();
+        expect(types(other)).toEqual(types(active));
+        expect(other.branchReads, "branch reads").toBe(active.branchReads);
+        expect([other.worktreeReads, active.worktreeReads], "worktree reads").toEqual([1, 0]);
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown("own-branch");
+    });
+
+    it("sends the branches of a poll before its commits", async () => {
+        const { second } = await openOnSecond();
+        const release = await holdPoll();
+        const before = host.posted.length;
+        await settle();
+        expect(
+            host.posted.slice(before).map(({ type }) => type),
+            "sent while the branches are read",
+        ).toEqual([]);
+        pushBranch(second.theirs, "fetched-later");
+        git(second.mine, "fetch", "-q");
+        release();
+        await vi.waitFor(() => expect(shownCommits()).toContain("fetched-later"), {
+            timeout: LONGEST_WAIT_MS,
+        });
+
+        expect(host.posted.slice(before).map(({ type }) => type)).toEqual(
+            expect.arrayContaining(["setBranches", "loadCommits"]),
+        );
+        expect(host.posted[before].type).toBe("setBranches");
+    });
+
+    it.each([
+        [
+            "another one is selected",
+            (first: string) => host.receive?.({ type: "selectRepository", repositoryRoot: first }),
+        ],
+        [
+            "it leaves the workspace",
+            () => {
+                host.folders = host.folders.slice(0, 1);
+                return host.changeFolders?.();
+            },
+        ],
+    ])("sends nothing late of its repository when %s during a poll", async (_name, leave) => {
+        const { first } = await openOnSecond();
+        const release = await holdPoll();
+        const load = holdNextBranchRead(first.mine);
+        void leave(first.mine);
+        await load.held;
+        const before = shownLists().length;
+        release();
+        await settle();
+        expect(shownLists().slice(before), "lists sent before the new one is there").toEqual([]);
+        load.release();
+        await vi.waitFor(() => expect(shown()).toEqual(["main", "origin/main"]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await settle();
+
+        for (const list of shownLists().slice(before))
+            expect(list).toEqual(["main", "origin/main"]);
+    });
+
+    it("ignores a poll that began before the tab was closed and opened again", async () => {
+        const { second } = await openOnSecond();
+        const release = await holdPoll();
+        git(second.mine, "branch", "-m", "own-branch", "renamed");
+        host.closeTab?.();
+        host.posted.length = 0;
+        release();
+        await settle();
+        expect(host.posted, "sent to a closed tab").toEqual([]);
+        await openTab();
+        await untilShown("renamed");
+    });
+
+    it("keeps the list of a new tab when a poll for the closed one ends later", async () => {
+        const { second } = await openOnSecond();
+        const release = await holdPoll();
+        git(second.mine, "branch", "-m", "own-branch", "renamed");
+        host.closeTab?.();
+        host.posted.length = 0;
+        await openTab();
+        await untilShown("renamed");
+        release();
+        await settle();
+
+        for (const list of shownLists()) expect(list).not.toContain("own-branch");
+        expect(await checkout("renamed", second.mine)).toContain("Checked out renamed");
+    });
+
+    it("keeps the newer list when an older poll ends after it", async () => {
+        const { second, graph } = await openOnSecond();
+        const release = await holdPoll();
+        git(second.mine, "branch", "newer");
+        await changeTo(second.mine, [graph]);
+        await untilShown("newer");
+        const before = shownLists().length;
+        release();
+        await vi.waitFor(() => expect(shownLists().length).toBeGreaterThan(before), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        await settle();
+
+        for (const list of shownLists().slice(before)) expect(list).toContain("newer");
+        expect(await checkout("newer", second.mine)).toContain("Checked out newer");
+    });
+
+    it("keeps the list when it cannot be read once, and the commits still come", async () => {
+        const { second } = await openOnSecond();
+        const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await onePoll();
+        pushBranch(second.theirs, "fetched-later");
+        git(second.mine, "fetch", "-q");
+        host.notices.length = 0;
+        const before = host.posted.length;
+        const refused = Promise.reject(new Error("cannot read branches"));
+        refused.catch(() => undefined);
+        holdNextBranchRead(second.mine, { start: refused });
+        await untilShown("origin/fetched-later");
+
+        const sent = host.posted.slice(before);
+        const lists = sent.filter(({ type }) => type === "setBranches");
+        expect(JSON.stringify(lists[0].branches), "the old list").toContain("own-branch");
+        expect(JSON.stringify(lists[0].branches)).not.toContain("fetched-later");
+        const commits = sent.findIndex(
+            (row) =>
+                row.type === "loadCommits" && JSON.stringify(row.commits).includes("fetched-later"),
+        );
+        const branches = sent.findIndex(
+            (row) =>
+                row.type === "setBranches" &&
+                JSON.stringify(row.branches).includes("fetched-later"),
+        );
+        expect(commits, "the commits come before the next read of the branches").toBeLessThan(
+            branches,
+        );
+        expect(host.notices).toEqual([]);
+        expect(log.mock.calls.flat().map(String)).toContain("Error: cannot read branches");
     });
 });
 
