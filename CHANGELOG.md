@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.8] - 2026-12-26
+
+### Fixed
+
+- Merge into Current, Rebase Current Onto and Pull into … Using Rebase/Merge in a branch's menu now act only on the current branch the menu named. Before, if you had switched branches in a terminal and the list had not refreshed yet, Git merged, rebased or pulled into whatever branch was checked out at that moment. Now nothing changes and IntelliGit tells you which branch is checked out. The same actions from the Command Palette work as before.
+- A remote whose fetch setting renames branches, for example `+refs/heads/team/*:refs/remotes/origin/*`, no longer makes Update, deleting a branch on the server, Delete Tracked Branch, Checkout and Update or Pull into use another branch of the same name on the server. IntelliGit follows the local branch's tracking setting or the remote's fetch setting, and when they do not name exactly one branch on the server, the action is refused and says why.
+- Scrolling to the end of the commit list while it refreshes, filters, or opens, swaps or closes a comparison no longer shows the newest commits twice. This applies to the Git log, the sidebar, the Commit panel and the IntelliGit tab.
+- Compare with Current no longer shows the old side's commits under the new heading while the new ones load, so they are not offered for Cherry-pick. Swap and Close work right after you switch the repository in the Git log, and a file named like a full commit ID no longer makes the comparison fail.
+- After a slow comparison, the commit-graph offer appears only once and writes the file in the repository that was slow, even if you switched before answering. A comparison's background Git read stops when you go back to another comparison or close the view.
+
 ## [0.44.7] - 2026-12-26
 
 ### Fixed
