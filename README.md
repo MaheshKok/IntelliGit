@@ -93,6 +93,16 @@ review per-file status and line deltas; then commit, push, or amend without
 leaving the Git surface. File context actions cover rollback, jump to source,
 delete, shelve changes, show history, and refresh.
 
+### Push Dialog
+
+Push, the branch menu's Push… (⇧⌘K or Ctrl+Shift+K on a focused branch row) and
+Commit and Push open a Push dialog as in JetBrains IDEs: the commits the push
+sends, the files the selected commit changes, an editable remote and remote
+branch, Push tags (current branch or all) and Force push, which always uses
+`--force-with-lease` bound to the remote-tracking tip IntelliGit read. A branch
+without an upstream starts tracking its target. See
+[Push Dialog](docs/features/push-dialog.md).
+
 ### Shelf Workflow
 
 <p align="center">
@@ -232,7 +242,7 @@ add the remote, and push the selected branch through one guided flow.
 
 | Area              | Supported                                                                                                                                                          |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Commit workflow   | Staging by section, folder, or file; rollback; delete; jump to source; amend; commit; push                                                                         |
+| Commit workflow   | Staging by section, folder, or file; rollback; delete; jump to source; amend; commit; push dialog with outgoing commits, target, tags and force-with-lease         |
 | Shelf/Stash       | Git-native stash plus separate patch-based Shelve; preview files, show diff, apply, pop, drop, import/export                                                       |
 | Graph and history | Branch lanes, branch search, commit search, branch, user, date and paths filters, pagination, changed files, commit metadata                                      |
 | Branches          | Checkout, new branch, checkout-and-rebase, checkout-and-update, compare with current, rebase, merge, update, pull into current, push, rename, delete               |
@@ -284,6 +294,9 @@ Configure IntelliGit from VS Code Settings or `settings.json`.
 
     // Clear commit drafts after local commits; false retains the draft.
     "intelligit.clearLastCommit": true,
+
+    // Open the Push dialog after Commit and Push; false pushes right after the commit.
+    "intelligit.commitAndPush.showPushDialog": true,
 
     // Icon style used in IntelliGit panels: "standard" or "color".
     "intelligit.icons": "standard",

@@ -182,7 +182,8 @@ const COMMAND_ENTRIES = [
         kind: "command",
         id: "intelligit.pushBranch",
         mutating: true,
-        notCovered: COMMAND_NOT_COVERED,
+        // Branch menu Push… and ⇧⌘K open the Push dialog, which pushes and force-pushes.
+        coveredBySpec: "tests/e2e/pushDialog.spec.ts",
     },
     {
         kind: "command",
@@ -545,6 +546,10 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "worktreeDiffRefresh", mutating: false },
     { kind: "webview", id: "worktreeDiffStats", mutating: false },
     { kind: "webview", id: "worktreeDiffOpen", mutating: false },
+    // Push dialog reads and closing; its `push` request is the mutating `push` action below.
+    { kind: "webview", id: "reload", mutating: false },
+    { kind: "webview", id: "cancel", mutating: false },
+    { kind: "webview", id: "setTarget", mutating: false },
     {
         kind: "webview",
         id: "startInteractiveRebase",

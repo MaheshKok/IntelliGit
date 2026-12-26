@@ -93,7 +93,6 @@
     "Enter your GitLab Personal Access Token (requires read_repository scope)": "Saisissez votre jeton d'accès personnel GitLab (nécessite l'autorisation read_repository)",
     "Failed to initialize repository. Check folder permissions.": "Impossible d'initialiser le dépôt. Vérifiez les permissions du dossier.",
     "Fetching your GitHub repositories...": "Récupération de vos dépôts GitHub...",
-    "Force push rewrites the remote branch history. Continue?": "Une poussée forcée réécrit l'historique de la branche distante. Continuer ?",
     "Git repositories found.": "Dépôts Git trouvés.",
     "GitLab authentication": "Authentification GitLab",
     "Graph": "Graphique",
@@ -1085,5 +1084,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ne peut plus abandonner l'action inachevée « {name} », seulement la terminer. La terminer sans créer de commit ?",
     "Its changes stay in your files.": "Ses modifications restent dans vos fichiers.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "« {current} » est maintenant extrait, et non « {seen} » comme l’indiquait le menu ; rien n’a été modifié.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré.",
+    "Check out a branch before pushing; HEAD is detached.": "Passez sur une branche avant de pousser ; HEAD est détaché.",
+    "Push Commits to {repository}": "Pousser les commits vers {repository}",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "{target} n'est pas connu sur le dépôt distant ; il n'y a donc rien à écraser par une poussée forcée.",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "La branche ou sa cible de poussée a changé depuis que la boîte de dialogue les a lues. Vérifiez les commits et poussez à nouveau.",
+    "Force push {branch} to {target}?": "Forcer la poussée de {branch} vers {target} ?",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} sera placé sur {commit} avec --force-with-lease. Git refuse la poussée si {target} n'est plus sur {lease}, le commit lu par IntelliGit ; sinon, les commits qu'il contient et que {branch} ne contient pas sont abandonnés.",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} a changé sur le serveur depuis qu'IntelliGit l'a lu ; la poussée forcée n'a donc pas eu lieu. Récupérez et vérifiez d'abord les nouveaux commits."
 }

@@ -26,6 +26,7 @@ import type { ChangelistStore } from "../changes/changelistStore";
 import { prepareShelfRestore, type ShelfRestoreRequest } from "../commands/shelfRestoreTarget";
 import { currentBranchChangedMessage } from "../commands/seenCurrentBranch";
 import { promptRebaseAfterPushRejection } from "../services/gitHelpers";
+import { openPushDialog } from "./PushDialogPanel";
 import { assertValidBranchName } from "../utils/gitRefs";
 import type {
     InboundMessage,
@@ -1022,9 +1023,7 @@ export async function commitSelectedFromPanel(
     if (commitPaths.length > 0) {
         await gitOps.stageFiles(commitPaths);
     }
-    const progressTitle = push
-        ? vscode.l10n.t("Committing and pushing...")
-        : vscode.l10n.t("Committing...");
+    const progressTitle = push ? commitAndPushProgressTitle() : vscode.l10n.t("Committing...");
     await runWithNotificationProgress(progressTitle, async () => {
         if (!hasCaseOnlyRename) {
             if (options.rejectActiveOperation) {
@@ -1047,7 +1046,7 @@ export async function commitSelectedFromPanel(
     });
     if (push) {
         try {
-            await runGitOperationFromPanel(deps, "push");
+            await pushAfterCommitFromPanel(deps);
         } catch (err) {
             await postCommitted();
             await refreshData();
@@ -1102,17 +1101,28 @@ export async function commitAndPushFromPanel(
         showTimedWarningMessage(vscode.l10n.t("Enter a commit message."));
         return;
     }
-    await runWithNotificationProgress(vscode.l10n.t("Committing and pushing..."), async () => {
+    await runWithNotificationProgress(commitAndPushProgressTitle(), async () => {
         await deps.gitOps.commit(message, amend);
     });
     try {
-        await runGitOperationFromPanel(deps, "push");
+        await pushAfterCommitFromPanel(deps);
     } catch (error) {
         await deps.postCommitted();
         throw error;
     }
     await deps.postCommitted();
 }
+
+/** Dependencies of the Changes toolbar's remote operations. */
+type PanelOperationDeps = Pick<
+    CommitPanelActionDeps,
+    | "gitOps"
+    | "refreshData"
+    | "refreshGraphData"
+    | "fireWorkingTreeChanged"
+    | "publishBranch"
+    | "openConflictSession"
+>;
 
 /**
  * Runs a top-level Git operation requested from the Changes toolbar.
@@ -1123,21 +1133,15 @@ export async function commitAndPushFromPanel(
  * operation-specific completion message, refreshes panel data, refreshes graph data when
  * available, and fires the working-tree change event.
  *
- * Pull requires repository-bound dependencies and owns consent, retained-backup outcomes,
- * conflict presentation and refresh errors. Fetch updates remote-tracking refs only; push and
- * Sync retain their existing error propagation and optional rebase retry. Dirty Sync refuses
- * before any Git mutation, while clean Sync still runs raw pull-rebase before push.
+ * Push opens the Push dialog for the checked-out branch, with Force push checked when `force` asks
+ * for it; the dialog pushes and refreshes. Pull requires repository-bound dependencies and owns
+ * consent, retained-backup outcomes, conflict presentation and refresh errors. Fetch updates
+ * remote-tracking refs only; Sync retains its existing error propagation and optional rebase
+ * retry. Dirty Sync refuses before any Git mutation, while clean Sync still runs raw pull-rebase
+ * before push.
  */
 export async function runGitOperationFromPanel(
-    deps: Pick<
-        CommitPanelActionDeps,
-        | "gitOps"
-        | "refreshData"
-        | "refreshGraphData"
-        | "fireWorkingTreeChanged"
-        | "publishBranch"
-        | "openConflictSession"
-    >,
+    deps: PanelOperationDeps,
     operation: CommitPanelGitOperation,
     force: boolean = false,
 ): Promise<void> {
@@ -1145,6 +1149,78 @@ export async function runGitOperationFromPanel(
         await pullFromPanel(deps);
         return;
     }
+    if (operation === "push") {
+        await openPushDialogFromPanel(deps, force);
+        return;
+    }
+    await runRemoteOperationFromPanel(deps, operation);
+}
+
+/** Whether Commit and Push hands over to the Push dialog, as JetBrains IDEs do by default. */
+function showsPushDialogAfterCommit(): boolean {
+    return (
+        vscode.workspace
+            .getConfiguration("intelligit")
+            .get<boolean>("commitAndPush.showPushDialog", true) !== false
+    );
+}
+
+/** Commit and Push only pushes inside its progress when no dialog follows the commit. */
+function commitAndPushProgressTitle(): string {
+    return showsPushDialogAfterCommit()
+        ? vscode.l10n.t("Committing...")
+        : vscode.l10n.t("Committing and pushing...");
+}
+
+/** Refreshes the Changes snapshot, the embedded graph and working-tree listeners in order. */
+async function refreshAfterRemoteOperation(deps: PanelOperationDeps): Promise<void> {
+    await deps.refreshData();
+    await deps.refreshGraphData?.();
+    deps.fireWorkingTreeChanged();
+}
+
+/** Opens the Push dialog for the checked-out branch; Publish takes over without a remote. */
+async function openPushDialogFromPanel(deps: PanelOperationDeps, force: boolean): Promise<void> {
+    await openPushDialog({
+        gitOps: deps.gitOps,
+        force,
+        refresh: () => refreshAfterRemoteOperation(deps),
+        publish: async () => {
+            // Publishing must finish before commit-panel and graph refresh read branch state.
+            // react-doctor-disable-next-line react-doctor/async-parallel
+            await (deps.publishBranch?.() ??
+                vscode.commands.executeCommand("intelligit.publishBranch"));
+            await refreshAfterRemoteOperation(deps);
+        },
+    });
+}
+
+/**
+ * Pushes after a Commit and Push. By default the commit shows in the refreshed panels and the
+ * Push dialog opens for review; with `intelligit.commitAndPush.showPushDialog` off, the current
+ * branch is pushed right away with the rebase retry and publish fallback Push always had.
+ * `committedViewsRefreshed` skips the refresh for a caller that already refreshed after the commit.
+ */
+export async function pushAfterCommitFromPanel(
+    deps: PanelOperationDeps,
+    committedViewsRefreshed = false,
+): Promise<void> {
+    if (!showsPushDialogAfterCommit()) {
+        await runRemoteOperationFromPanel(deps, "push");
+        return;
+    }
+    if (!committedViewsRefreshed) await refreshAfterRemoteOperation(deps);
+    await openPushDialogFromPanel(deps, false);
+}
+
+/**
+ * Fetches, syncs, or pushes the current branch without review. An unpublished branch is
+ * published instead of pushed, and a rejected push or sync offers the rebase retry.
+ */
+async function runRemoteOperationFromPanel(
+    deps: PanelOperationDeps,
+    operation: "fetch" | "push" | "sync",
+): Promise<void> {
     if (operation === "sync" && (await warnIfUncommittedChanges(deps.gitOps))) {
         return;
     }
@@ -1155,9 +1231,7 @@ export async function runGitOperationFromPanel(
             // react-doctor-disable-next-line react-doctor/async-parallel
             await (deps.publishBranch?.() ??
                 vscode.commands.executeCommand("intelligit.publishBranch"));
-            await deps.refreshData();
-            await deps.refreshGraphData?.();
-            deps.fireWorkingTreeChanged();
+            await refreshAfterRemoteOperation(deps);
             return;
         }
         if (operation === "sync") {
@@ -1166,19 +1240,10 @@ export async function runGitOperationFromPanel(
         }
     }
 
-    // Only push carries the force flag: fetch updates tracking refs, while pull/sync integrate
-    // remote commits rather than request a remote history rewrite.
-    const forcePush = force && operation === "push";
-    if (forcePush && !(await confirmForcePush())) return;
-
     const labels = {
         fetch: {
             progress: vscode.l10n.t("Fetching..."),
             success: vscode.l10n.t("Fetched successfully."),
-        },
-        pull: {
-            progress: vscode.l10n.t("Pulling..."),
-            success: vscode.l10n.t("Pulled successfully."),
         },
         push: {
             progress: vscode.l10n.t("Pushing..."),
@@ -1195,47 +1260,28 @@ export async function runGitOperationFromPanel(
             if (operation === "fetch") {
                 await deps.gitOps.fetch();
             } else if (operation === "push") {
-                await deps.gitOps.push(forcePush);
+                await deps.gitOps.push();
             } else {
                 await deps.gitOps.pullRebase();
-                await deps.gitOps.push(forcePush);
+                await deps.gitOps.push();
             }
         });
     } catch (err) {
         if (
             (operation === "push" || operation === "sync") &&
             (await promptRebaseAfterPushRejection(err, deps.gitOps, async () => {
-                await deps.gitOps.push(forcePush);
+                await deps.gitOps.push();
             }))
         ) {
             showTimedInformationMessage(labels.success);
-            await deps.refreshData();
-            await deps.refreshGraphData?.();
-            deps.fireWorkingTreeChanged();
+            await refreshAfterRemoteOperation(deps);
             return;
         }
         throw err;
     }
 
     showTimedInformationMessage(labels.success);
-    await deps.refreshData();
-    await deps.refreshGraphData?.();
-    deps.fireWorkingTreeChanged();
-}
-
-/**
- * Confirms a history-rewriting push with a modal before anything reaches the remote.
- *
- * The dialog offers only the explicit "Force Push" action, so dismissing it declines the push.
- */
-async function confirmForcePush(): Promise<boolean> {
-    const confirmLabel = vscode.l10n.t("Force Push");
-    const selection = await vscode.window.showWarningMessage(
-        vscode.l10n.t("Force push rewrites the remote branch history. Continue?"),
-        { modal: true },
-        confirmLabel,
-    );
-    return selection === confirmLabel;
+    await refreshAfterRemoteOperation(deps);
 }
 
 /**

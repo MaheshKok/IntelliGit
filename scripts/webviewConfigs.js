@@ -21,6 +21,7 @@ const WEBVIEW_CONFIGS = [
         out: "webview-mergeconflictsession",
     },
     { entry: "react/manage-remotes/ManageRemotesApp", out: "webview-manage-remotes" },
+    { entry: "react/push-dialog/PushDialogApp", out: "webview-push-dialog" },
     { entry: "react/UndockedApp", out: "webview-undocked" },
 ];
 

@@ -1,0 +1,573 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
+
+const ui = vi.hoisted(() => ({
+    errors: [] as string[],
+    warnings: [] as string[],
+    infos: [] as string[],
+    /** Modal questions with their detail. */
+    questions: [] as string[],
+    /** The button pressed on the next modal question. */
+    answer: undefined as string | undefined,
+    panels: [] as Array<{
+        messages: unknown[];
+        receive: (message: unknown) => Promise<void>;
+        disposed: boolean;
+        dispose: () => void;
+    }>,
+}));
+
+vi.mock("vscode", () => ({
+    l10n: {
+        t: (message: string, args?: Record<string, unknown>) =>
+            message.replace(/\{(\w+)\}/g, (_match, key: string) => String(args?.[key] ?? "")),
+    },
+    ViewColumn: { Active: -1 },
+    Uri: { joinPath: (base: unknown) => base },
+    window: {
+        showErrorMessage: async (message: string) => void ui.errors.push(message),
+        showWarningMessage: async (message: string, ...rest: unknown[]) => {
+            const options = rest.find((item) => typeof item === "object") as
+                { modal?: boolean; detail?: string } | undefined;
+            if (!options?.modal) {
+                ui.warnings.push(message);
+                return undefined;
+            }
+            ui.questions.push([message, options.detail].filter(Boolean).join("\n"));
+            return ui.answer;
+        },
+        showInformationMessage: async (message: string) => void ui.infos.push(message),
+        createWebviewPanel: () => {
+            let onDispose = (): void => undefined;
+            const panel = {
+                messages: [] as unknown[],
+                receive: async (_message: unknown) => undefined,
+                disposed: false,
+                dispose: () => {
+                    panel.disposed = true;
+                    onDispose();
+                },
+            };
+            ui.panels.push(panel);
+            return {
+                reveal: () => undefined,
+                dispose: panel.dispose,
+                onDidDispose: (callback: () => void) => {
+                    onDispose = callback;
+                    return { dispose: () => undefined };
+                },
+                webview: {
+                    html: "",
+                    onDidReceiveMessage: (callback: (message: unknown) => Promise<void>) => {
+                        panel.receive = callback;
+                        return { dispose: () => undefined };
+                    },
+                    postMessage: async (message: unknown) => {
+                        panel.messages.push(message);
+                        return true;
+                    },
+                },
+            };
+        },
+    },
+    commands: { executeCommand: async () => undefined },
+    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+    ProgressLocation: { Notification: 15 },
+}));
+
+vi.mock("../../../src/utils/notifications", () => ({
+    runWithNotificationProgress: async (
+        _title: string,
+        task: (progress: { report: () => void }) => Promise<unknown>,
+    ) => task({ report: () => undefined }),
+    showTimedInformationMessage: (message: string) => void ui.infos.push(message),
+    showTimedWarningMessage: (message: string) => void ui.warnings.push(message),
+}));
+vi.mock("../../../src/views/webviewHtml", () => ({ buildWebviewShellHtml: () => "html" }));
+
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { isStaleLeaseRejection, PushBranchMovedError } from "../../../src/git/pushDialog";
+import { openPushDialog, setPushDialogExtensionUri } from "../../../src/views/PushDialogPanel";
+import type { PushDialogInbound, PushDialogState } from "../../../src/webviews/protocol/pushDialog";
+
+const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+} as Record<string, string>;
+
+/** Runs fixture-only Git commands without user configuration. */
+function git(cwd: string, ...args: string[]): string {
+    return execFileSync(
+        "git",
+        [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            ...args,
+        ],
+        { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trimEnd();
+}
+
+/** Commits one file on the checked-out branch and returns the new commit. */
+function commit(repo: string, file: string, message: string): string {
+    writeFileSync(path.join(repo, file), `${message}\n`);
+    git(repo, "add", "--", file);
+    git(repo, "commit", "-qm", message);
+    return git(repo, "rev-parse", "HEAD");
+}
+
+/** The commit of a ref on the server, or "" when it has none. */
+function onServer(ref: string): string {
+    return git(origin, "for-each-ref", "--format=%(objectname)", ref);
+}
+
+let base: string;
+let origin: string;
+let mine: string;
+let collaborator: string;
+let gitOps: GitOps;
+
+beforeEach(() => {
+    base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "intelligit-push-dialog-")));
+    origin = path.join(base, "origin.git");
+    mine = path.join(base, "mine");
+    collaborator = path.join(base, "collaborator");
+    git(base, "init", "-q", "--bare", "-b", "main", "origin.git");
+    git(base, "clone", "-q", origin, "mine");
+    commit(mine, "base.txt", "base");
+    git(mine, "push", "-q", "-u", "origin", "main");
+    git(base, "clone", "-q", origin, "collaborator");
+    // The extension's own rebase writes commits too, and a CI machine has no identity.
+    git(mine, "config", "user.name", "T");
+    git(mine, "config", "user.email", "t@example.com");
+    gitOps = new GitOps(new GitExecutor(mine, undefined, gitEnv));
+    for (const list of [ui.errors, ui.warnings, ui.infos, ui.questions, ui.panels]) {
+        list.length = 0;
+    }
+    ui.answer = undefined;
+});
+
+afterEach(() => {
+    for (const panel of ui.panels) if (!panel.disposed) panel.dispose();
+    removeScratchDirectoriesSync(base);
+});
+
+describe("Push dialog Git reads, with real Git and a bare origin", () => {
+    it("points a tracked branch at its upstream and lists only the commits origin lacks", async () => {
+        const first = commit(mine, "a.txt", "first local");
+        const second = commit(mine, "b.txt", "second local");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state).toMatchObject({
+            branch: "main",
+            oid: second,
+            remotes: ["origin"],
+            upstream: { remote: "origin", remoteBranch: "main" },
+            defaultTarget: { remote: "origin", remoteBranch: "main" },
+        });
+        const target = await gitOps.readPushTarget(state!.mapping, state!.defaultTarget!);
+        expect(target).toEqual({
+            remote: "origin",
+            remoteBranch: "main",
+            trackingRef: "refs/remotes/origin/main",
+            trackingOid: git(mine, "rev-parse", "refs/remotes/origin/main"),
+        });
+        const page = await gitOps.readOutgoingCommits(state!.oid, target.trackingOid, 0);
+        expect(page.commits.map((row) => row.hash)).toEqual([second, first]);
+        expect(page.hasMore).toBe(false);
+    });
+
+    it("pages the outgoing commits and reports whether another page follows", async () => {
+        const hashes = ["one", "two", "three"].map((name) => commit(mine, `${name}.txt`, name));
+        const tracking = git(mine, "rev-parse", "refs/remotes/origin/main");
+        const first = await gitOps.readOutgoingCommits(hashes[2], tracking, 0, { pageSize: 2 });
+        expect(first.commits.map((row) => row.message)).toEqual(["three", "two"]);
+        expect(first.hasMore).toBe(true);
+        const second = await gitOps.readOutgoingCommits(hashes[2], tracking, 2, { pageSize: 2 });
+        expect(second.commits.map((row) => row.message)).toEqual(["one"]);
+        expect(second.hasMore).toBe(false);
+    });
+
+    it("lists the commits on no remote branch for a branch without upstream", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const local = commit(mine, "feature.txt", "feature work");
+        const state = await gitOps.readPushBranchState("feature");
+        expect(state?.upstream).toBeUndefined();
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "feature" });
+        const target = await gitOps.readPushTarget(state!.mapping, state!.defaultTarget!);
+        expect(target.trackingOid).toBeUndefined();
+        const page = await gitOps.readOutgoingCommits(state!.oid, undefined, 0);
+        expect(page.commits.map((row) => row.hash)).toEqual([local]);
+    });
+
+    it("defaults to a push remote configured apart from the upstream, as git push does", async () => {
+        git(base, "init", "-q", "--bare", "-b", "main", "fork.git");
+        git(mine, "remote", "add", "fork", path.join(base, "fork.git"));
+        git(mine, "config", "remote.pushDefault", "fork");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.upstream).toEqual({ remote: "origin", remoteBranch: "main" });
+        expect(state?.defaultTarget).toEqual({ remote: "fork", remoteBranch: "main" });
+    });
+
+    it("reads no state for a branch without a commit", async () => {
+        expect(await gitOps.readPushBranchState("missing")).toBeUndefined();
+        git(mine, "checkout", "-q", "--detach");
+        expect(await gitOps.readCheckedOutBranch()).toBeUndefined();
+    });
+
+    it("lists a commit's files against its first parent, renames included", async () => {
+        git(mine, "mv", "base.txt", "renamed.txt");
+        commit(mine, "added.txt", "rename and add");
+        const [row] = (
+            await gitOps.readOutgoingCommits(
+                git(mine, "rev-parse", "HEAD"),
+                git(mine, "rev-parse", "refs/remotes/origin/main"),
+                0,
+            )
+        ).commits;
+        const { files, truncated } = await gitOps.readPushCommitFiles(row);
+        expect(truncated).toBe(false);
+        expect(files).toEqual([
+            { path: "added.txt", status: "A" },
+            { path: "renamed.txt", oldPath: "base.txt", status: "R" },
+        ]);
+    });
+
+    it("lists a merge commit's own changes against its first parent", async () => {
+        git(mine, "checkout", "-q", "-b", "side");
+        commit(mine, "side.txt", "side work");
+        git(mine, "checkout", "-q", "main");
+        commit(mine, "main.txt", "main work");
+        git(mine, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+        const head = git(mine, "rev-parse", "HEAD");
+        const parents = git(mine, "rev-list", "--parents", "-n", "1", head).split(" ").slice(1);
+        const { files } = await gitOps.readPushCommitFiles({ hash: head, parentHashes: parents });
+        expect(files).toEqual([{ path: "side.txt", status: "A" }]);
+    });
+
+    it("finds the lease ref through a fetch refspec that renames server branches", async () => {
+        git(collaborator, "checkout", "-q", "-b", "team/topic");
+        commit(collaborator, "topic.txt", "topic");
+        git(collaborator, "push", "-q", "origin", "team/topic");
+        git(
+            mine,
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/team/*:refs/remotes/origin/team-*",
+        );
+        git(mine, "fetch", "-q", "origin");
+        const state = await gitOps.readPushBranchState("main");
+        const target = await gitOps.readPushTarget(state!.mapping, {
+            remote: "origin",
+            remoteBranch: "team/topic",
+        });
+        // Git's own lookup takes the first refspec that maps the branch.
+        expect(target.trackingRef).toBe("refs/remotes/origin/team/topic");
+        expect(target.trackingOid).toBe(onServer("refs/heads/team/topic"));
+    });
+});
+
+describe("Push dialog pushes, with real Git and a bare origin", () => {
+    it("pushes the reviewed tip to the upstream", async () => {
+        const tip = commit(mine, "a.txt", "local");
+        await gitOps.pushToTarget({
+            branch: "main",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        });
+        expect(onServer("refs/heads/main")).toBe(tip);
+    });
+
+    it("publishes a branch without upstream under another name and makes it the upstream", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const tip = commit(mine, "feature.txt", "feature work");
+        await gitOps.pushToTarget({
+            branch: "feature",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "review/feature",
+            setUpstream: true,
+            tags: "none",
+        });
+        expect(onServer("refs/heads/review/feature")).toBe(tip);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "feature@{upstream}")).toBe(
+            "origin/review/feature",
+        );
+    });
+
+    it("pushes annotated tags of the pushed commits for Current branch and every tag for All", async () => {
+        const tip = commit(mine, "a.txt", "tagged");
+        git(mine, "tag", "-a", "-m", "release", "v1", tip);
+        git(mine, "tag", "light", tip);
+        git(mine, "checkout", "-q", "-b", "elsewhere");
+        const other = commit(mine, "other.txt", "elsewhere");
+        git(mine, "tag", "-a", "-m", "other", "v-other", other);
+        git(mine, "checkout", "-q", "main");
+        const request = {
+            branch: "main",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+        };
+        await gitOps.pushToTarget({ ...request, tags: "follow" });
+        expect(git(origin, "tag", "--list")).toBe("v1");
+        await gitOps.pushToTarget({ ...request, tags: "all" });
+        expect(git(origin, "tag", "--list").split("\n")).toEqual(["light", "v-other", "v1"]);
+    });
+
+    it("force-pushes with a lease on the remote-tracking tip while the server branch is still there", async () => {
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        const rewritten = git(mine, "rev-parse", "HEAD");
+        await gitOps.pushToTarget({
+            branch: "main",
+            expectedOid: rewritten,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+            forceWithLease: { expectedOid: lease },
+        });
+        expect(onServer("refs/heads/main")).toBe(rewritten);
+    });
+
+    it("refuses the force push once the server branch moved past the lease", async () => {
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        git(collaborator, "pull", "-q");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        const error = await gitOps
+            .pushToTarget({
+                branch: "main",
+                expectedOid: git(mine, "rev-parse", "HEAD"),
+                remote: "origin",
+                remoteBranch: "main",
+                setUpstream: false,
+                tags: "none",
+                forceWithLease: { expectedOid: lease },
+            })
+            .catch((failure: unknown) => failure);
+        expect(isStaleLeaseRejection(error)).toBe(true);
+        expect(onServer("refs/heads/main")).toBe(theirs);
+    });
+
+    it("pushes nothing once the branch moved past the reviewed tip", async () => {
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        commit(mine, "b.txt", "added after review");
+        await expect(
+            gitOps.pushToTarget({
+                branch: "main",
+                expectedOid: reviewed,
+                remote: "origin",
+                remoteBranch: "main",
+                setUpstream: false,
+                tags: "none",
+            }),
+        ).rejects.toBeInstanceOf(PushBranchMovedError);
+        expect(onServer("refs/heads/main")).toBe(
+            git(mine, "rev-parse", "refs/remotes/origin/main"),
+        );
+    });
+});
+
+describe("Push dialog host, with real Git and a bare origin", () => {
+    beforeEach(() => setPushDialogExtensionUri({} as never));
+
+    /** Opens the dialog the way an entry point does and returns its first state. */
+    async function open(options: { branch?: string; force?: boolean } = {}) {
+        const refresh = vi.fn(async () => undefined);
+        await openPushDialog({ gitOps, refresh, ...options });
+        const panel = ui.panels.at(-1)!;
+        await panel.receive({ type: "ready" });
+        return { panel, refresh, state: lastState(panel) };
+    }
+
+    function lastState(panel: (typeof ui.panels)[number]): PushDialogState {
+        const states = (panel.messages as PushDialogInbound[]).filter(
+            (message) => message.type === "state",
+        );
+        const last = states.at(-1);
+        if (last?.type !== "state") throw new Error("no state posted");
+        return last.state;
+    }
+
+    it("lists, shows files, pushes tags and closes, then refreshes", async () => {
+        const tip = commit(mine, "a.txt", "reviewed commit");
+        git(mine, "tag", "light", tip);
+        const { panel, refresh, state } = await open();
+        expect(state).toMatchObject({
+            branch: "main",
+            target: { remote: "origin", remoteBranch: "main", isNew: false },
+            setUpstream: false,
+        });
+        expect(state.commits.map((row) => row.subject)).toEqual(["reviewed commit"]);
+
+        await panel.receive({ type: "selectCommit", revision: state.revision, hash: tip });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "files",
+            revision: state.revision,
+            hash: tip,
+            files: [{ path: "a.txt", status: "A" }],
+            truncated: false,
+        });
+
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "all",
+            force: false,
+        });
+        expect(onServer("refs/heads/main")).toBe(tip);
+        expect(onServer("refs/tags/light")).toBe(tip);
+        expect(panel.disposed).toBe(true);
+        expect(refresh).toHaveBeenCalledOnce();
+        expect(ui.infos).toContain("Pushed main");
+    });
+
+    it("publishes a branch without upstream to an edited target and sets the upstream", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const tip = commit(mine, "feature.txt", "feature work");
+        const { panel, state } = await open();
+        expect(state).toMatchObject({
+            target: { remote: "origin", remoteBranch: "feature", isNew: true },
+            setUpstream: true,
+        });
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "topic/feature" });
+        const edited = lastState(panel);
+        expect(edited.revision).toBeGreaterThan(state.revision);
+        expect(edited.commits.map((row) => row.hash)).toEqual([tip]);
+        await panel.receive({
+            type: "push",
+            revision: edited.revision,
+            remote: "origin",
+            remoteBranch: "topic/feature",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/topic/feature")).toBe(tip);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "feature@{upstream}")).toBe(
+            "origin/topic/feature",
+        );
+    });
+
+    it("names the lease before forcing and keeps the dialog open when the remote moved", async () => {
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        git(collaborator, "pull", "-q");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
+        const { panel, state } = await open({ force: true });
+        expect(state.force).toBe(true);
+        ui.answer = "Force Push";
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: true,
+        });
+        expect(ui.questions).toEqual([
+            expect.stringContaining(
+                `Force push main to origin/main?\norigin/main will be set to ${git(mine, "rev-parse", "--short=8", "HEAD")} with --force-with-lease`,
+            ),
+        ]);
+        expect(ui.questions[0]).toContain(`no longer at ${lease.slice(0, 8)}`);
+        expect(onServer("refs/heads/main")).toBe(theirs);
+        expect(ui.errors).toEqual([
+            "origin/main moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
+        ]);
+        expect(panel.disposed).toBe(false);
+        expect(panel.messages.at(-1)).toEqual({ type: "error", message: ui.errors[0] });
+    });
+
+    it("pushes nothing when the force confirmation is dismissed", async () => {
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        const published = onServer("refs/heads/main");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        const { panel, state } = await open();
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: true,
+        });
+        expect(ui.questions).toHaveLength(1);
+        expect(onServer("refs/heads/main")).toBe(published);
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("reloads instead of pushing a branch that moved after the dialog read it", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        const moved = commit(mine, "b.txt", "committed meanwhile");
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/main")).not.toBe(moved);
+        const reloaded = (panel.messages as PushDialogInbound[]).at(-1);
+        expect(reloaded).toMatchObject({
+            type: "state",
+            error: "The branch or its push target changed since the dialog read them. Review the commits and push again.",
+        });
+        expect(lastState(panel).commits[0].hash).toBe(moved);
+    });
+
+    it("offers Rebase and Push when the upstream gained commits", async () => {
+        git(collaborator, "pull", "-q");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        commit(mine, "mine.txt", "my work");
+        const { panel, state } = await open();
+        ui.answer = "Rebase and Push";
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: false,
+        });
+        expect(ui.questions[0]).toContain(
+            "Push rejected because the remote branch contains commits",
+        );
+        expect(git(mine, "rev-parse", "HEAD^")).toBe(theirs);
+        expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
+        expect(panel.disposed).toBe(true);
+    });
+});

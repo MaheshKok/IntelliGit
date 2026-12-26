@@ -1,0 +1,53 @@
+# Push Dialog
+
+Push opens a dialog for the branch being pushed, as **Push…** (Ctrl+Shift+K /
+⇧⌘K) does in JetBrains IDEs. It opens from:
+
+- **Push** in the Changes toolbar, the Git log toolbar and the file context
+  menu (the checked-out branch),
+- **Push…** in a local branch's menu, or ⇧⌘K / Ctrl+Shift+K on a focused
+  branch row (that branch, checked out or not),
+- **Force Push…** in the Push button's menu (Force push starts checked),
+- **Commit and Push**, after the commit lands. Set
+  `intelligit.commitAndPush.showPushDialog` to `false` to push right after the
+  commit instead, as JetBrains' "Show Push dialog for Commit and Push" does.
+
+The dialog shows:
+
+- **Target**: `branch → remote : remote branch`. It points at the tracked
+  branch; without one at the same name on Git's push remote
+  (`branch.<name>.pushRemote`, `remote.pushDefault`), `origin` or the first
+  remote. A push remote configured apart from the upstream's remote wins, as it
+  does for `git push`. The remote branch is editable; **New** marks a branch the
+  remote is not known to have. A branch without an upstream starts tracking its
+  target (`--set-upstream`).
+- **Commits**: what the target's remote-tracking branch lacks
+  (`<tracking tip>..<branch>`), or for a target without one the commits on no
+  remote-tracking branch (the Git log's unpushed rule). Pages of 500, like the
+  Git log.
+- **Changed files** of the selected commit, against its first parent.
+- **Push tags**: *Current branch* sends the annotated tags reachable from the
+  pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
+- **Force push**: always `--force-with-lease=refs/heads/<remote branch>:<tip>`
+  with the remote-tracking tip the dialog read, never a plain `--force`. A
+  confirmation names the branch, the commit it sends, the server branch and the
+  lease. When the server branch moved since then, Git refuses and the dialog
+  says so. Force push is off for a new branch.
+
+The push sends exactly the branch tip the dialog listed: if the branch moved in
+the meantime, the dialog reloads instead of pushing. Errors read as for any
+push; a rejected fast-forward of the checked-out branch to its upstream offers
+**Rebase and Push**.
+
+Without a remote, Push hands over to **Publish Branch**.
+
+## Cost
+
+Nothing is read until the dialog opens. Opening it runs `for-each-ref`, `git
+remote` and one `git config` read for the branch, one `rev-parse` for the target
+and one bounded `git log` page; a different target repeats the last two and
+cancels reads still running. Changed files are read only for the selected
+commit (one `diff-tree`, bounded to 4 MB of output and 2,000 listed files).
+
+The keyboard shortcut stays inside IntelliGit's branch tree: VS Code binds
+Ctrl+Shift+K / ⇧⌘K to Delete Line in editors.

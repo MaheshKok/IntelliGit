@@ -93,7 +93,6 @@
     "Enter your GitLab Personal Access Token (requires read_repository scope)": "GitLabの個人アクセストークンを入力してください（read_repositoryスコープが必要です）",
     "Failed to initialize repository. Check folder permissions.": "リポジトリの初期化に失敗しました。フォルダのアクセス許可を確認してください。",
     "Fetching your GitHub repositories...": "GitHubリポジトリを取得しています...",
-    "Force push rewrites the remote branch history. Continue?": "強制プッシュはリモートブランチの履歴を書き換えます。続行しますか?",
     "Git repositories found.": "Gitリポジトリが見つかりました。",
     "GitLab authentication": "GitLab認証",
     "Graph": "グラフ",
@@ -1085,5 +1084,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "未完了の操作「{name}」は、IntelliGit ではもう破棄できず、完了することだけができます。コミットを作成せずに完了しますか?",
     "Its changes stay in your files.": "変更はファイルに残ります。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "メニューに表示されていた '{seen}' ではなく、現在は '{current}' がチェックアウトされているため、何も変更しませんでした。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。",
+    "Check out a branch before pushing; HEAD is detached.": "プッシュする前にブランチをチェックアウトしてください。HEAD がブランチから切り離されています。",
+    "Push Commits to {repository}": "{repository} にコミットをプッシュ",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "{target} はリモートに存在することがわかっていないため、強制プッシュで上書きするものがありません。",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "ダイアログが読み取った後にブランチまたはプッシュ先が変更されました。コミットを確認して、もう一度プッシュしてください。",
+    "Force push {branch} to {target}?": "{branch} を {target} に強制プッシュしますか?",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} は --force-with-lease で {commit} に設定されます。{target} が IntelliGit の読み取ったコミット {lease} から移動している場合、Git はプッシュを拒否します。そうでない場合、{branch} に含まれないそのブランチ上のコミットは破棄されます。",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "IntelliGit が読み取った後に {target} がサーバー上で移動したため、強制プッシュしませんでした。先に新しいコミットをフェッチして確認してください。"
 }

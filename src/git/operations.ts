@@ -38,6 +38,21 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
 import {
+    pushToTarget,
+    readCheckedOutBranch,
+    readOutgoingCommits,
+    readPushBranchState,
+    readPushCommitFiles,
+    readPushTarget,
+    type OutgoingCommitPage,
+    type PushBranchState,
+    type PushCommitFiles,
+    type PushServerBranch,
+    type PushTargetState,
+    type PushToTargetRequest,
+} from "./pushDialog";
+import type { BranchMappingConfig } from "./serverBranchMapping";
+import {
     readCommitGraphState,
     readCommitsByObjectId,
     readRangeLog,
@@ -982,6 +997,41 @@ export class GitOps {
     /** Reads the listed commits in the listed order. */
     getCommitsByObjectId(ids: readonly string[], signal?: AbortSignal): Promise<Commit[]> {
         return readCommitsByObjectId(this.executor, ids, signal);
+    }
+    /** Reads the checked-out local branch, `undefined` for a detached HEAD. */
+    readCheckedOutBranch(): Promise<string | undefined> {
+        return readCheckedOutBranch(this.executor);
+    }
+    /** Reads what the Push dialog shows about a local branch; `undefined` when it has no commit. */
+    readPushBranchState(branch: string): Promise<PushBranchState | undefined> {
+        return readPushBranchState(this.executor, branch);
+    }
+    /** Resolves a push target's remote-tracking tip through the remote's fetch refspecs. */
+    readPushTarget(
+        mapping: BranchMappingConfig,
+        target: PushServerBranch,
+    ): Promise<PushTargetState> {
+        return readPushTarget(this.executor, mapping, target);
+    }
+    /** Reads one page of the commits a push of `branchOid` would send. */
+    readOutgoingCommits(
+        branchOid: string,
+        trackingOid: string | undefined,
+        skip: number,
+        options?: { pageSize?: number; signal?: AbortSignal },
+    ): Promise<OutgoingCommitPage> {
+        return readOutgoingCommits(this.executor, branchOid, trackingOid, skip, options);
+    }
+    /** Lists the files one outgoing commit changes against its first parent. */
+    readPushCommitFiles(
+        commit: Pick<Commit, "hash" | "parentHashes">,
+        signal?: AbortSignal,
+    ): Promise<PushCommitFiles> {
+        return readPushCommitFiles(this.executor, commit, signal);
+    }
+    /** Pushes a branch to a target while it still points at the commit the user reviewed. */
+    pushToTarget(request: PushToTargetRequest): Promise<string> {
+        return pushToTarget(this.executor, request);
     }
     /** Lists the commits unique to each side of `left...right` in one walk. */
     getSymmetricDifference(

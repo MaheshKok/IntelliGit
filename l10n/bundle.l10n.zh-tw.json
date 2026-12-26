@@ -93,7 +93,6 @@
     "Enter your GitLab Personal Access Token (requires read_repository scope)": "請輸入您的 GitLab 個人存取權令牌（需要 read_repository 權限）",
     "Failed to initialize repository. Check folder permissions.": "初始化儲存庫失敗。請檢查資料夾權限。",
     "Fetching your GitHub repositories...": "正在獲取您的 GitHub 程式碼庫…",
-    "Force push rewrites the remote branch history. Continue?": "強制推送會重寫遠端分支的歷史記錄。是否繼續？",
     "Git repositories found.": "已找到 Git 倉庫。",
     "GitLab authentication": "GitLab 身份驗證",
     "Graph": "圖形",
@@ -1085,5 +1084,12 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已無法捨棄未完成的操作「{name}」，只能完成它。要在不建立提交的情況下完成嗎?",
     "Its changes stay in your files.": "其變更會保留在你的檔案中。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "目前檢出的是「{current}」，而不是選單中顯示的「{seen}」，因此未做任何變更。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在「{seen}」上開始的，但目前檢出的是「{current}」，因此未拉取任何內容。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在「{seen}」上開始的，但目前檢出的是「{current}」，因此未拉取任何內容。",
+    "Check out a branch before pushing; HEAD is detached.": "推送前請簽出一個分支；HEAD 目前處於分離狀態。",
+    "Push Commits to {repository}": "將提交推送到 {repository}",
+    "{target} is not known to exist on the remote, so there is nothing to force-push over.": "無法確定 {target} 是否存在於遠端儲存庫，因此沒有可被強制推送覆寫的內容。",
+    "The branch or its push target changed since the dialog read them. Review the commits and push again.": "自對話方塊讀取以來，分支或其推送目標已變更。請檢查提交後重新推送。",
+    "Force push {branch} to {target}?": "要將 {branch} 強制推送到 {target} 嗎？",
+    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "將使用 --force-with-lease 把 {target} 設定為 {commit}。如果 {target} 已不在 IntelliGit 讀取到的提交 {lease}，Git 會拒絕推送；否則其中 {branch} 不包含的提交將被捨棄。",
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "自 IntelliGit 讀取以來，{target} 已在伺服器上移動，因此未執行強制推送。請先擷取並檢查新的提交。"
 }
