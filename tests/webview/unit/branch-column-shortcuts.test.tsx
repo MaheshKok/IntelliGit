@@ -51,13 +51,13 @@ const BRANCHES: Branch[] = [
     branch({ name: "origin/feature", isRemote: true, remote: "origin" }),
 ];
 
-function renderColumn() {
+function renderColumn(branches: Branch[] = BRANCHES) {
     const onBranchAction = vi.fn();
     const onCompareWithCurrent = vi.fn();
     const onDeleteBranches = vi.fn();
     const mounted = mount(
         <BranchColumn
-            branches={BRANCHES}
+            branches={branches}
             selectedBranch={null}
             onSelectBranch={vi.fn()}
             onBranchAction={onBranchAction}
@@ -93,8 +93,8 @@ describe("BranchColumn shortcuts", () => {
         press(row(container, "feature", false), { key: "Delete" });
 
         expect(onBranchAction.mock.calls).toEqual([
-            ["renameBranch", expect.objectContaining({ name: "feature", isRemote: false })],
-            ["deleteBranch", expect.objectContaining({ name: "feature", isRemote: false })],
+            ["renameBranch", expect.objectContaining({ name: "feature", isRemote: false }), "main"],
+            ["deleteBranch", expect.objectContaining({ name: "feature", isRemote: false }), "main"],
         ]);
         unmount(root, container);
     });
@@ -110,7 +110,7 @@ describe("BranchColumn shortcuts", () => {
         });
 
         expect(onBranchAction.mock.calls).toEqual([
-            ["pushBranch", expect.objectContaining({ name: "feature", isRemote: false })],
+            ["pushBranch", expect.objectContaining({ name: "feature", isRemote: false }), "main"],
         ]);
         unmount(root, container);
     });
@@ -122,8 +122,16 @@ describe("BranchColumn shortcuts", () => {
         press(row(container, "origin/feature", false), { key: "F2" });
 
         expect(onBranchAction.mock.calls).toEqual([
-            ["deleteBranch", expect.objectContaining({ name: "origin/feature", isRemote: true })],
-            ["renameBranch", expect.objectContaining({ name: "origin/feature", isRemote: false })],
+            [
+                "deleteBranch",
+                expect.objectContaining({ name: "origin/feature", isRemote: true }),
+                "main",
+            ],
+            [
+                "renameBranch",
+                expect.objectContaining({ name: "origin/feature", isRemote: false }),
+                "main",
+            ],
         ]);
         unmount(root, container);
     });
@@ -270,6 +278,7 @@ describe("BranchColumn tracked-branch submenu", () => {
             expect(onBranchAction).toHaveBeenCalledWith(
                 "deleteBranch",
                 expect.objectContaining({ name: "origin/feature", isRemote: true }),
+                "main",
             );
             unmount(root, container);
         } finally {
@@ -329,6 +338,72 @@ describe("BranchColumn Compare with Current", () => {
                 expect.objectContaining({ name: "origin/main", isRemote: true }),
             );
             expect(onBranchAction).not.toHaveBeenCalled();
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+// The host refuses these actions once another branch is checked out than the one the menu named.
+describe("BranchColumn actions on the current branch (#591)", () => {
+    function openMenu(target: HTMLElement): void {
+        press(target, { key: "ContextMenu" });
+        act(() => {
+            vi.runAllTimers();
+        });
+    }
+
+    function click(label: string, which: "first" | "last" = "first"): void {
+        const rows = menuRows().filter((item) => item.textContent === label);
+        const target = which === "first" ? rows[0] : rows.at(-1);
+        expect(target, `menu row ${label}`).toBeTruthy();
+        act(() => {
+            target?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        });
+    }
+
+    it("sends the current branch the menu named, also from the Tracked Branch submenu", () => {
+        vi.useFakeTimers();
+        try {
+            const { root, container, onBranchAction } = renderColumn();
+            openMenu(row(container, "other", false));
+            click("Merge 'other' into 'main'");
+            openMenu(row(container, "origin/feature", true));
+            click("Pull into 'main' Using Rebase");
+            openMenu(row(container, "feature", false));
+            click("Tracked Branch 'origin/feature'");
+            click("Rebase 'main' onto 'origin/feature'", "last");
+
+            const remote = expect.objectContaining({ name: "origin/feature", isRemote: true });
+            expect(onBranchAction.mock.calls).toEqual([
+                [
+                    "mergeIntoCurrent",
+                    expect.objectContaining({ name: "other", isRemote: false }),
+                    "main",
+                ],
+                ["pullIntoCurrentWithRebase", remote, "main"],
+                ["rebaseCurrentOnto", remote, "main"],
+            ]);
+            unmount(root, container);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("sends no branch name when the menu named a detached HEAD", () => {
+        vi.useFakeTimers();
+        try {
+            const detached = BRANCHES.map((item) => ({ ...item, isCurrent: false }));
+            const { root, container, onBranchAction } = renderColumn(detached);
+            openMenu(row(container, "origin/feature", true));
+            click("Pull into 'HEAD' Using Merge");
+
+            expect(onBranchAction).toHaveBeenCalledExactlyOnceWith(
+                "pullIntoCurrentWithMerge",
+                expect.objectContaining({ name: "origin/feature", isRemote: true }),
+                "",
+            );
             unmount(root, container);
         } finally {
             vi.useRealTimers();

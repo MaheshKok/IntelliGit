@@ -41,9 +41,13 @@ interface Props {
     onSelectBranch: (name: string | null) => void;
     /**
      * Receives the branch's kind, since a local branch may share a remote branch's short name, and
-     * the commit its row showed.
+     * the commit its row showed, and the current branch the menu named, empty for a detached HEAD.
      */
-    onBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    onBranchAction: (
+        action: BranchAction,
+        branch: BranchActionTarget,
+        seenCurrentBranch: string,
+    ) => void;
     /** "Compare with Current" is a graph view, so it goes to the graph host, not to a command. */
     onCompareWithCurrent: (branch: BranchRef) => void;
     onDeleteBranches?: (branches: Branch[]) => void;
@@ -270,6 +274,14 @@ export function BranchColumn({
 
     const actualCurrent = useMemo(() => branches.find((b) => b.isCurrent), [branches]);
     const currentBranchName = actualCurrent?.name ?? "HEAD";
+    // The menus name the current branch, and the host refuses their action once another branch is
+    // checked out.
+    const seenCurrentBranch = actualCurrent?.name ?? "";
+    const runBranchAction = useCallback(
+        (action: BranchAction, branch: BranchActionTarget): void =>
+            onBranchAction(action, branch, seenCurrentBranch),
+        [onBranchAction, seenCurrentBranch],
+    );
 
     const filteredBranches = useMemo(() => {
         if (!filterNeedle) return branches;
@@ -405,7 +417,7 @@ export function BranchColumn({
             }
             const run = (menuAction: BranchMenuAction, branch: BranchActionTarget): void => {
                 if (isBranchViewAction(menuAction)) onCompareWithCurrent(branch);
-                else onBranchAction(menuAction, branch);
+                else runBranchAction(menuAction, branch);
             };
             const upstreamAction = parseUpstreamBranchAction(action);
             if (upstreamAction) {
@@ -417,7 +429,7 @@ export function BranchColumn({
                 run(action, contextMenu.branch);
             }
         },
-        [contextMenu, getUpstream, onBranchAction, onCompareWithCurrent, onDeleteBranches],
+        [contextMenu, getUpstream, runBranchAction, onCompareWithCurrent, onDeleteBranches],
     );
 
     const handlePanelKeyDown = useBranchRowKeyboard({
@@ -426,7 +438,7 @@ export function BranchColumn({
         currentBranchName,
         getBulkBranches,
         getUpstream,
-        onBranchAction,
+        onBranchAction: runBranchAction,
         onDeleteBranches,
         openBranchContextMenuFromRow,
     });

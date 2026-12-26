@@ -1074,5 +1074,6 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "Pour jeter ses changements à la place, annulez et exécutez la commande « Abandonner l'action d'historique non validée ».",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "Voici ce qui a bloqué : la branche actuelle n'est plus sur le commit {commit}, où cela a commencé. Si vous avez seulement changé de branche, annulez, revenez sur la précédente et réessayez.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ne peut plus abandonner l'action inachevée « {name} », seulement la terminer. La terminer sans créer de commit ?",
-    "Its changes stay in your files.": "Ses modifications restent dans vos fichiers."
+    "Its changes stay in your files.": "Ses modifications restent dans vos fichiers.",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "« {current} » est maintenant extrait, et non « {seen} » comme l’indiquait le menu ; rien n’a été modifié."
 }

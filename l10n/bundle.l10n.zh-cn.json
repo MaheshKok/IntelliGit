@@ -1074,5 +1074,6 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "如要放弃其更改，请取消并运行命令“放弃未提交的历史操作”。",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "停止原因：当前分支已不在此操作开始时的提交 {commit} 上。如果只是切换到了其他分支，请取消，切换回去后重试。",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已无法放弃未完成的操作“{name}”，只能完成它。要在不创建提交的情况下完成吗?",
-    "Its changes stay in your files.": "其更改会保留在你的文件中。"
+    "Its changes stay in your files.": "其更改会保留在你的文件中。",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "当前检出的是“{current}”，而不是菜单中显示的“{seen}”，因此未做任何更改。"
 }

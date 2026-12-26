@@ -201,17 +201,20 @@ export function registerRepositoryViewEvents(
      *
      * Only the name, the kind and the commit the row showed are passed on: the command looks the branch up in Git before it
      * acts and reports one that is missing. The kind keeps a local branch named like a remote
-     * branch (`origin/main`) apart from it.
+     * branch (`origin/main`) apart from it. The current branch the menu showed goes along, so an
+     * action on the current branch refuses once another one is checked out.
      */
     const forwardBranchAction = ({
         action,
         branchName,
         isRemote,
         seenHash,
+        seenCurrentBranch,
     }: BranchActionRequest): void => {
         void vscode.commands
             .executeCommand(`intelligit.${action}`, {
                 branch: { name: branchName, isRemote, seenHash },
+                seenCurrentBranch,
                 repositoryRoot: getRepoRoot(),
             })
             .then(undefined, (error) => {

@@ -450,6 +450,12 @@ describe("registerRepositoryViewEvents branch actions", () => {
             branchName: "origin/feature",
             isRemote: false,
         });
+        branchAction.fire({
+            action: "mergeIntoCurrent",
+            branchName: "origin/feature",
+            isRemote: true,
+            seenCurrentBranch: "main",
+        });
         await Promise.resolve();
 
         deleteBranches.fire([{ ...remote }]);
@@ -464,6 +470,15 @@ describe("registerRepositoryViewEvents branch actions", () => {
             [
                 "intelligit.renameBranch",
                 { branch: { name: "origin/feature", isRemote: false }, repositoryRoot: "/repo" },
+            ],
+            // With the current branch the menu named, which the merge checks under the lock.
+            [
+                "intelligit.mergeIntoCurrent",
+                {
+                    branch: { name: "origin/feature", isRemote: true },
+                    seenCurrentBranch: "main",
+                    repositoryRoot: "/repo",
+                },
             ],
             ["intelligit.deleteBranches", { branches: [remote], repositoryRoot: "/repo" }],
         ]);

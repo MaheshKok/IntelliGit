@@ -446,4 +446,31 @@ describe("runPullIntoCurrent", () => {
         await runPullIntoCurrent(deps, FEATURE, "merge");
         expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
     });
+
+    it("pulls only into the current branch the menu named, and says so when it is gone", async () => {
+        const { gitOps, deps } = makeDeps();
+        await runPullIntoCurrent(deps, ORIGIN_NEW, "merge", "main");
+        const source = {
+            kind: "remoteBranch",
+            remote: "origin",
+            branch: "fresh/work",
+            into: "main",
+        };
+        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledExactlyOnceWith(source);
+        expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ source }),
+        );
+
+        vi.clearAllMocks();
+        gitOps.preparePullWithLocalChanges.mockResolvedValueOnce({
+            kind: "refused",
+            reason: "context-changed",
+        } as never);
+        await runPullIntoCurrent(deps, ORIGIN_NEW, "merge", "main");
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledExactlyOnceWith(
+            "The repository, branch, upstream, or HEAD changed. Review the selected repository and start Pull again.",
+        );
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
 });

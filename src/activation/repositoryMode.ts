@@ -1173,12 +1173,15 @@ export async function activateRepositoryMode(
                     );
                 }
             }),
-            undocked.onBranchAction(({ action, branchName, isRemote, seenHash }) => {
-                // Only what the row showed: the command looks the branch up in Git and reports a
-                // missing one.
+            undocked.onBranchAction((request) => {
+                const { action, branchName, isRemote, seenHash, seenCurrentBranch } = request;
+                // Only what the row and its menu showed: the command looks the branch up in Git and
+                // reports a missing one, and an action on the current branch refuses once another
+                // one is checked out.
                 void vscode.commands
                     .executeCommand(`intelligit.${action}`, {
                         branch: { name: branchName, isRemote, seenHash },
+                        seenCurrentBranch,
                         repositoryRoot: getUndockedSelectedRepositoryRoot(),
                     })
                     .then(undefined, (error) => {

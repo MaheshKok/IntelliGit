@@ -106,7 +106,11 @@ export interface UndockedLayoutProps {
     handleFilterText: (text: string) => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
-    handleBranchAction: (action: BranchAction, branch: BranchActionTarget) => void;
+    handleBranchAction: (
+        action: BranchAction,
+        branch: BranchActionTarget,
+        seenCurrentBranch: string,
+    ) => void;
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
