@@ -850,6 +850,8 @@ describe("NativeCommitInputBridge", () => {
             await flushResolve();
             current.tick();
 
+            expect(onNativeChange.mock.calls).toEqual([[path.join(real, "app"), ""]]);
+
             current.setFromPanel(path.join(real, "app"), "typed in the panel");
 
             expect(repository.inputBox.value).toBe("typed in the panel");
@@ -862,6 +864,41 @@ describe("NativeCommitInputBridge", () => {
             expect(onNativeChange.mock.calls).toEqual([
                 [path.join(real, "app"), "typed in the box"],
             ]);
+        } finally {
+            await removeScratchDirectories(scratch);
+        }
+    });
+
+    it("detaches only its own root after a link to another one took its place", async () => {
+        const scratch = await fs.realpath(
+            await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-replaced-box-")),
+        );
+        try {
+            const kept = path.join(scratch, "kept");
+            const replaced = path.join(scratch, "replaced");
+            await fs.mkdir(kept);
+            await fs.mkdir(replaced);
+            const keptRepository = makeRepository(kept);
+            api = { repositories: [keptRepository, makeRepository(replaced)] };
+            const current = makeBridge();
+            current.attach(kept);
+            current.attach(replaced);
+            await flushResolve();
+            current.tick();
+
+            await fs.rmdir(replaced);
+            await fs.symlink(kept, replaced, "junction");
+            await discoverGitRepositories([replaced], {
+                maxDepth: 0,
+                resolveGitRepository: async () => null,
+            });
+            api.repositories = [keptRepository];
+            current.detach(replaced);
+
+            current.setFromPanel(kept, "still mirrored");
+            expect(keptRepository.inputBox.value).toBe("still mirrored");
+            current.setFromPanel(replaced, "no longer mirrored");
+            expect(recordFor(replaced)).toEqual({ base: "", pending: false });
         } finally {
             await removeScratchDirectories(scratch);
         }

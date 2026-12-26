@@ -370,6 +370,7 @@ describe("RefreshService in a workspace opened through a link", () => {
             state: { listener: (() => unknown) | undefined; dispose: ReturnType<typeof vi.fn> };
             deps: RefreshServiceDeps;
             close: () => void;
+            open: (repository: unknown) => void;
             discover: (folder: string) => Promise<unknown>;
             scratch: string;
         }) => Promise<void>,
@@ -397,10 +398,15 @@ describe("RefreshService in a workspace opened through a link", () => {
             },
         };
         let closed: ((repository: unknown) => void) | undefined;
+        let open: ((repository: unknown) => void) | undefined;
         vi.mocked(vscode.extensions.getExtension).mockReturnValue({
             activate: async () => ({
                 getAPI: () => ({
                     repositories: [repository],
+                    onDidOpenRepository: (listener: (repository: unknown) => void) => {
+                        open = listener;
+                        return { dispose: () => undefined };
+                    },
                     onDidCloseRepository: (listener: (repository: unknown) => void) => {
                         closed = listener;
                         return { dispose: () => undefined };
@@ -412,7 +418,14 @@ describe("RefreshService in a workspace opened through a link", () => {
         try {
             service.registerFileWatchers();
             await vi.waitFor(() => expect(closed).toBeDefined());
-            await body({ state, deps, close: () => closed?.(repository), discover, scratch });
+            await body({
+                state,
+                deps,
+                close: () => closed?.(repository),
+                open: (next) => open?.(next),
+                discover,
+                scratch,
+            });
         } finally {
             service.dispose();
             vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
@@ -437,6 +450,29 @@ describe("RefreshService in a workspace opened through a link", () => {
             close();
 
             expect(state.dispose).toHaveBeenCalledOnce();
+        });
+    });
+
+    it("listens again after the link led elsewhere while the repository closed", async () => {
+        await withLinkedRepository(async ({ state, close, open, discover, scratch }) => {
+            const opened = path.join(scratch, "opened");
+            const other = path.join(scratch, "other");
+            await fs.mkdir(other);
+            await fs.unlink(opened);
+            await fs.symlink(other, opened, "junction");
+            await discover(opened);
+
+            close();
+
+            expect(state.dispose).toHaveBeenCalledOnce();
+
+            await fs.unlink(opened);
+            await fs.symlink(path.join(scratch, "real"), opened, "junction");
+            await discover(opened);
+            const onDidChangeState = vi.fn(() => ({ dispose: () => undefined }));
+            open({ rootUri: { fsPath: path.join(opened, "app") }, onDidChangeState });
+
+            expect(onDidChangeState).toHaveBeenCalledOnce();
         });
     });
 });

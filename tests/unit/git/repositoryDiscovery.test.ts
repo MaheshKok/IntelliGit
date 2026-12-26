@@ -431,4 +431,49 @@ describe("discoverGitRepositories", () => {
         await discoverGitRepositories([opened], options);
         expect(realSpelling(path.join(opened, "a.ts"))).toBe(path.join(real, "a.ts"));
     });
+
+    it("forgets a link once a folder above it is opened instead", async () => {
+        const workspace = await makeTempWorkspace();
+        const old = path.join(await makeTempWorkspace(), "old");
+        const sub = path.join(workspace, "sub");
+        await fs.mkdir(old);
+        await fs.symlink(old, sub, "junction");
+        const options = { maxDepth: 0, resolveGitRepository: resolverFor([]) };
+        await discoverGitRepositories([sub], options);
+        expect(realSpelling(path.join(sub, "a.ts"))).toBe(path.join(old, "a.ts"));
+
+        await fs.unlink(sub);
+        await fs.mkdir(sub);
+        await discoverGitRepositories([workspace], options);
+
+        expect(realSpelling(path.join(sub, "a.ts"))).toBe(path.join(sub, "a.ts"));
+    });
+
+    it("keeps the links of the newer scan when an older one ends last", async () => {
+        const parent = await makeTempWorkspace();
+        const real = path.join(parent, "real");
+        const older = path.join(parent, "older");
+        const newer = path.join(parent, "newer");
+        await fs.mkdir(real);
+        await fs.symlink(real, older, "junction");
+        await fs.symlink(real, newer, "junction");
+        let release!: () => void;
+        const held = new Promise<null>((resolve) => (release = () => resolve(null)));
+        const heldResolver = vi.fn(() => held);
+        const olderScan = discoverGitRepositories([older], {
+            maxDepth: 0,
+            resolveGitRepository: heldResolver,
+        });
+        await vi.waitFor(() => expect(heldResolver).toHaveBeenCalled());
+
+        await discoverGitRepositories([newer], {
+            maxDepth: 0,
+            resolveGitRepository: resolverFor([]),
+        });
+        release();
+        await olderScan;
+
+        expect(realSpelling(path.join(newer, "a.ts"))).toBe(path.join(real, "a.ts"));
+        expect(realSpelling(path.join(older, "a.ts"))).toBe(path.join(older, "a.ts"));
+    });
 });
