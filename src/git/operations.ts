@@ -954,9 +954,13 @@ export class GitOps {
      * Loads commit metadata and changed-file stats for a commit hash.
      *
      * Name/status output is authoritative for file presence, while numstat augments additions and
-     * deletions; numstat failures are downgraded to warnings so details still render.
+     * deletions; numstat failures are downgraded to warnings so details still render. The user is
+     * not warned once `isCurrent` says that nobody waits for these details any more.
      */
-    async getCommitDetail(hash: string): Promise<CommitDetail> {
+    async getCommitDetail(
+        hash: string,
+        isCurrent: () => boolean = () => true,
+    ): Promise<CommitDetail> {
         const info = await this.executor.run([
             "show",
             `--format=${COMMIT_DETAIL_FORMAT}`,
@@ -1033,9 +1037,11 @@ export class GitOps {
                 }
             }
         } catch (err) {
-            logGitOpsWarning("Failed to get commit numstat", err, {
-                userWarningMessage: commitStatsUnavailableMessage(),
-            });
+            logGitOpsWarning(
+                "Failed to get commit numstat",
+                err,
+                isCurrent() ? { userWarningMessage: commitStatsUnavailableMessage() } : undefined,
+            );
         }
         return parseCommitDetail(info, hash, Array.from(filesByPath.values()));
     }

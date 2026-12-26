@@ -117,6 +117,8 @@ export interface RepositoryViewEventDeps {
     commitPanel: CommitPanelViewProvider;
     commitInfo: CommitInfoViewProvider;
     getRepoRoot: () => string;
+    /** Raised whenever another repository becomes the active one, also on the way back. */
+    getRepositoryChangeSeq: () => number;
     getCurrentBranches: () => Branch[];
     getCurrentWorktrees: () => GitWorktree[];
     refreshService: () => RefreshService;
@@ -152,6 +154,7 @@ export function registerRepositoryViewEvents(
         commitPanel,
         commitInfo,
         getRepoRoot,
+        getRepositoryChangeSeq,
         getCurrentBranches,
         getCurrentWorktrees,
         refreshService,
@@ -163,21 +166,26 @@ export function registerRepositoryViewEvents(
      * Loads one commit detail and fans it out to every docked repository view.
      *
      * A sequence counter drops stale async responses so rapid selection changes do
-     * not show details for a previously selected commit. Every commit list receives the detail,
+     * not show details for a previously selected commit, and a change of the repository drops
+     * them too (#574). Every commit list receives the detail,
      * so each graph can ring the row whose changed files the details show (#226).
      */
     const loadCommitDetail = async (hash: string): Promise<void> => {
         const requestId = ++commitDetailRequestSeq;
+        const changeSeq = getRepositoryChangeSeq();
+        const isCurrent = (): boolean =>
+            requestId === commitDetailRequestSeq && changeSeq === getRepositoryChangeSeq();
         try {
-            const detail = await gitOps.getCommitDetail(hash);
-            if (requestId === commitDetailRequestSeq) {
+            // Bound to one repository: the details take several Git commands.
+            const detail = await gitOps.deriveFor(getRepoRoot()).getCommitDetail(hash, isCurrent);
+            if (isCurrent()) {
                 commitGraph.setCommitDetail(detail);
                 sidebarGraph.setCommitDetail(detail);
                 commitPanel.setCommitDetail(detail);
                 commitInfo.setCommitDetail(detail);
             }
         } catch (err) {
-            if (requestId !== commitDetailRequestSeq) return;
+            if (!isCurrent()) return;
             const msg = getErrorMessage(err);
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Failed to load commit: {message}", { message: msg }),
