@@ -1,0 +1,331 @@
+// Git reads and the push behind the Push dialog: where a local branch pushes to, the commits the
+// target lacks, the files one of them changes, and a push bound to what the dialog showed.
+
+import type { Commit } from "../types";
+import { getErrorMessage } from "../utils/errors";
+import {
+    assertValidBranchName,
+    assertValidRemoteName,
+    isValidBranchName,
+    isValidRemoteName,
+} from "../utils/gitRefs";
+import { readRangeLog, resolveCommitObjectId } from "./commitRange";
+import type { GitExecutor } from "./executor";
+import {
+    COMMIT_LOG_FORMAT,
+    parseCommitLog,
+    parseCommitNameStatus,
+    type CommitNameStatusRecord,
+} from "./parsers";
+import type { PushTagMode } from "./pushTypes";
+import {
+    findTrackingRefOfServerBranch,
+    readBranchMappingConfig,
+    type BranchMappingConfig,
+} from "./serverBranchMapping";
+
+/** Commits the dialog lists per page: the commit graph's page size. */
+const PUSH_COMMIT_PAGE_SIZE = 500;
+/** Most changed files the dialog lists for one commit. */
+const PUSH_COMMIT_FILE_LIMIT = 2000;
+/** Bounds the file read of one commit, so a commit that touches every file cannot stall the host. */
+const PUSH_COMMIT_FILES_MAX_BYTES = 4 * 1024 * 1024;
+
+const HEADS = "refs/heads/";
+const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const BRANCH_FORMAT = [
+    "%(refname)",
+    "%(objectname)",
+    "%(upstream:remotename)",
+    "%(upstream:remoteref)",
+    "%(push:remotename)",
+    "%(push:remoteref)",
+].join("%00");
+
+/** A branch on a server: the remote and the branch name there. */
+export interface PushServerBranch {
+    readonly remote: string;
+    readonly remoteBranch: string;
+}
+
+/** What the Push dialog knows about the local branch it pushes, read when it opens. */
+export interface PushBranchState {
+    readonly branch: string;
+    /** The branch tip the dialog lists commits for; a push is refused once the branch moved. */
+    readonly oid: string;
+    /** Configured remotes IntelliGit passes to Git. */
+    readonly remotes: readonly string[];
+    /** The server branch the local branch tracks, when it tracks one on a configured remote. */
+    readonly upstream?: PushServerBranch;
+    /** Where the dialog points first; absent only without a remote. */
+    readonly defaultTarget?: PushServerBranch;
+    /** Fetch refspecs, which name the remote-tracking ref of each server branch. */
+    readonly mapping: BranchMappingConfig;
+}
+
+/** A push target and the remote-tracking tip IntelliGit read for it. */
+export interface PushTargetState extends PushServerBranch {
+    /** The remote-tracking ref fetch keeps for the server branch, when a fetch refspec maps it. */
+    readonly trackingRef?: string;
+    /** The commit that ref pointed at when IntelliGit read it; absent when it does not exist. */
+    readonly trackingOid?: string;
+}
+
+/** One page of the commits a push would send. */
+export interface OutgoingCommitPage {
+    readonly commits: Commit[];
+    readonly hasMore: boolean;
+}
+
+/** The files one commit changes, against its first parent. */
+export interface PushCommitFiles {
+    readonly files: CommitNameStatusRecord[];
+    /** True when the commit changes more files than the dialog lists. */
+    readonly truncated: boolean;
+}
+
+/** A push of one local branch to one server branch. */
+export interface PushToTargetRequest extends PushServerBranch {
+    readonly branch: string;
+    /** The branch tip the user reviewed; the push is refused once the branch points elsewhere. */
+    readonly expectedOid: string;
+    /** Makes the server branch the local branch's upstream (`--set-upstream`). */
+    readonly setUpstream: boolean;
+    readonly tags: PushTagMode;
+    /**
+     * Overwrites the server branch, but only while it is still at `expectedOid`: the
+     * remote-tracking tip IntelliGit read. Never a plain `--force`.
+     */
+    readonly forceWithLease?: { readonly expectedOid: string };
+}
+
+/** The local branch no longer points at the commit the dialog listed commits for. */
+export class PushBranchMovedError extends Error {
+    /** Names the branch that moved. */
+    constructor(branch: string) {
+        super(`Branch ${branch} moved since its commits were read.`);
+        this.name = "PushBranchMovedError";
+    }
+}
+
+/** The checked-out local branch, or `undefined` for a detached HEAD. */
+export async function readCheckedOutBranch(
+    executor: Pick<GitExecutor, "runBinary">,
+): Promise<string | undefined> {
+    const result = await executor.runBinary(["symbolic-ref", "--quiet", "HEAD"], {
+        expectedExitCodes: [0, 1],
+    });
+    const ref = result.stdout.toString("utf8").trim();
+    if (result.exitCode !== 0 || !ref.startsWith(HEADS)) return undefined;
+    return ref.slice(HEADS.length);
+}
+
+/**
+ * Reads the branch tip, its upstream, Git's push remote and the remotes in three Git calls, or
+ * `undefined` when the branch has no commit (unborn or deleted).
+ *
+ * The dialog points at the tracked branch, or without one at the same name on Git's push remote
+ * (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`), `origin` or the
+ * first remote. A push remote configured apart from the upstream's remote wins, as it does for
+ * `git push`.
+ */
+export async function readPushBranchState(
+    executor: Pick<GitExecutor, "runBinary">,
+    branch: string,
+): Promise<PushBranchState | undefined> {
+    assertValidBranchName(branch);
+    const ref = `${HEADS}${branch}`;
+    const [refs, remoteList, mapping] = await Promise.all([
+        executor.runBinary(["for-each-ref", `--format=${BRANCH_FORMAT}`, ref]),
+        executor.runBinary(["remote"]),
+        readBranchMappingConfig(executor),
+    ]);
+    // The pattern also matches refs below `ref`, so only the exact row counts.
+    const row = refs.stdout
+        .toString("utf8")
+        .split("\n")
+        .map((line) => line.split("\0"))
+        .find((fields) => fields[0] === ref);
+    if (!row) return undefined;
+    if (row.length !== 6 || !FULL_OID.test(row[1])) {
+        throw new Error("Unexpected git for-each-ref output for a push.");
+    }
+    const [, oid, upstreamRemote, upstreamRef, pushRemote, pushRef] = row;
+    const remotes = remoteList.stdout
+        .toString("utf8")
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter(isValidRemoteName);
+    const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
+    const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
+    let defaultTarget: PushServerBranch | undefined;
+    if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
+        defaultTarget = toServerBranch(pushRemote, pushRef, remotes) ?? {
+            remote: configuredPushRemote,
+            remoteBranch: branch,
+        };
+    } else if (upstream) {
+        defaultTarget = upstream;
+    } else {
+        const remote = configuredPushRemote ?? (remotes.includes("origin") ? "origin" : remotes[0]);
+        if (remote) defaultTarget = { remote, remoteBranch: branch };
+    }
+    return {
+        branch,
+        oid,
+        remotes,
+        ...(upstream ? { upstream } : {}),
+        ...(defaultTarget ? { defaultTarget } : {}),
+        mapping,
+    };
+}
+
+/** A configured remote and a `refs/heads/` ref on it, or `undefined`. */
+function toServerBranch(
+    remote: string,
+    remoteRef: string,
+    remotes: readonly string[],
+): PushServerBranch | undefined {
+    if (!remotes.includes(remote) || !remoteRef.startsWith(HEADS)) return undefined;
+    const remoteBranch = remoteRef.slice(HEADS.length);
+    return isValidBranchName(remoteBranch) ? { remote, remoteBranch } : undefined;
+}
+
+/**
+ * Resolves the remote-tracking tip of a target through the remote's fetch refspecs, as Git does
+ * for `--force-with-lease`. A target without one is a branch the remote is not known to have.
+ */
+export async function readPushTarget(
+    executor: GitExecutor,
+    mapping: BranchMappingConfig,
+    target: PushServerBranch,
+): Promise<PushTargetState> {
+    assertValidRemoteName(target.remote);
+    assertValidBranchName(target.remoteBranch, "remote branch name");
+    const { remote, remoteBranch } = target;
+    const trackingRef = findTrackingRefOfServerBranch(mapping, remote, remoteBranch);
+    if (!trackingRef) return { remote, remoteBranch };
+    const trackingOid = await resolveCommitObjectId(executor, trackingRef);
+    return { remote, remoteBranch, trackingRef, ...(trackingOid ? { trackingOid } : {}) };
+}
+
+/**
+ * Reads one page of the commits a push would send: those `branchOid` has and the target's
+ * remote-tracking tip lacks, or without a tip those on no remote-tracking branch at all, the
+ * graph's rule for unpushed commits. One extra row tells whether another page follows.
+ */
+export async function readOutgoingCommits(
+    executor: GitExecutor,
+    branchOid: string,
+    trackingOid: string | undefined,
+    skip: number,
+    options: { pageSize?: number; signal?: AbortSignal } = {},
+): Promise<OutgoingCommitPage> {
+    assertFullObjectId(branchOid);
+    if (!Number.isSafeInteger(skip) || skip < 0) throw new Error("Invalid commit page offset.");
+    const pageSize = options.pageSize ?? PUSH_COMMIT_PAGE_SIZE;
+    let commits: Commit[];
+    if (trackingOid) {
+        commits = await readRangeLog(executor, branchOid, trackingOid, {
+            maxCount: pageSize + 1,
+            skip,
+            signal: options.signal,
+        });
+    } else {
+        const args = ["log", "-z", `--max-count=${pageSize + 1}`];
+        args.push(`--pretty=format:${COMMIT_LOG_FORMAT}`);
+        if (skip > 0) args.push(`--skip=${skip}`);
+        // A full object ID cannot be read as an option, and `--not --remotes` has to follow it.
+        args.push(branchOid, "--not", "--remotes", "--");
+        const result = await executor.runBinary(args, { signal: options.signal });
+        commits = parseCommitLog(result.stdout.toString("utf8"));
+    }
+    return { commits: commits.slice(0, pageSize), hasMore: commits.length > pageSize };
+}
+
+/**
+ * Lists the files a commit changes against its first parent, the way a merge's own changes read,
+ * or against nothing for a root commit. The read is bounded; a cut-off last record is dropped.
+ */
+export async function readPushCommitFiles(
+    executor: Pick<GitExecutor, "runBinary">,
+    commit: Pick<Commit, "hash" | "parentHashes">,
+    signal?: AbortSignal,
+): Promise<PushCommitFiles> {
+    assertFullObjectId(commit.hash);
+    const [firstParent] = commit.parentHashes;
+    if (firstParent !== undefined) assertFullObjectId(firstParent);
+    const trees = firstParent
+        ? [firstParent, commit.hash]
+        : ["--root", "--no-commit-id", commit.hash];
+    const args = ["diff-tree", "-r", "--name-status", "-M", "-z", ...trees, "--"];
+    const result = await executor.runBinary(args, {
+        signal,
+        maxOutputBytes: PUSH_COMMIT_FILES_MAX_BYTES,
+    });
+    const records = parseCommitNameStatus(result.stdout.toString("utf8"));
+    if (result.truncated) records.pop();
+    return {
+        files: records.slice(0, PUSH_COMMIT_FILE_LIMIT),
+        truncated: result.truncated || records.length > PUSH_COMMIT_FILE_LIMIT,
+    };
+}
+
+/**
+ * The `git push` arguments for a request. The branch goes by its full ref on both sides, and a
+ * force push leases exactly the target ref at the tip IntelliGit read, so tags pushed with it are
+ * never forced and a moved server branch makes Git refuse the push.
+ */
+export function buildPushArguments(request: PushToTargetRequest): string[] {
+    const args = ["push"];
+    if (request.setUpstream) args.push("--set-upstream");
+    if (request.tags === "follow") args.push("--follow-tags");
+    else if (request.tags === "all") args.push("--tags");
+    if (request.forceWithLease) {
+        args.push(
+            `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
+        );
+    }
+    args.push(
+        "--end-of-options",
+        request.remote,
+        `${HEADS}${request.branch}:${HEADS}${request.remoteBranch}`,
+    );
+    return args;
+}
+
+/**
+ * Pushes the branch while it still points at the commit the user reviewed. The check and the push
+ * share the repository mutation gate, so no IntelliGit operation moves the branch in between.
+ *
+ * @throws PushBranchMovedError when the branch points elsewhere; nothing is pushed then.
+ */
+export async function pushToTarget(
+    executor: GitExecutor,
+    request: PushToTargetRequest,
+): Promise<string> {
+    assertValidBranchName(request.branch);
+    assertValidRemoteName(request.remote);
+    assertValidBranchName(request.remoteBranch, "remote branch name");
+    assertFullObjectId(request.expectedOid);
+    if (request.forceWithLease) assertFullObjectId(request.forceWithLease.expectedOid);
+    const args = buildPushArguments(request);
+    return executor.runWithinMutationGate(async (run) => {
+        const tip = await run(
+            ["rev-parse", "--verify", "--quiet", `${HEADS}${request.branch}^{commit}`],
+            { expectedExitCodes: [0, 1] },
+        );
+        if (tip.trim() !== request.expectedOid) throw new PushBranchMovedError(request.branch);
+        return run(args);
+    });
+}
+
+/** Whether Git refused a force-with-lease push because the server branch was not at the lease. */
+export function isStaleLeaseRejection(error: unknown): boolean {
+    // Git's line about the ref starts with "!" and may be translated, except for these words.
+    return /^ *!.*\(stale info\)$/m.test(getErrorMessage(error));
+}
+
+function assertFullObjectId(value: string): void {
+    if (!FULL_OID.test(value)) throw new Error("Invalid object ID for a push.");
+}

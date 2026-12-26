@@ -1,0 +1,633 @@
+// The JetBrains-style Push dialog: the commits a push of one local branch would send, the files
+// each changes, an editable target and the tag and force options. Git is only asked once the
+// dialog opens, and every page, file list and push request is checked against what it listed.
+
+import path from "node:path";
+import * as vscode from "vscode";
+import type { GitOps } from "../git/operations";
+import {
+    PushBranchMovedError,
+    isStaleLeaseRejection,
+    type PushBranchState,
+    type PushServerBranch,
+    type PushTargetState,
+} from "../git/pushDialog";
+import { PUSH_TAG_MODES, type PushTagMode } from "../git/pushTypes";
+import { isRebaseablePushRejection, promptRebaseAfterPushRejection } from "../services/gitHelpers";
+import type { Commit } from "../types";
+import { getErrorMessage } from "../utils/errors";
+import { isValidBranchName } from "../utils/gitRefs";
+import {
+    runWithNotificationProgress,
+    showTimedInformationMessage,
+    showTimedWarningMessage,
+} from "../utils/notifications";
+import { areSameRepositoryRoot } from "../utils/repositoryRoot";
+import type {
+    PushDialogCommit,
+    PushDialogInbound,
+    PushDialogOutbound,
+    PushDialogState,
+} from "../webviews/protocol/pushDialog";
+import { buildWebviewShellHtml } from "./webviewHtml";
+
+const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+let pushDialogExtensionUri: vscode.Uri | undefined;
+
+/** Supplies the activated extension URI; activation owns it, as for the diff viewer. */
+export function setPushDialogExtensionUri(extensionUri: vscode.Uri): void {
+    pushDialogExtensionUri = extensionUri;
+}
+
+/** What an entry point hands the Push dialog. */
+export interface OpenPushDialogOptions {
+    /** Git operations of the repository the push belongs to. */
+    readonly gitOps: GitOps;
+    /** Local branch to push; omitted pushes the checked-out branch. */
+    readonly branch?: string;
+    /** Starts with Force push checked, for the Force Push… action. */
+    readonly force?: boolean;
+    /** Refreshes the repository's views once a push landed. */
+    readonly refresh: () => Promise<void>;
+    /** Publishes the branch when the repository has no remote to push to. */
+    readonly publish?: () => Promise<void>;
+}
+
+/**
+ * Opens the Push dialog for a local branch, or explains why there is nothing to review: a
+ * detached HEAD, a branch without a commit, or no remote, which hands over to Publish when the
+ * caller offers it.
+ */
+export async function openPushDialog(options: OpenPushDialogOptions): Promise<void> {
+    const extensionUri = pushDialogExtensionUri;
+    if (!extensionUri) throw new Error("Push dialog extension URI has not been initialized.");
+    const { gitOps } = options;
+    const branch = options.branch ?? (await gitOps.readCheckedOutBranch());
+    if (!branch) {
+        showTimedWarningMessage(
+            vscode.l10n.t("Check out a branch before pushing; HEAD is detached."),
+        );
+        return;
+    }
+    const state = await gitOps.readPushBranchState(branch);
+    if (!state) {
+        showTimedWarningMessage(
+            options.branch === undefined
+                ? vscode.l10n.t("Create a commit before publishing this branch.")
+                : vscode.l10n.t(
+                      "The selected branch is no longer available. Refresh the repository and try again.",
+                  ),
+        );
+        return;
+    }
+    if (!state.defaultTarget) {
+        if (options.publish) {
+            await options.publish();
+            return;
+        }
+        vscode.window.showWarningMessage(
+            vscode.l10n.t(
+                "No remote is configured for branch '{branch}'. Publish the branch before pushing it.",
+                { branch },
+            ),
+        );
+        return;
+    }
+    const repoRoot = await gitOps.getRepositoryRoot();
+    PushDialogPanel.show({
+        extensionUri,
+        gitOps,
+        repoRoot,
+        state,
+        target: state.defaultTarget,
+        force: options.force === true,
+        refresh: options.refresh,
+    });
+}
+
+/** Parses the closed set of requests the dialog may send; anything else is refused. */
+export function parsePushDialogRequest(raw: unknown): PushDialogOutbound | undefined {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const value = raw as Record<string, unknown>;
+    const keys = Object.keys(value).sort().join(",");
+    const revision = value.revision;
+    switch (value.type) {
+        case "ready":
+        case "reload":
+        case "cancel":
+            return keys === "type" ? { type: value.type } : undefined;
+        case "setTarget":
+            return keys === "remote,remoteBranch,type" &&
+                typeof value.remote === "string" &&
+                typeof value.remoteBranch === "string"
+                ? { type: "setTarget", remote: value.remote, remoteBranch: value.remoteBranch }
+                : undefined;
+        case "loadMore":
+            return keys === "revision,type" && isRevision(revision)
+                ? { type: "loadMore", revision }
+                : undefined;
+        case "selectCommit":
+            return keys === "hash,revision,type" &&
+                isRevision(revision) &&
+                typeof value.hash === "string" &&
+                FULL_OID.test(value.hash)
+                ? { type: "selectCommit", revision, hash: value.hash }
+                : undefined;
+        case "push":
+            return keys === "force,remote,remoteBranch,revision,tags,type" &&
+                isRevision(revision) &&
+                typeof value.remote === "string" &&
+                typeof value.remoteBranch === "string" &&
+                isTagMode(value.tags) &&
+                typeof value.force === "boolean"
+                ? {
+                      type: "push",
+                      revision,
+                      remote: value.remote,
+                      remoteBranch: value.remoteBranch,
+                      tags: value.tags,
+                      force: value.force,
+                  }
+                : undefined;
+        default:
+            return undefined;
+    }
+}
+
+function isRevision(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isTagMode(value: unknown): value is PushTagMode {
+    return PUSH_TAG_MODES.some((mode) => mode === value);
+}
+
+/** What one dialog session pushes, captured when an entry point opened it. */
+interface PushDialogSession {
+    readonly extensionUri: vscode.Uri;
+    readonly gitOps: GitOps;
+    readonly repoRoot: string;
+    readonly state: PushBranchState;
+    readonly target: PushServerBranch;
+    readonly force: boolean;
+    readonly refresh: () => Promise<void>;
+}
+
+/** The ways a push from the dialog ends. */
+type PushOutcome = { kind: "pushed" } | { kind: "moved" } | { kind: "failed"; message: string };
+
+/** Owns one repository's Push dialog and its untrusted message boundary. */
+class PushDialogPanel {
+    private static readonly instances = new Set<PushDialogPanel>();
+    private readonly panel: vscode.WebviewPanel;
+    private disposed = false;
+    private ready = false;
+    private pushing = false;
+    private loadingMore = false;
+    /** Increases when an entry point reopens the dialog; the webview then resets its options. */
+    private sessionId = 0;
+    private revision = 0;
+    /** The target the user chose; `target` is what IntelliGit read for it. */
+    private selected: PushServerBranch;
+    private target: PushTargetState | undefined;
+    private commits: Commit[] = [];
+    private hasMore = false;
+    private reads = new AbortController();
+    private fileRead: AbortController | undefined;
+
+    private constructor(private session: PushDialogSession) {
+        this.selected = session.target;
+        this.panel = vscode.window.createWebviewPanel(
+            "intelligit.pushDialog",
+            vscode.l10n.t("Push Commits to {repository}", {
+                repository: path.basename(session.repoRoot),
+            }),
+            vscode.ViewColumn.Active,
+            {
+                enableScripts: true,
+                retainContextWhenHidden: true,
+                localResourceRoots: [vscode.Uri.joinPath(session.extensionUri, "dist")],
+            },
+        );
+        this.panel.webview.html = buildWebviewShellHtml({
+            extensionUri: session.extensionUri,
+            webview: this.panel.webview,
+            scriptFile: "webview-push-dialog.js",
+            styleFiles: ["webview-push-dialog.css"],
+            title: vscode.l10n.t("Push Commits to {repository}", {
+                repository: path.basename(session.repoRoot),
+            }),
+            e2eViewId: `push-dialog:${session.repoRoot}`,
+        });
+        this.panel.webview.onDidReceiveMessage((raw: unknown) => this.handleMessage(raw));
+        this.panel.onDidDispose(() => {
+            this.disposed = true;
+            this.reads.abort();
+            this.fileRead?.abort();
+            PushDialogPanel.instances.delete(this);
+        });
+    }
+
+    /** Opens the repository's dialog, or points its open dialog at the new branch and target. */
+    static show(session: PushDialogSession): void {
+        const existing = [...this.instances].find(
+            (instance) =>
+                !instance.disposed &&
+                areSameRepositoryRoot(instance.session.repoRoot, session.repoRoot),
+        );
+        if (!existing) {
+            this.instances.add(new PushDialogPanel(session));
+            return;
+        }
+        existing.panel.reveal(vscode.ViewColumn.Active);
+        // A running push keeps the dialog it was started from.
+        if (existing.pushing) return;
+        existing.session = session;
+        existing.selected = session.target;
+        existing.sessionId += 1;
+        if (existing.ready) void existing.run(() => existing.load());
+    }
+
+    /** Validates every message before any Git work; reads and pushes report their own errors. */
+    private async handleMessage(raw: unknown): Promise<void> {
+        if (this.disposed) return;
+        const request = parsePushDialogRequest(raw);
+        if (!request) return;
+        if (request.type === "cancel") {
+            this.panel.dispose();
+            return;
+        }
+        // The push owns the dialog until it ends; its controls are disabled meanwhile.
+        if (this.pushing) return;
+        await this.run(async () => {
+            switch (request.type) {
+                case "ready":
+                    this.ready = true;
+                    await this.load();
+                    break;
+                case "reload":
+                    await this.reload();
+                    break;
+                case "setTarget":
+                    await this.setTarget(request.remote, request.remoteBranch);
+                    break;
+                case "loadMore":
+                    await this.loadMore(request.revision);
+                    break;
+                case "selectCommit":
+                    await this.selectCommit(request.revision, request.hash);
+                    break;
+                case "push":
+                    await this.push(request);
+                    break;
+            }
+        });
+    }
+
+    /** Shows an operation's error in the dialog instead of letting the message handler drop it. */
+    private async run(operation: () => Promise<void>): Promise<void> {
+        try {
+            await operation();
+        } catch (error) {
+            await this.post({ type: "error", message: getErrorMessage(error) });
+        }
+    }
+
+    /**
+     * Reads the chosen target's remote-tracking tip and the first page of outgoing commits under a
+     * new revision. A newer read supersedes it, so only the latest target ever reaches the webview.
+     */
+    private async load(error?: string): Promise<void> {
+        this.reads.abort();
+        this.fileRead?.abort();
+        const reads = new AbortController();
+        this.reads = reads;
+        const revision = ++this.revision;
+        this.target = undefined;
+        this.commits = [];
+        this.hasMore = false;
+        await this.post({ type: "loading" });
+        const { gitOps, state } = this.session;
+        try {
+            const target = await gitOps.readPushTarget(state.mapping, this.selected);
+            const page = await gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {
+                signal: reads.signal,
+            });
+            if (revision !== this.revision || this.disposed) return;
+            this.target = target;
+            this.commits = page.commits;
+            this.hasMore = page.hasMore;
+            await this.post({ type: "state", state: this.snapshot(), ...(error ? { error } : {}) });
+        } catch (failure) {
+            if (revision !== this.revision || this.disposed) return;
+            throw failure;
+        }
+    }
+
+    /** Reads the branch again, keeping the chosen target while its remote still exists. */
+    private async reload(error?: string): Promise<void> {
+        const { gitOps, state } = this.session;
+        const next = await gitOps.readPushBranchState(state.branch);
+        if (!next?.defaultTarget) {
+            throw new Error(
+                next
+                    ? vscode.l10n.t(
+                          "No remote is configured for branch '{branch}'. Publish the branch before pushing it.",
+                          { branch: state.branch },
+                      )
+                    : vscode.l10n.t(
+                          "The selected branch is no longer available. Refresh the repository and try again.",
+                      ),
+            );
+        }
+        this.session = { ...this.session, state: next };
+        if (!next.remotes.includes(this.selected.remote)) this.selected = next.defaultTarget;
+        await this.load(error);
+    }
+
+    /** Points the dialog at another server branch after checking the names Git will receive. */
+    private async setTarget(remote: string, remoteBranch: string): Promise<void> {
+        if (!this.session.state.remotes.includes(remote)) {
+            throw new Error(vscode.l10n.t("Invalid remote name."));
+        }
+        if (!isValidBranchName(remoteBranch)) {
+            throw new Error(
+                vscode.l10n.t("Invalid branch name '{branch}'.", { branch: remoteBranch }),
+            );
+        }
+        if (
+            this.target &&
+            this.selected.remote === remote &&
+            this.selected.remoteBranch === remoteBranch
+        ) {
+            return;
+        }
+        this.selected = { remote, remoteBranch };
+        await this.load();
+    }
+
+    /** Appends the next page of the current revision; pages of an older target are dropped. */
+    private async loadMore(revision: number): Promise<void> {
+        const target = this.target;
+        if (revision !== this.revision || !target || !this.hasMore || this.loadingMore) return;
+        this.loadingMore = true;
+        try {
+            const page = await this.session.gitOps.readOutgoingCommits(
+                this.session.state.oid,
+                target.trackingOid,
+                this.commits.length,
+                { signal: this.reads.signal },
+            );
+            if (revision !== this.revision || this.disposed) return;
+            this.commits = [...this.commits, ...page.commits];
+            this.hasMore = page.hasMore;
+            await this.post({
+                type: "commits",
+                revision,
+                commits: page.commits.map(toDialogCommit),
+                hasMore: page.hasMore,
+            });
+        } catch (failure) {
+            if (revision !== this.revision || this.disposed) return;
+            throw failure;
+        } finally {
+            this.loadingMore = false;
+        }
+    }
+
+    /** Lists the files of a listed commit; selecting another commit cancels the previous read. */
+    private async selectCommit(revision: number, hash: string): Promise<void> {
+        if (revision !== this.revision) return;
+        const commit = this.commits.find((candidate) => candidate.hash === hash);
+        if (!commit) throw new Error("Unknown commit received from the Push dialog.");
+        this.fileRead?.abort();
+        const fileRead = new AbortController();
+        this.fileRead = fileRead;
+        try {
+            const { files, truncated } = await this.session.gitOps.readPushCommitFiles(
+                commit,
+                fileRead.signal,
+            );
+            if (fileRead !== this.fileRead || revision !== this.revision) return;
+            await this.post({ type: "files", revision, hash, files, truncated });
+        } catch (failure) {
+            if (fileRead.signal.aborted || revision !== this.revision) return;
+            throw failure;
+        }
+    }
+
+    /**
+     * Pushes exactly what the dialog listed: the reviewed branch tip to the read target, a force
+     * push only with a lease on the remote-tracking tip IntelliGit read and after a confirmation
+     * naming both. A request for anything else reloads the dialog instead.
+     */
+    private async push(request: Extract<PushDialogOutbound, { type: "push" }>): Promise<void> {
+        const target = this.target;
+        if (
+            !target ||
+            request.revision !== this.revision ||
+            request.remote !== target.remote ||
+            request.remoteBranch !== target.remoteBranch
+        ) {
+            await this.reload(targetChangedMessage());
+            return;
+        }
+        const { gitOps, state } = this.session;
+        const lease = request.force ? target.trackingOid : undefined;
+        if (request.force && lease === undefined) {
+            throw new Error(
+                vscode.l10n.t(
+                    "{target} is not known to exist on the remote, so there is nothing to force-push over.",
+                    { target: `${target.remote}/${target.remoteBranch}` },
+                ),
+            );
+        }
+        if (lease !== undefined && !(await confirmForcePush(state, target, lease))) return;
+        this.pushing = true;
+        await this.post({ type: "pushing", pushing: true });
+        let outcome: PushOutcome;
+        try {
+            outcome = await runDialogPush(gitOps, state, target, request.tags, lease);
+        } finally {
+            this.pushing = false;
+        }
+        if (outcome.kind === "pushed") {
+            this.panel.dispose();
+            await refreshAfterPush(this.session.refresh);
+            return;
+        }
+        await this.post({ type: "pushing", pushing: false });
+        if (outcome.kind === "moved") {
+            await this.reload(targetChangedMessage());
+            return;
+        }
+        await this.post({ type: "error", message: outcome.message });
+    }
+
+    /** The webview's view of the current revision. */
+    private snapshot(): PushDialogState {
+        const { repoRoot, state, force } = this.session;
+        const target = this.target ?? { ...this.selected };
+        return {
+            revision: this.revision,
+            session: this.sessionId,
+            repository: path.basename(repoRoot),
+            branch: state.branch,
+            remotes: [...state.remotes],
+            target: {
+                remote: target.remote,
+                remoteBranch: target.remoteBranch,
+                isNew: target.trackingOid === undefined,
+            },
+            ...(state.upstream
+                ? { upstream: `${state.upstream.remote}/${state.upstream.remoteBranch}` }
+                : {}),
+            setUpstream: state.upstream === undefined,
+            commits: this.commits.map(toDialogCommit),
+            hasMore: this.hasMore,
+            force,
+        };
+    }
+
+    /** Avoids posting to a disposed webview; an accepted push is never cancelled in flight. */
+    private async post(message: PushDialogInbound): Promise<void> {
+        if (this.disposed) return;
+        try {
+            await this.panel.webview.postMessage(message);
+        } catch {
+            /* Disposal can race posting. */
+        }
+    }
+}
+
+function toDialogCommit(commit: Commit): PushDialogCommit {
+    return {
+        hash: commit.hash,
+        shortHash: commit.shortHash,
+        subject: commit.message,
+        author: commit.author,
+        date: commit.date,
+    };
+}
+
+function targetChangedMessage(): string {
+    return vscode.l10n.t(
+        "The branch or its push target changed since the dialog read them. Review the commits and push again.",
+    );
+}
+
+/** Names the branch, the commit it sends, the server branch and the lease before forcing. */
+async function confirmForcePush(
+    state: PushBranchState,
+    target: PushServerBranch,
+    lease: string,
+): Promise<boolean> {
+    const confirmLabel = vscode.l10n.t("Force Push");
+    const targetName = `${target.remote}/${target.remoteBranch}`;
+    const selection = await vscode.window.showWarningMessage(
+        vscode.l10n.t("Force push {branch} to {target}?", {
+            branch: state.branch,
+            target: targetName,
+        }),
+        {
+            modal: true,
+            detail: vscode.l10n.t(
+                "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.",
+                {
+                    target: targetName,
+                    commit: state.oid.slice(0, 8),
+                    lease: lease.slice(0, 8),
+                    branch: state.branch,
+                },
+            ),
+        },
+        confirmLabel,
+    );
+    return selection === confirmLabel;
+}
+
+/**
+ * Runs the push with the extension's usual progress, messages and recovery: a rejected
+ * fast-forward of the checked-out branch to its upstream offers Rebase and Push, a refused lease
+ * says the server branch moved, and every other failure reads "Push failed".
+ */
+async function runDialogPush(
+    gitOps: GitOps,
+    state: PushBranchState,
+    target: PushServerBranch,
+    tags: PushTagMode,
+    lease: string | undefined,
+): Promise<PushOutcome> {
+    const { branch } = state;
+    const push = (expectedOid: string): Promise<string> =>
+        gitOps.pushToTarget({
+            branch,
+            expectedOid,
+            remote: target.remote,
+            remoteBranch: target.remoteBranch,
+            setUpstream: state.upstream === undefined,
+            tags,
+            ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
+        });
+    try {
+        await runWithNotificationProgress(vscode.l10n.t("Pushing {branch}...", { branch }), () =>
+            push(state.oid),
+        );
+        showTimedInformationMessage(vscode.l10n.t("Pushed {branch}", { branch }));
+        return { kind: "pushed" };
+    } catch (error) {
+        if (error instanceof PushBranchMovedError) return { kind: "moved" };
+        if (lease !== undefined && isStaleLeaseRejection(error)) {
+            const message = vscode.l10n.t(
+                "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
+                { target: `${target.remote}/${target.remoteBranch}` },
+            );
+            vscode.window.showErrorMessage(message);
+            return { kind: "failed", message };
+        }
+        if (
+            lease === undefined &&
+            isRebaseablePushRejection(error) &&
+            (await pullRebaseIntegratesTarget(gitOps, state, target)) &&
+            (await promptRebaseAfterPushRejection(error, gitOps, async () => {
+                const tip = await gitOps.resolveCommitObjectId(`refs/heads/${branch}`);
+                if (!tip) throw new PushBranchMovedError(branch);
+                await push(tip);
+            }))
+        ) {
+            return { kind: "pushed" };
+        }
+        const message = vscode.l10n.t("Push failed: {message}", {
+            message: getErrorMessage(error),
+        });
+        vscode.window.showErrorMessage(message);
+        return { kind: "failed", message };
+    }
+}
+
+/** Rebase and Push pulls the checked-out branch's upstream, so it only fits a push to that. */
+async function pullRebaseIntegratesTarget(
+    gitOps: GitOps,
+    state: PushBranchState,
+    target: PushServerBranch,
+): Promise<boolean> {
+    const { upstream } = state;
+    if (upstream?.remote !== target.remote || upstream.remoteBranch !== target.remoteBranch) {
+        return false;
+    }
+    return (await gitOps.readCheckedOutBranch()) === state.branch;
+}
+
+/** Refreshes after a landed push; a failed refresh is reported without calling the push failed. */
+async function refreshAfterPush(refresh: () => Promise<void>): Promise<void> {
+    try {
+        await refresh();
+    } catch (error) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Could not refresh after Push: {message}", {
+                message: getErrorMessage(error),
+            }),
+        );
+    }
+}

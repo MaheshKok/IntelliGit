@@ -148,6 +148,34 @@ export function findServerBranchOfTrackingRef(
     return { kind: "found", remote: only.remote, branch: only.ref.slice(HEADS.length) };
 }
 
+/**
+ * The remote-tracking ref that fetch writes the server branch `branch` of `remote` into, found the
+ * way Git finds it for upstream tracking and `push --force-with-lease`: the first fetch refspec of
+ * that remote whose source matches, unless a negative refspec excludes the branch. `undefined`
+ * when no refspec keeps a remote-tracking copy of it.
+ */
+export function findTrackingRefOfServerBranch(
+    config: BranchMappingConfig,
+    remote: string,
+    branch: string,
+): string | undefined {
+    const source = `${HEADS}${branch}`;
+    const specs = (config.fetch.get(remote) ?? [])
+        .map(parseFetchRefspec)
+        .filter((spec) => spec !== undefined);
+    if (specs.some((spec) => spec.negative && matchRefPattern(spec.src, source) !== undefined)) {
+        return undefined;
+    }
+    for (const spec of specs) {
+        if (spec.negative || spec.dst === undefined) continue;
+        const part = matchRefPattern(spec.src, source);
+        if (part === undefined) continue;
+        const trackingRef = expandRefPattern(spec.dst, part);
+        return trackingRef.startsWith("refs/") ? trackingRef : undefined;
+    }
+    return undefined;
+}
+
 /** The server branch a local branch's tracking settings name, as `git pull` reads them. */
 export function findTrackedServerBranch(
     config: BranchMappingConfig,

@@ -1,0 +1,85 @@
+// Messages of the Push dialog. The host owns the repository, the branch and every commit it
+// lists; the webview only names a target, a listed commit and the push options.
+
+import type { PushTagMode } from "../../git/pushTypes";
+
+/** One commit the push would send. */
+export interface PushDialogCommit {
+    hash: string;
+    shortHash: string;
+    subject: string;
+    author: string;
+    /** ISO 8601 author date. */
+    date: string;
+}
+
+/** One file a listed commit changes. */
+export interface PushDialogFile {
+    path: string;
+    /** Source path of a rename or copy. */
+    oldPath?: string;
+    status: "A" | "M" | "D" | "R" | "C" | "T";
+}
+
+/** The server branch the push goes to. */
+interface PushDialogTarget {
+    remote: string;
+    remoteBranch: string;
+    /** True when the remote is not known to have the branch: the push creates it. */
+    isNew: boolean;
+}
+
+/** Everything the dialog shows for one revision of its target. */
+export interface PushDialogState {
+    /** Increases with every new read; requests name the revision they were made for. */
+    revision: number;
+    /** Increases when an entry point opens the dialog again; the options then start over. */
+    session: number;
+    /** Repository folder name. */
+    repository: string;
+    branch: string;
+    remotes: string[];
+    target: PushDialogTarget;
+    /** `remote/branch` the local branch tracks, when it tracks one. */
+    upstream?: string;
+    /** True when the push makes the target the branch's upstream. */
+    setUpstream: boolean;
+    commits: PushDialogCommit[];
+    hasMore: boolean;
+    /** Whether Force push starts checked, as from the Force Push… action. */
+    force: boolean;
+}
+
+/** Host → webview. */
+export type PushDialogInbound =
+    | { type: "state"; state: PushDialogState; error?: string }
+    /** A new target is being read; the listed commits are out of date. */
+    | { type: "loading" }
+    | { type: "commits"; revision: number; commits: PushDialogCommit[]; hasMore: boolean }
+    | {
+          type: "files";
+          revision: number;
+          hash: string;
+          files: PushDialogFile[];
+          /** True when the commit changes more files than are listed. */
+          truncated: boolean;
+      }
+    | { type: "pushing"; pushing: boolean }
+    | { type: "error"; message: string };
+
+/** Webview → host. */
+export type PushDialogOutbound =
+    | { type: "ready" }
+    | { type: "reload" }
+    | { type: "cancel" }
+    | { type: "setTarget"; remote: string; remoteBranch: string }
+    | { type: "loadMore"; revision: number }
+    | { type: "selectCommit"; revision: number; hash: string }
+    | {
+          type: "push";
+          revision: number;
+          remote: string;
+          remoteBranch: string;
+          tags: PushTagMode;
+          force: boolean;
+      };
