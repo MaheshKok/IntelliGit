@@ -125,6 +125,7 @@ vi.mock("../../../src/views/UndockedViewProvider", () => ({
         onDockRequested = event();
         onCommitSelected = event();
         onBranchAction = event();
+        onTagAction = event();
         onWorktreeAction = event();
         onDeleteBranches = event();
         onCommitAction = event();

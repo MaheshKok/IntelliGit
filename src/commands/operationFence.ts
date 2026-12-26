@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
 import type { CommitAction } from "../webviews/protocol/commitGraphTypes";
+import type { TagAction } from "../webviews/protocol/tags";
 
 /**
  * Exhaustive operation-fence decision for each supported commit context-menu action.
@@ -54,6 +55,21 @@ export const BRANCH_COMMAND_FENCE_DECISIONS: Readonly<Record<string, boolean | u
     "intelligit.pushBranch": false,
     "intelligit.showDiffWithWorkingTree": false,
 };
+
+/**
+ * Exhaustive operation-fence decision for each tag context-menu action, matching the decision of
+ * the branch action each one mirrors. Deleting or pushing a tag ref leaves the working tree,
+ * the index and HEAD alone, so it cannot disturb a rebase or merge in progress.
+ */
+export const TAG_ACTION_FENCE_DECISIONS = {
+    checkoutTag: true,
+    newBranchFromTag: false,
+    showTagDiffWithWorkingTree: false,
+    mergeTagIntoCurrent: true,
+    pushTag: false,
+    deleteTag: false,
+    deleteTagOnServer: false,
+} satisfies Record<TagAction, boolean>;
 
 /**
  * Reports an active whole-index Git operation and returns whether dispatch must stop.

@@ -75,6 +75,7 @@ import {
 } from "./logQuery";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
+import { readTagRef, readTagRefs, type GitTagRef } from "./tags";
 import {
     readMergeResolutionSnapshot,
     applyMergeResolution,
@@ -957,8 +958,8 @@ export class GitOps {
         }
         args.push(...logQueryOptions(filterText, options.query));
         if (branch) {
-            // A branch may come as its full ref; the namespace does not count against its name.
-            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
+            // A branch or tag may come as its full ref; the namespace does not count against its name.
+            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes|tags)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
             // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
@@ -981,6 +982,14 @@ export class GitOps {
     /** Lists the authors of the newest commits for the User filter; a bounded read. */
     getRecentAuthors(signal?: AbortSignal): Promise<RecentAuthor[]> {
         return readRecentAuthors(this.executor, signal);
+    }
+    /** Reads every local tag for the branch tree's Tags section, newest first. */
+    listTagRefs(signal?: AbortSignal): Promise<GitTagRef[]> {
+        return readTagRefs(this.executor, signal);
+    }
+    /** Reads one local tag by its exact name, or `undefined` when there is no such tag. */
+    readTagRef(name: string): Promise<GitTagRef | undefined> {
+        return readTagRef(this.executor, name);
     }
     /** Reads the repository's own `user.name` and `user.email`, or `null` when neither is set. */
     getUserIdentity(signal?: AbortSignal): Promise<GitUserIdentity | null> {

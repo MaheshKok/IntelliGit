@@ -11,6 +11,8 @@ import type {
     CommitGraphInbound,
     WorktreeAction,
 } from "../webviews/protocol/commitGraphTypes";
+import type { TagActionRequest } from "../webviews/protocol/tags";
+import { TAG_ACTION_COMMAND } from "../commands/tagCommands";
 import { createInteractiveRebaseSubmissionHandler } from "../git/interactiveRebase/submission";
 import { runInteractiveRebaseSubmission } from "../git/interactiveRebase/run";
 import { dismissRebasePushOffer, forcePushRebasedHead } from "../git/interactiveRebase/push";
@@ -228,6 +230,19 @@ export function registerRepositoryViewEvents(
             .then(undefined, (error) => {
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Branch action failed: {message}", {
+                        message: getErrorMessage(error),
+                    }),
+                );
+            });
+    };
+
+    /** Forwards a tag row's action, already validated by the provider, to the tag command. */
+    const forwardTagAction = (request: TagActionRequest): void => {
+        void vscode.commands
+            .executeCommand(TAG_ACTION_COMMAND, { ...request, repositoryRoot: getRepoRoot() })
+            .then(undefined, (error) => {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Tag action failed: {message}", {
                         message: getErrorMessage(error),
                     }),
                 );
@@ -477,6 +492,8 @@ export function registerRepositoryViewEvents(
         commitPanel.onBranchFilterChanged(clearCommitDetail),
         commitGraph.onBranchAction(forwardBranchAction),
         sidebarGraph.onBranchAction(forwardBranchAction),
+        commitGraph.onTagAction(forwardTagAction),
+        sidebarGraph.onTagAction(forwardTagAction),
         commitGraph.onDeleteBranches?.(forwardDeleteBranches) ??
             new vscode.Disposable(() => undefined),
         sidebarGraph.onDeleteBranches?.(forwardDeleteBranches) ??

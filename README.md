@@ -182,6 +182,12 @@ Working Tree lists every tracked file that differs between a branch and your
 working tree in an editor tab, with line counts, a swap of the two sides and a
 per-file diff; untracked files are left out, as in `git diff`.
 
+Below the branches, a Tags section lists local tags grouped by prefix, read only
+while it is open, and filters the log by the tag you click. Its menu checks a
+tag out, creates a branch from it, shows its diff with the working tree, merges
+it, pushes it, and deletes it locally or on the server. See
+[Tags](docs/features/tags.md).
+
 ### Commit Actions
 
 ![IntelliGit commit action menu with patch, cherry-pick, reset, revert, rebase, branch, and tag actions](media/screenshots/commit-actions.png)
@@ -246,6 +252,7 @@ add the remote, and push the selected branch through one guided flow.
 | Shelf/Stash       | Git-native stash plus separate patch-based Shelve; preview files, show diff, apply, pop, drop, import/export                                                       |
 | Graph and history | Branch lanes, branch search, commit search, branch, user, date and paths filters, pagination, changed files, commit metadata                                      |
 | Branches          | Checkout, new branch, checkout-and-rebase, checkout-and-update, compare with current, rebase, merge, update, pull into current, push, rename, delete               |
+| Tags              | List and search tags, filter the log by a tag, checkout, new branch, diff with working tree, merge, push, delete locally or on the server                          |
 | Commits           | Copy hash, create patch, cherry-pick, checkout revision, reset, revert, push up to here, undo, edit message, squash, drop, interactive rebase, new branch, new tag |
 | Worktrees         | Create, create from branch, delete, lock, unlock, move, prune, repair                                                                                              |
 | Merge conflicts   | Conflict tree, conflict sessions, horizontal Yours/Result/Theirs editor, editable result, accept yours/theirs, VS Code native merge editor                         |

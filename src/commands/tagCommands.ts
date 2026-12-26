@@ -1,0 +1,292 @@
+// Tag actions from the branch tree's Tags section: checkout, new branch, diff with the working
+// tree, merge, push, and delete locally or on a remote. Every Git command names the tag by its full
+// ref, so a branch or file with the same name is never taken instead.
+
+import * as vscode from "vscode";
+import type { GitExecutor } from "../git/executor";
+import type { GitOps } from "../git/operations";
+import { logGitOpsWarning } from "../git/operationSupport";
+import { tagRef, type GitTagRef } from "../git/tags";
+import { getErrorMessage } from "../utils/errors";
+import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../utils/gitRefs";
+import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
+import type { TagActionRequest } from "../webviews/protocol/tags";
+import { runMergeCommand, type MergeLabels } from "./mergeCommand";
+import { currentBranchRefusal, rejectWhenCurrentBranchChanged } from "./seenCurrentBranch";
+
+/**
+ * Command the Tags section's actions run through. It takes webview payloads only, so it is not
+ * contributed to the Command Palette.
+ */
+export const TAG_ACTION_COMMAND = "intelligit.tagAction";
+
+/** Repository services one tag action runs with, all bound to the repository of the clicked row. */
+export interface TagCommandDeps {
+    executor: Pick<GitExecutor, "run" | "runWithinMutationGate">;
+    gitOps: Pick<GitOps, "readTagRef" | "getRemoteNames" | "getConflictFilesDetailed">;
+    /** Refreshes the views of the repository the tag belongs to. */
+    refresh: () => Promise<void>;
+    openConflictSession: (labels: MergeLabels) => Promise<void>;
+    refreshConflictUi: () => Promise<void>;
+    /** Opens the tag ↔ working-tree comparison. */
+    showDiffWithWorkingTree: (tagName: string) => Promise<void>;
+}
+
+/**
+ * Runs one tag action. The tag is looked up again first, so a tag deleted or renamed since the
+ * list was shown is reported instead of acted on.
+ */
+export async function runTagAction(deps: TagCommandDeps, request: TagActionRequest): Promise<void> {
+    const name = assertValidBranchName(request.tagName, "tag name");
+    const tag = await deps.gitOps.readTagRef(name);
+    if (!tag) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Tag {tag} no longer exists. Refresh the repository and try again.", {
+                tag: name,
+            }),
+        );
+        return;
+    }
+    switch (request.action) {
+        case "checkoutTag":
+            return checkoutTag(deps, tag);
+        case "newBranchFromTag":
+            return newBranchFromTag(deps, tag);
+        case "showTagDiffWithWorkingTree":
+            return deps.showDiffWithWorkingTree(tag.name);
+        case "mergeTagIntoCurrent":
+            return mergeTagIntoCurrent(deps, tag, request.seenCurrentBranch);
+        case "pushTag":
+            return pushTag(deps, tag);
+        case "deleteTag":
+            return deleteTag(deps, tag);
+        case "deleteTagOnServer":
+            return deleteTagOnServer(deps, tag.name);
+        default: {
+            const exhaustive: never = request.action;
+            return exhaustive;
+        }
+    }
+}
+
+/** Checks the tag out as a detached HEAD after the same question Checkout Revision asks. */
+async function checkoutTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const checkoutLabel = vscode.l10n.t("Checkout");
+    const confirm = await vscode.window.showWarningMessage(
+        vscode.l10n.t("Checkout tag {tag}? This creates a detached HEAD state.", { tag: tag.name }),
+        { modal: true },
+        checkoutLabel,
+    );
+    if (confirm !== checkoutLabel) return;
+    try {
+        // With "--" the ref is never a file. Git still reports "HEAD detached at <tag>".
+        await deps.executor.run(["checkout", "--detach", tagRef(tag.name), "--"]);
+        showTimedInformationMessage(vscode.l10n.t("Checked out tag {tag}.", { tag: tag.name }));
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Checkout failed: {message}", { message: getErrorMessage(err) }),
+        );
+    } finally {
+        await deps.refresh();
+    }
+}
+
+/** Creates a branch at the tag's commit and checks it out, as New Branch from does for a branch. */
+async function newBranchFromTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const newName = await vscode.window.showInputBox({
+        prompt: vscode.l10n.t("New branch from {branch}", { branch: tag.name }),
+        placeHolder: "branch-name",
+    });
+    if (!newName) return;
+    if (!isValidBranchName(newName)) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Invalid branch name '{branch}'. Names must contain only alphanumeric characters, dots, dashes, underscores, or slashes, and must not start with a dash.",
+                { branch: newName },
+            ),
+        );
+        return;
+    }
+    try {
+        await deps.executor.run(["checkout", "-b", newName, tagRef(tag.name), "--"]);
+        showTimedInformationMessage(
+            vscode.l10n.t("Created and checked out {branch}", { branch: newName }),
+        );
+        await deps.refresh();
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Failed to create branch: {message}", { message: getErrorMessage(err) }),
+        );
+    }
+}
+
+/**
+ * Merges the tag into the current branch the menu named, through the same confirmation and
+ * conflict handling as Merge for a branch. It is refused once another branch is checked out.
+ */
+async function mergeTagIntoCurrent(
+    deps: TagCommandDeps,
+    tag: GitTagRef,
+    seen: string | undefined,
+): Promise<void> {
+    if (await rejectWhenCurrentBranchChanged(deps.executor, seen)) return;
+    await runMergeCommand(tag.name, deps.gitOps, {
+        targetBranch: seen || undefined,
+        merge: () =>
+            deps.executor.runWithinMutationGate(async (run) => {
+                const refused = await currentBranchRefusal(run, seen);
+                if (refused) return refused;
+                // Git writes the name it is given into the merge message ("Merge tag 'v1.0'") and
+                // the conflict markers, so it gets the shortest one that still means only this tag.
+                const shortName = await run(["rev-parse", "--abbrev-ref=strict", tagRef(tag.name)]);
+                await run(["merge", shortName.trim()]);
+                return undefined;
+            }),
+        refresh: deps.refresh,
+        refreshConflicts: deps.refreshConflictUi,
+        openConflictSession: deps.openConflictSession,
+    });
+}
+
+/** Pushes `refs/tags/<name>` to the remote the user picks, or to the only one there is. */
+async function pushTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const remote = await pickRemote(
+        deps,
+        vscode.l10n.t("Push tag {tag} to which remote?", { tag: tag.name }),
+    );
+    if (!remote) return;
+    try {
+        await runWithNotificationProgress(
+            vscode.l10n.t("Pushing tag {tag} to {remote}...", { tag: tag.name, remote }),
+            () => deps.executor.run(["push", remote, tagRef(tag.name)]),
+        );
+        showTimedInformationMessage(
+            vscode.l10n.t("Pushed tag {tag} to {remote}.", { tag: tag.name, remote }),
+        );
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Push failed: {message}", { message: getErrorMessage(err) }),
+        );
+    }
+}
+
+/**
+ * Deletes the local tag after a question that says the remote keeps its copy. Only the object the
+ * tag held when it was looked up is deleted; afterwards Restore puts back exactly that object and
+ * Delete on Server deletes the tag on a remote too, as in JetBrains IDEs.
+ */
+async function deleteTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const deleteLabel = vscode.l10n.t("Delete");
+    const confirm = await vscode.window.showWarningMessage(
+        vscode.l10n.t("Delete tag {tag}?", { tag: tag.name }),
+        {
+            modal: true,
+            detail: vscode.l10n.t(
+                "Only the local tag is deleted. A remote that has the tag keeps it until you delete it on the server.",
+            ),
+        },
+        deleteLabel,
+    );
+    if (confirm !== deleteLabel) return;
+    try {
+        // The old value makes Git refuse when the tag was moved since it was looked up.
+        await deps.executor.run(["update-ref", "-d", tagRef(tag.name), tag.objectHash]);
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
+        );
+        return;
+    }
+    await deps.refresh();
+    await offerAfterDelete(deps, tag);
+}
+
+/** The note after a local delete, with Restore and, when there is a remote, Delete on Server. */
+async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const restoreLabel = vscode.l10n.t("Restore");
+    const deleteOnServerLabel = vscode.l10n.t("Delete on Server");
+    // The tag is gone already, so a failed read of the remotes must not cost the Restore offer.
+    const hasRemote = await readRemotes(deps).then(
+        (remotes) => remotes.length > 0,
+        (error: unknown) => {
+            logGitOpsWarning("Reading the remotes after a tag was deleted failed", error);
+            return false;
+        },
+    );
+    const action = await vscode.window.showInformationMessage(
+        vscode.l10n.t("Deleted tag {tag}", { tag: tag.name }),
+        ...(hasRemote ? [restoreLabel, deleteOnServerLabel] : [restoreLabel]),
+    );
+    if (action === restoreLabel) {
+        try {
+            // An empty old value makes Git refuse when a tag of that name exists again.
+            await deps.executor.run(["update-ref", tagRef(tag.name), tag.objectHash, ""]);
+            showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
+            await deps.refresh();
+        } catch (err) {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
+            );
+        }
+        return;
+    }
+    if (action === deleteOnServerLabel) await deleteTagOnServer(deps, tag.name);
+}
+
+/**
+ * Deletes the tag on the remote the user picks, after a question that names the remote, the tag
+ * and the exact Git command. Local tags are not changed.
+ */
+async function deleteTagOnServer(deps: TagCommandDeps, name: string): Promise<void> {
+    const remote = await pickRemote(
+        deps,
+        vscode.l10n.t("Delete tag {tag} on which remote?", { tag: name }),
+    );
+    if (!remote) return;
+    const deleteLabel = vscode.l10n.t("Delete on Server");
+    const ref = tagRef(name);
+    const confirm = await vscode.window.showWarningMessage(
+        vscode.l10n.t("Delete tag {tag} on {remote}?", { tag: name, remote }),
+        {
+            modal: true,
+            detail: vscode.l10n.t(
+                "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.",
+                { remote, ref },
+            ),
+        },
+        deleteLabel,
+    );
+    if (confirm !== deleteLabel) return;
+    try {
+        await runWithNotificationProgress(
+            vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
+            () => deps.executor.run(["push", remote, "--delete", ref]),
+        );
+        showTimedInformationMessage(
+            vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
+        );
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
+        );
+    }
+}
+
+/** The repository's remotes with names IntelliGit passes to Git, `origin` first. */
+async function readRemotes(deps: TagCommandDeps): Promise<string[]> {
+    const remotes = (await deps.gitOps.getRemoteNames()).filter(isValidRemoteName);
+    return remotes.includes("origin")
+        ? ["origin", ...remotes.filter((remote) => remote !== "origin")]
+        : remotes;
+}
+
+/** The only remote, or the one picked from several; `undefined` when there is none or no pick. */
+async function pickRemote(deps: TagCommandDeps, placeHolder: string): Promise<string | undefined> {
+    const remotes = await readRemotes(deps);
+    if (remotes.length === 0) {
+        vscode.window.showErrorMessage(vscode.l10n.t("This repository has no remotes."));
+        return undefined;
+    }
+    if (remotes.length === 1) return remotes[0];
+    return vscode.window.showQuickPick(remotes, { placeHolder });
+}
