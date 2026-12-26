@@ -1074,5 +1074,6 @@
     "To throw its changes away instead, cancel and run the command \"Discard Uncommitted History Action\".": "代わりに変更を破棄するには、キャンセルしてコマンド「未コミットの履歴操作を破棄」を実行してください。",
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "停止した原因: 現在のブランチは、この操作を始めたコミット {commit} にありません。別のブランチに切り替えただけの場合は、キャンセルして元のブランチに戻り、もう一度お試しください。",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "未完了の操作「{name}」は、IntelliGit ではもう破棄できず、完了することだけができます。コミットを作成せずに完了しますか?",
-    "Its changes stay in your files.": "変更はファイルに残ります。"
+    "Its changes stay in your files.": "変更はファイルに残ります。",
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "メニューに表示されていた '{seen}' ではなく、現在は '{current}' がチェックアウトされているため、何も変更しませんでした。"
 }

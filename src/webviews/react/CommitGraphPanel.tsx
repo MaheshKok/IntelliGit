@@ -508,13 +508,14 @@ export function CommitGraphPanel({
     }, [vscode, compareRepoKey]);
 
     const handleBranchAction = useCallback(
-        (action: BranchAction, branch: BranchActionTarget) => {
+        (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             vscode.postMessage({
                 type: "branchAction",
                 action,
                 branchName: branch.name,
                 isRemote: branch.isRemote,
                 seenHash: branch.hash,
+                seenCurrentBranch,
                 repositoryRoot: branchesRepoKey,
             });
         },

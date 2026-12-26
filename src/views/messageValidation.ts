@@ -49,7 +49,8 @@ export function assertBoolean(value: unknown, field: string): boolean {
 }
 
 /**
- * Validates a `branchAction` webview message: a known action, a branch name and the branch kind.
+ * Validates a `branchAction` webview message: a known action, a branch name and the branch kind,
+ * and the current branch the menu showed when it sent one.
  *
  * The kind is required so a local branch named like a remote branch (`origin/main`) can never be
  * mistaken for it when the host looks the branch up again before dispatching.
@@ -66,6 +67,9 @@ export function readBranchActionRequest(
         branchName: assertString(msg.branchName, "branchName"),
         isRemote: assertBoolean(msg.isRemote, "isRemote"),
         seenHash: clickedHash(msg.seenHash),
+        ...(msg.seenCurrentBranch === undefined
+            ? {}
+            : { seenCurrentBranch: assertString(msg.seenCurrentBranch, "seenCurrentBranch") }),
     };
 }
 

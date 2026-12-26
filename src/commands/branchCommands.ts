@@ -6,6 +6,7 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { runMergeCommand } from "./mergeCommand";
 import { runCheckoutAndUpdate, runPullIntoCurrent, type BranchSyncDeps } from "./branchSyncActions";
+import { currentBranchRefusal, rejectWhenCurrentBranchChanged } from "./seenCurrentBranch";
 import { GitExecutor } from "../git/executor";
 import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
 import { branchRevision } from "../git/branchRefs";
@@ -66,7 +67,11 @@ export interface BranchCommandDeps {
  */
 export interface BranchCommandEntry {
     id: string;
-    handler: (item: { branch?: Branch }) => Promise<void>;
+    /**
+     * `seenCurrentBranch` is the current branch the branch menu showed, empty for a detached HEAD.
+     * Merge, Rebase and Pull into refuse once another branch is checked out; other callers send none.
+     */
+    handler: (item: { branch?: Branch; seenCurrentBranch?: string }) => Promise<void>;
 }
 
 /** Builds safe prompt defaults from a branch name without letting remote prefixes leak into folder names. */
@@ -759,11 +764,13 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         },
         {
             id: "intelligit.pullIntoCurrentWithRebase",
-            handler: (item) => runPullIntoCurrent(syncDeps, item.branch, "rebase"),
+            handler: (item) =>
+                runPullIntoCurrent(syncDeps, item.branch, "rebase", item.seenCurrentBranch),
         },
         {
             id: "intelligit.pullIntoCurrentWithMerge",
-            handler: (item) => runPullIntoCurrent(syncDeps, item.branch, "merge"),
+            handler: (item) =>
+                runPullIntoCurrent(syncDeps, item.branch, "merge", item.seenCurrentBranch),
         },
         {
             id: "intelligit.rebaseCurrentOnto",
@@ -772,6 +779,8 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 const name = branch?.name;
                 if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
+                const seen = item.seenCurrentBranch;
+                if (await rejectWhenCurrentBranchChanged(executor, seen)) return;
                 const rebaseLabel = vscode.l10n.t("Rebase");
                 const confirm = await vscode.window.showWarningMessage(
                     vscode.l10n.t("Rebase current branch onto {branch}?", { branch: name }),
@@ -780,7 +789,16 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 );
                 if (confirm !== rebaseLabel) return;
                 try {
-                    await executor.run(["rebase", branchRevision(branch)]);
+                    const refusal = await executor.runWithinMutationGate(async (run) => {
+                        const refused = await currentBranchRefusal(run, seen);
+                        if (refused) return refused;
+                        await run(["rebase", branchRevision(branch)]);
+                        return undefined;
+                    });
+                    if (refusal) {
+                        showTimedWarningMessage(refusal);
+                        return;
+                    }
                     showTimedInformationMessage(
                         vscode.l10n.t("Rebased onto {branch}", { branch: name }),
                     );
@@ -800,18 +818,25 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 const name = branch?.name;
                 if (!branch || !name) return;
                 if (!validateBranchArg(name)) return;
+                const seen = item.seenCurrentBranch;
+                if (await rejectWhenCurrentBranchChanged(executor, seen)) return;
                 await runMergeCommand(name, gitOps, {
                     targetBranch: getCurrentBranchName() || undefined,
-                    merge: async () => {
-                        // Git writes the name it is given into the merge message and the conflict
-                        // markers, so it gets the shortest one that still means only this branch.
-                        const shortName = await executor.run([
-                            "rev-parse",
-                            "--abbrev-ref=strict",
-                            branchRevision(branch),
-                        ]);
-                        return executor.run(["merge", shortName.trim()]);
-                    },
+                    merge: () =>
+                        executor.runWithinMutationGate(async (run) => {
+                            const refused = await currentBranchRefusal(run, seen);
+                            if (refused) return refused;
+                            // Git writes the name it is given into the merge message and the
+                            // conflict markers, so it gets the shortest one that still means only
+                            // this branch.
+                            const shortName = await run([
+                                "rev-parse",
+                                "--abbrev-ref=strict",
+                                branchRevision(branch),
+                            ]);
+                            await run(["merge", shortName.trim()]);
+                            return undefined;
+                        }),
                     refresh: refreshRepository,
                     refreshConflicts: refreshConflictUi,
                     openConflictSession,

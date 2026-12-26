@@ -82,7 +82,8 @@ export type PullUpdateStrategy = "rebase" | "merge";
  * - `upstream`: Pull fetches and integrates the current branch's upstream (plain `git pull`). A
  *   caller that names `branch` is refused once another branch is checked out.
  * - `remoteBranch`: Pull fetches only this remote branch and integrates it, so the current branch
- *   needs no upstream of its own (Pull into … Using Rebase/Merge).
+ *   needs no upstream of its own (Pull into … Using Rebase/Merge). A caller that names `into`, the
+ *   branch the menu showed as current, is refused once another branch is checked out.
  * - `fetchedUpstream`: integrates the upstream commit `tip` that the caller fetched a moment ago,
  *   without fetching again (Checkout and Update on a diverged branch). It is refused unless `branch`
  *   is still checked out and its upstream still points at `tip`, checked again right before the
@@ -91,7 +92,7 @@ export type PullUpdateStrategy = "rebase" | "merge";
  */
 export type PullUpdateSource =
     | { kind: "upstream"; branch?: string }
-    | { kind: "remoteBranch"; remote: string; branch: string }
+    | { kind: "remoteBranch"; remote: string; branch: string; into?: string }
     | { kind: "fetchedUpstream"; branch: string; tip: string; forkPoint?: string };
 
 const UPSTREAM_SOURCE: PullUpdateSource = { kind: "upstream" };
@@ -245,9 +246,10 @@ async function readRefusal(
     source: PullUpdateSource,
 ): Promise<PullUpdateRefusal | undefined> {
     const reason = refusal(state, source);
-    if (reason || source.kind === "remoteBranch") return reason;
-    if (source.branch !== undefined && state.branch !== source.branch) return "context-changed";
-    if (source.kind === "upstream") return undefined;
+    if (reason) return reason;
+    const named = source.kind === "remoteBranch" ? source.into : source.branch;
+    if (named !== undefined && state.branch !== named) return "context-changed";
+    if (source.kind !== "fetchedUpstream") return undefined;
     const tip = (await run(["rev-parse", "--verify", "@{upstream}^{commit}"])).trim();
     return tip === source.tip ? undefined : "context-changed";
 }

@@ -402,11 +402,16 @@ export async function runCheckoutAndUpdate(
  * Pull into the current branch Using Rebase or Using Merge: fetches only the selected remote
  * branch and integrates it with the strategy the menu item names, ignoring
  * `intelligit.updateStrategy`. The current branch needs no upstream of its own.
+ *
+ * `seenCurrentBranch` is the branch the menu named as current (empty for a detached HEAD); Pull
+ * refuses once another branch is checked out. Without it, from outside the menu, Pull goes into
+ * whatever branch is checked out.
  */
 export async function runPullIntoCurrent(
     deps: BranchSyncDeps,
     selected: Branch | undefined,
     strategy: PullUpdateStrategy,
+    seenCurrentBranch?: string,
 ): Promise<void> {
     if (!selected?.isRemote) return;
     const target = toRemoteTarget(selected);
@@ -419,7 +424,12 @@ export async function runPullIntoCurrent(
         return;
     }
     await pullFromPanel(pullDeps(deps, selected.name), {
-        source: { kind: "remoteBranch", remote: target.remote, branch: target.remoteBranch },
+        source: {
+            kind: "remoteBranch",
+            remote: target.remote,
+            branch: target.remoteBranch,
+            ...(seenCurrentBranch === undefined ? {} : { into: seenCurrentBranch }),
+        },
         strategy,
     });
 }

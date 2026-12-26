@@ -153,6 +153,11 @@ type GraphOutbound =
           isRemote: boolean;
           /** Commit the row showed; a delete on the server is refused when it is no longer there. */
           seenHash?: string;
+          /**
+           * Current branch the menu showed, empty for a detached HEAD. Merge, Rebase and Pull into
+           * are refused once another branch is checked out.
+           */
+          seenCurrentBranch?: string;
       }
     | {
           /** Command requesting deletion of command/ctrl-selected branch rows. */

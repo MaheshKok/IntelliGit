@@ -402,6 +402,24 @@ describe("pull with local changes contract", () => {
         });
     });
 
+    it("Pull into the branch the menu named is refused once another branch is checked out", async () => {
+        const source = { kind: "remoteBranch", remote: "origin", branch: "release" } as const;
+        for (const into of ["feature", ""]) {
+            expect(await preparePullUpdate(run, { ...source, into })).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+            expect(await update(true, "rebase", { ...source, into })).toEqual({
+                kind: "refused",
+                reason: "context-changed",
+            });
+        }
+        expect(run.mock.calls.some(([args]) => ["stash", "pull"].includes(args[0]))).toBe(false);
+        expect(await update(true, "rebase", { ...source, into: "main" })).toMatchObject({
+            kind: "complete",
+        });
+    });
+
     it.each([
         ["another branch was checked out", { ...fetchedSource, branch: "feature" }],
         ["another fetch moved the upstream", { ...fetchedSource, tip: other }],
