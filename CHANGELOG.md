@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-27
+
+### Added
+
+- The Git log in the bottom panel and the IntelliGit tab has **User**, **Date** and **Paths** filters beside the commit search, as in JetBrains IDEs. Pick yourself ("me") or a recent author, the last 24 hours, 7 or 30 days or a range of days, or the files and folders whose commits you want to see. The filters combine with the search, the branch filter and Compare with Current, Git filters one page at a time, and changing a filter stops the read of the previous one.
+- Select two commits in the Git log and choose **Compare Versions** to see the files that differ between them, with each file's diff and line counts. A merge commit's details have a **Changes to** picker for each parent.
+- Right-click selected lines and choose **IntelliGit → Show History for Selection** to see only the commits that changed them, following the lines through edits above them and through renames, with each commit's change to just those lines. Right-click a folder or the repository root in the Explorer and choose **Show Folder History** to list the commits that touched it, with their changed files. Long histories load page by page and **Cancel** stops the search.
+- **Push**, **Push…** (⇧⌘K on a branch row), **Force Push…** and **Commit and Push** open a **Push dialog** that lists the outgoing commits and the files of the selected one, with an editable remote and remote branch, **Push tags** (current branch or all) and a **Force push** option that always uses `--force-with-lease` bound to the remote-tracking tip the dialog read. The new setting `intelligit.commitAndPush.showPushDialog` turns the dialog off for Commit and Push.
+- The branch tree has a **Tags** section: local tags newest first, grouped by prefix and filtered by the branch search, read only while the section is open and shown 200 at a time. Clicking a tag shows its history; its menu checks it out, creates a branch from it, shows its diff with the working tree, merges it, pushes it, and deletes it locally or on the server. After a local delete, **Restore** brings back exactly the deleted tag.
+- **Compare with Current** has **Log** and **Files** tabs. Files lists the files the compared branch changed since it diverged from the current branch, with renames, as a tree or flat list with line counts, and opens the merge-base version against the branch tip. It reads nothing until it is opened.
+- **Add to .gitignore** on unversioned files and folders in the Changes panel and in the Explorer's IntelliGit menu asks for the root `.gitignore`, the folder's `.gitignore` or `.git/info/exclude`, writes an anchored, escaped rule only once, and explains instead of untracking when a file is already tracked.
+
+### Changed
+
+- Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
+- The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
+- A merge commit lists its changes against its first parent; **Changes to** switches to another parent, and its file diffs open against that parent without asking.
+- A commit list filtered by text draws the parents it leaves out as short stubs instead of lines running to the bottom.
+
+### Fixed
+
+- Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
+- A renamed file's diff in a commit now shows its old content on the left.
+
 ## [0.44.14] - 2026-12-26
 
 ### Fixed
