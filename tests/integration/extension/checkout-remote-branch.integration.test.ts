@@ -2946,11 +2946,14 @@ describe("Commit details that load while the repository changes (#574)", () => {
         const released = new Promise<void>((resolve) => (release = resolve));
         const runBinary = GitExecutor.prototype.runBinary;
         let waiting = true;
+        /** The repositories whose Git was asked about the commit. */
+        const roots = new Set<string>();
         const held = new Promise<void>((caught) => {
             vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
                 this: GitExecutor,
                 ...asked
             ) {
+                if (asked[0].includes(hash)) roots.add(String(asked[2]));
                 const late = waiting && asked[0].includes(command) && asked[0].includes(hash);
                 if (late) waiting = false;
                 const result = await runBinary.apply(this, asked);
@@ -2971,7 +2974,7 @@ describe("Commit details that load while the repository changes (#574)", () => {
             // Its answer or error is used or dropped before the next macrotask.
             await new Promise((resolve) => setImmediate(resolve));
         };
-        return { held, end };
+        return { held, end, roots };
     }
 
     type Pages = Awaited<ReturnType<typeof open>>["pages"];
@@ -3020,12 +3023,16 @@ describe("Commit details that load while the repository changes (#574)", () => {
         async (place, command) => {
             const { mine, theirs, pages, goTo, select } = await open(place);
             const hash = ownCommit(mine);
-            const { held, end } = holdDetails(hash, command);
+            const { held, end, roots } = holdDetails(hash, command);
             select(hash);
             await held;
             await goTo(theirs);
 
             await expectDropped(pages, end);
+            expect(
+                [...roots].filter((root) => !areSameRepositoryRoot(root, mine)),
+                "another repository was asked for the commit",
+            ).toEqual([]);
         },
     );
 
@@ -3187,6 +3194,49 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             if (commits !== "none here") expect.soft(commits, view).toContain("third");
         }
         expect(told()).toEqual([message(theirs)]);
+    });
+
+    it("does not run a click on a row of the one before in it", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const [graph] = views;
+        const branch = rowClick(graph, "deleteBranches", "deleteBranches", mine);
+        const worktree = rowClick(graph, "worktreeAction", "open", mine);
+        failBranches([theirs]);
+        await focusFileOf(theirs);
+        await untilTold(theirs);
+        const repositoryRoot = newest(graph, "setBranches")?.repoKey;
+        const opened = vi.fn();
+        host.commands.set("intelligit.openWorktree", opened);
+        host.notices.length = 0;
+        await graph.send({ ...branch, repositoryRoot });
+        await graph.send({ ...worktree, repositoryRoot });
+
+        expect(host.notices).toEqual([
+            "error: Branch action error: Unknown branch name(s) for 'branches': develop",
+        ]);
+        expect(opened).not.toHaveBeenCalled();
+    });
+
+    it("loads no more commits into the emptied list when the first one fails as well", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        failBranches([theirs], [mine]);
+        await focusFileOf(theirs);
+        await untilTold(theirs);
+        await focusFileOf(mine);
+        await vi.waitFor(() => expect(told()).toEqual([message(theirs), message(mine)]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        for (const view of views.slice(0, 2)) {
+            const sent = view.rows.length;
+            await view.send({ type: "loadMore" });
+            expect(view.rows.slice(sent)).toEqual([]);
+            for (const type of ["setBranches", "loadCommits"])
+                expect(
+                    areSameRepositoryRoot(String(newest(view, type)?.repoKey), mine),
+                    `${type} names the other one`,
+                ).toBe(true);
+        }
+        await expectEmpty(views);
     });
 
     it("says so once when it was selected with the command", async () => {
