@@ -227,6 +227,49 @@ describe("An open menu of the tab (#544)", () => {
     });
 });
 
+it("a reload of the same repository keeps the CI badges of the tab (#546)", async () => {
+    const newest = "e".repeat(40);
+    const title = (hash: string) =>
+        document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${hash}"]`)?.title;
+    const requests = () =>
+        postMessage.mock.calls
+            .map(([message]) => message as { type: string; hashes: string[] })
+            .filter(({ type }) => type === "requestVisibleCommitChecks");
+    const answerNewestRequest = () => {
+        for (const hash of requests().at(-1)?.hashes ?? [])
+            receive({
+                type: "setCommitChecks",
+                snapshot: { hash, state: "success", summary: `CI of ${hash}`, items: [] },
+            });
+    };
+    answerNewestRequest();
+    await flush();
+    expect(title(HASH), "control: the badge is there").toBe(`CI of ${HASH}`);
+    postMessage.mockClear();
+
+    showBranches();
+    receive({ ...COMMITS, commits: [...COMMITS.commits] });
+    await flush();
+    // Only the top row counts as visible here, so only it is asked for.
+    expect(requests(), "the unchanged list is asked for once more").toMatchObject([
+        { hashes: [HASH] },
+    ]);
+    expect(title(HASH), "the badge while it is asked for again").toBe(`CI of ${HASH}`);
+
+    showBranches();
+    receive({
+        ...COMMITS,
+        commits: [{ ...COMMITS.commits[0], hash: newest }, ...COMMITS.commits],
+    });
+    await flush();
+    expect(title(HASH), "the badge below a new commit").toBe(`CI of ${HASH}`);
+    expect(title(newest), "a commit nobody answered for").toBe("Commit Checks");
+
+    answerNewestRequest();
+    await flush();
+    expect([title(newest), title(HASH)]).toEqual([`CI of ${newest}`, `CI of ${HASH}`]);
+});
+
 it("the CI badge of the tab does not outlive a change of repository (#558)", async () => {
     const title = () =>
         document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${HASH}"]`)?.title;
