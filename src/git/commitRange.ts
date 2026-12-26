@@ -178,7 +178,8 @@ export async function readRangeLog(
     if (options.filterText) {
         args.push(`--grep=${options.filterText}`, "-i", "--fixed-strings");
     }
-    args.push("--end-of-options", include, `^${exclude}`);
+    // `--` keeps a file named like a full object ID from making the revisions ambiguous.
+    args.push("--end-of-options", include, `^${exclude}`, "--");
     const result = await executor.runBinary(args, { signal: options.signal });
     return parseCommitLog(result.stdout.toString("utf8"));
 }
