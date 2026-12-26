@@ -214,14 +214,35 @@ describe("findTrackedServerBranch", () => {
     });
 
     it.each([
-        ["a local branch", ".", ["refs/heads/main"]],
         ["two branches", "origin", ["refs/heads/a", "refs/heads/b"]],
         ["something other than a branch", "origin", ["refs/tags/v1"]],
+        ["two local branches", ".", ["refs/heads/a", "refs/heads/b"]],
     ])("is unclear when it names %s", (_name, remote, merges) => {
         const parsed = config(
             ["branch.topic.remote", remote],
             ...merges.map((merge): [string, string] => ["branch.topic.merge", merge]),
         );
         expect(findTrackedServerBranch(parsed, "topic")).toEqual({ kind: "unclear" });
+    });
+
+    it("takes the same branch written twice as one", () => {
+        const parsed = config(
+            ["branch.topic.remote", "origin"],
+            ["branch.topic.merge", "refs/heads/team/topic"],
+            ["branch.topic.merge", "refs/heads/team/topic"],
+        );
+        expect(findTrackedServerBranch(parsed, "topic")).toEqual({
+            kind: "found",
+            remote: "origin",
+            branch: "team/topic",
+        });
+    });
+
+    it("tells a local branch apart from a branch on a remote", () => {
+        const parsed = config(
+            ["branch.topic.remote", "."],
+            ["branch.topic.merge", "refs/heads/main"],
+        );
+        expect(findTrackedServerBranch(parsed, "topic")).toEqual({ kind: "local", branch: "main" });
     });
 });

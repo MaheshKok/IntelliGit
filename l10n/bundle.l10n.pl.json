@@ -284,6 +284,8 @@
     "OK": "OK",
     "Delete Anyway": "Usuń mimo wszystko",
     "Delete branch {branch}?": "Usunąć gałąź {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Usunąć gałąź {branch}? Na {remote} jest to gałąź {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (na {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Usuwanie gałęzi obsługuje maksymalnie {count} gałęzi naraz.",
     "Delete these branches?": "Usunąć te gałęzie?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Gałąź {branch} ma niezintegrowane zatwierdzenia względem gałęzi bieżącej. Usunąć mimo to? Może to spowodować trwałą utratę zatwierdzeń niedostępnych z gałęzi bieżącej.",

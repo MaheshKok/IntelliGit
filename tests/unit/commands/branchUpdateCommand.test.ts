@@ -180,7 +180,7 @@ describe("intelligit.updateBranch", () => {
         ).toHaveBeenCalledWith([
             "fetch",
             "origin",
-            "release:release",
+            "refs/heads/release:refs/heads/release",
             "--recurse-submodules=no",
             "--progress",
             "--prune",
@@ -210,7 +210,7 @@ describe("intelligit.updateBranch", () => {
             expect(executor.run).toHaveBeenCalledExactlyOnceWith([
                 "fetch",
                 "origin",
-                "team/release:release",
+                "refs/heads/team/release:refs/heads/release",
                 "--recurse-submodules=no",
                 "--progress",
                 "--prune",
@@ -228,5 +228,40 @@ describe("intelligit.updateBranch", () => {
         );
         expect(executor.run).not.toHaveBeenCalled();
         expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("does not pull the current branch when its tracking setting names two branches", async () => {
+        const { gitOps, deps } = makeDeps({
+            config: configOutput(
+                DEFAULT_FETCH,
+                ["branch.feature.remote", "origin"],
+                ["branch.feature.merge", "refs/heads/feature"],
+                ["branch.feature.merge", "refs/heads/other"],
+            ),
+        });
+
+        await updateHandler(deps)({ branch: CURRENT });
+
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Update failed: The tracking setting of 'feature' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        );
+        expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
+        expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+    });
+
+    it("pulls the current branch when its tracking setting names one branch twice", async () => {
+        const { gitOps, deps } = makeDeps({
+            config: configOutput(
+                DEFAULT_FETCH,
+                ["branch.feature.remote", "origin"],
+                ["branch.feature.merge", "refs/heads/feature"],
+                ["branch.feature.merge", "refs/heads/feature"],
+            ),
+        });
+
+        await updateHandler(deps)({ branch: CURRENT });
+
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+        expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledOnce();
     });
 });

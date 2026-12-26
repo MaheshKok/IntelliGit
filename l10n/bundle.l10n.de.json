@@ -284,6 +284,8 @@
     "OK": "OK",
     "Delete Anyway": "Trotzdem löschen",
     "Delete branch {branch}?": "Branch {branch} löschen?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Branch {branch} löschen? Auf {remote} ist das der Branch {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (auf {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Branches löschen unterstützt höchstens {count} Branches auf einmal.",
     "Delete these branches?": "Diese Branches löschen?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "Der Branch {branch} enthält nicht zusammengeführte Commits im Vergleich zum aktuellen Branch. Trotzdem löschen? Dadurch können Commits, die vom aktuellen Branch aus nicht erreichbar sind, dauerhaft verloren gehen.",

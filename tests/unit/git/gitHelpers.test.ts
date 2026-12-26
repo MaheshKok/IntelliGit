@@ -53,6 +53,7 @@ import {
     resolveTrackedRemoteBranch,
     resolveServerBranch,
     resolveTrackedServerBranch,
+    unclearTrackingRefusal,
     checkoutBranch,
     deleteOnServer,
     buildCommitFilePatch,
@@ -518,6 +519,46 @@ describe("resolveTrackedServerBranch", () => {
         expect(resolveTrackedServerBranch("topic", "origin/topic", config)).toMatchObject({
             kind: "refused",
         });
+    });
+
+    it("refuses a branch that tracks a local branch, as nothing on a server is meant", () => {
+        const config = mapping(
+            ...defaultFetch("origin"),
+            ["branch.topic.remote", "."],
+            ["branch.topic.merge", "refs/heads/main"],
+        );
+        expect(resolveTrackedServerBranch("topic", "origin/topic", config)).toMatchObject({
+            kind: "refused",
+        });
+    });
+});
+
+describe("unclearTrackingRefusal", () => {
+    it.each([
+        ["no tracking setting", []],
+        ["one branch on a remote", [["branch.main.remote", "origin"]]],
+        [
+            "the same branch twice",
+            [
+                ["branch.main.remote", "origin"],
+                ["branch.main.merge", "refs/heads/main"],
+            ],
+        ],
+        ["a local branch", [["branch.main.remote", "."]]],
+    ] as [string, [string, string][]][])("lets the current branch pull with %s", (_name, more) => {
+        const config = mapping(["branch.main.merge", "refs/heads/main"], ...more);
+        expect(unclearTrackingRefusal("main", config)).toBeUndefined();
+    });
+
+    it("refuses a tracking setting that names two branches", () => {
+        const config = mapping(
+            ["branch.main.remote", "origin"],
+            ["branch.main.merge", "refs/heads/main"],
+            ["branch.main.merge", "refs/heads/other"],
+        );
+        expect(unclearTrackingRefusal("main", config)).toBe(
+            "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        );
     });
 });
 

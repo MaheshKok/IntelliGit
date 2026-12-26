@@ -284,6 +284,8 @@
     "OK": "DE ACUERDO",
     "Delete Anyway": "Eliminar de todos modos",
     "Delete branch {branch}?": "¿Eliminar la rama {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "¿Eliminar la rama {branch}? En {remote} es la rama {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (en {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "La función Eliminar ramas admite como máximo {count} ramas a la vez.",
     "Delete these branches?": "¿Eliminar estas ramas?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "La rama {branch} tiene confirmaciones sin fusionar con respecto a la rama actual. ¿Eliminar de todos modos? Esto podría provocar la pérdida permanente de confirmaciones inaccesibles desde la rama actual.",

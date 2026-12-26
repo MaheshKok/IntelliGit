@@ -284,6 +284,8 @@
     "OK": "好的",
     "Delete Anyway": "無論如何都要刪除",
     "Delete branch {branch}?": "刪除分支 {branch}？",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "刪除分支 {branch}？在 {remote} 上，它是分支 {remoteBranch}。",
+    "{branch} (on {remote}: {remoteBranch})": "{branch}（在 {remote} 上：{remoteBranch}）",
     "Delete Branches supports at most {count} branches at once.": "刪除分支一次最多支援 {count} 個分支。",
     "Delete these branches?": "刪除這些分支？",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "分支 {branch} 包含相對於目前分支未合併的提交。是否仍然刪除？這可能會永久丟失當前分支無法存取的提交。",

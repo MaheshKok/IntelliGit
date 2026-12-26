@@ -10,6 +10,10 @@ const ui = vi.hoisted(() => ({
     errors: [] as string[],
     warnings: [] as string[],
     infos: [] as string[],
+    /** Every modal question, with its detail. */
+    questions: [] as string[],
+    /** Happens once, while the next question is open. */
+    meanwhile: undefined as (() => void) | undefined,
     /** The button pressed on the message about a deleted branch. */
     press: undefined as string | undefined,
 }));
@@ -22,8 +26,17 @@ vi.mock("vscode", () => ({
     window: {
         showErrorMessage: async (message: string) => void ui.errors.push(message),
         // Every question is answered with its first button.
-        showWarningMessage: async (_message: string, ...rest: unknown[]) =>
-            rest.find((item) => typeof item === "string"),
+        showWarningMessage: async (message: string, ...rest: unknown[]) => {
+            const options = rest.find((item) => typeof item === "object") as
+                { modal?: boolean; detail?: string } | undefined;
+            if (options?.modal) {
+                ui.questions.push([message, options.detail].filter(Boolean).join("\n"));
+                const happen = ui.meanwhile;
+                ui.meanwhile = undefined;
+                happen?.();
+            } else ui.warnings.push(message);
+            return rest.find((item) => typeof item === "string");
+        },
         showInformationMessage: async (message: string, ...buttons: string[]) => {
             ui.infos.push(message);
             return buttons.find((button) => button === ui.press);
@@ -173,6 +186,8 @@ beforeEach(() => {
     ui.errors.length = 0;
     ui.warnings.length = 0;
     ui.infos.length = 0;
+    ui.questions.length = 0;
+    ui.meanwhile = undefined;
     ui.press = undefined;
 });
 
@@ -203,6 +218,18 @@ describe("A remote whose fetch setting renames its branches, with real Git (#592
         },
     );
 
+    it("Update brings the branch, not a tag the server names like it", async () => {
+        git(mine, "branch", "-q", "--track", "topic", "origin/topic");
+        git(author, "push", "-q", "origin", `${onServer("topic")}:refs/tags/team/topic`);
+        const team = authorPushes("team/topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.updateBranch", { branch: row("topic", false) });
+
+        expect(ui.errors).toEqual([]);
+        expect(git(mine, "rev-parse", "refs/heads/topic")).toBe(team);
+    });
+
     it.each([
         ["intelligit.deleteBranch", (branch: Branch) => ({ branch })],
         ["intelligit.deleteBranches", (branch: Branch) => ({ branches: [branch] })],
@@ -213,9 +240,48 @@ describe("A remote whose fetch setting renames its branches, with real Git (#592
         await run(id, payload(row("origin/topic", true)));
 
         expect(ui.errors).toEqual([]);
+        expect(ui.questions).toEqual([
+            "Delete branch origin/topic? On origin this is the branch team/topic.",
+        ]);
         expect(onServer("team/topic")).toBe("");
         expect(onServer("topic")).toBe(plain);
     });
+
+    it("names the branch on the server among several to delete", async () => {
+        git(mine, "branch", "-q", "merged", "main");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.deleteBranches", {
+            branches: [row("origin/topic", true), row("merged", false)],
+        });
+
+        expect(ui.errors).toEqual([]);
+        expect(ui.questions).toEqual([
+            "Delete these branches?\norigin/topic (on origin: team/topic)\nmerged",
+        ]);
+        expect(onServer("team/topic")).toBe("");
+        expect(git(mine, "branch", "--list", "merged")).toBe("");
+    });
+
+    it.each([
+        ["intelligit.deleteBranch", (branch: Branch) => ({ branch })],
+        ["intelligit.deleteBranches", (branch: Branch) => ({ branches: [branch] })],
+    ])(
+        "%s deletes the branch the question named, even if the fetch setting changes meanwhile",
+        async (id, payload) => {
+            const plain = onServer("topic");
+            const { run, row } = await branchCommands();
+            ui.meanwhile = () =>
+                git(mine, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+
+            await run(id, payload(row("origin/topic", true)));
+
+            expect(ui.meanwhile, "control: the setting changed while asking").toBeUndefined();
+            expect(ui.errors).toEqual([]);
+            expect(onServer("team/topic")).toBe("");
+            expect(onServer("topic")).toBe(plain);
+        },
+    );
 
     it("Delete Tracked Branch deletes the branch on the server the local branch tracked", async () => {
         git(mine, "branch", "-q", "--track", "topic", "origin/topic");
@@ -293,6 +359,7 @@ describe("A remote whose fetch setting renames its branches, with real Git (#592
 
         expect([...ui.errors, ...ui.warnings]).toHaveLength(5);
         for (const message of [...ui.errors, ...ui.warnings]) expect(message).toContain(AMBIGUOUS);
+        expect(ui.questions, "nothing is asked before the refusal").toEqual([]);
         expect(git(origin, "for-each-ref")).toBe(server);
         expect(git(mine, "rev-parse", "topic")).toBe(git(mine, "rev-parse", "origin/topic"));
         expect(git(mine, "log", "-1", "--format=%s", "main")).toBe("base");
@@ -309,7 +376,35 @@ describe("A remote with Git's default fetch setting, with real Git (#592)", () =
         await run("intelligit.deleteBranch", { branch: row("origin/topic", true) });
 
         expect(ui.errors).toEqual([]);
+        expect(ui.questions).toEqual(["Delete branch origin/topic?"]);
         expect(onServer("topic")).toBe("");
         expect(onServer("team/topic")).toBe(team);
+    });
+
+    it("does not pull the current branch when its tracking setting names two branches", async () => {
+        git(mine, "config", "--add", "branch.main.merge", "refs/heads/topic");
+        authorPushes("main");
+        const before = git(mine, "for-each-ref");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.updateBranch", { branch: row("main", false) });
+        await run("intelligit.checkoutAndUpdate", { branch: row("main", false) });
+
+        const refusal =
+            "The tracking setting of 'main' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.";
+        expect(ui.errors).toEqual([`Update failed: ${refusal}`]);
+        expect(ui.warnings).toEqual([refusal]);
+        expect(git(mine, "for-each-ref"), "nothing was fetched or pulled").toBe(before);
+    });
+
+    it("pulls the current branch when its tracking setting names one branch twice", async () => {
+        git(mine, "config", "--add", "branch.main.merge", "refs/heads/main");
+        const tip = authorPushes("main");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.updateBranch", { branch: row("main", false) });
+
+        expect(ui.errors).toEqual([]);
+        expect(git(mine, "rev-parse", "main")).toBe(tip);
     });
 });

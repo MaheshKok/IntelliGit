@@ -284,6 +284,8 @@
     "OK": "좋아요",
     "Delete Anyway": "어쨌든 삭제하세요",
     "Delete branch {branch}?": "{branch} 분기를 삭제하시겠습니까?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "{branch} 브랜치를 삭제하시겠습니까? {remote}에서는 {remoteBranch} 브랜치입니다.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} ({remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "브랜치 삭제는 한 번에 최대 {count}개의 브랜치를 지원합니다.",
     "Delete these branches?": "이 브랜치들을 삭제하시겠습니까?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "브랜치 {branch}에는 현재 브랜치에 비해 병합되지 않은 커밋이 있습니다. 그래도 삭제하시겠습니까? 이렇게 하면 현재 브랜치에서 접근할 수 없는 커밋이 영구적으로 손실될 수 있습니다.",
