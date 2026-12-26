@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.10] - 2026-12-26
+
+### Fixed
+
+- When you close a changelist operation that nobody can finish, IntelliGit no longer says that it was not closed when it was. This could happen when a lock file could not be removed afterwards.
+- The safety copies of a Discard stay out of Git's list of new files, also when VS Code ends in the middle of a close, or when you go on with a Discard that an older version began. If a `.gitignore` in their folder shows some of them to Git, IntelliGit now says so.
+- A refresh that began before you closed the operation no longer makes IntelliGit forget to ask which changelist the changed files belong to.
+- When another window closes the operation while IntelliGit asks you about it, IntelliGit no longer goes on with the normal rebase or merge step.
+
 ## [0.44.9] - 2026-12-26
 
 ### Fixed

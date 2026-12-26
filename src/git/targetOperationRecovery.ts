@@ -227,7 +227,7 @@ export async function abortTargetNativeOperation(
             const observed = await observe();
             assertObserved(current, observed, true);
             await assertNativeIdentity(executor, pending.kind, pending.commit, observed);
-            await hideSafetyCopies(executor, persistence.root, pending.id);
+            await hideSafetyCopies(executor, persistence.root, pending.id, current.paths.length);
             const abortPaths = current.paths.map((entry, index): TargetAbortPathEvidence => ({
                 path: entry.path,
                 recoveryPath: `${SAFETY_COPIES}/${pending.id}/${index}`,
@@ -237,9 +237,9 @@ export async function abortTargetNativeOperation(
                 install: { state: "pending" },
             }));
             await checkpoint({ ...observed, checkpoint: "abortPrepared", abortPaths });
-        } else if (current.checkpoint === "abortPrepared" || current.checkpoint === "abortPath") {
-            // An older version may have begun this one without hiding them.
-            await hideSafetyCopies(executor, persistence.root, pending.id);
+        } else {
+            // An older version may have begun this one, and moved files away, without hiding them.
+            await hideSafetyCopies(executor, persistence.root, pending.id, current.paths.length);
         }
         if (current.checkpoint === "abortPrepared" || current.checkpoint === "abortPath") {
             await restoreAbortPaths(persistence, current, observe, checkpoint, fault);
@@ -316,12 +316,14 @@ export async function abortTargetNativeOperation(
 /**
  * Keeps an operation's safety copies out of Git's status, commits, stashes and clean, with a
  * `.gitignore` in their folder. One that is already there stays as it is, except an empty one,
- * which a write that was cut off leaves behind. Rejects unless Git then ignores the copies.
+ * which a write that was cut off leaves behind. Rejects unless Git then ignores the first `count`
+ * copies of this operation, moved already or not, and every copy in the folder that is not tracked.
  */
 export async function hideSafetyCopies(
     executor: GitExecutor,
     root: string,
     operationId: string,
+    count = 1,
 ): Promise<void> {
     const marker = path.join(root, SAFETY_COPIES, ".gitignore");
     try {
@@ -343,7 +345,23 @@ export async function hideSafetyCopies(
                 await handle.close();
             }
         }
-        await executor.run(["check-ignore", "-q", "--", `${SAFETY_COPIES}/${operationId}/0`]);
+        const untracked = await executor.run(["ls-files", "--others", "-z", "--", SAFETY_COPIES]);
+        const copies = [
+            // One at least: with nothing to ask for, nothing would have been checked.
+            ...Array.from(
+                { length: Math.max(count, 1) },
+                (_, at) => `${SAFETY_COPIES}/${operationId}/${at}`,
+            ),
+            // Files next to the .gitignore are no copies; those are in a folder for each operation.
+            ...untracked.split("\0").filter((file) => file.split("/").length > 2),
+        ];
+        const answer = await executor.runBinary(["check-ignore", "-z", "--stdin"], {
+            input: Buffer.from(copies.map((file) => `${file}\0`).join("")),
+            expectedExitCodes: [0, 1],
+        });
+        const ignored = new Set(answer.stdout.toString("utf8").split("\0"));
+        const shown = copies.find((file) => !ignored.has(file));
+        if (shown !== undefined) throw new Error(`Git does not ignore ${shown}.`);
     } catch (error) {
         throw new Error(
             `Git would treat the safety copies in ${SAFETY_COPIES} as new files. Check the .gitignore in that folder, then try again.`,

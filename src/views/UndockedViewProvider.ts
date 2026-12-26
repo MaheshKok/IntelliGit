@@ -2216,6 +2216,7 @@ export class UndockedViewProvider {
             // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/async-defer-await
             await this.iconTheme.initIconThemeData();
             if (!canUpdate()) return;
+            const epoch = this.changeWorkflows.get(repositoryRoot)?.observerEpoch();
             // The post-await root guard prevents stale refresh data from being published.
             // react-doctor-disable-next-line react-doctor/async-defer-await
             const status = await rootGitOps.getStatus({
@@ -2276,7 +2277,7 @@ export class UndockedViewProvider {
             this.files = this.fileStats.reset(files, statsBasis);
             void this.changeWorkflows
                 .get(repositoryRoot)
-                ?.reconcile(files)
+                ?.reconcile(files, epoch)
                 .catch((error: unknown) => {
                     // The tab may show another repository by now; coming back reconciles again.
                     if (repositoryRoot !== this.selectedRepositoryRoot) return;

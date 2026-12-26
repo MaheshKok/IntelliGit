@@ -397,6 +397,21 @@ function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefin
     };
 }
 
+/** Whether the lists say that this operation was closed, also when the step that wrote it failed late. */
+function wasClosed(store: ChangelistStore, root: string, id: string): boolean {
+    try {
+        const { pendingTargetOperation: pending, targetOperationReceipts } = store.get(root);
+        return pending?.id !== id && targetOperationReceipts?.[id]?.outcome === "aborted";
+    } catch {
+        return false;
+    }
+}
+
+/** For what goes wrong around a close and does not decide whether the operation is closed. */
+function logAfterClosing(error: unknown): void {
+    console.error("[IntelliGit] A step around closing an operation failed:", error);
+}
+
 type ConfirmSetUpstreamPush = (remote: string, branch: string) => Promise<boolean>;
 
 /** A Git tag ref and the object it resolves to. */
@@ -516,13 +531,20 @@ export class GitOps {
         );
         // Completing it ended in a review instead of an error, so ask at once what is left to do.
         const now = store.get(directories.root).pendingTargetOperation;
-        if (!result.reason && now?.id === result.id && now.phase === "reviewRequired")
-            return this.controlTargetHistory(root, store, "abort", confirm);
+        if (!result.reason && now?.id === result.id && now.phase === "reviewRequired") {
+            const again = await this.controlTargetHistory(root, store, "abort", confirm);
+            // Another window closed it just now. "noPending" would start the normal rebase or merge step.
+            return again.status === "noPending"
+                ? { status: "handled", result, blocker: { reason: "changed" } }
+                : again;
+        }
         return handled(result);
     }
     /**
      * Closes an operation nothing can finish, once no other one runs; Git and files stay as they are.
-     * Resolves to true when Git still sees the safety copies of a Discard.
+     * Resolves to true when Git still sees the safety copies of a Discard. Rejects only when it is
+     * still open: a lock file that cannot be removed afterwards is logged, and the next step that
+     * needs the lock tries again.
      */
     async closeTargetOperation(
         root: string,
@@ -532,25 +554,47 @@ export class GitOps {
         const git = this.executor.deriveFor(root);
         const ops = new GitOps(git);
         const directories = await ops.getGitDirectories();
-        const lease = await store.acquireTargetOperationLease(directories.root);
+        // A refresh that began before the end of this has old files, so it must read them again.
+        const endHold = await store.holdObservers(directories.root);
+        let exposed = false;
+        let closed = false;
+        let refusal: unknown;
         try {
-            return await git.runWithinMutationGate(async () => {
-                // Closing is the last way out, so without a status it goes on with the known files.
-                const changed = await ops.getStatus({ withStats: false }).catch(() => undefined);
-                await store.closeTargetOperation(
-                    lease,
-                    expected,
-                    changed?.map((file) => file.path),
-                );
-                if (!existsSync(path.join(directories.root, SAFETY_COPIES))) return false;
-                return hideSafetyCopies(git, directories.root, expected.id).then(
-                    () => false,
-                    () => true,
-                );
-            });
+            await store.settled(directories.root);
+            const lease = await store.acquireTargetOperationLease(directories.root);
+            try {
+                await git.runWithinMutationGate(async () => {
+                    // Before closing: afterwards nothing would hide them if VS Code ended in between.
+                    exposed =
+                        existsSync(path.join(directories.root, SAFETY_COPIES)) &&
+                        (await hideSafetyCopies(git, directories.root, expected.id).then(
+                            () => false,
+                            () => true,
+                        ));
+                    // Closing is the last way out, so without a status it goes on with the known files.
+                    const changed = await ops
+                        .getStatus({ withStats: false })
+                        .catch(() => undefined);
+                    const paths = changed?.map((file) => file.path);
+                    try {
+                        await store.closeTargetOperation(lease, expected, paths);
+                        closed = true;
+                    } catch (error) {
+                        refusal = error;
+                        closed = wasClosed(store, directories.root, expected.id);
+                        throw error;
+                    }
+                });
+            } finally {
+                await lease.release().catch(logAfterClosing);
+            }
+        } catch (error) {
+            if (closed || (refusal && error !== refusal)) logAfterClosing(error);
+            if (!closed) throw refusal ?? error;
         } finally {
-            await lease.release();
+            endHold();
         }
+        return exposed;
     }
     /**
      * Run one uncommitted history intent at the captured root. The prompt sees authoritative lists

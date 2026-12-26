@@ -273,9 +273,17 @@ export class ChangeWorkflowHost {
         return this.connected;
     }
 
-    /** Target prompts never wait for this observation: their hold refuses its writes and it re-observes after. */
-    reconcile(files: readonly WorkingFile[]): Promise<void> {
-        return this.observeFiles(files, this.store.observerEpoch(this.deps.root));
+    /**
+     * Target prompts never wait for this observation: their hold refuses its writes and it
+     * re-observes after. A caller that did more since it read the files gives the `epoch` from before.
+     */
+    reconcile(files: readonly WorkingFile[], epoch = this.observerEpoch()): Promise<void> {
+        return this.observeFiles(files, epoch);
+    }
+
+    /** To be read before the files are, for `reconcile`. */
+    observerEpoch(): number {
+        return this.store.observerEpoch(this.deps.root);
     }
 
     /**

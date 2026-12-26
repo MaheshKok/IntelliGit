@@ -1489,6 +1489,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             ).catch(() => {});
         }
         try {
+            const epoch = this.changeWorkflows.get(runtime.repository.root)?.observerEpoch();
             const status = await runtime.gitOps.getStatus({
                 includeIgnored: runtime.showIgnoredFiles,
                 withStats: "lazy",
@@ -1545,7 +1546,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 runtime.files = runtime.fileStats.reset(files, statsBasis);
                 void this.changeWorkflows
                     .get(runtime.repository.root)
-                    ?.reconcile(files)
+                    ?.reconcile(files, epoch)
                     .catch((error: unknown) => {
                         this.postToWebview({
                             type: "error",

@@ -35,7 +35,7 @@
 
 import { ChangelistStore } from "../../../src/changes/changelistStore";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -420,6 +420,61 @@ describe("CommitPanelViewProvider reload re-post", () => {
         },
         30_000,
     );
+});
+
+it("reads the files again when a targeted operation ended while it read them (#598)", async () => {
+    const parentDir = await mkdtemp(path.join(tmpdir(), "intelligit-commit-panel-late-"));
+    scratch.register(parentDir);
+    const { root, env } = await prepareDirtyWorkspace(path.join(parentDir, "root"));
+    const { state } = createRecordingWorkspaceState();
+    const provider = createTestCommitPanelViewProvider(
+        createFakeExtensionUri(),
+        new GitOps(new GitExecutor(root, undefined, toGitEnvironment(env))),
+        createFakeUriFromPath(root),
+        state,
+    );
+    try {
+        const { webviewView, receiveMessage } = createInspectableCommitPanelWebviewView();
+        provider.resolveWebviewView(webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await receiveMessage({ type: "loadChangelists", repositoryRoot: root });
+        const { changeWorkflows } = provider as unknown as {
+            changeWorkflows: Map<string, { settled(): Promise<void> }>;
+        };
+        await changeWorkflows.get(root)!.settled();
+        const store = ChangelistStore.forStorage(state);
+        const known = Object.keys(store.get(root).files);
+        const read = GitOps.prototype.getStatus;
+        const answer = Promise.withResolvers<void>();
+        const begun = Promise.withResolvers<void>();
+        vi.spyOn(GitOps.prototype, "getStatus").mockImplementationOnce(async function (
+            this: GitOps,
+            options,
+        ) {
+            const files = await read.call(this, options);
+            begun.resolve();
+            await answer.promise;
+            return files;
+        });
+        const refresh = provider.refreshSilent();
+        await begun.promise;
+        await writeFile(path.join(root, "late.txt"), "late\n");
+        (await store.holdObservers(root))();
+        await store.reconcileFiles(root, [...known, "late.txt"]);
+        const reconciled = vi.spyOn(store, "reconcileFiles");
+        answer.resolve();
+        await refresh;
+
+        await vi.waitFor(() =>
+            expect(reconciled.mock.settledResults.map(({ type }) => type)).toContain("fulfilled"),
+        );
+        expect(store.get(root).files, "the old refresh forgot the file").toHaveProperty([
+            "late.txt",
+        ]);
+    } finally {
+        provider.dispose();
+        vi.restoreAllMocks();
+        await scratch.removeAll();
+    }
 });
 
 /**
