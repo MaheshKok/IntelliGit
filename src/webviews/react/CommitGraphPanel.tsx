@@ -188,6 +188,11 @@ function commitGraphPanelReducer(
                 hasMore: action.hasMore,
                 unpushedHashes: new Set(action.unpushedHashes ?? []),
                 pageRepoKey: action.append ? state.pageRepoKey : action.repoKey,
+                // The list asks for the badges of its visible commits with every new page.
+                commitChecks:
+                    action.append || action.repoKey === state.pageRepoKey
+                        ? state.commitChecks
+                        : new Map<string, CommitChecksValue>(),
             };
         case "setBranches":
             return {
