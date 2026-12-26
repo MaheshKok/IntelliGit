@@ -109,7 +109,7 @@ describe("host: one terminal result per request id", () => {
             extensionUri: createFakeExtensionUri(),
             gitOps,
             workspaceState: storage,
-            files: () => files,
+            files: () => ({ files, epoch: 0 }),
             post: (message) => posted.push(message),
             actions: {
                 gitOps,

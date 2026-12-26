@@ -317,7 +317,7 @@ export async function abortTargetNativeOperation(
  * Keeps an operation's safety copies out of Git's status, commits, stashes and clean, with a
  * `.gitignore` in their folder. One that is already there stays as it is, except an empty one,
  * which a write that was cut off leaves behind. Rejects unless Git then ignores the first `count`
- * copies of this operation, moved already or not, and every copy in the folder that is not tracked.
+ * copies of this operation, moved already or not, and all else in the folder that is not tracked.
  */
 export async function hideSafetyCopies(
     executor: GitExecutor,
@@ -352,8 +352,8 @@ export async function hideSafetyCopies(
                 { length: Math.max(count, 1) },
                 (_, at) => `${SAFETY_COPIES}/${operationId}/${at}`,
             ),
-            // Files next to the .gitignore are no copies; those are in a folder for each operation.
-            ...untracked.split("\0").filter((file) => file.split("/").length > 2),
+            // The .gitignore too: "Rollback all" would delete it, and the copies the next time.
+            ...untracked.split("\0").filter(Boolean),
         ];
         const answer = await executor.runBinary(["check-ignore", "-z", "--stdin"], {
             input: Buffer.from(copies.map((file) => `${file}\0`).join("")),

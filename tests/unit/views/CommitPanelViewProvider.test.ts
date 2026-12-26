@@ -422,60 +422,77 @@ describe("CommitPanelViewProvider reload re-post", () => {
     );
 });
 
-it("reads the files again when a targeted operation ended while it read them (#598)", async () => {
-    const parentDir = await mkdtemp(path.join(tmpdir(), "intelligit-commit-panel-late-"));
-    scratch.register(parentDir);
-    const { root, env } = await prepareDirtyWorkspace(path.join(parentDir, "root"));
-    const { state } = createRecordingWorkspaceState();
-    const provider = createTestCommitPanelViewProvider(
-        createFakeExtensionUri(),
-        new GitOps(new GitExecutor(root, undefined, toGitEnvironment(env))),
-        createFakeUriFromPath(root),
-        state,
-    );
-    try {
-        const { webviewView, receiveMessage } = createInspectableCommitPanelWebviewView();
-        provider.resolveWebviewView(webviewView, INERT_CONTEXT, INERT_TOKEN);
-        await receiveMessage({ type: "loadChangelists", repositoryRoot: root });
-        const { changeWorkflows } = provider as unknown as {
-            changeWorkflows: Map<string, { settled(): Promise<void> }>;
-        };
-        await changeWorkflows.get(root)!.settled();
-        const store = ChangelistStore.forStorage(state);
-        const known = Object.keys(store.get(root).files);
-        const read = GitOps.prototype.getStatus;
-        const answer = Promise.withResolvers<void>();
-        const begun = Promise.withResolvers<void>();
-        vi.spyOn(GitOps.prototype, "getStatus").mockImplementationOnce(async function (
-            this: GitOps,
-            options,
-        ) {
-            const files = await read.call(this, options);
-            begun.resolve();
-            await answer.promise;
-            return files;
-        });
-        const refresh = provider.refreshSilent();
-        await begun.promise;
-        await writeFile(path.join(root, "late.txt"), "late\n");
-        (await store.holdObservers(root))();
-        await store.reconcileFiles(root, [...known, "late.txt"]);
-        const reconciled = vi.spyOn(store, "reconcileFiles");
-        answer.resolve();
-        await refresh;
-
-        await vi.waitFor(() =>
-            expect(reconciled.mock.settledResults.map(({ type }) => type)).toContain("fulfilled"),
+it.each(["before", "while", "again after"])(
+    "reads the files again when a targeted operation ended while it read them, with changelists loaded %s that (#598)",
+    async (loaded) => {
+        const parentDir = await mkdtemp(path.join(tmpdir(), "intelligit-commit-panel-late-"));
+        scratch.register(parentDir);
+        const { root, env } = await prepareDirtyWorkspace(path.join(parentDir, "root"));
+        const { state } = createRecordingWorkspaceState();
+        const provider = createTestCommitPanelViewProvider(
+            createFakeExtensionUri(),
+            new GitOps(new GitExecutor(root, undefined, toGitEnvironment(env))),
+            createFakeUriFromPath(root),
+            state,
         );
-        expect(store.get(root).files, "the old refresh forgot the file").toHaveProperty([
-            "late.txt",
-        ]);
-    } finally {
-        provider.dispose();
-        vi.restoreAllMocks();
-        await scratch.removeAll();
-    }
-});
+        try {
+            const { webviewView, receiveMessage } = createInspectableCommitPanelWebviewView();
+            provider.resolveWebviewView(webviewView, INERT_CONTEXT, INERT_TOKEN);
+            const { changeWorkflows } = provider as unknown as {
+                changeWorkflows: Map<string, { settled(): Promise<void> }>;
+            };
+            const load = async () => {
+                await receiveMessage({ type: "loadChangelists", repositoryRoot: root });
+                await changeWorkflows.get(root)!.settled();
+            };
+            const store = ChangelistStore.forStorage(state);
+            if (loaded !== "while") await load();
+            else await store.connect(root, path.join(root, ".git"));
+            const known = Object.keys(store.get(root).files);
+            const read = GitOps.prototype.getStatus;
+            const answer = Promise.withResolvers<void>();
+            const begun = Promise.withResolvers<void>();
+            vi.spyOn(GitOps.prototype, "getStatus").mockImplementationOnce(async function (
+                this: GitOps,
+                options,
+            ) {
+                const files = await read.call(this, options);
+                begun.resolve();
+                await answer.promise;
+                return files;
+            });
+            const refresh = provider.refreshSilent();
+            await begun.promise;
+            if (loaded === "again after") {
+                answer.resolve();
+                await refresh;
+                await changeWorkflows.get(root)!.settled();
+            }
+            await writeFile(path.join(root, "late.txt"), "late\n");
+            (await store.holdObservers(root))();
+            if (loaded === "while") await load();
+            else await store.reconcileFiles(root, [...known, "late.txt"]);
+            expect(store.get(root).files, "control").toHaveProperty(["late.txt"]);
+            const reconciled = vi.spyOn(store, "reconcileFiles");
+            if (loaded === "again after") await load();
+            answer.resolve();
+            await refresh;
+
+            await vi.waitFor(() =>
+                expect(reconciled.mock.settledResults.map(({ type }) => type)).toContain(
+                    "fulfilled",
+                ),
+            );
+            expect(store.get(root).files, "the old refresh forgot the file").toHaveProperty([
+                "late.txt",
+            ]);
+        } finally {
+            provider.dispose();
+            vi.restoreAllMocks();
+            await scratch.removeAll();
+        }
+    },
+);
 
 /**
  * The panel's only route to content is the host's answer to `ready`, and nothing about that

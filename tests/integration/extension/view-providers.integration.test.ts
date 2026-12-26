@@ -3856,7 +3856,7 @@ describe("view providers integration", () => {
                 handleMessage(message: unknown): Promise<void>;
                 refreshCommitPanelData(): Promise<void>;
                 changeWorkflow(root: string): {
-                    deps: { files(): unknown[] };
+                    deps: { files(): unknown };
                     reconcile(files: unknown[]): Promise<void>;
                 };
             };
@@ -4072,8 +4072,8 @@ describe("view providers integration", () => {
             await flushMicrotasks();
 
             const files = [expect.objectContaining({ path: "src/a.ts" })];
-            expect(workflow.deps.files()).toEqual(files);
-            expect(reconcile).toHaveBeenCalledWith(files);
+            expect(workflow.deps.files()).toEqual({ files, epoch: 0 });
+            expect(reconcile).toHaveBeenCalledWith(files, 0);
             expect(postMessageSpy).toHaveBeenCalledWith({
                 type: "error",
                 repositoryRoot: repoA,

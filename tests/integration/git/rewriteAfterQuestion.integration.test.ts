@@ -1658,22 +1658,36 @@ describe("an operation that nobody can finish any more", () => {
             expect(closings().join()).toContain("Git would treat the safety copies");
         });
 
+        it("a Discard moves nothing while Git shows the .gitignore itself", async () => {
+            writeFileSync(marker(), "*/\n");
+            reply.question = "Close the";
+            await control("abort");
+            expect(copies(), "Rollback would delete the rules, then these").toEqual([]);
+            expect(closings().join()).toContain("Check the .gitignore in that folder");
+            writeFileSync(marker(), "*/\n.gitignore\n");
+            await control("abort");
+            await expectFree();
+            await expectCopiesSafe();
+        });
+
         it("counts as not hidden when there is no copy to ask Git about", async () => {
-            writeFileSync(marker(), "*.log\n");
+            writeFileSync(marker(), ".gitignore\n");
             const git = new GitExecutor(repo, gate);
             await expect(hideSafetyCopies(git, repo, randomUUID(), 0)).rejects.toThrow(
                 "Git would treat the safety copies",
             );
         });
 
-        it("Close says that Git does not ignore the folder", async () => {
+        it.each([
+            ["a rule for the first one", "# mine\n.gitignore\n*/0\n"],
+            ["a rule that shows the .gitignore itself", "*/\n"],
+        ])("Close says that Git does not ignore the folder with %s", async (_, rules) => {
             stopAt("checkpointTargetAbort", 4, true);
             reply.question = "Close the";
             await control("abort");
             reply.question = "";
             await reopen();
             expect(copies(), "control: not every copy is there").toHaveLength(2);
-            const rules = "# mine\n.gitignore\n*/0\n";
             writeFileSync(marker(), rules);
             write("four.txt", "edited later\n");
             await control("abort");
@@ -1744,16 +1758,20 @@ describe("an operation that nobody can finish any more", () => {
     });
 
     it("has hidden the copies when VS Code ends right after closing (#598)", async () => {
-        await STUCK[0][2]();
-        await reopen();
-        unhide();
-        STUCK[0][3]();
+        // Its Discard refuses before it hides anything, so only Close can.
+        await conflicted(cherryPickToChangelist);
+        git("commit", "-q", "--amend", "--only", "-m", "by hand");
+        mkdirSync(path.join(repo, COPIES, "old"), { recursive: true });
+        write(`${COPIES}/old/0`, "old\n");
+        let hidden: boolean | undefined;
+        during.confirm = () => void (hidden = existsSync(marker()));
         const close = ChangelistStore.prototype.closeTargetOperation;
         vi.spyOn(store, "closeTargetOperation").mockImplementation(async (...args) => {
             await close.apply(store, args);
             throw new Error("closed");
         });
         await control("abort");
+        expect(hidden, "control: they were hidden before Close").toBe(false);
         await expectFree();
         expect(Object.keys(store.get(repo).files).join(), "a copy is in a list").not.toContain(
             COPIES,
@@ -1972,7 +1990,8 @@ describe("an operation that nobody can finish any more", () => {
                     const release = await acquire.call(this);
                     return async () => {
                         await release();
-                        early = await refresh().catch((error: unknown) => error);
+                        // Not awaited: one that is taken waits for the end of this.
+                        early = refresh().catch((error: unknown) => error);
                     };
                 },
             );
@@ -1981,7 +2000,9 @@ describe("an operation that nobody can finish any more", () => {
 
         await control("abort");
 
-        expect(early, "an old refresh was taken").toBeInstanceOf(TargetOperationLeaseHeldError);
+        expect(await early, "an old refresh was taken").toBeInstanceOf(
+            TargetOperationLeaseHeldError,
+        );
         await expect(late, "the views could not refresh").resolves.toBeDefined();
     });
 

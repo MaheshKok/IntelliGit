@@ -95,7 +95,7 @@ function startHost(f: Awaited<ReturnType<typeof startup>>, gitOps: GitOps): Chan
         extensionUri: createFakeExtensionUri(),
         gitOps,
         workspaceState: f.storage,
-        files: () => [],
+        files: () => ({ files: [], epoch: 0 }),
         post: () => undefined,
         actions: {
             gitOps,

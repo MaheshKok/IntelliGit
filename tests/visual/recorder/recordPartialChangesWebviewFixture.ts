@@ -42,7 +42,7 @@ export async function recordPartialChangesWebviewFixture(options: {
         root: options.repoRoot,
         extensionUri: createFakeExtensionUri(),
         gitOps,
-        files: () => files,
+        files: () => ({ files, epoch: 0 }),
         post: (message) => {
             if (message.type === "error") throw new Error(message.message);
         },
