@@ -866,6 +866,9 @@ export class UndockedViewProvider {
         this.panel.onDidDispose(() => {
             this.fileStats.dispose();
             this.commitCheckDemandSeq += 1;
+            // A comparison's Git reads end with the tab, and their abort is no error.
+            this.requestSeq += 1;
+            this.compare.stopReads();
             this.ciDetailLoops.dispose();
             this.ciBisectRuns.dispose();
             this.rangeDiffGrant.clear();

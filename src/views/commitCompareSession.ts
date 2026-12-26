@@ -172,9 +172,17 @@ export class CommitCompareSession {
 
     /** Leaves the comparison and stops its Git reads; finished listings stay cached. */
     close(): void {
-        this.stopCursor();
+        this.stopReads();
         this.target = undefined;
         this.resolvedKey = undefined;
+    }
+
+    /**
+     * Stops the page read and any listing that is still running, and stays open: the next first
+     * page reads again. For a view that closes, whose host may show the comparison again later.
+     */
+    stopReads(): void {
+        this.stopCursor();
         this.abortPendingListings();
     }
 
@@ -318,7 +326,7 @@ export class CommitCompareSession {
         return { commits, hasMore: offset + ids.length < side.length };
     }
 
-    /** Reuses the listing of these tips, or starts one and stops any other pending listing. */
+    /** Reuses or starts the listing of these tips, and stops any other pending listing. */
     private ensureListing(
         git: CommitCompareGit,
         key: string,
@@ -331,6 +339,7 @@ export class CommitCompareSession {
             existing.outcome?.kind !== "failed" &&
             existing.outcome?.kind !== "aborted"
         ) {
+            this.abortPendingListings(key);
             // Re-inserted so the cache evicts the tips compared longest ago.
             this.listings.delete(key);
             this.listings.set(key, existing);
@@ -371,9 +380,10 @@ export class CommitCompareSession {
         return listing;
     }
 
-    private abortPendingListings(): void {
+    /** Stops and forgets every listing still running, except the one of `keep`. */
+    private abortPendingListings(keep?: string): void {
         for (const [key, listing] of this.listings) {
-            if (listing.outcome !== undefined) continue;
+            if (listing.outcome !== undefined || key === keep) continue;
             listing.controller.abort();
             this.listings.delete(key);
         }
@@ -519,6 +529,11 @@ export class CommitCompareController {
             this.host.post({ type: "setCompare", compare: null, reloads: false });
         }
         this.session.reset();
+    }
+
+    /** Stops the comparison's Git reads when its view closes; a view shown again reads anew. */
+    stopReads(): void {
+        this.session.stopReads();
     }
 
     /** Re-posts an open comparison to a webview that just reloaded. */

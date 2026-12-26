@@ -266,6 +266,45 @@ describe("CommitCompareSession", () => {
         expect(session.view()).toBeNull();
     });
 
+    it("stops the listing of other tips when it goes back to tips already listed", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        await session.page(0, 3, "");
+        fake.finishListing();
+        await flush();
+
+        fake.tips.current = MOVED;
+        fake.nextListing();
+        await session.page(0, 3, "");
+        expect(fake.listingSignals[1].aborted).toBe(false);
+
+        fake.tips.current = CURRENT;
+        await session.page(0, 3, "");
+        expect(fake.listingSignals[1].aborted).toBe(true);
+        expect(fake.mocks.getSymmetricDifference).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops its reads but stays open, and lists again on the next first page", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        let pageSignal: AbortSignal | undefined;
+        fake.mocks.getRangeLog.mockImplementationOnce(async (_i, _e, opts) => {
+            pageSignal = opts.signal;
+            return LEFT.slice(0, 3).map(commit);
+        });
+        await session.page(0, 3, "");
+        session.stopReads();
+        expect(pageSignal?.aborted).toBe(true);
+        expect(fake.listingSignals[0].aborted).toBe(true);
+        expect(session.isActive).toBe(true);
+        expect(session.view()?.count).toEqual({ kind: "counting" });
+
+        fake.nextListing();
+        await session.page(0, 3, "");
+        expect(fake.mocks.getSymmetricDifference).toHaveBeenCalledTimes(2);
+        expect(fake.listingSignals[1].aborted).toBe(false);
+    });
+
     it("rejects a first page that a newer first page superseded", async () => {
         const fake = createGit({ left: LEFT, right: RIGHT });
         const { session } = createSession(fake);

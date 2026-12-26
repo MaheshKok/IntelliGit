@@ -134,8 +134,11 @@ function createInspectableFakeCommitGraphWebviewView(): {
     readonly webviewView: vscode.WebviewView;
     readonly posted: unknown[];
     receiveMessage(message: unknown): Promise<void>;
+    /** Closes the view as VS Code does: every `onDidDispose` listener runs once. */
+    dispose(): void;
 } {
     let messageHandler: ((message: unknown) => unknown) | undefined;
+    const disposeListeners: (() => void)[] = [];
     const posted: unknown[] = [];
 
     const webview = {
@@ -156,13 +159,19 @@ function createInspectableFakeCommitGraphWebviewView(): {
     const webviewView = {
         webview,
         visible: true,
-        onDidDispose: () => ({ dispose(): void {} }),
+        onDidDispose: (listener: () => void) => {
+            disposeListeners.push(listener);
+            return { dispose(): void {} };
+        },
         onDidChangeVisibility: () => ({ dispose(): void {} }),
     } as unknown as vscode.WebviewView;
 
     return {
         webviewView,
         posted,
+        dispose: () => {
+            for (const listener of disposeListeners.splice(0)) listener();
+        },
         receiveMessage: async (message: unknown): Promise<void> => {
             if (!messageHandler) {
                 throw new Error(
@@ -1444,6 +1453,45 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         );
     }
 
+    /** Holds a comparison read until it is aborted, as a long-running `git` process would. */
+    function heldUntilAborted(signal: AbortSignal | undefined): Promise<never> {
+        return new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () =>
+                reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+            );
+        });
+    }
+
+    /**
+     * Opens a comparison whose listing never finishes, then starts a search whose first page never
+     * arrives. Returns the two reads' signals and the search, which settles once they are stopped.
+     */
+    async function holdComparisonReads(
+        gitOps: GitOps,
+        receiveMessage: (message: unknown) => Promise<void>,
+        repositoryRoot?: string,
+    ) {
+        const signals: { listing?: AbortSignal; page?: AbortSignal } = {};
+        vi.spyOn(gitOps, "getSymmetricDifference").mockImplementation((_l, _r, options) => {
+            signals.listing = options?.signal;
+            return heldUntilAborted(options?.signal);
+        });
+        await receiveMessage({
+            type: "compareWithCurrent",
+            branchName: FIXTURE_REFS.feature,
+            isRemote: false,
+            repositoryRoot,
+        });
+        vi.spyOn(gitOps, "getRangeLog").mockImplementation((_i, _e, options) => {
+            signals.page = options.signal;
+            return heldUntilAborted(options.signal);
+        });
+        const search = receiveMessage({ type: "filterText", text: "fixture" });
+        await vi.waitFor(() => expect(signals.page).toBeDefined());
+        expect(signals.listing?.aborted).toBe(false);
+        return { signals, search };
+    }
+
     async function resolveCardGraph() {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
@@ -1458,7 +1506,7 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         provider.setBranches(await gitOps.getBranches());
         provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
         await view.receiveMessage({ type: "ready" });
-        return { provider, ...view };
+        return { provider, gitOps, ...view };
     }
 
     it("lists each side's own commits, counts both and restores the graph when closed", async () => {
@@ -1562,6 +1610,57 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             expect(
                 compareMessages(post.mock.calls.map(([message]) => message)).at(-1),
             ).toMatchObject({ compare: { direction: "current" } });
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("stops a comparison's Git reads when the docked view closes, without an error", async () => {
+        const { provider, gitOps, receiveMessage, dispose } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const { signals, search } = await holdComparisonReads(gitOps, receiveMessage);
+            dispose();
+            expect(signals.listing?.aborted).toBe(true);
+            expect(signals.page?.aborted).toBe(true);
+            await search;
+            expect(showErrorMessage).not.toHaveBeenCalled();
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("stops a comparison's Git reads when the IntelliGit tab closes, without an error", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            resetCreatedWebviewPanelsForTests();
+            provider.open();
+            const panel = getCreatedWebviewPanels().at(-1)!;
+            provider.setBranches(await gitOps.getBranches());
+            const { signals, search } = await holdComparisonReads(
+                gitOps,
+                (message) => panel.receiveMessage(message),
+                workspace.root,
+            );
+            panel.dispose();
+            expect(signals.listing?.aborted).toBe(true);
+            expect(signals.page?.aborted).toBe(true);
+            await search;
+            expect(showErrorMessage).not.toHaveBeenCalled();
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();

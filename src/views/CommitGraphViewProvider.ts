@@ -447,6 +447,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         webviewView.onDidDispose(() => {
             if (this.view === webviewView) {
                 this.commitCheckDemandSeq += 1;
+                // A comparison's Git reads end with the view, and their abort is no error.
+                this.requestSeq += 1;
+                this.compare.stopReads();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -1453,6 +1456,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     dispose(): void {
         this.commitCheckDemandSeq += 1;
+        this.requestSeq += 1;
+        this.compare.stopReads();
         this.ciDetailLoops.dispose();
         this.ciBisectRuns.dispose();
         this.iconTheme.dispose();
