@@ -98,6 +98,7 @@ function makeDeps(overrides: { hasUncommittedChanges?: boolean; config?: string 
             },
         })),
         pullPreservingLocalChanges: vi.fn(async () => ({ kind: "complete" })),
+        getGitDirectories: async () => ({ root: "/captured", gitDir: "/captured/.git" }),
     };
     return {
         executor,
@@ -111,6 +112,7 @@ function makeDeps(overrides: { hasUncommittedChanges?: boolean; config?: string 
             openConflictSession: vi.fn(async () => undefined),
             refreshConflictUi: vi.fn(async () => undefined),
             refreshRepository: vi.fn(async () => undefined),
+            changelists: { connect: async () => undefined, get: () => ({}) },
         },
     };
 }

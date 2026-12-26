@@ -78,9 +78,15 @@ function paramsFor(action: CommitAction) {
         action,
         hash: HASH,
         executor: {},
-        gitOps: { getActiveOperation: mocks.getActiveOperation },
+        gitOps: {
+            getActiveOperation: mocks.getActiveOperation,
+            deriveFor() {
+                return this;
+            },
+            getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+        },
         repoRoot: "/repo",
-        changelists: {},
+        changelists: { connect: async () => undefined, get: () => ({}) },
         currentBranches: [],
         refreshAll: vi.fn(),
         originProvider: {},

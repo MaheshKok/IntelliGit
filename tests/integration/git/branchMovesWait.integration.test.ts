@@ -15,6 +15,13 @@ const questions = vi.hoisted(() => [] as string[]);
 const input = vi.hoisted(() => ({ text: "" }));
 
 vi.mock("vscode", () => ({
+    Uri: class Uri {
+        readonly scheme = "file";
+        constructor(readonly fsPath: string) {}
+        static file(fsPath: string) {
+            return new Uri(fsPath);
+        }
+    },
     l10n: {
         t: (message: string, args: Record<string, unknown> = {}) =>
             message.replace(/\{(\w+)\}/g, (_, key: string) => String(args[key])),
@@ -54,8 +61,10 @@ vi.mock("../../../src/services/updateStrategy", async (original) => ({
 }));
 
 import { ChangelistStore } from "../../../src/changes/changelistStore";
+import * as vscode from "vscode";
 import { createBranchCommands, type BranchCommandDeps } from "../../../src/commands/branchCommands";
 import { handleCommitContextAction } from "../../../src/commands/commitCommands";
+import { newBranchFileFromContext } from "../../../src/commands/fileContextCommands";
 import { GitExecutor } from "../../../src/git/executor";
 import { createPendingRebaseDialogRequests } from "../../../src/git/interactiveRebase/pendingRequests";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
@@ -271,7 +280,21 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         await expectFinishable();
     });
 
-    it("New Branch still creates a branch, and the operation can still be finished", async () => {
+    it("does not keep Reset Current Branch to Here from working when the lists cannot be read", async () => {
+        writeFileSync(path.join(repo, ".git/intelligit/changelists/state.json"), "broken");
+        store = new ChangelistStore();
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const target = git("rev-parse", "main~2");
+
+        await commitAction("resetCurrentToHere", "main~2");
+
+        expect(warned, "control: the lists could be read").toHaveBeenCalled();
+
+        expect(git("rev-parse", "HEAD"), messages.join()).toBe(target);
+        expect(messages.join()).not.toContain(WAIT);
+    });
+
+    it("New Branch from the commit menu still creates a branch", async () => {
         input.text = "made-meanwhile";
 
         await commitAction("newBranch", "main~2");
@@ -279,6 +302,34 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         expect(git("rev-parse", "made-meanwhile"), messages.join()).toBe(
             git("rev-parse", "main~2"),
         );
+        expect(messages.join()).not.toContain(WAIT);
+        await expectFinishable();
+    });
+
+    it("New Branch from the branch menu still creates a branch at the current commit", async () => {
+        input.text = "made-meanwhile";
+
+        await branchCommand("intelligit.newBranchFrom", named("main"));
+
+        expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
+        expect(messages.join()).not.toContain(WAIT);
+        await expectFinishable();
+    });
+
+    // The file menu's New Branch goes through rejectWhenOperationInProgress, so this shows that
+    // the wait is not in that shared check.
+    it("New Branch from the file menu still creates a branch", async () => {
+        input.text = "made-meanwhile";
+        const executor = new GitExecutor(repo, gate);
+
+        await newBranchFileFromContext(
+            vscode.Uri.file(path.join(repo, "one.txt")),
+            new GitOps(executor),
+            executor,
+            async () => undefined,
+        );
+
+        expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
         expect(messages.join()).not.toContain(WAIT);
         await expectFinishable();
     });

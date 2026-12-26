@@ -70,7 +70,11 @@ function setup(checkedOut: string) {
     const refreshRepository = vi.fn(async () => undefined);
     const entries = createBranchCommands({
         executor,
-        gitOps: { getConflictFilesDetailed: vi.fn(async () => []) },
+        gitOps: {
+            getConflictFilesDetailed: vi.fn(async () => []),
+            getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+        },
+        changelists: { connect: async () => undefined, get: () => ({}) },
         getCurrentBranchName: () => checkedOut || undefined,
         getCurrentBranches: () => [FEATURE],
         createWorktree: vi.fn(async () => undefined),
