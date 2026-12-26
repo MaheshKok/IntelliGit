@@ -283,6 +283,28 @@ describe("planCheckoutAndUpdate", () => {
             planCheckoutAndUpdate(TOPIC, [MAIN, TOPIC, ORIGIN_TOPIC], "main", config),
         ).toMatchObject({ kind: "refused" });
     });
+
+    it.each([
+        ["two branches", ["refs/heads/main", "refs/heads/other"], "origin", "refused"],
+        ["one branch twice", ["refs/heads/main", "refs/heads/main"], "origin", "update-current"],
+        ["a local branch", ["refs/heads/other"], ".", "update-current"],
+    ])(
+        "pulls the current branch, whose tracking setting names %s, only for one branch",
+        (_name, merges, remote, kind) => {
+            const config = parseBranchMappingConfig(
+                configOutput(
+                    DEFAULT_FETCH,
+                    ["branch.main.remote", remote],
+                    ...merges.map((merge): [string, string] => ["branch.main.merge", merge]),
+                ),
+            );
+            for (const selected of [MAIN, ORIGIN_MAIN]) {
+                expect(planCheckoutAndUpdate(selected, BRANCHES, "main", config)).toMatchObject({
+                    kind,
+                });
+            }
+        },
+    );
 });
 
 describe("runCheckoutAndUpdate", () => {

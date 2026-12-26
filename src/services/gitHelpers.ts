@@ -180,16 +180,28 @@ export function resolveTrackedServerBranch(
     if (tracking.kind === "found") {
         return validServerBranch(tracking.remote, tracking.branch, localBranch);
     }
-    if (tracking.kind === "unclear") {
-        return {
-            kind: "refused",
-            message: vscode.l10n.t(
-                "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
-                { branch: localBranch },
-            ),
-        };
-    }
-    return resolveServerBranch(trackingName, config);
+    if (tracking.kind === "untracked") return resolveServerBranch(trackingName, config);
+    return { kind: "refused", message: unclearTrackingMessage(localBranch) };
+}
+
+/**
+ * Why the checked-out branch is not pulled, when its tracking settings name several branches or
+ * something other than a branch. A plain `git pull` would integrate whatever they name, while
+ * IntelliGit's actions integrate exactly one branch. Tracking one local branch is fine.
+ */
+export function unclearTrackingRefusal(
+    localBranch: string,
+    config: BranchMappingConfig,
+): string | undefined {
+    const tracking = findTrackedServerBranch(config, localBranch);
+    return tracking.kind === "unclear" ? unclearTrackingMessage(localBranch) : undefined;
+}
+
+function unclearTrackingMessage(localBranch: string): string {
+    return vscode.l10n.t(
+        "The tracking setting of '{branch}' does not name exactly one branch on a remote, so IntelliGit cannot tell which branch on the server it is.",
+        { branch: localBranch },
+    );
 }
 
 /** Takes the branch a remote-tracking branch shows, or says why it shows no single one. */

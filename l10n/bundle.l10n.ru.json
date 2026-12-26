@@ -284,6 +284,8 @@
     "OK": "ХОРОШО",
     "Delete Anyway": "Удалить в любом случае",
     "Delete branch {branch}?": "Удалить ветку {branch}?",
+    "Delete branch {branch}? On {remote} this is the branch {remoteBranch}.": "Удалить ветку {branch}? На {remote} это ветка {remoteBranch}.",
+    "{branch} (on {remote}: {remoteBranch})": "{branch} (на {remote}: {remoteBranch})",
     "Delete Branches supports at most {count} branches at once.": "Удаление веток поддерживает не более {count} веток за раз.",
     "Delete these branches?": "Удалить эти ветки?",
     "Branch {branch} has unmerged commits relative to the current branch. Delete anyway? This may permanently lose commits not reachable from the current branch.": "В ветке {branch} есть неслитые коммиты относительно текущей ветки. Удалить в любом случае? Это может привести к безвозвратной потере коммитов, недоступных из текущей ветки.",

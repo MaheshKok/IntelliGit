@@ -25,9 +25,11 @@ export type ServerBranchMatch =
 /** What a local branch's tracking settings name. */
 export type TrackingMatch =
     | { kind: "found"; remote: string; branch: string }
+    /** The remote `.`, the repository itself: the branch tracks one local branch. */
+    | { kind: "local"; branch: string }
     /** Git sees no upstream: the remote or the merge setting is missing. */
     | { kind: "untracked" }
-    /** A local branch, several branches, or something other than a branch. */
+    /** Several branches, or something other than a branch. */
     | { kind: "unclear" };
 
 const MAPPING_KEYS = String.raw`^(remote\..+\.fetch|branch\..+\.(remote|merge))$`;
@@ -152,12 +154,11 @@ export function findTrackedServerBranch(
     localBranch: string,
 ): TrackingMatch {
     const remote = config.remotes.get(localBranch);
-    const merges = config.merges.get(localBranch) ?? [];
+    // The same branch written twice is still one branch.
+    const merges = [...new Set(config.merges.get(localBranch))];
     if (remote === undefined || merges.length === 0) return { kind: "untracked" };
     const [merge] = merges;
-    // The remote `.` is the repository itself: the branch tracks a local branch.
-    if (remote === "." || merges.length > 1 || !merge?.startsWith(HEADS)) {
-        return { kind: "unclear" };
-    }
-    return { kind: "found", remote, branch: merge.slice(HEADS.length) };
+    if (merges.length > 1 || !merge?.startsWith(HEADS)) return { kind: "unclear" };
+    const branch = merge.slice(HEADS.length);
+    return remote === "." ? { kind: "local", branch } : { kind: "found", remote, branch };
 }

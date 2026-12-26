@@ -24,6 +24,7 @@ import {
     getLocalNameFromRemote,
     resolveServerBranch,
     resolveTrackedServerBranch,
+    unclearTrackingRefusal,
     type ServerBranchResolution,
 } from "../services/gitHelpers";
 import { pullFromPanel, type PanelPullDeps } from "../views/commitPanelActions";
@@ -77,7 +78,10 @@ function planLocal(
     config: BranchMappingConfig,
 ): CheckoutUpdatePlan {
     if (branch.isCurrent || branch.name === currentName) {
-        return { kind: "update-current", branch: branch.name };
+        const refusal = unclearTrackingRefusal(branch.name, config);
+        return refusal
+            ? { kind: "refused", message: refusal }
+            : { kind: "update-current", branch: branch.name };
     }
     if (branch.isCheckedOutInWorktree && !branch.isCurrentWorktree && branch.worktreePath) {
         return { kind: "open-worktree", branch: branch.name, path: branch.worktreePath };
