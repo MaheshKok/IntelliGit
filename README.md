@@ -93,6 +93,17 @@ review per-file status and line deltas; then commit, push, or amend without
 leaving the Git surface. File context actions cover rollback, jump to source,
 delete, shelve changes, show history, and refresh.
 
+### Ignore Files
+
+Right-click unversioned files or folders in the Changes panel, or use the
+Explorer's IntelliGit menu, and choose **Add to .gitignore**: pick the root
+`.gitignore`, the `.gitignore` in the file's folder, or `.git/info/exclude`, and
+IntelliGit appends an anchored, escaped rule without duplicating it. A tracked
+file is explained rather than untracked. **View Options → Ignored Files** shows
+an optional, collapsed Ignored Files group that reads ignored paths only when
+opened, with ignored folders as single rows. See
+[Ignore Files](docs/features/ignore-files.md).
+
 ### Push Dialog
 
 Push, the branch menu's Push… (⇧⌘K or Ctrl+Shift+K on a focused branch row) and

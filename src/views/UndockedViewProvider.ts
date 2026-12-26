@@ -1,5 +1,7 @@
 import { ChangelistStore } from "../changes/changelistStore";
 import { WorkingFileStatsLoader } from "./workingFileStatsLoader";
+import { IgnoredFilesLoader } from "./ignoredFilesLoader";
+import { openIgnoredPath } from "../commands/ignoreCommands";
 import { mergeWorkingFileStats } from "../webviews/protocol/workingFileStats";
 import {
     attachAfterChangelistLoad,
@@ -313,6 +315,8 @@ export class UndockedViewProvider {
     private branchFolderIconsByName: ThemeFolderIconMap = {};
     private commitDetailSeq = 0;
     private readonly fileStats = new WorkingFileStatsLoader();
+    /** Reads ignored paths only while the selected repository's Ignored Files group is expanded. */
+    private readonly ignoredFiles = new IgnoredFilesLoader();
     /** Serialized form of the last `setCommitDetail` payload actually posted to the CURRENT
      * panel webview -- see `shared/postedPayload.ts`. Reset to `undefined` whenever a fresh panel
      * is created (`open()`'s create-panel branch, never its `reveal()` fast path) or the
@@ -333,7 +337,6 @@ export class UndockedViewProvider {
     private catalogGeneration = 0;
     private selectedShelfId: string | null = null;
     private lastFileCount = 0;
-    private showIgnoredFiles = false;
     // Event emitters
     private readonly _onCommitSelected = new vscode.EventEmitter<string>();
     readonly onCommitSelected = this._onCommitSelected.event;
@@ -627,6 +630,7 @@ export class UndockedViewProvider {
      */
     private beginRepositorySwitch(): () => boolean {
         this.fileStats.dispose();
+        this.ignoredFiles.cancel();
         const requestId = ++this.repositorySwitchSeq;
         return () => requestId === this.repositorySwitchSeq;
     }
@@ -867,6 +871,7 @@ export class UndockedViewProvider {
         this.nativeCommitInputBridge.setVisible(this.panel.visible);
         this.panel.onDidDispose(() => {
             this.fileStats.dispose();
+            this.ignoredFiles.cancel();
             this.commitCheckDemandSeq += 1;
             // A comparison's Git reads end with the tab, and their abort is no error.
             this.requestSeq += 1;
@@ -931,6 +936,7 @@ export class UndockedViewProvider {
      */
     dispose(): void {
         this.fileStats.dispose();
+        this.ignoredFiles.cancel();
         for (const workflow of this.changeWorkflows.values()) workflow.dispose();
         this.changeWorkflows.clear();
         for (const unsubscribe of this.shelfRewriteSubscriptions.values()) unsubscribe();
@@ -1169,6 +1175,8 @@ export class UndockedViewProvider {
                 "saveCommitDraft",
                 "generateCommitMessage",
                 "cancelCommitMessageGeneration",
+                // Stopping a read is harmless, also when it arrives from a retired repository.
+                "cancelIgnoredFiles",
             ].includes(msg.type) ||
             (!requiresRoot && !("repositoryRoot" in msg))
         )
@@ -1525,9 +1533,24 @@ export class UndockedViewProvider {
                     },
                 });
                 break;
-            case "setShowIgnoredFiles":
-                this.showIgnoredFiles = msg.showIgnoredFiles === true;
-                await this.refreshCommitPanelData(true);
+            case "loadIgnoredFiles":
+                await this.ignoredFiles.load(
+                    msg.requestId,
+                    commitRepositoryRoot,
+                    rootGitOps,
+                    this.iconTheme,
+                    (reply) => {
+                        if (canRefresh()) this.postToWebview(reply);
+                    },
+                );
+                break;
+            case "cancelIgnoredFiles":
+                // A retired repository's late cancel must not stop the selected one's listing.
+                if (msg.repositoryRoot === undefined || msg.repositoryRoot === commitRepositoryRoot)
+                    this.ignoredFiles.cancel();
+                break;
+            case "openIgnoredFile":
+                await openIgnoredPath(commitRepositoryRoot, msg.path, "open");
                 break;
             case "saveCommitDraft": {
                 const message = assertString(msg.message, "message");
@@ -2233,10 +2256,7 @@ export class UndockedViewProvider {
             );
             // The post-await root guard prevents stale refresh data from being published.
             // react-doctor-disable-next-line react-doctor/async-defer-await
-            const status = await rootGitOps.getStatus({
-                includeIgnored: this.showIgnoredFiles,
-                withStats: "lazy",
-            });
+            const status = await rootGitOps.getStatus({ withStats: "lazy" });
             if (!canUpdate()) return;
             // The post-await root guard prevents stale refresh data from being published.
             // react-doctor-disable-next-line react-doctor/async-defer-await

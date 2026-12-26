@@ -8022,10 +8022,7 @@ describe("view providers integration", () => {
             expandedWatcher!.trigger("change", "/repo-b/src/b.ts");
             await vi.advanceTimersByTimeAsync(300);
 
-            expect(repoBGitOps.getStatus).toHaveBeenCalledWith({
-                includeIgnored: false,
-                withStats: "lazy",
-            });
+            expect(repoBGitOps.getStatus).toHaveBeenCalledWith({ withStats: "lazy" });
             expect(gitOps.getStatus).not.toHaveBeenCalled();
             expect(postMessageSpy).toHaveBeenCalledWith(
                 expect.objectContaining({ type: "update", repositoryRoot: "/repo-b" }),
@@ -8149,10 +8146,7 @@ describe("view providers integration", () => {
 
         expect(repoBGitOps.stageFiles).toHaveBeenCalledWith(["src/b.ts"]);
         expect(gitOps.stageFiles).not.toHaveBeenCalled();
-        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({
-            includeIgnored: false,
-            withStats: "lazy",
-        });
+        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({ withStats: "lazy" });
         expect(postMessageSpy).toHaveBeenCalledWith(
             expect.objectContaining({
                 type: "update",
@@ -8205,6 +8199,64 @@ describe("view providers integration", () => {
         provider.dispose();
     });
 
+    it("CommitPanelViewProvider reads ignored files only when the group asks, for the addressed repository", async () => {
+        const { provider, gitOps, webview } = await setupCommitPanelProvider();
+        const repoBGitOps = makeGitOpsMock();
+        const listIgnoredFiles = vi.fn(async () => ({
+            entries: [{ path: "dist", directory: true }],
+            truncated: false,
+        }));
+        const activeListIgnoredFiles = vi.fn();
+        Object.assign(repoBGitOps, { listIgnoredFiles });
+        Object.assign(gitOps, { listIgnoredFiles: activeListIgnoredFiles });
+        provider.setRepositories(
+            [
+                { root: "/repo", label: "Repo A" },
+                { root: "/repo-b", label: "Repo B" },
+            ],
+            "/repo",
+        );
+        const runtimeB = (
+            provider as unknown as {
+                runtimes: Map<string, { gitOps: ReturnType<typeof makeGitOpsMock> }>;
+            }
+        ).runtimes.get("/repo-b");
+        runtimeB!.gitOps = repoBGitOps;
+
+        await webview.send({ type: "refresh", repositoryRoot: "/repo-b" });
+        await webview.send({ type: "refresh" });
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        expect(activeListIgnoredFiles).not.toHaveBeenCalled();
+        expect(repoBGitOps.getStatus).not.toHaveBeenCalledWith(
+            expect.objectContaining({ includeIgnored: true }),
+        );
+
+        postMessageSpy.mockClear();
+        await webview.send({ type: "loadIgnoredFiles", repositoryRoot: "/repo-b", requestId: 4 });
+        expect(listIgnoredFiles).toHaveBeenCalledTimes(1);
+        expect(activeListIgnoredFiles).not.toHaveBeenCalled();
+        expect(postMessageSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "ignoredFiles",
+                repositoryRoot: "/repo-b",
+                requestId: 4,
+                files: [expect.objectContaining({ path: "dist", directory: true })],
+                truncated: false,
+            }),
+        );
+
+        showErrorMessage.mockClear();
+        // A late cancel from a repository that is gone is not an error worth showing...
+        await webview.send({ type: "cancelIgnoredFiles", repositoryRoot: "/removed" });
+        expect(showErrorMessage).not.toHaveBeenCalled();
+        // ...but a listing for an unknown repository is refused before Git runs.
+        await webview.send({ type: "loadIgnoredFiles", repositoryRoot: "/removed", requestId: 5 });
+        expect(showErrorMessage).toHaveBeenCalledWith(
+            "Unknown repository root received from webview.",
+        );
+        expect(listIgnoredFiles).toHaveBeenCalledTimes(1);
+    });
+
     it("CommitPanelViewProvider repository runtimes skip graph refresh for non-active scoped actions", async () => {
         vi.useFakeTimers();
         const { provider, gitOps, webview } = await setupCommitPanelProvider();
@@ -8242,10 +8294,7 @@ describe("view providers integration", () => {
         }
 
         expect(repoBGitOps.fetch).toHaveBeenCalledTimes(1);
-        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({
-            includeIgnored: false,
-            withStats: "lazy",
-        });
+        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({ withStats: "lazy" });
         expect(repoBGitOps.listStashes).toHaveBeenCalledTimes(1);
         expect(repoBGitOps.getLog).not.toHaveBeenCalled();
         expect(gitOps.getLog).not.toHaveBeenCalled();
@@ -8298,10 +8347,7 @@ describe("view providers integration", () => {
         await webview.send({ type: "abortMerge", repositoryRoot: "/repo-b" });
 
         expect(repoBGitOps.abortMerge).toHaveBeenCalledTimes(1);
-        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({
-            includeIgnored: false,
-            withStats: "lazy",
-        });
+        expect(repoBGitOps.getStatus).toHaveBeenCalledWith({ withStats: "lazy" });
         expect(repoBGitOps.listStashes).toHaveBeenCalledTimes(1);
         expect(repoBGitOps.getLog).not.toHaveBeenCalled();
         expect(gitOps.getLog).not.toHaveBeenCalled();

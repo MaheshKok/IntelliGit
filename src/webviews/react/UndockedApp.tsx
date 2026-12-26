@@ -388,7 +388,6 @@ function App(): React.ReactElement {
             return false;
         }
     });
-    const showIgnoredFilesPostedRef = useRef(false);
 
     const [commitPanelPosition, setCommitPanelPosition] = useState<"left" | "right">(
         () => getSettings().commitWindowPosition,
@@ -525,13 +524,6 @@ function App(): React.ReactElement {
         const prev = vscode.getState?.() ?? {};
         vscode.setState({ ...prev, groupByDir, showIgnoredFiles });
     }, [groupByDir, showIgnoredFiles]);
-
-    useEffect(() => {
-        const shouldPost = showIgnoredFilesPostedRef.current || showIgnoredFiles;
-        showIgnoredFilesPostedRef.current = true;
-        if (!shouldPost) return;
-        vscode.postMessage({ type: "setShowIgnoredFiles", showIgnoredFiles });
-    }, [showIgnoredFiles]);
 
     // --- Amend auto-fetch ---
     useEffect(() => {

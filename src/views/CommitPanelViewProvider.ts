@@ -34,6 +34,7 @@ import type {
     InboundMessage,
 } from "../webviews/protocol/commitPanelMessages";
 import { mergeWorkingFileStats } from "../webviews/protocol/workingFileStats";
+import { openIgnoredPath } from "../commands/ignoreCommands";
 import type { ShelfService } from "../services/shelfService";
 import type { DiscoveredRepository } from "../services/repositoryDiscovery";
 import { CommitPanelRepositoryRuntime } from "./commitPanelRepositoryRuntime";
@@ -594,7 +595,8 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
     }
 
     private validateKnownRepositoryRoot(msg: { [key: string]: unknown }): void {
-        if (msg.repositoryRoot === undefined) return;
+        // Stopping a listing is harmless, also for a repository that was removed meanwhile.
+        if (msg.repositoryRoot === undefined || msg.type === "cancelIgnoredFiles") return;
         const repositoryRoot = assertString(msg.repositoryRoot, "repositoryRoot");
         if (!this.runtimes.has(repositoryRoot)) {
             throw new Error("Unknown repository root received from webview.");
@@ -603,6 +605,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
 
     private invalidateRuntime(runtime: CommitPanelRepositoryRuntime): void {
         runtime.fileStats.dispose();
+        runtime.ignoredFiles.cancel();
         runtime.requestSeq += 1;
         runtime.dataRefreshSeq += 1;
         runtime.countRefreshSeq += 1;
@@ -634,13 +637,18 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         this.pruneStoredChangedFileCounts();
     }
 
-    /** Returns the persisted count for this runtime's root and ignored-files mode. */
+    /**
+     * Returns the persisted count for this runtime's root.
+     *
+     * Ignored files no longer enter status snapshots, so only entries stored without them apply;
+     * entries an older version stored with them stay readable and simply age out.
+     */
     private getStoredChangedFileCount(runtime: CommitPanelRepositoryRuntime): number | null {
         return (
             this.storedChangedFileCounts.get(
                 this.storedChangedFileCountKey({
                     root: runtime.repository.root,
-                    includeIgnored: runtime.showIgnoredFiles,
+                    includeIgnored: false,
                 }),
             )?.count ?? null
         );
@@ -650,7 +658,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
     private storeChangedFileCount(runtime: CommitPanelRepositoryRuntime): void {
         const entry: StoredChangedFileCount = {
             root: runtime.repository.root,
-            includeIgnored: runtime.showIgnoredFiles,
+            includeIgnored: false,
             count: this.countChangedFiles(runtime),
             updatedAt: Date.now(),
         };
@@ -902,7 +910,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         const dataSeq = runtime.dataRefreshSeq;
         const countRequestId = ++runtime.countRefreshSeq;
         return runtime.gitOps
-            .getStatus({ includeIgnored: runtime.showIgnoredFiles, withStats: false })
+            .getStatus({ withStats: false })
             .then((files) => {
                 if (
                     dataSeq !== runtime.dataRefreshSeq ||
@@ -1328,7 +1336,10 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         this.viewDisposables.push(
             webviewView.onDidDispose(() => {
                 if (this.view === thisView) {
-                    for (const runtime of this.runtimes.values()) runtime.fileStats.dispose();
+                    for (const runtime of this.runtimes.values()) {
+                        runtime.fileStats.dispose();
+                        runtime.ignoredFiles.cancel();
+                    }
                     this.nativeCommitInputBridge.setVisible(false);
                     this.view = undefined;
                     this.iconTheme.dispose();
@@ -1493,10 +1504,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             const epoch = ChangelistStore.forStorage(this.workspaceState).observerEpoch(
                 runtime.repository.root,
             );
-            const status = await runtime.gitOps.getStatus({
-                includeIgnored: runtime.showIgnoredFiles,
-                withStats: "lazy",
-            });
+            const status = await runtime.gitOps.getStatus({ withStats: "lazy" });
             await this.iconTheme.initIconThemeData().catch(() => {});
             const [stashes, currentBranchStatus, shelfState] = await Promise.all([
                 runtime.gitOps.listStashes().catch(() => runtime.stashes),
@@ -1819,15 +1827,6 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             });
         }
     }
-    /** Updates ignored-file visibility for the addressed runtime and refreshes that runtime's data. */
-    private async handleSetShowIgnoredFilesMessage(
-        showIgnoredFiles: unknown,
-        runtime: CommitPanelRepositoryRuntime | undefined,
-    ): Promise<void> {
-        if (!runtime) return;
-        runtime.showIgnoredFiles = showIgnoredFiles === true;
-        await this.refreshData(true, runtime);
-    }
     /** Validates and forwards a branch context-menu action emitted by the Changes webview. */
     private handleBranchActionMessage(msg: Readonly<Record<string, unknown>>): void {
         this._onBranchAction.fire(readBranchActionRequest(msg));
@@ -1894,6 +1893,39 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 },
             },
             index,
+        );
+    }
+    /**
+     * Serves the Ignored Files group's own requests; other message types are left alone.
+     *
+     * A cancel for a repository removed meanwhile is dropped quietly (see
+     * `validateKnownRepositoryRoot`): removing the runtime already stopped its listing.
+     */
+    private async handleIgnoredFilesMessage(msg: {
+        type: string;
+        [key: string]: unknown;
+    }): Promise<void> {
+        if (msg.type === "cancelIgnoredFiles") {
+            const runtime =
+                msg.repositoryRoot === undefined
+                    ? this.getActiveRuntime()
+                    : this.runtimes.get(assertString(msg.repositoryRoot, "repositoryRoot"));
+            runtime?.ignoredFiles.cancel();
+            return;
+        }
+        if (msg.type !== "loadIgnoredFiles" && msg.type !== "openIgnoredFile") return;
+        const runtime = this.runtimeForMessage(msg);
+        if (!runtime) throw new Error("No active repository selected.");
+        if (msg.type === "openIgnoredFile") {
+            await openIgnoredPath(runtime.repository.root, msg.path, "open");
+            return;
+        }
+        await runtime.ignoredFiles.load(
+            msg.requestId,
+            runtime.repository.root,
+            runtime.gitOps,
+            this.iconTheme,
+            (reply) => this.postToWebview(reply),
         );
     }
     /**
@@ -1992,9 +2024,6 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                     action: "abort",
                     repositoryRoot: scopedRuntime()?.repository.root,
                 });
-                break;
-            case "setShowIgnoredFiles":
-                await this.handleSetShowIgnoredFilesMessage(msg.showIgnoredFiles, scopedRuntime());
                 break;
             case "fetch":
                 await runGitOperationFromPanel(this.actionDepsForRuntime(scopedRuntime()), "fetch");
@@ -2234,6 +2263,8 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             case "deleteFile":
                 await deleteFileFromPanel(this.fileActionDepsForRuntime(scopedRuntime()), msg.path);
                 break;
+            default:
+                await this.handleIgnoredFilesMessage(msg);
         }
     }
 
