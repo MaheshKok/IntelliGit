@@ -1492,6 +1492,55 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         return { signals, search };
     }
 
+    /** An IntelliGit tab over the seeded repository, with its posts recorded. */
+    function openUndockedTab(gitOps: GitOps) {
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        return { provider, panel, posted };
+    }
+
+    /**
+     * Asks for more commits while a new search reads its first page (#565). The host must wait for
+     * that page: read from offset 0 again, the newest commits would be added below the old rows.
+     */
+    async function loadMoreDuringFirstPage(
+        gitOps: GitOps,
+        send: (message: unknown) => Promise<void>,
+        posted: () => readonly unknown[],
+    ): Promise<void> {
+        const readLog = gitOps.getLog.bind(gitOps);
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const getLog = vi.spyOn(gitOps, "getLog").mockImplementationOnce(async (...args) => {
+            await released;
+            return readLog(...args);
+        });
+        const before = posted().length;
+        const search = send({ type: "filterText", text: "a" });
+        await vi.waitFor(() => expect(getLog).toHaveBeenCalledTimes(1));
+        await send({ type: "loadMore" });
+        release();
+        await search;
+        expect(getLog.mock.calls.map((call) => call[3])).toEqual([0]);
+        const pages = posted()
+            .slice(before)
+            .filter((message) => isRecord(message) && message.type === "loadCommits");
+        expect(pages).toEqual([expect.objectContaining({ append: false })]);
+    }
+
     async function resolveCardGraph() {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
@@ -1638,18 +1687,11 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
         );
-        const args: ConstructorParameters<typeof UndockedViewProvider> = [
-            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
-        ];
-        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
-        const provider = new UndockedViewProvider(...args);
+        const { provider, panel } = openUndockedTab(gitOps);
         const showErrorMessage = vi
             .spyOn(vscodeRuntime.window, "showErrorMessage")
             .mockResolvedValue(undefined);
         try {
-            resetCreatedWebviewPanelsForTests();
-            provider.open();
-            const panel = getCreatedWebviewPanels().at(-1)!;
             provider.setBranches(await gitOps.getBranches());
             const { signals, search } = await holdComparisonReads(
                 gitOps,
@@ -1663,6 +1705,32 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             expect(showErrorMessage).not.toHaveBeenCalled();
         } finally {
             showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("the docked graph adds no commits while a first page loads (#565)", async () => {
+        const { provider, gitOps, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            await loadMoreDuringFirstPage(gitOps, receiveMessage, () => posted);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("the IntelliGit tab adds no commits while a first page loads (#565)", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const { provider, panel, posted } = openUndockedTab(gitOps);
+        try {
+            await panel.receiveMessage({ type: "filterText", text: "" });
+            await loadMoreDuringFirstPage(
+                gitOps,
+                (message) => panel.receiveMessage(message),
+                posted,
+            );
+        } finally {
             provider.dispose();
         }
     });

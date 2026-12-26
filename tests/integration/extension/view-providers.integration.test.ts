@@ -8720,6 +8720,34 @@ describe("view providers integration", () => {
         provider.dispose();
     });
 
+    it("CommitPanelViewProvider adds no graph commits while a first page loads (#565)", async () => {
+        const { provider, gitOps, webview } = await setupCommitPanelProvider();
+        const firstPage = await gitOps.getLog();
+        let releaseSearch!: () => void;
+        gitOps.getLog.mockClear();
+        gitOps.getLog.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    releaseSearch = () => resolve(firstPage);
+                }),
+        );
+        postMessageSpy.mockClear();
+
+        const search = webview.send({ type: "filterText", text: "feat" });
+        await vi.waitFor(() => expect(gitOps.getLog).toHaveBeenCalledTimes(1));
+        await webview.send({ type: "loadMore" });
+        releaseSearch();
+        await search;
+
+        // Read again from offset 0, the page would have added the newest commits below the old rows.
+        expect(gitOps.getLog.mock.calls.map((call) => call[3])).toEqual([0]);
+        const pages = postMessageSpy.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message?.type === "loadCommits");
+        expect(pages).toEqual([expect.objectContaining({ append: false })]);
+        provider.dispose();
+    });
+
     it("CommitPanelViewProvider announces the cold-start load that fills the shelf and stash tabs", async () => {
         // The webview mounts against an empty cache, so it renders "No shelves." while
         // Git is still being read. Without this the wait is indistinguishable from an

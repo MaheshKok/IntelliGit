@@ -1964,9 +1964,12 @@ export class UndockedViewProvider {
     }
     /**
      * Appends the next graph page while preventing duplicate pagination against one offset.
+     *
+     * Nothing is added while a first page is loading (`offset` is 0 until it arrives): a page read
+     * from 0 would repeat the newest commits below the old rows. The webview asks again after them.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore) return;
+        if (this.loadingMore || this.offset === 0) return;
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {
