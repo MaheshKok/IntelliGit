@@ -39,6 +39,7 @@ import { trackDiffTab, type DiffViewKind } from "../diff/diffViewSwitch";
 import {
     documentIdForSides,
     labelForDiffSide,
+    type EditableDiffRequest,
     type EditableDiffSession,
 } from "../diff/editableDiffTypes";
 import {
@@ -464,7 +465,7 @@ function beginUnifiedDiffSession(
 
 /** Starts an independently refreshable session for one VS Code-managed editable editor. */
 export function beginEditableDiffSession(
-    descriptor: UnifiedDiffRequest,
+    descriptor: EditableDiffRequest,
     nativeDelegate: NativeDiffDelegate,
     onRefresh: (
         left: Readonly<{ text: string }>,
@@ -474,7 +475,8 @@ export function beginEditableDiffSession(
 ): EditableDiffSession {
     const session = beginUnifiedDiffSession(descriptor, nativeDelegate, {
         claimViewerPanel: false,
-        editableSessionKey: [descriptor.repoRoot, descriptor.path].join("\u0000"),
+        // The identity VS Code picks the editor tab by, so one editor has one session.
+        editableSessionKey: descriptor.fileUri.toString(),
         onEditableRefresh: onRefresh,
         onEditableRefreshError: onRefreshError,
     });

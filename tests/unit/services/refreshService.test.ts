@@ -1,10 +1,16 @@
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as vscode from "vscode";
 import type { GitOps } from "../../../src/git/operations";
 import { RefreshService, type RefreshServiceDeps } from "../../../src/views/RefreshService";
 import type { Branch } from "../../../src/types";
 import type { CommitGraphViewProvider } from "../../../src/views/CommitGraphViewProvider";
 import type { CommitPanelViewProvider } from "../../../src/views/CommitPanelViewProvider";
 import type { MergeConflictsTreeProvider } from "../../../src/views/MergeConflictsTreeProvider";
+import { discoverGitRepositories } from "../../../src/services/repositoryDiscovery";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 vi.mock("vscode", () => {
     /** Creates disposable mocks for VS Code watcher/listener registrations. */
@@ -85,7 +91,7 @@ function makeBranch(): Branch {
 }
 
 /** Creates a refresh service with mocked downstream providers and scheduler access. */
-function makeService(): {
+function makeService(repoRoot = "/tmp/intelligit-refresh-test"): {
     service: RefreshService;
     scheduler: RefreshServiceSchedulerAccess;
     deps: RefreshServiceDeps;
@@ -114,7 +120,7 @@ function makeService(): {
         mergeConflictsView: { description: "" },
         onBranchesUpdated: vi.fn(),
     };
-    const service = new RefreshService(deps, "/tmp/intelligit-refresh-test");
+    const service = new RefreshService(deps, repoRoot);
 
     return {
         service,
@@ -354,5 +360,83 @@ describe("RefreshService refresh scheduling", () => {
         expect(undocked.refresh).not.toHaveBeenCalled();
         expect(undocked.refreshSilent).toHaveBeenCalledTimes(1);
         service.dispose();
+    });
+});
+
+describe("RefreshService in a workspace opened through a link", () => {
+    /** Runs `body` with a watched repository that VS Code Git names through the opened link. */
+    async function withLinkedRepository(
+        body: (linked: {
+            state: { listener: (() => unknown) | undefined; dispose: ReturnType<typeof vi.fn> };
+            deps: RefreshServiceDeps;
+            close: () => void;
+            discover: (folder: string) => Promise<unknown>;
+            scratch: string;
+        }) => Promise<void>,
+    ): Promise<void> {
+        const scratch = await fs.realpath(
+            await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-linked-refresh-")),
+        );
+        const real = path.join(scratch, "real");
+        const opened = path.join(scratch, "opened");
+        await fs.mkdir(path.join(real, "app"), { recursive: true });
+        await fs.symlink(real, opened, "junction");
+        const discover = (folder: string): Promise<unknown> =>
+            discoverGitRepositories([folder], {
+                maxDepth: 0,
+                resolveGitRepository: async () => null,
+            });
+        await discover(opened);
+
+        const state = { listener: undefined as (() => unknown) | undefined, dispose: vi.fn() };
+        const repository = {
+            rootUri: { fsPath: path.join(opened, "app") },
+            onDidChangeState: (listener: () => unknown) => {
+                state.listener = listener;
+                return { dispose: state.dispose };
+            },
+        };
+        let closed: ((repository: unknown) => void) | undefined;
+        vi.mocked(vscode.extensions.getExtension).mockReturnValue({
+            activate: async () => ({
+                getAPI: () => ({
+                    repositories: [repository],
+                    onDidCloseRepository: (listener: (repository: unknown) => void) => {
+                        closed = listener;
+                        return { dispose: () => undefined };
+                    },
+                }),
+            }),
+        } as never);
+        const { service, deps } = makeService(path.join(real, "app"));
+        try {
+            service.registerFileWatchers();
+            await vi.waitFor(() => expect(closed).toBeDefined());
+            await body({ state, deps, close: () => closed?.(repository), discover, scratch });
+        } finally {
+            service.dispose();
+            vi.mocked(vscode.extensions.getExtension).mockReturnValue(undefined);
+            await removeScratchDirectories(scratch);
+        }
+    }
+
+    it("refreshes the commit panel when VS Code Git reports a change", async () => {
+        await withLinkedRepository(async ({ state, deps }) => {
+            state.listener?.();
+            await vi.waitFor(() => expect(deps.commitPanel.refreshSilent).toHaveBeenCalled());
+        });
+    });
+
+    it("stops listening to a closed repository after its folder left the workspace", async () => {
+        await withLinkedRepository(async ({ state, close, discover, scratch }) => {
+            expect(state.listener).toBeDefined();
+            const other = path.join(scratch, "other");
+            await fs.mkdir(other);
+            await discover(other);
+
+            close();
+
+            expect(state.dispose).toHaveBeenCalledOnce();
+        });
     });
 });

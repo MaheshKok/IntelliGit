@@ -3,6 +3,7 @@ import * as path from "path";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import { mapWithConcurrency } from "../utils/concurrency";
+import { rememberRealSpelling } from "../utils/repositoryRoot";
 
 // Bound on concurrent `git rev-parse` resolutions during discovery. High enough to
 // hide subprocess latency across many repositories, low enough not to swamp the OS.
@@ -171,7 +172,9 @@ async function defaultResolveGitRepository(
 async function normalizeRoot(root: string): Promise<string> {
     const resolved = path.resolve(root);
     try {
-        return await fs.realpath(resolved);
+        const realPath = await fs.realpath(resolved);
+        rememberRealSpelling(resolved, realPath);
+        return realPath;
     } catch {
         return resolved;
     }

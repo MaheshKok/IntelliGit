@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import type { LoadedDiffSide } from "./sideLoader";
-import type { NativeDiffDelegate, SideSpec, UnifiedDiffRequest } from "./unifiedDiffTypes";
+import type { NativeDiffDelegate, SideSpec } from "./unifiedDiffTypes";
 
 /** The left or right viewer pane that owns the live workspace document. */
 export type EditableDiffPane = "left" | "right";
@@ -52,7 +52,7 @@ export interface EditableDiffSession {
 
 /** Starts the existing refresh session without coupling the opener back to diffService. */
 export type EditableDiffSessionStarter = (
-    descriptor: UnifiedDiffRequest,
+    descriptor: EditableDiffRequest,
     nativeDelegate: EditableDiffNativeDelegate,
     onRefresh: (
         left: Readonly<{ text: string }>,

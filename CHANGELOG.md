@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.12] - 2026-12-26
+
+### Fixed
+
+- When you open a project through another name, such as a symbolic link, a junction or a mapped drive, IntelliGit now switches to the repository of the file you open. Before, it stayed on the first repository.
+- In such a project, the message you type in the Commit panel now also appears in VS Code's own Source Control box, and the other way round. The Commit panel also updates as soon as VS Code notices a change in the repository, instead of up to a few seconds later.
+- On Windows, an earlier comparison of a file can no longer replace the content of a newer comparison in the same tab.
+- When you compare a file both under its real name and through a link, both tabs now stay up to date. Before, the first one stopped updating.
+
 ## [0.44.11] - 2026-12-26
 
 ### Fixed

@@ -11,6 +11,7 @@ import {
     resolveRepositoryScanMaxDepth,
     type ResolveGitRepository,
 } from "../../../src/services/repositoryDiscovery";
+import { realSpelling } from "../../../src/utils/repositoryRoot";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const tempRoots: string[] = [];
@@ -412,4 +413,22 @@ describe("discoverGitRepositories", () => {
             expect((await git.getGitDirectories()).root).toBe(repos[0].root);
         },
     );
+
+    it("remembers where an opened link leads, also once the link cannot be read", async () => {
+        const parent = await makeTempWorkspace();
+        const real = path.join(parent, "real");
+        const opened = path.join(parent, "opened");
+        const unknown = path.join(parent, "missing");
+        await fs.mkdir(real);
+        await fs.symlink(real, opened, "junction");
+        const options = { maxDepth: 0, resolveGitRepository: resolverFor([]) };
+
+        await discoverGitRepositories([opened, unknown], options);
+        expect(realSpelling(path.join(opened, "a.ts"))).toBe(path.join(real, "a.ts"));
+        expect(realSpelling(path.join(unknown, "a.ts"))).toBe(path.join(unknown, "a.ts"));
+
+        await fs.unlink(opened);
+        await discoverGitRepositories([opened], options);
+        expect(realSpelling(path.join(opened, "a.ts"))).toBe(path.join(real, "a.ts"));
+    });
 });

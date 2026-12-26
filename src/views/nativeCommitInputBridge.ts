@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { realSpelling } from "../utils/repositoryRoot";
 
 /** Minimal activated API exported by VS Code's built-in Git extension. */
 export interface VsCodeGitExtension {
@@ -40,9 +41,10 @@ const sharedRecords = new Map<string, SharedNativeCommitInputRecord>();
  * Normalize repository roots for identity comparisons.
  *
  * VS Code Git roots and IntelliGit roots can differ in resolution, separator, or case on Windows.
+ * VS Code Git also keeps the spelling of a folder opened through a link.
  */
 export function normalizedPath(value: string): string {
-    const normalized = path.resolve(value);
+    const normalized = realSpelling(path.resolve(value));
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 

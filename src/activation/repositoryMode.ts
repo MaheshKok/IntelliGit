@@ -22,7 +22,11 @@ import { RepositoryMutationGate } from "../git/repositoryMutationGate";
 import type { Branch, GitWorktree } from "../types";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
-import { areSameRepositoryRoot, isInsideRepositoryRoot } from "../utils/repositoryRoot";
+import {
+    areSameRepositoryRoot,
+    isInsideRepositoryRoot,
+    realSpelling,
+} from "../utils/repositoryRoot";
 import { WorktreeService } from "../services/worktreeService";
 import { ShelfService } from "../services/shelfService";
 import { logShelfOperation, logShelfWarning } from "../services/shelfObservability";
@@ -102,9 +106,10 @@ function repositoryForFileUri(
     knownRepositories: DiscoveredRepository[],
 ): DiscoveredRepository | undefined {
     if (!uri || uri.scheme !== "file") return undefined;
+    const filePath = realSpelling(uri.fsPath);
     return knownRepositories.reduce<DiscoveredRepository | undefined>(
         (best, repo) =>
-            isInsideRepositoryRoot(repo.root, uri.fsPath) &&
+            isInsideRepositoryRoot(repo.root, filePath) &&
             (!best || repo.root.length > best.root.length)
                 ? repo
                 : best,

@@ -3785,6 +3785,14 @@ describe("view providers integration", () => {
             { fsPath: "/repo-a", path: "/repo-a" } as unknown as { fsPath: string; path: string },
             makeCredentialStore() as unknown as object,
             workspaceStore as unknown as object,
+            {},
+            undefined,
+            {
+                repositories: [
+                    { root: "/repo-a", label: "repo-a" },
+                    { root: "/repo-b", label: "repo-b" },
+                ],
+            } as never,
         );
         const testProvider = provider as unknown as {
             panel: {
@@ -3809,10 +3817,7 @@ describe("view providers integration", () => {
             amend: false,
         });
         await flushMicrotasks();
-        provider.setRepositoryRootUri({ fsPath: "/repo-b", path: "/repo-b" } as unknown as {
-            fsPath: string;
-            path: string;
-        });
+        await provider.setActiveRepositoryRoot("/repo-b");
         resolveCommit();
         await commit;
 
