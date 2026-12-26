@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.8] - 2026-12-26
+
+### Fixed
+
+- After you switch to another repository, the CI badges in the Git log and the sidebar no longer show or open the result of the repository you just left. This could happen when both contain the same commit, for example a fork and its original, until the new result had arrived. A refresh of the same repository still keeps its badges.
+
 ## [0.44.7] - 2026-12-26
 
 ### Fixed
