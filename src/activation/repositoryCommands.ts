@@ -5,7 +5,9 @@ import { createBranchCommands, type BranchCommandEntry } from "../commands/branc
 import {
     BRANCH_COMMAND_FENCE_DECISIONS,
     rejectWhenOperationInProgress,
+    TAG_ACTION_FENCE_DECISIONS,
 } from "../commands/operationFence";
+import { runTagAction, TAG_ACTION_COMMAND } from "../commands/tagCommands";
 import { GitExecutor } from "../git/executor";
 import { showFileHistory } from "../commands/fileHistoryCommand";
 import {
@@ -66,9 +68,12 @@ import {
     type CommitPanelGitOperation,
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
-import { assertString } from "../views/messageValidation";
+import { assertString, readTagActionRequest } from "../views/messageValidation";
 import type { RefreshService } from "../views/RefreshService";
-import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
+import {
+    openBranchWorkingTreeDiff,
+    openTagWorkingTreeDiff,
+} from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
 
 /**
@@ -235,6 +240,7 @@ export function registerRepositoryCommands(deps: RepositoryCommandsDeps): void {
     registerWindowAndRepositoryCommands(deps);
     registerMergeCommands(deps);
     registerBranchCommands(deps);
+    registerTagCommands(deps);
     registerCommitFileCommands(deps);
 }
 
@@ -866,6 +872,60 @@ async function runScopedBranchCommand(
     } finally {
         worktrees.dispose();
     }
+}
+
+/**
+ * Registers the internal command that runs one tag action for the repository the clicked row came
+ * from. The payload is validated again here, the operation fence applies to the actions that touch
+ * HEAD, and every callback stays bound to that repository across prompts.
+ */
+function registerTagCommands(deps: RepositoryCommandsDeps): void {
+    deps.context.subscriptions.push(
+        vscode.commands.registerCommand(TAG_ACTION_COMMAND, async (item: unknown) => {
+            if (!item || typeof item !== "object") {
+                throw new Error("Invalid tag action payload.");
+            }
+            const payload = item as Record<string, unknown>;
+            const request = readTagActionRequest(payload);
+            const root = payload.repositoryRoot;
+            if (typeof root !== "string" || !root || !deps.isKnownRepositoryRoot(root)) {
+                throw new Error(
+                    vscode.l10n.t(
+                        "The requested repository is no longer available. Select it again before running branch actions.",
+                    ),
+                );
+            }
+            const executor = deps.executor.deriveFor(root);
+            const gitOps = deps.gitOps.deriveFor(root);
+            if (
+                TAG_ACTION_FENCE_DECISIONS[request.action] &&
+                (await rejectWhenOperationInProgress(gitOps))
+            ) {
+                return;
+            }
+            await runTagAction(
+                {
+                    executor,
+                    gitOps,
+                    refresh: async () => {
+                        if (deps.refreshRepository) await deps.refreshRepository(root);
+                        else if (areSameRepositoryRoot(root, deps.getRepoRoot()))
+                            await deps.refreshActiveRepository();
+                        else await deps.refreshService().refreshCommitPanels();
+                    },
+                    openConflictSession: (labels) =>
+                        deps.openConflictSessionForRepository(gitOps, root, labels),
+                    refreshConflictUi: async () => {
+                        if (areSameRepositoryRoot(root, deps.getRepoRoot()))
+                            await deps.refreshService().refreshConflictUi();
+                    },
+                    showDiffWithWorkingTree: (tagName) =>
+                        openTagWorkingTreeDiff(deps.context.extensionUri, root, tagName),
+                },
+                request,
+            );
+        }),
+    );
 }
 
 /**

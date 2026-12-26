@@ -15,19 +15,21 @@ import { resolveFolderIcon } from "../../shared/utils/folderIcons";
 import { getSettings } from "../../shared/settings";
 import { t } from "../../shared/i18n";
 import {
+    BRANCH_ICON_SPACER_ADVANCE,
+    BRANCH_ICON_SPACER_STYLE,
     BRANCH_ROW_PAINT_INSET,
-    BRANCH_TREE_GUIDE_BASE,
     BRANCH_TREE_INDENT_BASE,
     BRANCH_TREE_INDENT_STEP,
     branchRowPaintStyle,
     DEFAULT_BRANCH_ICON_YELLOW,
-    INDENT_GUIDE_STYLE,
+    FOLDER_ICON_WRAPPER_STYLE,
     NODE_LABEL_STYLE,
     ROW_STYLE,
     TRACKING_BADGE_STYLE,
     TRACKING_PULL_STYLE,
     TRACKING_PUSH_STYLE,
 } from "../styles";
+import { BranchIndentGuides } from "./BranchIndentGuides";
 import type { BranchRef } from "../../../protocol/commitGraphTypes";
 import { branchKey } from "../treeModel";
 import type { TreeNode } from "../types";
@@ -47,20 +49,6 @@ const TRACKING_TOOLTIP_BASE_STYLE: React.CSSProperties = {
     pointerEvents: "none",
     boxShadow: SHADOW.popover,
 };
-const FOLDER_ICON_WRAPPER_STYLE: React.CSSProperties = {
-    display: "inline-flex",
-    marginRight: 4,
-    flexShrink: 0,
-};
-const BRANCH_ICON_SPACER_STYLE: React.CSSProperties = {
-    display: "inline-block",
-    width: 14,
-    marginRight: 4,
-    flexShrink: 0,
-};
-/** How far the spacer above pushes a branch row's icon past the indent. */
-const BRANCH_ICON_SPACER_ADVANCE =
-    Number(BRANCH_ICON_SPACER_STYLE.width) + Number(BRANCH_ICON_SPACER_STYLE.marginRight);
 
 /** Recursive branch-row inputs shared by folder rows and concrete branch rows. */
 interface Props {
@@ -169,27 +157,6 @@ function TrackingBadge({ branch }: { branch: Branch }): React.ReactElement | nul
             )}
             {tooltipPos && <span style={tooltipStyle}>{tooltipText}</span>}
         </span>
-    );
-}
-
-/** Draws branch tree indentation guides without adding focusable elements to the row. */
-function BranchIndentGuides({ depth }: { depth: number }): React.ReactElement | null {
-    const guideStyles = React.useMemo<React.CSSProperties[]>(
-        () =>
-            Array.from({ length: Math.max(0, depth) }, (_, index) => ({
-                ...INDENT_GUIDE_STYLE,
-                left: BRANCH_TREE_GUIDE_BASE + index * BRANCH_TREE_INDENT_STEP,
-            })),
-        [depth],
-    );
-
-    if (depth <= 0) return null;
-    return (
-        <>
-            {guideStyles.map((style, index) => (
-                <span key={index} aria-hidden="true" style={style} />
-            ))}
-        </>
     );
 }
 

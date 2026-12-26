@@ -51,6 +51,7 @@ import {
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
+import { readTagRef, readTagRefs, type GitTagRef } from "./tags";
 import {
     readMergeResolutionSnapshot,
     applyMergeResolution,
@@ -934,8 +935,8 @@ export class GitOps {
             args.push(`--grep=${filterText}`, "-i", "--fixed-strings");
         }
         if (branch) {
-            // A branch may come as its full ref; the namespace does not count against its name.
-            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
+            // A branch or tag may come as its full ref; the namespace does not count against its name.
+            if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes|tags)\//, ""))) {
                 throw new Error("Invalid branch filter received for git log.");
             }
             // "--" ends the revisions, so a tracked file named like the branch is not read as a path.
@@ -946,6 +947,14 @@ export class GitOps {
         const result = await this.executor.run(args);
         return parseCommitLog(result);
     }
+    }
+    /** Reads every local tag for the branch tree's Tags section, newest first. */
+    listTagRefs(signal?: AbortSignal): Promise<GitTagRef[]> {
+        return readTagRefs(this.executor, signal);
+    }
+    /** Reads one local tag by its exact name, or `undefined` when there is no such tag. */
+    readTagRef(name: string): Promise<GitTagRef | undefined> {
+        return readTagRef(this.executor, name);
     /** Resolves a full ref name or `HEAD` to its commit, or `undefined` when the ref is gone. */
     resolveCommitObjectId(ref: string): Promise<string | undefined> {
         return resolveCommitObjectId(this.executor, ref);

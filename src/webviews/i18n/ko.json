@@ -144,6 +144,7 @@
     "commit.menu.newTag": "새로운 태그…",
     "commit.scope.branch": "브랜치: {branch}",
     "commit.scope.allBranches": "브랜치: 모든 브랜치",
+    "commit.scope.tag": "태그: {tag}",
     "commit.compare.label": "{selected}에는 있고 {current}에는 없는 커밋",
     "commit.compare.count": {
         "other": "커밋 {count}개"
@@ -192,6 +193,14 @@
     "branch.menu.rebaseOnto": "{current}를 {selected}에 리베이스합니다.",
     "branch.menu.mergeInto": "{selected} 항목을 {current} 항목에 병합합니다.",
     "branch.menu.delete": "삭제",
+    "branch.menu.pushTag": "태그 푸시",
+    "branch.menu.deleteOnServer": "서버에서 삭제",
+    "branch.tags.loading": "태그를 불러오는 중…",
+    "branch.tags.empty": "태그가 없습니다",
+    "branch.tags.failed": "태그를 읽을 수 없습니다",
+    "branch.tags.showMore": "더 보기 ({shown}/{total})",
+    "branch.tag.annotated": "{hash}의 주석 태그",
+    "branch.tag.lightweight": "{hash}의 경량 태그",
     "worktreeDiff.workingTree": "작업 트리",
     "worktreeDiff.direction": "{left} → {right}",
     "worktreeDiff.swap": "좌우 바꾸기",

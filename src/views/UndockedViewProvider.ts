@@ -110,6 +110,7 @@ import {
     assertString,
     readBranchActionRequest,
     readBranchSelection,
+    readTagActionRequest,
 } from "./messageValidation";
 import {
     commitAndPushFromPanel,
@@ -140,6 +141,8 @@ import {
 import { abortMergeWithConfirmation } from "./mergeAbort";
 import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
 import { CommitCompareController } from "./commitCompareSession";
+import { BranchTagListController } from "./branchTagList";
+import type { TagActionRequest } from "../webviews/protocol/tags";
 import { startAsync } from "../utils/concurrency";
 import {
     NativeCommitInputBridge,
@@ -281,6 +284,12 @@ export class UndockedViewProvider {
             this.commitCheckDemandSeq += 1;
         },
     });
+    /** The branch tree's Tags section, read only while the webview has it open. */
+    private readonly tags = new BranchTagListController({
+        git: () => this.gitOps,
+        post: (message) => this.postToWebview(message),
+        repoKey: () => this.selectedRepositoryRoot,
+    });
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
     private selectedCommitDetail: CommitDetail | null = null;
@@ -332,6 +341,8 @@ export class UndockedViewProvider {
 
     private readonly _onDeleteBranches = new vscode.EventEmitter<Branch[]>();
     readonly onDeleteBranches = this._onDeleteBranches.event;
+    private readonly _onTagAction = new vscode.EventEmitter<TagActionRequest>();
+    readonly onTagAction = this._onTagAction.event;
     private readonly _onWorktreeAction = new vscode.EventEmitter<{
         action: WorktreeAction;
         path: string;
@@ -682,6 +693,7 @@ export class UndockedViewProvider {
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
         this.ciBisectRuns.dispose();
         this.compare.reset();
+        this.tags.reset();
         this.filterText = "";
         this.offset = 0;
         this.loadingMore = false;
@@ -693,6 +705,7 @@ export class UndockedViewProvider {
         this.branches = branches;
         this.worktrees = worktrees;
         this.compare.branchesChanged();
+        this.tags.branchesChanged();
         // Cache-only until a panel exists -- see `CommitGraphViewProvider.setBranches` for why an
         // unawaited asynchronous send still reaches a panel that opens in the meantime, and why
         // the webview cannot have received such a post.
@@ -715,6 +728,7 @@ export class UndockedViewProvider {
         this.branches = data.branches;
         this.worktrees = data.worktrees ?? [];
         this.compare.branchesChanged();
+        this.tags.branchesChanged();
         await this.sendBranches(shouldContinue);
         return shouldContinue();
     }
@@ -804,6 +818,7 @@ export class UndockedViewProvider {
             this.branches = lists.branches;
             this.worktrees = lists.worktrees;
             this.compare.branchesChanged();
+            this.tags.branchesChanged();
         }
         // Silent refresh keeps the same theme -> branches -> log ordering as visible refresh.
         // react-doctor-disable-next-line react-doctor/async-parallel
@@ -860,6 +875,7 @@ export class UndockedViewProvider {
             // A comparison's Git reads end with the tab, and their abort is no error.
             this.requestSeq += 1;
             this.compare.stopReads();
+            this.tags.stopReads();
             this.ciDetailLoops.dispose();
             this.ciBisectRuns.dispose();
             this.rangeDiffGrant.clear();
@@ -931,6 +947,7 @@ export class UndockedViewProvider {
         this._onCommitSelected.dispose();
         this._onBranchAction.dispose();
         this._onDeleteBranches.dispose();
+        this._onTagAction.dispose();
         this._onWorktreeAction.dispose();
         this._onCommitAction.dispose();
         this._onRebaseDialogSubmit.dispose();
@@ -1145,6 +1162,7 @@ export class UndockedViewProvider {
         const requiresRoot = [
             "branchAction",
             "deleteBranches",
+            "tagAction",
             "worktreeAction",
             "commitAction",
             "compareWithCurrent",
@@ -1302,6 +1320,12 @@ export class UndockedViewProvider {
             case "swapCompare":
             case "closeCompare":
                 await this.compare.handleMessage(msg);
+                break;
+            case "requestTags":
+                await this.tags.handleMessage(msg);
+                break;
+            case "tagAction":
+                this._onTagAction.fire(readTagActionRequest(msg));
                 break;
             case "worktreeAction":
                 if (!isWorktreeAction(assertString(msg.action, "action"))) {
@@ -1925,9 +1949,15 @@ export class UndockedViewProvider {
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
-        if (this.currentBranch && !isBranchHistoryFilter(this.branches, this.currentBranch)) {
-            this.currentBranch = null;
-            this.postToWebview({ type: "setSelectedBranch", branch: null });
+        const filter = this.currentBranch;
+        if (filter && !isBranchHistoryFilter(this.branches, filter)) {
+            // A filter set from the Tags section is the tag's full ref; only a tag lookup keeps it.
+            const keep = await this.tags.isTagHistoryFilter(filter);
+            if (requestId !== this.requestSeq || !shouldContinue()) return;
+            if (!keep) {
+                this.currentBranch = null;
+                this.postToWebview({ type: "setSelectedBranch", branch: null });
+            }
         }
         try {
             // Stale-request guard must run after both async reads settle.
