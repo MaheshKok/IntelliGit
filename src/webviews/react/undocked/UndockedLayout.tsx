@@ -24,6 +24,7 @@ import type {
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
 import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitLogFilters } from "../../protocol/logFilters";
 import { CommitList } from "../CommitList";
 import { CommitInfoPane } from "../commit-info/CommitInfoPane";
 import { openChecksTab } from "../commit-info/checks/checksTabState";
@@ -68,6 +69,8 @@ export interface UndockedLayoutProps {
     currentBranchHeadHash: string | null;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
+    /** The User, Date and Paths filters, as the host last applied them. */
+    logFilters: CommitLogFilters;
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
@@ -104,6 +107,8 @@ export interface UndockedLayoutProps {
     handleSelectRepository: (repositoryRoot: string) => void;
     handleSelectCommit: (hash: string) => void;
     handleFilterText: (text: string) => void;
+    handleLogFilters: (filters: CommitLogFilters) => void;
+    handlePickLogPaths: () => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (
@@ -170,6 +175,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         hasMore,
         unpushedHashes,
         compare,
+        logFilters,
         currentBranchName,
         currentBranchHeadHash,
         commitChecks,
@@ -207,6 +213,8 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleSelectRepository,
         handleSelectCommit,
         handleFilterText,
+        handleLogFilters,
+        handlePickLogPaths,
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
@@ -437,6 +445,9 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         compare={compare}
                                         onSwapCompare={handleSwapCompare}
                                         onCloseCompare={handleCloseCompare}
+                                        logFilters={logFilters}
+                                        onLogFiltersChange={handleLogFilters}
+                                        onPickLogPaths={handlePickLogPaths}
                                     />
                                 </div>
 

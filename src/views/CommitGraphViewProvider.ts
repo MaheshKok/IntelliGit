@@ -96,6 +96,7 @@ import type { CommitChecksProvider, HostMap } from "../services/commitChecks/typ
 import { runGitOperationFromPanel, type CommitPanelGitOperation } from "./commitPanelActions";
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
 import { CommitCompareController } from "./commitCompareSession";
+import { CommitLogFilterController } from "./commitLogFilters";
 import { startAsync } from "../utils/concurrency";
 
 /**
@@ -134,6 +135,15 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             this.commitCheckDemandSeq += 1;
         },
         repoKey: () => this.rowsRepoKey(),
+    });
+    /** The User, Date and Paths filters, which this view keeps like its branch filter. */
+    private readonly logFilters = new CommitLogFilterController({
+        git: () => this.gitOps,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
     });
 
     private branches: Branch[] = [];
@@ -451,6 +461,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 // A comparison's Git reads end with the view, and their abort is no error.
                 this.requestSeq += 1;
                 this.compare.stopReads();
+                this.logFilters.stopReads();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -507,6 +518,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         await this.iconTheme.initIconThemeData();
                         await this.sendBranches();
                         this.compare.repost();
+                        this.logFilters.repost();
                         await this.loadInitial();
                         this.postCommitDetailState();
                         if (this.view === webviewView) {
@@ -551,6 +563,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "closeCompare":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         await this.compare.handleMessage(msg);
+                        break;
+                    case "setLogFilters":
+                    case "requestLogAuthors":
+                    case "pickLogPaths":
+                        await this.logFilters.handleMessage(msg);
                         break;
                     case "worktreeAction":
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
@@ -874,6 +891,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.currentBranch = null;
         this.filterText = "";
         this.compare.reset();
+        this.logFilters.reset();
         this.commitChecks.clearProviderResolution();
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
@@ -998,6 +1016,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
+        this.logFilters.startFirstPage();
 
         if (
             !this.applyDefaultBranchFilter() &&
@@ -1108,13 +1127,18 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
     /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
     private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
-        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
-            this.gitOps.getLog(
-                this.PAGE_SIZE,
-                historyFilterRevision(this.branches, this.currentBranch),
-                this.filterText || undefined,
-                offset,
-            ),
+        return this.compare.readPage(
+            offset,
+            this.PAGE_SIZE,
+            this.filterText,
+            () =>
+                this.logFilters.readLog(
+                    this.PAGE_SIZE,
+                    historyFilterRevision(this.branches, this.currentBranch),
+                    this.filterText || undefined,
+                    offset,
+                ),
+            this.logFilters.query(),
         );
     }
 

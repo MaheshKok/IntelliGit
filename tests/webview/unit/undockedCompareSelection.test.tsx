@@ -121,3 +121,30 @@ describe("undocked comparison selection", () => {
         },
     );
 });
+
+describe("undocked log filters", () => {
+    it("takes the log filters the host applies", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const graphDispatch = vi.fn();
+        const filters = {
+            authors: [],
+            me: false,
+            date: { kind: "preset", preset: "last24Hours" },
+            paths: [],
+        };
+        try {
+            await act(async () => {
+                root.render(<Harness graphDispatch={graphDispatch} />);
+            });
+            post({ type: "logFilters", filters });
+            expect(graphDispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+});

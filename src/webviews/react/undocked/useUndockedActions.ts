@@ -14,7 +14,9 @@ import type {
     CommitAction,
     WorktreeAction,
 } from "../../protocol/commitGraphTypes";
+import type { CommitLogFilters } from "../../protocol/logFilters";
 import type { UnifiedOutbound } from "../../protocol/undockedMessages";
+import { isAppliedSearchText } from "../commit-list/logFilterModel";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import type {
     CommitMessageGenerationState,
@@ -56,6 +58,8 @@ export interface UndockedActions {
     handleSelectRepository: (repositoryRoot: string) => void;
     handleSelectCommit: (hash: string) => void;
     handleFilterText: (text: string) => void;
+    handleLogFilters: (filters: CommitLogFilters) => void;
+    handlePickLogPaths: () => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (
@@ -122,11 +126,24 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
 
     const handleFilterText = useCallback((text: string) => {
         graphDispatch({ type: "setFilterText", text });
-        if (text.length >= 3 || text.length === 0) {
+        if (isAppliedSearchText(text)) {
             loadingMore.current = false;
             vscode.postMessage({ type: "filterText", text });
         }
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
+    }, []);
+
+    const handleLogFilters = useCallback(
+        (filters: CommitLogFilters) => {
+            graphDispatch({ type: "setLogFilters", filters });
+            loadingMore.current = false;
+            vscode.postMessage({ type: "setLogFilters", filters });
+        },
+        [graphDispatch, loadingMore],
+    );
+
+    const handlePickLogPaths = useCallback(() => {
+        vscode.postMessage({ type: "pickLogPaths" });
     }, []);
 
     const handleLoadMore = useCallback(() => {
@@ -383,6 +400,8 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleSelectRepository,
         handleSelectCommit,
         handleFilterText,
+        handleLogFilters,
+        handlePickLogPaths,
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,

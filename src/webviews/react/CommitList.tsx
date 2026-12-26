@@ -1,6 +1,7 @@
 // Renders the commit graph canvas alongside a scrollable commit list.
 // Layout: [Graph lanes] [Commit message + inline ref badges] [Author] [Date].
-// Includes a text search filter bar. Branch filtering is handled by the sidebar.
+// Includes a filter bar: text search and the User, Date and Paths filters. Branch filtering is
+// handled by the sidebar.
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Commit, CommitChecksSnapshot } from "../../types";
@@ -13,6 +14,9 @@ import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
 import { CompareBanner } from "./commit-list/CompareBanner";
 import type { CommitCompareView } from "../protocol/commitCompare";
+import type { CommitLogFilters } from "../protocol/logFilters";
+import { LogFilterBar } from "./commit-list/LogFilterBar";
+import { graphStubParents, listIsFiltered } from "./commit-list/logFilterModel";
 import type { CommitSelectionModifiers } from "./commit-list/CommitRow";
 import {
     ColumnResizeHandle,
@@ -42,6 +46,7 @@ import {
     FILTER_INPUT_STYLE,
     FILTER_INPUT_WRAP_STYLE,
     headerRowStyle,
+    LOG_FILTER_LABELS_MIN_LIST_WIDTH,
     LIST_BODY_STYLE,
     METADATA_COLUMN_MARGIN,
     ROOT_STYLE,
@@ -78,12 +83,20 @@ function canCherryPickListedRows(
     return canCherryPickFromBranchScope(selectedBranch, currentBranchName);
 }
 
-/** Parents where a compared side's history stops, as a set the graph can look up. */
-function useCompareStubParents(
+/**
+ * Parents the graph draws as stubs: where a compared side's history stops, and in a filtered list
+ * every parent the list leaves out.
+ */
+function useGraphStubParents(
+    commits: Commit[],
+    filtered: boolean,
     compare: CommitCompareView | null | undefined,
 ): ReadonlySet<string> | undefined {
     const boundary = compare?.boundary;
-    return useMemo(() => (boundary?.length ? new Set(boundary) : undefined), [boundary]);
+    return useMemo(
+        () => graphStubParents(commits, filtered, boundary),
+        [boundary, commits, filtered],
+    );
 }
 
 /** The filter bar's branch scope; hidden while comparing, which replaces the branch filter. */
@@ -99,6 +112,30 @@ function BranchScopeLabel({
         <span data-testid="commit-branch-scope" style={BRANCH_SCOPE_STYLE} title={label}>
             {label}
         </span>
+    );
+}
+
+/** The User, Date and Paths filter buttons, for a host that applies them. */
+function LogFilters({
+    filters,
+    listWidth,
+    onChange,
+    onPickPaths,
+}: {
+    filters: CommitLogFilters | undefined;
+    /** The list's measured width; 0 before it is measured. */
+    listWidth: number;
+    onChange: ((filters: CommitLogFilters) => void) | undefined;
+    onPickPaths: (() => void) | undefined;
+}): React.ReactElement | null {
+    if (!filters || !onChange || !onPickPaths) return null;
+    return (
+        <LogFilterBar
+            filters={filters}
+            compact={listWidth > 0 && listWidth < LOG_FILTER_LABELS_MIN_LIST_WIDTH}
+            onChange={onChange}
+            onPickPaths={onPickPaths}
+        />
     );
 }
 
@@ -169,6 +206,12 @@ interface Props {
     compare?: CommitCompareView | null;
     onSwapCompare?: () => void;
     onCloseCompare?: () => void;
+    /** The User, Date and Paths filters the host applies; the filter bar shows them when set. */
+    logFilters?: CommitLogFilters;
+    /** Asks the host for other filters; the User, Date and Paths buttons are hidden without it. */
+    onLogFiltersChange?: (filters: CommitLogFilters) => void;
+    /** Opens the host's file and folder picker for the Paths filter. */
+    onPickLogPaths?: () => void;
 }
 
 type RetryAttempt = {
@@ -279,6 +322,9 @@ export function CommitList({
     compare,
     onSwapCompare,
     onCloseCompare,
+    logFilters,
+    onLogFiltersChange,
+    onPickLogPaths,
 }: Props): React.ReactElement {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -302,7 +348,11 @@ export function CommitList({
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
-    const stubParents = useCompareStubParents(compare);
+    const stubParents = useGraphStubParents(
+        commits,
+        listIsFiltered(filterText, logFilters),
+        compare,
+    );
     const graphRows = useMemo(
         () => computeGraph(commits, lanePalette, stubParents),
         [commits, lanePalette, stubParents],
@@ -769,6 +819,12 @@ export function CommitList({
                             </button>
                         )}
                     </div>
+                    <LogFilters
+                        filters={logFilters}
+                        listWidth={viewportWidth}
+                        onChange={onLogFiltersChange}
+                        onPickPaths={onPickLogPaths}
+                    />
                     <BranchScopeLabel label={branchScopeLabel} comparing={compare != null} />
                 </div>
             ) : null}

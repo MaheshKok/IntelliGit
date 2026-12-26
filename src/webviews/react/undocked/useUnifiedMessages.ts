@@ -62,7 +62,8 @@ type GraphInboundMessage = Extract<
             | "setViewVisibility"
             | "showRebaseDialog"
             | "loadError"
-            | "setCompare";
+            | "setCompare"
+            | "logFilters";
     }
 >;
 
@@ -96,6 +97,7 @@ function isGraphMessage(data: UnifiedInbound): data is GraphInboundMessage {
         "showRebaseDialog",
         "loadError",
         "setCompare",
+        "logFilters",
     ].includes(data.type);
 }
 
@@ -237,6 +239,9 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
                 compare: data.compare,
                 reloads: data.reloads,
             });
+            return;
+        case "logFilters":
+            context.graphDispatch({ type: "setLogFilters", filters: data.filters });
             return;
         case "loadError":
             context.graphDispatch({

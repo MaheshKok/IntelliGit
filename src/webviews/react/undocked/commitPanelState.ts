@@ -1,4 +1,5 @@
 import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitLogFilters } from "../../protocol/logFilters";
 import type {
     AmendBranchCommitSummary,
     Branch,
@@ -68,6 +69,7 @@ export type GraphAction =
     | { type: "selectCommit"; hash: string }
     | { type: "selectBranch"; branch: string | null }
     | { type: "setFilterText"; text: string }
+    | { type: "setLogFilters"; filters: CommitLogFilters }
     | {
           type: "setCompare";
           compare: CommitCompareView | null;
