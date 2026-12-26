@@ -427,12 +427,16 @@ it.each(["before", "while", "again after"])(
     async (loaded) => {
         const parentDir = await mkdtemp(path.join(tmpdir(), "intelligit-commit-panel-late-"));
         scratch.register(parentDir);
-        const { root, env } = await prepareDirtyWorkspace(path.join(parentDir, "root"));
+        const workspace = await prepareDirtyWorkspace(path.join(parentDir, "root"));
+        const { env } = workspace;
+        const rootUri = createFakeUriFromPath(workspace.root);
+        // The panel knows the root by this spelling, with a small Windows drive letter.
+        const root = rootUri.fsPath;
         const { state } = createRecordingWorkspaceState();
         const provider = createTestCommitPanelViewProvider(
             createFakeExtensionUri(),
             new GitOps(new GitExecutor(root, undefined, toGitEnvironment(env))),
-            createFakeUriFromPath(root),
+            rootUri,
             state,
         );
         try {
