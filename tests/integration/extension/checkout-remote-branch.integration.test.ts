@@ -2529,8 +2529,6 @@ describe("Merging a branch of the graph into the current one", () => {
 describe("Merge, Rebase and Pull into on the current branch the menu named (#591)", () => {
     const MOVED =
         "warning: IntelliGit: 'develop' is checked out now, not 'main' as the menu showed, so nothing was changed.";
-    const PULL_REFUSED =
-        "warning: IntelliGit: The repository, branch, upstream, or HEAD changed. Review the selected repository and start Pull again.";
 
     afterEach(() => {
         host.agree = false;
@@ -2602,7 +2600,8 @@ describe("Merge, Rebase and Pull into on the current branch the menu named (#591
                     repositoryRoot: mine,
                 });
 
-            expect(await pull("main")).toBe(PULL_REFUSED);
+            // Named like Merge and Rebase do, not as a generic change.
+            expect(await pull("main")).toBe(MOVED);
             expect(refsOf(mine), "it fetched or pulled").toBe(before);
 
             await pull("develop");

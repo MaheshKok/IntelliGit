@@ -1077,5 +1077,6 @@
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "Isto interrompeu-a: o ramo atual já não está no commit {commit}, onde começou. Se apenas mudou de ramo, cancele, volte ao anterior e tente novamente.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "O IntelliGit já não pode descartar a ação não concluída \"{name}\", apenas concluí-la. Concluir sem criar um commit?",
     "Its changes stay in your files.": "As alterações dela permanecem nos seus ficheiros.",
-    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Agora o checkout é de '{current}', não de '{seen}' como o menu mostrava, por isso nada foi alterado."
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Agora o checkout é de '{current}', não de '{seen}' como o menu mostrava, por isso nada foi alterado.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', por isso nada foi puxado."
 }

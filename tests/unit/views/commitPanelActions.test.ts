@@ -426,6 +426,26 @@ describe("runGitOperationFromPanel", () => {
         expect(deps.refreshData).not.toHaveBeenCalled();
     });
 
+    it("a branch checked out after Pull started is named, not reported as a generic change", async () => {
+        const gitOps = makeGitOps("origin/main");
+        vi.mocked(gitOps.pullPreservingLocalChanges).mockResolvedValueOnce({
+            kind: "refused",
+            reason: "context-changed",
+            branchChange: { checkedOut: "release", expected: "main", fromMenu: false },
+        });
+        const deps = makeDeps(gitOps);
+        await runGitOperationFromPanel(deps, "pull");
+        expect(vscodeMock.window.showWarningMessage).toHaveBeenCalledWith(
+            expect.stringContaining(
+                "Pull started on 'main', but 'release' is checked out now, so nothing was pulled.",
+            ),
+        );
+        expect(vscodeMock.window.showWarningMessage).not.toHaveBeenCalledWith(
+            expect.stringContaining("HEAD changed"),
+        );
+        expect(deps.refreshData).not.toHaveBeenCalled();
+    });
+
     it("integration conflict keeps the backup and explains deliberate recovery after Continue or Abort", async () => {
         const gitOps = makeGitOps("origin/main");
         vi.mocked(gitOps.pullPreservingLocalChanges).mockResolvedValueOnce({

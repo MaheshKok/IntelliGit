@@ -18,10 +18,18 @@ export async function currentBranchRefusal(
     if (seen === undefined) return undefined;
     const now = await currentBranch(run);
     if (now === seen) return undefined;
+    return currentBranchChangedMessage(now, seen);
+}
+
+/**
+ * Says that `current` is checked out now instead of `seen`, the current branch the branch menu
+ * showed, so its action changed nothing. Either one is empty for a detached HEAD.
+ */
+export function currentBranchChangedMessage(current: string, seen: string): string {
     // The menu calls a detached HEAD 'HEAD' too.
     return vscode.l10n.t(
         "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
-        { current: now || "HEAD", seen: seen || "HEAD" },
+        { current: current || "HEAD", seen: seen || "HEAD" },
     );
 }
 

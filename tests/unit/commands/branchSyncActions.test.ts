@@ -589,12 +589,28 @@ describe("runPullIntoCurrent", () => {
         gitOps.preparePullWithLocalChanges.mockResolvedValueOnce({
             kind: "refused",
             reason: "context-changed",
+            branchChange: { checkedOut: "release", expected: "main", fromMenu: true },
         } as never);
         await runPullIntoCurrent(deps, ORIGIN_NEW, "merge", "main");
         expect(mocks.showTimedWarningMessage).toHaveBeenCalledExactlyOnceWith(
-            "The repository, branch, upstream, or HEAD changed. Review the selected repository and start Pull again.",
+            "'release' is checked out now, not 'main' as the menu showed, so nothing was changed.",
         );
         expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("names the branch checked out when it changes under the lock, as the menu calls it", async () => {
+        const { deps } = makeDeps({
+            pull: {
+                kind: "refused",
+                reason: "context-changed",
+                branchChange: { checkedOut: "release", expected: "", fromMenu: true },
+            },
+        });
+        await runPullIntoCurrent(deps, ORIGIN_NEW, "rebase", "");
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledExactlyOnceWith(
+            "'release' is checked out now, not 'HEAD' as the menu showed, so nothing was changed.",
+        );
         expect(deps.refreshRepository).not.toHaveBeenCalled();
     });
 

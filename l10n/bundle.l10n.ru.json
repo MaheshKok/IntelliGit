@@ -1077,5 +1077,6 @@
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "Вот что помешало: текущая ветка больше не указывает на коммит {commit}, с которого всё началось. Если вы просто переключились на другую ветку, нажмите «Отмена», вернитесь на прежнюю и попробуйте снова.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit больше не может отменить незавершённое действие «{name}», его можно только завершить. Завершить без создания коммита?",
     "Its changes stay in your files.": "Его изменения останутся в ваших файлах.",
-    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Сейчас извлечена ветка '{current}', а не '{seen}', как показывало меню, поэтому ничего не изменено."
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Сейчас извлечена ветка '{current}', а не '{seen}', как показывало меню, поэтому ничего не изменено.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено."
 }

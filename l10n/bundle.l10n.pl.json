@@ -1077,5 +1077,6 @@
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "To ją zatrzymało: bieżąca gałąź nie wskazuje już commita {commit}, od którego się zaczęła. Jeśli tylko przełączono gałąź, anuluj, wróć do poprzedniej i spróbuj ponownie.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit nie może już odrzucić niedokończonej akcji „{name}”, może ją tylko ukończyć. Ukończyć ją bez tworzenia commita?",
     "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach.",
-    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione."
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane."
 }

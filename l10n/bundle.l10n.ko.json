@@ -1077,5 +1077,6 @@
     "This stopped it: the current branch is no longer at commit {commit}, where this began. If you only switched to another branch, cancel, switch back and try again.": "중단된 이유: 현재 브랜치가 이 작업을 시작한 커밋 {commit}에 있지 않습니다. 다른 브랜치로 전환했을 뿐이라면 취소하고 원래 브랜치로 돌아간 뒤 다시 시도하세요.",
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "완료되지 않은 \"{name}\" 작업은 IntelliGit에서 더 이상 폐기할 수 없고 완료만 할 수 있습니다. 커밋을 만들지 않고 완료할까요?",
     "Its changes stay in your files.": "변경 내용은 파일에 그대로 남습니다.",
-    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "메뉴에 표시된 '{seen}'이(가) 아니라 지금은 '{current}'이(가) 체크아웃되어 있어 아무것도 변경하지 않았습니다."
+    "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "메뉴에 표시된 '{seen}'이(가) 아니라 지금은 '{current}'이(가) 체크아웃되어 있어 아무것도 변경하지 않았습니다.",
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "풀은 '{seen}'에서 시작되었지만 지금은 '{current}'이(가) 체크아웃되어 있어 아무것도 풀하지 않았습니다."
 }

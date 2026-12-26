@@ -35,6 +35,22 @@ export type PullUpdateRefusal =
     | "nested-repository"
     | "context-changed";
 
+/**
+ * Another branch is checked out than the one Pull is for. When `fromMenu`, `expected` is the branch
+ * the branch menu showed as current, empty for a detached HEAD; otherwise it is the branch the caller
+ * bound Pull to or the one checked out when Pull was prepared.
+ */
+export interface PullBranchChange {
+    checkedOut: string;
+    expected: string;
+    fromMenu: boolean;
+}
+
+/** A refused Pull; one refused because another branch is checked out names that branch. */
+type PullUpdateRefused =
+    | { kind: "refused"; reason: PullUpdateRefusal }
+    | { kind: "refused"; reason: "context-changed"; branchChange: PullBranchChange };
+
 /** Failures retain diagnostics and distinguish restored work from uncertain partial mutations. */
 interface PullUpdateFailure {
     kind: "failed";
@@ -48,15 +64,13 @@ interface PullUpdateFailure {
 
 /** Read-only preparation captures the command's repository ownership before user consent. */
 export type PullUpdatePreparation =
-    | { kind: "ready"; context: PullUpdateContext }
-    | { kind: "refused"; reason: PullUpdateRefusal }
-    | PullUpdateFailure;
+    { kind: "ready"; context: PullUpdateContext } | PullUpdateRefused | PullUpdateFailure;
 
 /** Git outcomes are returned before UI work; neither conflicts nor failures trigger a retry. */
 export type PullUpdateResult =
     | { kind: "complete"; backup?: PullUpdateBackup }
     | { kind: "confirmation-required"; context: PullUpdateContext }
-    | { kind: "refused"; reason: PullUpdateRefusal }
+    | PullUpdateRefused
     | {
           kind: "integration-conflict";
           error: unknown;
@@ -244,14 +258,42 @@ async function readRefusal(
     run: RunGit,
     state: UpdateState,
     source: PullUpdateSource,
-): Promise<PullUpdateRefusal | undefined> {
+): Promise<PullUpdateRefused | undefined> {
     const reason = refusal(state, source);
-    if (reason) return reason;
+    if (reason) return { kind: "refused", reason };
     const named = source.kind === "remoteBranch" ? source.into : source.branch;
-    if (named !== undefined && state.branch !== named) return "context-changed";
+    if (named !== undefined && state.branch !== named)
+        return branchChanged(state, named, source.kind === "remoteBranch");
     if (source.kind !== "fetchedUpstream") return undefined;
     const tip = (await run(["rev-parse", "--verify", "@{upstream}^{commit}"])).trim();
-    return tip === source.tip ? undefined : "context-changed";
+    return tip === source.tip ? undefined : { kind: "refused", reason: "context-changed" };
+}
+
+/**
+ * The refusal for `state` having another branch checked out than `expected`, naming the one it has.
+ * `refusal` has already refused a detached HEAD, so that branch is a real one.
+ */
+function branchChanged(state: UpdateState, expected: string, fromMenu: boolean): PullUpdateRefused {
+    return {
+        kind: "refused",
+        reason: "context-changed",
+        branchChange: { checkedOut: state.branch, expected, fromMenu },
+    };
+}
+
+/**
+ * Refuses a Pull whose approved repository, branch, tracking ref or HEAD changed since it was
+ * prepared; when another branch of the same repository is checked out, the refusal names it.
+ */
+function contextRefusal(
+    state: UpdateState,
+    expected: PullUpdateContext,
+    source: PullUpdateSource,
+): PullUpdateRefused | undefined {
+    if (sameContext(state, expected, source, true)) return undefined;
+    return state.repositoryRoot === expected.repositoryRoot && state.branch !== expected.branch
+        ? branchChanged(state, expected.branch, false)
+        : { kind: "refused", reason: "context-changed" };
 }
 
 /** Performs no mutations and propagates read failures as explicit preflight outcomes. */
@@ -261,8 +303,8 @@ export async function preparePullUpdate(
 ): Promise<PullUpdatePreparation> {
     try {
         const state = await readState(run);
-        const reason = await readRefusal(run, state, source);
-        if (reason) return { kind: "refused", reason };
+        const refused = await readRefusal(run, state, source);
+        if (refused) return refused;
         const { repositoryRoot, branch, head, upstream, dirty } = state;
         return { kind: "ready", context: { repositoryRoot, branch, head, upstream, dirty } };
     } catch (error) {
@@ -437,10 +479,10 @@ export async function pullUpdateWithinGate(
     try {
         const args = integrationArgs(options.strategy, source);
         let state = await readState(run);
-        const reason = await readRefusal(run, state, source);
-        if (reason) return { kind: "refused", reason };
-        if (!sameContext(state, options.expected, source, true))
-            return { kind: "refused", reason: "context-changed" };
+        const refused =
+            (await readRefusal(run, state, source)) ??
+            contextRefusal(state, options.expected, source);
+        if (refused) return refused;
         if (state.dirty && !options.saveLocalChanges)
             return { kind: "confirmation-required", context: state };
         const pullArgs = await resolveFetchedArgs(run, args, source, state.upstream);
