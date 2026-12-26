@@ -52,6 +52,11 @@ function handlers() {
     );
     const executor = {
         run,
+        // Git's default fetch refspec: `origin/feature` is `feature` on the server.
+        runBinary: vi.fn(async () => ({
+            stdout: Buffer.from("remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"),
+            exitCode: 0,
+        })),
         runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) => task(run),
     };
     const entries = createBranchCommands({
