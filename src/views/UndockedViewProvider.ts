@@ -280,6 +280,7 @@ export class UndockedViewProvider {
         invalidateDemand: () => {
             this.commitCheckDemandSeq += 1;
         },
+        iconTheme: () => this.iconTheme,
     });
     private branches: Branch[] = [];
     private worktrees: GitWorktree[] = [];
@@ -1150,6 +1151,10 @@ export class UndockedViewProvider {
             "compareWithCurrent",
             "swapCompare",
             "closeCompare",
+            "showCompareView",
+            "requestCompareFiles",
+            "requestCompareFileStats",
+            "openCompareFile",
         ].includes(msg.type);
         if (
             [
@@ -1301,6 +1306,10 @@ export class UndockedViewProvider {
             case "compareWithCurrent":
             case "swapCompare":
             case "closeCompare":
+            case "showCompareView":
+            case "requestCompareFiles":
+            case "requestCompareFileStats":
+            case "openCompareFile":
                 await this.compare.handleMessage(msg);
                 break;
             case "worktreeAction":

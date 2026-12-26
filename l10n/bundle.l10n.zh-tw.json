@@ -1047,6 +1047,7 @@
     "Wrote the commit-graph file.": "已寫入 commit-graph 檔案。",
     "Writing the commit-graph failed: {message}": "寫入 commit-graph 失敗：{message}",
     "Comparison closed: {branch} no longer exists.": "已關閉比較：{branch} 已不存在。",
+    "merge base {commit}": "合併基礎 {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "無法比較 {branch}：它不在分支清單中。",
     "Cannot compare the current branch with itself.": "無法將目前分支與自身比較。",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "有一個寫入變更清單的撤銷提交、Cherry-pick、還原或從擱置架還原的操作尚未完成。若要完成或關閉它，請執行命令「完成未提交的歷史操作」。",

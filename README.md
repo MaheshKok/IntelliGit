@@ -163,7 +163,9 @@ push, rename, delete, and worktree creation, in the same order as JetBrains IDEs
 A local branch whose remote-tracking branch still exists has a Tracked Branch
 submenu with that remote branch's actions. Where the branch's menu offers the
 action, the focused row answers F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or
-Ctrl+Shift+K (push). See
+Ctrl+Shift+K (push). Compare with Current has a Log tab, the commits one side
+has and the other lacks, and a Files tab, the files those commits changed since
+the branches diverged, with line counts and a per-file diff; see
 [Compare with Current](docs/features/compare-with-current.md). Show Diff with
 Working Tree lists every tracked file that differs between a branch and your
 working tree in an editor tab, with line counts, a swap of the two sides and a

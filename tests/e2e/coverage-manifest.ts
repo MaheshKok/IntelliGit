@@ -656,6 +656,12 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "compareWithCurrent", mutating: false },
     { kind: "webview", id: "swapCompare", mutating: false },
     { kind: "webview", id: "closeCompare", mutating: false },
+    // The comparison's Log/Files switch, its read-only file list, line counts and per-file diff.
+    // Runtime scenario: tests/e2e/branchCompareFiles.spec.ts.
+    { kind: "webview", id: "showCompareView", mutating: false },
+    { kind: "webview", id: "requestCompareFiles", mutating: false },
+    { kind: "webview", id: "requestCompareFileStats", mutating: false },
+    { kind: "webview", id: "openCompareFile", mutating: false },
     { kind: "webview", id: "branchAction", mutating: true, coveredBy: "branch-checkout" },
     { kind: "webview", id: "deleteBranches", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },

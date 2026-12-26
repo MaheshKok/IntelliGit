@@ -38,6 +38,7 @@ function view(overrides: Partial<CommitCompareView> = {}): CommitCompareView {
         selectedIsRemote: false,
         current: "main",
         direction: "selected",
+        view: "log",
         count: { kind: "counted", selected: 12, current: 1 },
         boundary: [],
         ...overrides,

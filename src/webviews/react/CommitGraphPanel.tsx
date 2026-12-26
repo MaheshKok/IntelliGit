@@ -29,7 +29,7 @@ import type {
     WorktreeAction,
 } from "../protocol/commitGraphTypes";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
-import type { CommitCompareView } from "../protocol/commitCompare";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
 import type { VsCodeApi } from "./shared/vscodeApi";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
@@ -512,6 +512,13 @@ export function CommitGraphPanel({
         vscode.postMessage({ type: "closeCompare", repositoryRoot: compareRepoKey });
     }, [vscode, compareRepoKey]);
 
+    const handleCompareRequest = useCallback(
+        (request: CommitCompareFilesRequest) => {
+            vscode.postMessage({ ...request, repositoryRoot: compareRepoKey });
+        },
+        [vscode, compareRepoKey],
+    );
+
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             vscode.postMessage({
@@ -696,6 +703,7 @@ export function CommitGraphPanel({
                         compare={compare}
                         onSwapCompare={handleSwapCompare}
                         onCloseCompare={handleCloseCompare}
+                        onCompareRequest={handleCompareRequest}
                     />
                 </div>
 
