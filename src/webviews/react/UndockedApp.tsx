@@ -176,7 +176,11 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
         case "setFilterText":
             return { ...state, filterText: action.text };
         case "setCompare":
-            return { ...state, compare: action.compare };
+            // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
+            // shown, paged or cherry-picked under the new banner; a count update keeps them.
+            return action.reloads
+                ? { ...state, compare: action.compare, commits: [], hasMore: false }
+                : { ...state, compare: action.compare };
         default: {
             const exhaustive: never = action;
             return exhaustive;
