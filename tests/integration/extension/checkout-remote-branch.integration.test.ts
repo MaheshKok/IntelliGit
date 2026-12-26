@@ -3624,6 +3624,61 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
     });
 });
 
+describe("The undocked tab on another repository than the active one (#546)", () => {
+    /** Subjects of the commits the tab shows now. */
+    const shownCommits = (): string[] =>
+        (
+            (host.posted.findLast((row) => row.type === "loadCommits")?.commits ?? []) as {
+                message: string;
+            }[]
+        ).map((commit) => commit.message);
+
+    /** The first repository is the active one, the tab shows the second. */
+    async function openOnSecond(prepare: (mine: string) => void = () => undefined) {
+        const first = repositories();
+        const second = repositories("there-before");
+        git(second.mine, "branch", "own-branch");
+        prepare(second.mine);
+        await start(first.mine, second.mine);
+        await openTab();
+        // It reads the tab's commits every five seconds, and would hide that nothing else does.
+        vi.spyOn(RefreshService.prototype, "refreshCommitPanels").mockResolvedValue();
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await untilShown("own-branch");
+        await vi.waitFor(() => expect(shownCommits()).toContain("there-before"), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        return { first, second };
+    }
+
+    it.each([
+        ["reported by the test", refsChanged],
+        ["seen by the real file watcher", () => undefined],
+    ])("shows a fetched branch and its commit without a click, %s", async (_name, report) => {
+        const { second } = await openOnSecond();
+        pushBranch(second.theirs, "fetched-later");
+        git(second.mine, "fetch", "-q");
+        report(second.mine);
+
+        await vi.waitFor(
+            () => {
+                expect(shown(), "the branch").toContain("origin/fetched-later");
+                expect(shownCommits(), "its commit").toContain("fetched-later");
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+    });
+
+    it("drops a deleted branch that was packed, seen by the real file watcher", async () => {
+        const { second } = await openOnSecond((mine) => git(mine, "pack-refs", "--all"));
+        git(second.mine, "branch", "-q", "-D", "own-branch");
+
+        await vi.waitFor(() => expect(shown(), "the branch").not.toContain("own-branch"), {
+            timeout: LONGEST_WAIT_MS,
+        });
+    });
+});
+
 /** Adds a commit that only `repo` has. */
 function ownCommit(repo: string): string {
     writeFileSync(path.join(repo, "own.txt"), "a\nb\n");
