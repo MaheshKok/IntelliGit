@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import fs, { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import fs, {
+    existsSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    writeFileSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,7 +46,11 @@ const host = vi.hoisted(() => ({
     views: new Map<string, { resolveWebviewView(...args: unknown[]): unknown }>(),
     trees: new Map<
         string,
-        { rows(): { command: { arguments: unknown[] } }[]; description?: string }
+        {
+            rows(): { command: { arguments: unknown[] } }[];
+            description?: string;
+            badge?: { value: number };
+        }
     >(),
     contexts: new Map<string, unknown>(),
 }));
@@ -254,14 +265,20 @@ vi.mock("vscode", () => {
 });
 
 import { SELECTED_REPOSITORY_KEY } from "../../../src/activation/common";
+import { CommitMessageGenerationCoordinator } from "../../../src/ai/commitMessageGenerationCoordinator";
 import { activate } from "../../../src/extension";
 import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
 import { WorktreeService } from "../../../src/services/worktreeService";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { publishRepositoryWorkingTreeChange } from "../../../src/services/repositoryChangeEvents";
+import { HeadCiStatus } from "../../../src/services/commitChecks/headStatus";
 import { ShelfService } from "../../../src/services/shelfService";
 import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
+import { CommitGraphViewProvider } from "../../../src/views/CommitGraphViewProvider";
+import { CommitInfoViewProvider } from "../../../src/views/CommitInfoViewProvider";
+import { CommitPanelViewProvider } from "../../../src/views/CommitPanelViewProvider";
+import { MergeConflictsTreeProvider } from "../../../src/views/MergeConflictsTreeProvider";
 import { RefreshService } from "../../../src/views/RefreshService";
 import { IconThemeService } from "../../../src/views/shared/IconThemeService";
 import {
@@ -342,6 +359,7 @@ async function start(...folders: string[]): Promise<void> {
     }));
     const storage = mkdtempSync(path.join(tmpdir(), "ig-480-store-"));
     scratch.push(storage);
+    const opened = folders.filter((folder) => existsSync(path.join(folder, ".git"))).length;
     const opening = [
         vi.spyOn(ShelfService.prototype, "resumePendingRecovery"),
         vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts"),
@@ -367,7 +385,7 @@ async function start(...folders: string[]): Promise<void> {
                 expect(
                     mock.settledResults.filter(({ type }) => type === "fulfilled"),
                     "a repository is still being opened",
-                ).toHaveLength(folders.length);
+                ).toHaveLength(opened);
         },
         { timeout: LONGEST_WAIT_MS },
     );
@@ -427,11 +445,16 @@ const refreshPanels = RefreshService.prototype.refreshCommitPanels;
 /**
  * Holds the next branch read of `repoRoot` after Git answered it, so its answer is older than
  * anything read before `release`. Git is asked only after `start`, as when all its process slots
- * are busy. With `all` later reads wait as well, so none of them can hide a wrong answer.
+ * are busy. With `all` later reads wait as well, so none of them can hide a wrong answer. With
+ * `error` the held read ends with it.
  */
 function holdNextBranchRead(
     repoRoot: string,
-    { start = Promise.resolve(), all = false }: { start?: Promise<void>; all?: boolean } = {},
+    {
+        start = Promise.resolve(),
+        all = false,
+        error: failure,
+    }: { start?: Promise<void>; all?: boolean; error?: Error } = {},
 ): { held: Promise<void>; release: () => void } {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
@@ -463,6 +486,7 @@ function holdNextBranchRead(
         if (mine) {
             caught();
             await released;
+            if (failure) throw failure;
         }
         return branches;
     });
@@ -3715,6 +3739,374 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
         });
 
         expect(listed([graph])[0].commits).toEqual([]);
+    });
+
+    describe("because IntelliGit starts (#604)", () => {
+        const AT_ONCE = "on a repository";
+        const LATER = "in a folder that becomes one";
+        const STARTS = [AT_ONCE, LATER];
+
+        const errorOf = (work: unknown): Promise<unknown> =>
+            Promise.resolve(work).then(
+                () => undefined,
+                (error: unknown) => error,
+            );
+
+        /** Starts in the folder `repo` while it is no repository yet. */
+        async function startBefore(repo: string): Promise<void> {
+            renameSync(path.join(repo, ".git"), `${repo}-git`);
+            await start(repo);
+            renameSync(`${repo}-git`, path.join(repo, ".git"));
+        }
+
+        /** Starts IntelliGit on `repo`. Returns the error VS Code would get, if any. */
+        async function startOn(how: string, repo: string): Promise<unknown> {
+            if (how === AT_ONCE) return errorOf(start(repo));
+            await startBefore(repo);
+            return selectWith(host.commands.get("intelligit.selectRepository"));
+        }
+
+        /** Runs the command, and waits like `start` until the repository it found is opened. */
+        async function selectWith(command: (() => unknown) | undefined): Promise<unknown> {
+            const last = vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts");
+            const error = await errorOf(command?.());
+            await vi.waitFor(
+                () => expect(last.mock.settledResults.at(-1)?.type).toBe("fulfilled"),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            return error;
+        }
+
+        async function open(): Promise<Views> {
+            const views = DOCKED_LISTS.map((id) => dock(id));
+            for (const view of views) await view.send({ type: "ready" });
+            return views;
+        }
+
+        const untilFilled = (views: Views) =>
+            vi.waitFor(
+                () => {
+                    for (const view of views)
+                        expect(JSON.stringify(newest(view, "setBranches"))).toContain("develop");
+                    for (const graph of views.slice(0, 2))
+                        expect(JSON.stringify(newest(graph, "loadCommits"))).toContain("third");
+                },
+                { timeout: LONGEST_WAIT_MS },
+            );
+
+        it.each(STARTS.flatMap((how) => ["change", "refresh"].map((next) => [how, next])))(
+            "%s: says so once, and the next %s fills the views",
+            async (how, next) => {
+                const { mine } = twins();
+                const read = failBranches([mine]);
+                expect.soft(await startOn(how, mine), "the start failed").toBeUndefined();
+                expect.soft(told()).toEqual([message(mine)]);
+
+                const views = await open();
+                read.mockImplementation(readBranches);
+                if (next === "change") refsChanged(mine);
+                else await host.commands.get("intelligit.refresh")?.();
+                await untilFilled(views);
+                expect.soft(told()).toEqual([message(mine)]);
+            },
+        );
+
+        it.each(STARTS)("%s: still reads changed files, conflicts and CI checks", async (how) => {
+            const { mine } = twins();
+            conflict(mine, "file.txt");
+            // Without these, only the start itself can have read them.
+            vi.spyOn(RefreshService.prototype, "registerFileWatchers").mockReturnValue();
+            const checks = vi.spyOn(HeadCiStatus.prototype, "onRepositoryChanged");
+            failBranches([mine]);
+            await startOn(how, mine);
+
+            await vi.waitFor(
+                () =>
+                    expect({
+                        changedFiles: host.trees.get("intelligit.fileCountBadge")?.badge?.value,
+                        conflicts: host.trees.get("intelligit.mergeConflicts")?.description,
+                        conflictsShown: host.contexts.get("intelligit.hasMergeConflicts"),
+                        checks: checks.mock.calls.length,
+                    }).toEqual({
+                        changedFiles: 1,
+                        conflicts: "1",
+                        conflictsShown: true,
+                        checks: 1,
+                    }),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        });
+
+        it.each(STARTS)("%s: everything is disposed at shutdown", async (how) => {
+            const { mine } = twins();
+            failBranches([mine]);
+            await startOn(how, mine);
+            const badge = host.trees.get("intelligit.fileCountBadge");
+            const disposals = {
+                badge: vi.spyOn(badge as { dispose(): void }, "dispose"),
+                commitGraph: vi.spyOn(CommitGraphViewProvider.prototype, "dispose"),
+                commitInfo: vi.spyOn(CommitInfoViewProvider.prototype, "dispose"),
+                commitPanel: vi.spyOn(CommitPanelViewProvider.prototype, "dispose"),
+                messages: vi.spyOn(CommitMessageGenerationCoordinator.prototype, "dispose"),
+                conflicts: vi.spyOn(MergeConflictsTreeProvider.prototype, "dispose"),
+                worktrees: vi.spyOn(WorktreeService.prototype, "dispose"),
+            };
+            for (const subscription of subscriptions.splice(0)) await subscription.dispose();
+
+            // Counted per object: disposing one of the two graphs twice would not do.
+            const disposed = Object.entries(disposals).map(([name, { mock }]) => [
+                name,
+                new Set(mock.contexts).size,
+            ]);
+            expect(Object.fromEntries(disposed)).toEqual({
+                badge: 1,
+                commitGraph: 2,
+                commitInfo: 1,
+                commitPanel: 1,
+                messages: 1,
+                conflicts: 1,
+                worktrees: 1,
+            });
+        });
+
+        it.each(STARTS)("%s: a newer read keeps its lists when the first fails", async (how) => {
+            const { mine } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const { held, release } = holdNextBranchRead(mine, { error: cannotRead(mine) });
+            const started = startOn(how, mine);
+            await held;
+            const views = await open();
+            await host.commands.get("intelligit.refresh")?.();
+            await untilFilled(views);
+            // The refresh may still be sending pages, so this asks what the start sends, not a snapshot.
+            const emptied = emptiedFromNow(views);
+            release();
+
+            expect.soft(await started, "the start failed").toBeUndefined();
+            await settle();
+            expect.soft(emptied(), "the start empties no list").toEqual([]);
+            expect.soft(told(), "the views are up to date").toEqual([]);
+            await untilFilled(views);
+        });
+
+        it("says nothing when another repository became active before the error", async () => {
+            const { mine, theirs } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const { held, release } = holdNextBranchRead(mine, { error: cannotRead(mine) });
+            const started = errorOf(start(mine, theirs));
+            await held;
+            const views = await open();
+            await changeTo(theirs, views);
+            await untilFilled(views);
+            // The switch may still be sending pages, so this asks what the start sends, not a snapshot.
+            const emptied = emptiedFromNow(views);
+            release();
+
+            expect.soft(await started, "the start failed").toBeUndefined();
+            await settle();
+            expect.soft(emptied(), "the start empties no list").toEqual([]);
+            expect.soft(told()).toEqual([]);
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            await untilFilled(views);
+        });
+
+        it("says nothing while another repository that became active is still read", async () => {
+            const { mine, theirs } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const first = holdNextBranchRead(mine, { error: cannotRead(mine) });
+            const started = errorOf(start(mine, theirs));
+            await first.held;
+            const views = await open();
+            const second = holdNextBranchRead(theirs);
+            await focusFileOf(theirs);
+            await second.held;
+            first.release();
+
+            expect.soft(await started, "the start failed").toBeUndefined();
+            expect.soft(told(), "the switch tells of its own errors").toEqual([]);
+            second.release();
+            await untilCommitsOf(views.slice(0, 2), theirs);
+            await untilFilled(views);
+            expect.soft(told()).toEqual([]);
+        });
+
+        it("says it once when the open file's repository cannot be read either time", async () => {
+            const { mine, theirs } = twins();
+            const vscode = await import("vscode");
+            const uri = vscode.Uri.file(path.join(theirs, "file.txt"));
+            Object.assign(vscode.window, { activeTextEditor: { document: { uri } } });
+            onTestFinished(() => {
+                Object.assign(vscode.window, { activeTextEditor: undefined });
+            });
+            failBranches([theirs]);
+
+            expect.soft(await errorOf(start(mine, theirs)), "the start failed").toBeUndefined();
+            // The commit panel reads the branches too, so only these lines prove whose read failed.
+            expect(console.error, "control: the switch read it").toHaveBeenCalledWith(
+                "[IntelliGit] Failed to read the selected repository:",
+                cannotRead(theirs),
+            );
+            expect(console.error, "control: the start read it").toHaveBeenCalledWith(
+                "Initial branches refresh failed:",
+                cannotRead(theirs),
+            );
+            expect(told()).toEqual([message(theirs)]);
+        });
+
+        it.each(STARTS)("%s: ends with an error that is not Git's", async (how) => {
+            const { mine } = twins();
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const broken = new Error("cannot show the branches");
+            vi.spyOn(WorktreeService.prototype, "decorateBranches").mockImplementation(() => {
+                throw broken;
+            });
+            const ghosts = vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts");
+
+            expect.soft(await startOn(how, mine)).toBe(broken);
+            // A failed `start` waits for nothing; its repository must not be opened in the next test.
+            await vi.waitFor(
+                () =>
+                    expect(ghosts.mock.settledResults.map(({ type }) => type)).toEqual([
+                        "fulfilled",
+                    ]),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        });
+
+        it.each(["works", "fails"])(
+            "when another repository became active while the worktrees were read, and the start's read then %s",
+            async (then) => {
+                const { mine, theirs } = twins();
+                vi.spyOn(console, "error").mockImplementation(() => undefined);
+                const shown = vi.spyOn(CommitGraphViewProvider.prototype, "setBranches");
+                const worktrees = holdNextWorktreeRead();
+                const started = errorOf(start(mine, theirs));
+                await worktrees.held;
+                const views = await open();
+                // The switch's read waits; the next read of `theirs` is the start's.
+                let reads = 0;
+                let releaseSwitch = (): void => undefined;
+                const switchReleased = new Promise<void>((resolve) => (releaseSwitch = resolve));
+                let switchCaught = (): void => undefined;
+                const switchHeld = new Promise<void>((resolve) => (switchCaught = resolve));
+                vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (
+                    this: GitOps,
+                ) {
+                    const root = await this.getRepositoryRoot();
+                    if (!areSameRepositoryRoot(root, theirs)) return readBranches.call(this);
+                    const read = ++reads;
+                    if (read === 2 && then === "fails") throw cannotRead(theirs);
+                    const branches = await readBranches.call(this);
+                    if (read === 1) {
+                        switchCaught();
+                        await switchReleased;
+                    }
+                    return branches;
+                });
+                await focusFileOf(theirs);
+                await switchHeld;
+                worktrees.release();
+
+                expect.soft(await started, "the start failed").toBeUndefined();
+                if (then === "fails")
+                    expect(console.error, "control: the start read theirs").toHaveBeenCalledWith(
+                        "Initial branches refresh failed:",
+                        cannotRead(theirs),
+                    );
+                else expect(reads, "control: the start read theirs").toBeGreaterThanOrEqual(2);
+                expect
+                    .soft(told(), "the start read for a repository it no longer shows")
+                    .toEqual([]);
+                const mixed = shown.mock.calls.filter(
+                    ([branches, worktreesShown, repoKey]) =>
+                        areSameRepositoryRoot(String(repoKey), theirs) &&
+                        (worktreesShown.some(({ path: shownPath }) =>
+                            areSameRepositoryRoot(shownPath, mine),
+                        ) ||
+                            branches.some(
+                                ({ worktreePath }) =>
+                                    !!worktreePath && areSameRepositoryRoot(worktreePath, mine),
+                            )),
+                );
+                expect.soft(mixed, "branches of theirs with the worktrees of mine").toEqual([]);
+                releaseSwitch();
+                await untilCommitsOf(views.slice(0, 2), theirs);
+                await untilFilled(views);
+                expect.soft(told()).toEqual([]);
+            },
+        );
+
+        it("a command that was still looking for repositories gets the error of the start", async () => {
+            const { mine } = twins();
+            const { commands } = await import("vscode");
+            // Like VS Code, which knows each command once, until it is disposed.
+            const register = vi
+                .spyOn(commands, "registerCommand")
+                .mockImplementation((id, handler) => {
+                    if (host.commands.has(id)) throw new Error(`command '${id}' already exists`);
+                    host.commands.set(id, handler);
+                    return { dispose: () => host.commands.delete(id) };
+                });
+            await startBefore(mine);
+            const select = host.commands.get("intelligit.selectRepository");
+            // Not a read: that one no longer ends a start.
+            const broken = new Error("cannot watch");
+            vi.spyOn(RefreshService.prototype, "registerFileWatchers").mockImplementation(() => {
+                throw broken;
+            });
+            expect(await selectWith(select), "control: the start failed").toBe(broken);
+            const registered = register.mock.calls.length;
+
+            expect.soft(await selectWith(select)).toBe(broken);
+            expect(register, "nothing is registered again").toHaveBeenCalledTimes(registered);
+        });
+
+        it("a command run while the start is still going gets its error too", async () => {
+            const { mine } = twins();
+            const { commands } = await import("vscode");
+            // Like VS Code, which knows each command once, until it is disposed.
+            const register = vi
+                .spyOn(commands, "registerCommand")
+                .mockImplementation((id, handler) => {
+                    if (host.commands.has(id)) throw new Error(`command '${id}' already exists`);
+                    host.commands.set(id, handler);
+                    return { dispose: () => host.commands.delete(id) };
+                });
+            await startBefore(mine);
+            const select = host.commands.get("intelligit.selectRepository");
+            const last = vi.spyOn(ShelfService.prototype, "cleanUpExpiredGhosts");
+            // The first read waits, so the start is still going; then the branches cannot be shown.
+            const { held, release } = holdNextBranchRead(mine);
+            const first = errorOf(select?.());
+            await held;
+            const registered = register.mock.calls.length;
+            const discovery = vi.spyOn(GitOps.prototype, "getGitDirectories");
+            const second = errorOf(select?.());
+            await vi.waitFor(
+                () => {
+                    expect(discovery).toHaveBeenCalled();
+                    expect(
+                        discovery.mock.settledResults.every(({ type }) => type !== "incomplete"),
+                    ).toBe(true);
+                },
+                { timeout: LONGEST_WAIT_MS },
+            );
+            // Time for the second command to reach the start that is still going.
+            await settle();
+            const broken = new Error("cannot show the branches");
+            vi.spyOn(WorktreeService.prototype, "decorateBranches").mockImplementation(() => {
+                throw broken;
+            });
+            release();
+
+            expect.soft(await first, "control: the start failed").toBe(broken);
+            expect.soft(await second).toBe(broken);
+            expect(register, "nothing is registered again").toHaveBeenCalledTimes(registered);
+            await vi.waitFor(
+                () => expect(last.mock.settledResults.at(-1)?.type).toBe("fulfilled"),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        });
     });
 });
 

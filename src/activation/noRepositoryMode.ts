@@ -48,8 +48,7 @@ export function activateNoRepositoryMode(
     let repositories: DiscoveredRepository[] = [];
     void setViewContext(HAS_MULTIPLE_REPOSITORIES_CONTEXT, false);
     const noRepositoryDisposables: vscode.Disposable[] = [];
-    let repositoryModeActivated = false;
-    let repositoryModeActivationPromise: Promise<void> | undefined;
+    let repositoryModeActivation: Promise<void> | undefined;
     const emptyTreeProvider: vscode.TreeDataProvider<never> = {
         getTreeItem: () => {
             throw new Error("unreachable");
@@ -91,21 +90,14 @@ export function activateNoRepositoryMode(
     /**
      * Switches the existing workspace into repository mode after discovery succeeds.
      *
-     * Concurrent command invocations share the same activation promise. On success,
-     * no-repository command/tree disposables are disposed before repository handlers
-     * are registered; on failure, a later command can retry the transition.
+     * No-repository command/tree disposables are disposed before repository handlers
+     * are registered. This happens once: every command gets the same result, also when it
+     * is an error, because a second attempt would register the same commands again.
      */
-    const activateDiscoveredRepositories = async (
+    const activateDiscoveredRepositories = (
         discoveredRepositories: DiscoveredRepository[],
-    ): Promise<void> => {
-        if (repositoryModeActivationPromise) {
-            await repositoryModeActivationPromise;
-            return;
-        }
-        if (repositoryModeActivated) return;
-
-        repositoryModeActivated = true;
-        repositoryModeActivationPromise = (async () => {
+    ): Promise<void> =>
+        (repositoryModeActivation ??= (async () => {
             for (const disposable of noRepositoryDisposables) {
                 disposable.dispose();
             }
@@ -114,17 +106,7 @@ export function activateNoRepositoryMode(
                 sidebarGraph: sidebarGraphProvider,
                 commitPanel: commitPanelProvider,
             });
-        })();
-
-        try {
-            await repositoryModeActivationPromise;
-        } catch (error) {
-            repositoryModeActivated = false;
-            throw error;
-        } finally {
-            repositoryModeActivationPromise = undefined;
-        }
-    };
+        })());
 
     context.subscriptions.push(
         vscode.window.registerWebviewViewProvider(
