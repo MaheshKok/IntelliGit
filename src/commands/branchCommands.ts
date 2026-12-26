@@ -875,6 +875,8 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     rebaseLabel,
                 );
                 if (confirm !== rebaseLabel) return;
+                // Again after the question: an operation may have begun while it was open.
+                if (await changelistOperationUnfinished()) return;
                 try {
                     const refusal = await executor.runWithinMutationGate(async (run) => {
                         const refused = await currentBranchRefusal(run, seen);

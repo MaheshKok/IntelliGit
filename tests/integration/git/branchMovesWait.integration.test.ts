@@ -4,7 +4,7 @@
 // move it and keeps working.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ const messages = vi.hoisted(() => [] as string[]);
 /** Every confirmation asked; each is answered with its first button. */
 const questions = vi.hoisted(() => [] as string[]);
 const input = vi.hoisted(() => ({ text: "" }));
+/** What happens, once, while the next confirmation is open. */
+const during = vi.hoisted(() => ({ confirm: undefined as (() => void) | undefined }));
 
 vi.mock("vscode", () => ({
     Uri: class Uri {
@@ -34,6 +36,9 @@ vi.mock("vscode", () => ({
         ) => {
             if (typeof options !== "object") return void messages.push(message);
             questions.push(message);
+            const happen = during.confirm;
+            during.confirm = undefined;
+            happen?.();
             return buttons[0];
         },
         showErrorMessage: async (message: string) => void messages.push(message),
@@ -161,6 +166,7 @@ beforeEach(() => {
     messages.length = 0;
     questions.length = 0;
     input.text = "";
+    during.confirm = undefined;
     postRebaseDialog = vi.fn(async () => true);
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-599-")));
     scratch.push(folder);
@@ -229,6 +235,7 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
 
         expect(state(), "the branch was moved").toBe(before);
         expect(told).toContain(WAIT);
+        expect(questions, "it asked before it waited").toEqual([]);
         await expectFinishable();
     });
 
@@ -257,6 +264,7 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
 
             expect(state(), "the branch was moved").toBe(before);
             expect(told).toContain(WAIT);
+            expect(questions, "it asked before it waited").toEqual([]);
             await expectFinishable();
         },
     );
@@ -277,6 +285,53 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         await commitAction("interactiveRebaseFromHere", "main~1");
 
         expect(postRebaseDialog, "the rebase dialog was opened").not.toHaveBeenCalled();
+        await expectFinishable();
+    });
+
+    it.each([
+        ["Reset Current Branch to Here", () => commitAction("resetCurrentToHere", "main~2")],
+        [
+            "Rebase Current onto Selected",
+            () => {
+                git("config", "rebase.autoStash", "true");
+                return branchCommand("intelligit.rebaseCurrentOnto", named("side"));
+            },
+        ],
+    ] as [string, () => Promise<string>][])(
+        "%s waits for an operation that began while its confirmation was open",
+        async (_, command) => {
+            const folder = path.join(repo, ".git/intelligit");
+            const aside = path.join(repo, ".git/aside");
+            renameSync(folder, aside);
+            store = new ChangelistStore();
+            await store.connect(repo, path.join(repo, ".git"));
+            expect(
+                store.get(repo).pendingTargetOperation,
+                "control: it is there already",
+            ).toBeUndefined();
+            during.confirm = () => {
+                renameSync(folder, path.join(repo, ".git/empty"));
+                renameSync(aside, folder);
+            };
+            const before = state();
+
+            const told = await command();
+
+            expect(during.confirm, "control: no confirmation was asked").toBeUndefined();
+            expect(state(), "the branch was moved").toBe(before);
+            expect(told).toContain(WAIT);
+        },
+    );
+
+    it("Reset Current Branch to Here waits with lists that were not read before", async () => {
+        store = new ChangelistStore();
+        const before = state();
+
+        const told = await commitAction("resetCurrentToHere", "main~2");
+
+        expect(state(), "the branch was moved").toBe(before);
+        expect(told).toContain(WAIT);
+        expect(questions, "it asked before it waited").toEqual([]);
         await expectFinishable();
     });
 

@@ -150,11 +150,11 @@ export async function rejectWhenChangelistOperationUnfinished(
     const { root, gitDir } = await gitOps.getGitDirectories();
     try {
         await changelists.connect(root, gitDir);
+        if (!changelists.get(root).pendingTargetOperation) return false;
     } catch (error) {
         console.warn("[IntelliGit] Changelists could not be read:", getErrorMessage(error));
         return false;
     }
-    if (!changelists.get(root).pendingTargetOperation) return false;
     vscode.window.showErrorMessage(unfinishedOperationMessage());
     return true;
 }
