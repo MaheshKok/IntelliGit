@@ -1,0 +1,183 @@
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import {
+    MAX_IGNORED_ENTRIES,
+    appendIgnorePatterns,
+    gitignorePattern,
+} from "../../../src/git/ignoreRules";
+import { GitOps } from "../../../src/git/operations";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+// Add to .gitignore and the Ignored Files listing against real Git: an escaped rule ignores
+// exactly the name it was written for, a repeated add writes nothing, and the listing keeps an
+// ignored folder to one row while capping long lists.
+
+const roots: string[] = [];
+const posix = process.platform !== "win32";
+
+afterEach(async () => {
+    await removeScratchDirectories(...roots.splice(0));
+});
+
+async function repository(): Promise<{ root: string; git: GitExecutor; ops: GitOps }> {
+    const root = await mkdtemp(path.join(tmpdir(), "intelligit-ignore-"));
+    roots.push(root);
+    const git = new GitExecutor(root);
+    await git.run(["init", "-q"]);
+    await git.run(["config", "user.name", "Test"]);
+    await git.run(["config", "user.email", "test@example.invalid"]);
+    await writeFile(path.join(root, "README.md"), "base\n");
+    await git.run(["add", "README.md"]);
+    await git.run(["commit", "-qm", "base"]);
+    return { root, git, ops: new GitOps(git) };
+}
+
+async function touch(root: string, ...files: string[]): Promise<void> {
+    for (const file of files) {
+        await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+        await writeFile(path.join(root, file), `${file}\n`);
+    }
+}
+
+/** Untracked, not ignored paths (one row per file) as Git lists them. */
+async function untracked(git: GitExecutor): Promise<string[]> {
+    const output = await git.run(["ls-files", "-z", "--others", "--exclude-standard"]);
+    return output.split("\0").filter(Boolean).sort();
+}
+
+describe("Add to .gitignore rules", () => {
+    it("ignores exactly the escaped names and leaves look-alikes untracked", async () => {
+        const { root, git, ops } = await repository();
+        const special = ["#hash.txt", "!bang.txt", "star*.log", "what?.md", "[draft].md"];
+        if (posix) special.push("back\\slash", "trailing  ");
+        const lookAlikes = ["starX.log", "whatX.md", "d.md", "hash.txt", "bang.txt", "trailing"];
+        await touch(root, ...special, ...lookAlikes);
+
+        const gitignore = path.join(root, ".gitignore");
+        await appendIgnorePatterns(
+            gitignore,
+            special.map((name) => gitignorePattern(name, false)),
+        );
+
+        expect(await untracked(git)).toEqual([".gitignore", ...lookAlikes].sort());
+        expect((await ops.findIgnoredPaths([...special, ...lookAlikes])).sort()).toEqual(
+            [...special].sort(),
+        );
+    });
+
+    it("anchors folder rules to the ignore file's folder and matches folders only", async () => {
+        const { root, git } = await repository();
+        await touch(root, "out/a.js", "nested/out/b.js", "pkg/gen/c.js", "gen/d.js");
+        await writeFile(path.join(root, "pkg", ".gitignore"), "# package rules\n");
+        await git.run(["add", "pkg/.gitignore"]);
+        await git.run(["commit", "-qm", "pkg rules"]);
+
+        await appendIgnorePatterns(path.join(root, ".gitignore"), [gitignorePattern("out", true)]);
+        await appendIgnorePatterns(path.join(root, "pkg", ".gitignore"), [
+            gitignorePattern("gen", true),
+        ]);
+
+        expect(await untracked(git)).toEqual([".gitignore", "gen/d.js", "nested/out/b.js"]);
+        expect(await readFile(path.join(root, "pkg", ".gitignore"), "utf8")).toBe(
+            "# package rules\n/gen/\n",
+        );
+    });
+
+    it("never writes a rule twice", async () => {
+        const { root } = await repository();
+        const gitignore = path.join(root, ".gitignore");
+        await writeFile(gitignore, "/keep.txt");
+
+        const first = await appendIgnorePatterns(gitignore, ["/keep.txt", "/new.txt"]);
+        const second = await appendIgnorePatterns(gitignore, ["/new.txt", "/keep.txt"]);
+
+        expect(first).toEqual({ added: ["/new.txt"], present: ["/keep.txt"] });
+        expect(second).toEqual({ added: [], present: ["/new.txt", "/keep.txt"] });
+        expect(await readFile(gitignore, "utf8")).toBe("/keep.txt\n/new.txt\n");
+    });
+
+    it("writes info/exclude where a linked worktree reads it", async () => {
+        const { root, git } = await repository();
+        const linked = `${root}-linked`;
+        roots.push(linked);
+        await git.run(["worktree", "add", "-q", "-b", "side", linked]);
+        await touch(linked, "local-only.txt", "shared.txt");
+        const linkedOps = new GitOps(new GitExecutor(linked));
+
+        const exclude = await linkedOps.getInfoExcludePath(linked);
+        await appendIgnorePatterns(exclude, [gitignorePattern("local-only.txt", false)]);
+
+        expect(
+            path.relative(path.join(await realpath(root), ".git"), await realpath(exclude)),
+        ).toBe(path.join("info", "exclude"));
+        expect(await untracked(new GitExecutor(linked))).toEqual(["shared.txt"]);
+    });
+
+    it("finds tracked content under a selected folder and ignored paths through ignored parents", async () => {
+        const { root, git, ops } = await repository();
+        await touch(root, "src/kept.ts", "src/new.ts", "fresh/x.ts", "cache/y.bin", ":colon");
+        await git.run(["add", "src/kept.ts"]);
+        await writeFile(path.join(root, ".gitignore"), "/cache/\n/:colon\n");
+
+        expect(await ops.findTrackedPaths(["src", "src/new.ts", "fresh", "README.md"])).toEqual([
+            "src",
+            "README.md",
+        ]);
+        expect(await ops.findIgnoredPaths(["cache", "cache/y.bin", ":colon", "fresh"])).toEqual([
+            "cache",
+            "cache/y.bin",
+            ":colon",
+        ]);
+    });
+});
+
+describe("Ignored Files listing", () => {
+    it("lists an ignored folder once, matched files one by one, and nothing tracked or untracked", async () => {
+        const { root, git, ops } = await repository();
+        await writeFile(path.join(root, ".gitignore"), "node_modules/\n*.log\n");
+        await git.run(["add", ".gitignore"]);
+        await git.run(["commit", "-qm", "rules"]);
+        await touch(
+            root,
+            "node_modules/a/index.js",
+            "node_modules/b/index.js",
+            "src/app.log",
+            "src/app.ts",
+            "new.txt",
+        );
+
+        await expect(ops.listIgnoredFiles()).resolves.toEqual({
+            entries: [
+                { path: "node_modules", directory: true },
+                { path: "src/app.log", directory: false },
+            ],
+            truncated: false,
+        });
+    });
+
+    it("caps a long listing and says it did", async () => {
+        const { root, ops } = await repository();
+        await writeFile(path.join(root, ".gitignore"), "*.log\n");
+        const names = Array.from({ length: MAX_IGNORED_ENTRIES + 5 }, (_, index) =>
+            path.join("logs", `${String(index).padStart(5, "0")}.log`),
+        );
+        await mkdir(path.join(root, "logs"));
+        await Promise.all(names.map((name) => writeFile(path.join(root, name), "")));
+
+        const listing = await ops.listIgnoredFiles();
+
+        expect(listing.truncated).toBe(true);
+        expect(listing.entries).toHaveLength(MAX_IGNORED_ENTRIES);
+    });
+
+    it("stops when cancelled", async () => {
+        const { ops } = await repository();
+        const controller = new AbortController();
+        controller.abort();
+
+        await expect(ops.listIgnoredFiles(controller.signal)).rejects.toThrow();
+    });
+});

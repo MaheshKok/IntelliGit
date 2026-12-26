@@ -56,6 +56,7 @@ const OUTBOUND_UNION_DECLARATIONS = [
     "src/webviews/protocol/commitPanelMessages.ts:OutboundMessage",
     "src/webviews/protocol/diffViewerTypes.ts:OutboundMessage",
     "src/webviews/protocol/fileHistory.ts:HistoryOutbound",
+    "src/webviews/protocol/ignoredFiles.ts:IgnoredFilesOutbound",
     "src/webviews/protocol/mergeConflictSessionTypes.ts:OutboundMessage",
     "src/webviews/protocol/mergeWorkbench.ts:MergeWorkbenchOutbound",
     "src/webviews/protocol/syntaxTheme.ts:SyntaxThemeOutbound",
@@ -300,7 +301,7 @@ describe("E2E coverage manifest", () => {
         );
 
         expect(aliasIds).toHaveLength(9);
-        expect(collapsedBaseIds).toHaveLength(102);
+        expect(collapsedBaseIds).toHaveLength(105);
         expect(collapsedManifestBaseIds).toEqual(collapsedBaseIds);
     });
 

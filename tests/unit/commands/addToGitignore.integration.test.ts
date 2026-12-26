@@ -1,0 +1,369 @@
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+const mocks = vi.hoisted(() => {
+    class FileUri {
+        readonly scheme = "file";
+        constructor(readonly fsPath: string) {}
+        static file(fsPath: string): FileUri {
+            return new FileUri(fsPath);
+        }
+    }
+    return {
+        FileUri,
+        textDocuments: [] as { isDirty: boolean; uri: FileUri }[],
+        showErrorMessage: vi.fn(),
+        showWarningMessage: vi.fn(),
+        showQuickPick: vi.fn(),
+        executeCommand: vi.fn(),
+        showTimedInformationMessage: vi.fn(),
+    };
+});
+
+vi.mock("vscode", () => ({
+    Uri: mocks.FileUri,
+    window: {
+        activeTextEditor: undefined,
+        showErrorMessage: mocks.showErrorMessage,
+        showWarningMessage: mocks.showWarningMessage,
+        showQuickPick: mocks.showQuickPick,
+    },
+    commands: { executeCommand: mocks.executeCommand },
+    workspace: {
+        get textDocuments() {
+            return mocks.textDocuments;
+        },
+    },
+    l10n: {
+        t: (message: string, args?: Record<string, string | number>) =>
+            Object.entries(args ?? {}).reduce(
+                (rendered, [key, value]) => rendered.replace(`{${key}}`, String(value)),
+                message,
+            ),
+    },
+}));
+vi.mock("../../../src/services/diffService", () => ({}));
+vi.mock("../../../src/utils/notifications", () => ({
+    runWithNotificationProgress: async (_title: string, task: () => Promise<void>) => task(),
+    showTimedInformationMessage: mocks.showTimedInformationMessage,
+    showTimedWarningMessage: vi.fn(),
+}));
+
+import { addToGitignoreFromContext, openIgnoredPath } from "../../../src/commands/ignoreCommands";
+
+const directories: string[] = [];
+const posix = process.platform !== "win32";
+
+interface PickItem {
+    label: string;
+    description: string;
+    detail: string;
+}
+
+async function repository(): Promise<string> {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "intelligit-add-to-gitignore-")));
+    directories.push(root);
+    const git = new GitExecutor(root);
+    await git.run(["init", "-q"]);
+    await git.run(["config", "user.name", "Test"]);
+    await git.run(["config", "user.email", "test@example.invalid"]);
+    await writeFile(path.join(root, "tracked.txt"), "tracked\n");
+    await git.run(["add", "tracked.txt"]);
+    await git.run(["commit", "-qm", "base"]);
+    return root;
+}
+
+async function touch(root: string, ...files: string[]): Promise<void> {
+    for (const file of files) {
+        await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+        await writeFile(path.join(root, file), `${file}\n`);
+    }
+}
+
+function deps(root: string, known: string[] = [root]) {
+    const refresh = vi.fn(async (_root: string) => undefined);
+    return {
+        refresh,
+        value: {
+            gitOps: new GitOps(new GitExecutor(root)),
+            isKnownRepositoryRoot: (candidate: string) => known.includes(candidate),
+            refresh,
+        },
+    };
+}
+
+/** Picks the QuickPick item with this label and returns every offered item. */
+function pickLabel(label: string | undefined): () => PickItem[] {
+    let offered: PickItem[] = [];
+    mocks.showQuickPick.mockImplementationOnce(async (items: PickItem[]) => {
+        offered = items;
+        return items.find((item) => item.label === label);
+    });
+    return () => offered;
+}
+
+const read = (file: string) => readFile(file, "utf8");
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.textDocuments = [];
+});
+afterEach(async () => {
+    await Promise.all(
+        directories.splice(0).map((directory) => removeScratchDirectories(directory)),
+    );
+});
+
+describe("Add to .gitignore", () => {
+    it("offers the root .gitignore and info/exclude, then appends an anchored rule and refreshes", async () => {
+        const root = await repository();
+        await touch(root, "notes/todo.txt");
+        const { refresh, value } = deps(root);
+        const offered = pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(
+            new mocks.FileUri(path.join(root, "notes/todo.txt")),
+            value,
+        );
+
+        expect(offered().map((item) => [item.label, item.detail])).toEqual([
+            [".gitignore", "/notes/todo.txt"],
+            [".git/info/exclude", "/notes/todo.txt"],
+        ]);
+        expect(await read(path.join(root, ".gitignore"))).toBe("/notes/todo.txt\n");
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(
+            "Added /notes/todo.txt to .gitignore.",
+        );
+        expect(refresh).toHaveBeenCalledWith(root);
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it("offers an existing .gitignore in the file's folder with a rule relative to it", async () => {
+        const root = await repository();
+        await touch(root, "pkg/gen/out.js", "pkg/.gitignore");
+        await writeFile(path.join(root, "pkg/.gitignore"), "# pkg");
+        const { value } = deps(root);
+        const offered = pickLabel("pkg/.gitignore");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "pkg/gen")), value);
+
+        expect(offered().map((item) => [item.label, item.detail])).toEqual([
+            [".gitignore", "/pkg/gen/"],
+            ["pkg/.gitignore", "/gen/"],
+            [".git/info/exclude", "/pkg/gen/"],
+        ]);
+        expect(await read(path.join(root, "pkg/.gitignore"))).toBe("# pkg\n/gen/\n");
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
+
+    it("writes .git/info/exclude without touching the shared .gitignore", async () => {
+        const root = await repository();
+        await touch(root, "scratch.txt");
+        const { value } = deps(root);
+        pickLabel(".git/info/exclude");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "scratch.txt")), value);
+
+        expect(await read(path.join(root, ".git/info/exclude"))).toMatch(/\n?\/scratch\.txt\n$/);
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
+
+    it("explains that a rule won't untrack a tracked file and writes only on Add Anyway", async () => {
+        const root = await repository();
+        const { value } = deps(root);
+        const target = new mocks.FileUri(path.join(root, "tracked.txt"));
+
+        mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+        await addToGitignoreFromContext(target, value);
+        expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+            "tracked.txt is tracked by Git, and an ignore rule won't untrack it.",
+            expect.objectContaining({
+                modal: true,
+                detail: expect.stringContaining("git rm --cached"),
+            }),
+            "Add Anyway",
+        );
+        expect(mocks.showQuickPick).not.toHaveBeenCalled();
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".gitignore");
+        await addToGitignoreFromContext(target, value);
+        expect(await read(path.join(root, ".gitignore"))).toBe("/tracked.txt\n");
+        // Nothing was removed from the index.
+        expect(await new GitExecutor(root).run(["ls-files", "tracked.txt"])).toBe("tracked.txt\n");
+    });
+
+    it("says a folder holding tracked files keeps them tracked", async () => {
+        const root = await repository();
+        await touch(root, "lib/kept.ts", "lib/new.ts");
+        await new GitExecutor(root).run(["add", "lib/kept.ts"]);
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "lib")), value);
+
+        expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+            "lib contains files tracked by Git, and an ignore rule won't untrack them.",
+        );
+    });
+
+    it("skips a path an existing rule already ignores", async () => {
+        const root = await repository();
+        await touch(root, "build/out.o");
+        await writeFile(path.join(root, ".gitignore"), "build/\n");
+        const { refresh, value } = deps(root);
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "build/out.o")), value);
+
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(
+            "build/out.o is already ignored.",
+        );
+        expect(mocks.showQuickPick).not.toHaveBeenCalled();
+        expect(await read(path.join(root, ".gitignore"))).toBe("build/\n");
+        expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it("accepts a Changes row selection for a known repository and never duplicates a rule", async () => {
+        const root = await repository();
+        await touch(root, "a.tmp", "b.tmp");
+        await writeFile(path.join(root, ".gitignore"), "/a.tmp\n");
+        const { value } = deps(root);
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(
+            {
+                webviewSection: "file",
+                repositoryRoot: root,
+                filePath: "a.tmp",
+                filePaths: ["a.tmp", "b.tmp"],
+            },
+            value,
+        );
+
+        // a.tmp is already ignored by its rule, so only b.tmp is offered and written.
+        expect(await read(path.join(root, ".gitignore"))).toBe("/a.tmp\n/b.tmp\n");
+    });
+
+    it("accepts an unversioned folder row", async () => {
+        const root = await repository();
+        await touch(root, "drafts/one.md");
+        const { value } = deps(root);
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(
+            { webviewSection: "unversionedFolder", repositoryRoot: root, folderPath: "drafts" },
+            value,
+        );
+
+        expect(await read(path.join(root, ".gitignore"))).toBe("/drafts/\n");
+    });
+
+    it("rejects rows from an unknown repository and paths that leave it", async () => {
+        const root = await repository();
+        await touch(root, "x.txt");
+        const { value } = deps(root, []);
+
+        await addToGitignoreFromContext({ repositoryRoot: root, filePath: "x.txt" }, value);
+        await addToGitignoreFromContext(
+            { repositoryRoot: root, filePath: "../outside.txt" },
+            deps(root).value,
+        );
+        await addToGitignoreFromContext(
+            { repositoryRoot: root, filePath: ".git/config" },
+            deps(root).value,
+        );
+
+        expect(mocks.showErrorMessage).toHaveBeenCalledTimes(3);
+        expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain("no longer available");
+        expect(mocks.showErrorMessage.mock.calls[2]?.[0]).toContain("Files inside .git");
+        expect(mocks.showQuickPick).not.toHaveBeenCalled();
+    });
+
+    it("refuses the repository root and an ignore file with unsaved edits", async () => {
+        const root = await repository();
+        await touch(root, "y.txt");
+        const { value } = deps(root);
+
+        await addToGitignoreFromContext(new mocks.FileUri(root), value);
+        expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain(
+            "A repository root can't be ignored.",
+        );
+
+        mocks.textDocuments = [
+            { isDirty: true, uri: new mocks.FileUri(path.join(root, ".gitignore")) },
+        ];
+        pickLabel(".gitignore");
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "y.txt")), value);
+        expect(mocks.showErrorMessage.mock.calls[1]?.[0]).toContain("Save or revert .gitignore");
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
+
+    it.skipIf(!posix)("refuses names with line breaks and a symlinked ignore file", async () => {
+        const root = await repository();
+        await touch(root, "line\nbreak.txt", "z.txt", "elsewhere/.gitignore");
+        const outside = await realpath(await mkdtemp(path.join(tmpdir(), "intelligit-outside-")));
+        directories.push(outside);
+        await writeFile(path.join(outside, "target"), "");
+        await mkdir(path.join(root, "sub"));
+        await touch(root, "sub/file.txt");
+        await symlink(path.join(outside, "target"), path.join(root, "sub/.gitignore"));
+        const { value } = deps(root);
+
+        await addToGitignoreFromContext(
+            { repositoryRoot: root, filePath: "line\nbreak.txt" },
+            value,
+        );
+        expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain("line break");
+
+        // A symlinked folder .gitignore is not offered (Git does not read it either)...
+        const offered = pickLabel(undefined);
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "sub/file.txt")), value);
+        expect(offered().map((item) => item.label)).toEqual([".gitignore", ".git/info/exclude"]);
+
+        // ...and a symlinked root .gitignore is never written through.
+        await symlink(path.join(outside, "target"), path.join(root, ".gitignore"));
+        pickLabel(".gitignore");
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "z.txt")), value);
+        expect(mocks.showErrorMessage.mock.calls[1]?.[0]).toContain(
+            "won't write to .gitignore because it is a symbolic link",
+        );
+        expect(await read(path.join(outside, "target"))).toBe("");
+    });
+});
+
+describe("Ignored Files row actions", () => {
+    it("opens a file in its default editor and reveals a folder", async () => {
+        const root = await repository();
+        await touch(root, "dist/app.js");
+
+        await openIgnoredPath(root, "dist/app.js", "open");
+        await openIgnoredPath(root, "dist", "open");
+        await openIgnoredPath(root, "dist/app.js", "reveal");
+
+        expect(
+            mocks.executeCommand.mock.calls.map(([command, uri]) => [command, uri.fsPath]),
+        ).toEqual([
+            ["vscode.open", path.join(root, "dist/app.js")],
+            ["revealInExplorer", path.join(root, "dist")],
+            ["revealInExplorer", path.join(root, "dist/app.js")],
+        ]);
+    });
+
+    it("rejects paths outside the repository and paths that are gone", async () => {
+        const root = await repository();
+
+        await expect(openIgnoredPath(root, "../x", "open")).rejects.toThrow();
+        await expect(openIgnoredPath(root, 42, "open")).rejects.toThrow();
+        await expect(openIgnoredPath(root, "gone.txt", "open")).rejects.toThrow(
+            "gone.txt no longer exists.",
+        );
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+    });
+});

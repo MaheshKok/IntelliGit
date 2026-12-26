@@ -124,6 +124,8 @@ interface TreeFileWiring {
     onToggleCheck?: (path: string) => void;
     /** Reserves, renders, or omits the checkbox slot without changing row layout. */
     checkboxVisibility?: "visible" | "hidden" | "none";
+    /** Draws a folder icon: the row stands for a whole folder listed as one entry. */
+    isFolder?: boolean;
 }
 
 /** Per-folder checkbox wiring, supplied only by trees that support selection. */
@@ -132,6 +134,8 @@ interface TreeFolderWiring {
     isSomeChecked: boolean;
     onToggleFolderCheck: (path: string) => void;
     checkboxVisibility?: "visible" | "hidden" | "none";
+    /** Serialized VS Code context metadata; omit to leave the native menu alone. */
+    vscodeContext?: string;
 }
 
 type TreeFolderWithDescendantFiles<F extends TreeRowFile> = TreeFolder<F> & {
@@ -360,6 +364,7 @@ function TreeFolderRowImpl<F extends TreeRowFile>({
                 if (!isCheckboxInput(event.target)) toggleFolder();
             }}
             title={folder.path}
+            data-vscode-context={wiring?.vscodeContext}
         >
             <TreeIndentGuides
                 treeDepth={depth}
@@ -513,6 +518,15 @@ function TreeFileCheckbox({
             onChange={() => wiring.onToggleCheck?.(file.path)}
             ariaLabel={file.path}
         />
+    );
+}
+
+/** A file's icon, or a folder's for a row that stands for a whole folder. */
+function TreeRowIcon({ file, isFolder }: { file: TreeRowFile; isFolder: boolean }) {
+    return isFolder ? (
+        <TreeFolderIcon isExpanded={false} icon={file.icon} />
+    ) : (
+        <TreeFileIcon status={file.status} icon={file.icon} />
     );
 }
 
@@ -797,7 +811,7 @@ function TreeFileRowImpl({
             />
             <Box as="span" w={`${indentMetrics.indentStep}px`} flexShrink={0} />
             <TreeFileCheckbox file={file} wiring={wiring} />
-            <TreeFileIcon status={file.status} icon={file.icon} />
+            <TreeRowIcon file={file} isFolder={wiring.isFolder === true} />
             <TreeFileLabel file={file} parentPath={parentPath} showParentPath={showParentPath} />
             <TreeFileStagedMarker
                 stagedState={wiring.stagedState}

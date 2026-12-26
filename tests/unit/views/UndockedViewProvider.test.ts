@@ -788,6 +788,70 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });
+    it("reads ignored files only on request for the selected repository and stops on close", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const posted = attachPostedMessageRecorder(panel);
+        let blockedSignal: AbortSignal | undefined;
+        const listIgnoredFiles = vi
+            .fn()
+            .mockResolvedValueOnce({
+                entries: [{ path: "dist", directory: true }],
+                truncated: false,
+            })
+            .mockImplementationOnce(
+                (signal: AbortSignal) =>
+                    new Promise((_resolve, reject) => {
+                        blockedSignal = signal;
+                        signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                            once: true,
+                        });
+                    }),
+            );
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+
+        await panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 1,
+        });
+        expect(listIgnoredFiles).toHaveBeenCalledTimes(1);
+        expect(
+            posted.filter((message) => isRecord(message) && message.type === "ignoredFiles"),
+        ).toEqual([
+            {
+                type: "ignoredFiles",
+                repositoryRoot: root,
+                requestId: 1,
+                files: [{ path: "dist", directory: true }],
+                truncated: false,
+            },
+        ]);
+
+        // A stale cancel from a retired repository is harmless rather than an error.
+        await panel.receiveMessage({ type: "cancelIgnoredFiles", repositoryRoot: "/retired" });
+        expect(posted.filter((message) => isRecord(message) && message.type === "error")).toEqual(
+            [],
+        );
+
+        const running = panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 2,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(2));
+        panel.dispose();
+        await running;
+        expect(blockedSignal?.aborted).toBe(true);
+        expect(
+            posted.filter((message) => isRecord(message) && message.type === "ignoredFiles"),
+        ).toHaveLength(1);
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
 });
 
 it("targeted host Abort retains its captured repository and never falls through after cancellation", async () => {

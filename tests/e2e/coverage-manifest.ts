@@ -355,6 +355,15 @@ const COMMAND_ENTRIES = [
     },
     {
         kind: "command",
+        id: "intelligit.fileAddToGitignore",
+        mutating: true,
+        coveredBySpec: "tests/e2e/ignoreFiles.spec.ts",
+    },
+    // Ignored Files row actions only open an editor or reveal a path.
+    { kind: "command", id: "intelligit.ignoredFileOpen", mutating: false },
+    { kind: "command", id: "intelligit.ignoredFileReveal", mutating: false },
+    {
+        kind: "command",
         id: "intelligit.fileCommit",
         mutating: true,
         coveredBySpec: "tests/e2e/fileContextCommit.spec.ts",
@@ -559,7 +568,11 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "abortMerge", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "continueRebase", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "abortRebase", mutating: true, coveredBy: "abort-active-operation" },
-    { kind: "webview", id: "setShowIgnoredFiles", mutating: false },
+    // Ignored Files group: a read-only listing while expanded, its cancel, and opening a row.
+    // Runtime scenario: tests/e2e/ignoreFiles.spec.ts.
+    { kind: "webview", id: "loadIgnoredFiles", mutating: false },
+    { kind: "webview", id: "cancelIgnoredFiles", mutating: false },
+    { kind: "webview", id: "openIgnoredFile", mutating: false },
     { kind: "webview", id: "fetch", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "pull", mutating: true, coveredBy: "pull" },
     { kind: "webview", id: "push", mutating: true, coveredBy: "push" },
