@@ -3335,12 +3335,46 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
     it("says so once when it was selected with the command", async () => {
         const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
         await changeTo(theirs, views);
+        // Until then the graphs show commits of the first one, which it would keep.
+        await untilCommitsOf(views.slice(0, 2), theirs);
         failBranches([mine]);
         // It picks the first repository. VS Code would tell of an error of the command as well.
         await expect(host.commands.get("intelligit.selectRepository")?.()).resolves.toBeUndefined();
 
         expect(told()).toEqual([message(mine)]);
         await expectEmpty(views);
+    });
+
+    it("keeps its own commits when it is back before those of the other one came", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const before = listed(views);
+        let arrive = (): void => undefined;
+        const late = new Promise<void>((resolve) => (arrive = resolve));
+        onTestFinished(() => arrive());
+        const read = vi.fn();
+        const log = vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
+            this: GitOps,
+            ...args: Parameters<GitOps["getLog"]>
+        ) {
+            const page = await readLog.apply(this, args);
+            read();
+            await late;
+            return page;
+        });
+        await changeTo(theirs, views);
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        failBranches([mine]);
+        await host.commands.get("intelligit.selectRepository")?.();
+        arrive();
+        await Promise.all(log.mock.results.map(({ value }) => value));
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(listed(views)).toEqual(before.map((lists) => ({ ...lists, branches: [] })));
+        for (const graph of views.slice(0, 2))
+            expect(areSameRepositoryRoot(String(newest(graph, "loadCommits")?.repoKey), mine)).toBe(
+                true,
+            );
+        expect(told()).toEqual([message(mine)]);
     });
 
     it("says it only for the latest of two, and keeps the lists that are its own", async () => {
