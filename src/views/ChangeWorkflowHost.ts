@@ -74,7 +74,8 @@ interface ChangeWorkflowDeps {
     extensionUri: vscode.Uri;
     workspaceState?: vscode.Memento;
     gitOps: GitOps;
-    files(): readonly WorkingFile[];
+    /** The files as last read, with the store's epoch from before that. */
+    files(): { files: readonly WorkingFile[]; epoch: number };
     post(
         message: ChangelistReply | { type: "error"; repositoryRoot: string; message: string },
     ): void;
@@ -273,9 +274,15 @@ export class ChangeWorkflowHost {
         return this.connected;
     }
 
-    /** Target prompts never wait for this observation: their hold refuses its writes and it re-observes after. */
-    reconcile(files: readonly WorkingFile[]): Promise<void> {
-        return this.observeFiles(files, this.store.observerEpoch(this.deps.root));
+    /**
+     * Target prompts never wait for this observation: their hold refuses its writes and it
+     * re-observes after. A caller that did more since it read the files gives the `epoch` from before.
+     */
+    reconcile(
+        files: readonly WorkingFile[],
+        epoch = this.store.observerEpoch(this.deps.root),
+    ): Promise<void> {
+        return this.observeFiles(files, epoch);
     }
 
     /**
@@ -409,12 +416,12 @@ export class ChangeWorkflowHost {
                     // Recovery must finish before actions; the range scan below need not.
                     loading = false;
                     this.reconciling--;
-                    const files = this.deps.files();
-                    await this.reconcile(
-                        files.length
-                            ? files
-                            : await this.deps.gitOps.getStatus({ withStats: false }),
-                    );
+                    let { files, epoch } = this.deps.files();
+                    if (!files.length) {
+                        epoch = this.store.observerEpoch(this.deps.root);
+                        files = await this.deps.gitOps.getStatus({ withStats: false });
+                    }
+                    await this.reconcile(files, epoch);
                     if (recovered) await this.deps.actions.refreshData();
                     break;
                 }

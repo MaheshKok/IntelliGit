@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+    chmodSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
@@ -69,7 +70,12 @@ vi.mock("../../../src/utils/notifications", () => ({
 }));
 
 import { ChangelistPersistence } from "../../../src/changes/changelistPersistence";
-import { ChangelistStore, type TargetOperationLease } from "../../../src/changes/changelistStore";
+import {
+    ChangelistStore,
+    PendingTargetOperationError,
+    TargetOperationLeaseHeldError,
+    type TargetOperationLease,
+} from "../../../src/changes/changelistStore";
 import type { CommitActionContext } from "../../../src/commands/commitActionContext";
 import {
     dropCommit,
@@ -84,13 +90,17 @@ import {
 import { GitExecutor } from "../../../src/git/executor";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
 import { GitOps } from "../../../src/git/operations";
-import { RepositoryLock } from "../../../src/git/repositoryLock";
+import { RepositoryLock, RepositoryLockBusyError } from "../../../src/git/repositoryLock";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
+import { hideSafetyCopies } from "../../../src/git/targetOperationRecovery";
 import { controlTargetHistoryWithConfirmation } from "../../../src/views/targetHistoryControl";
 import { ABSENT_GIT_CONFIG_GLOBAL } from "../../helpers/gitConfigIsolation";
+import { POSIX_PERMISSIONS_ENFORCED } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const scratch: string[] = [];
+/** The real releases of locks that a test kept; without them their heartbeats outlive the test. */
+const keptReleases: (() => Promise<void>)[] = [];
 let repo: string;
 let store: ChangelistStore;
 let gate: RepositoryMutationGate;
@@ -168,6 +178,7 @@ beforeEach(() => {
 afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    await Promise.all(keptReleases.splice(0).map((release) => release()));
     await removeScratchDirectories(...scratch.splice(0));
 });
 
@@ -727,17 +738,19 @@ describe("an operation that nobody can finish any more", () => {
     ];
 
     /** The existing command, with every question answered by its button. */
-    async function control(action: "continue" | "abort"): Promise<void> {
+    async function control(action: "continue" | "abort"): Promise<boolean> {
         messages.length = 0;
         questions.length = 0;
-        await controlTargetHistoryWithConfirmation({
+        refreshed.mockReset();
+        return controlTargetHistoryWithConfirmation({
             gitOps: new GitOps(new GitExecutor(repo, gate)),
             root: repo,
             changelists: store,
             action,
-            onConflictStateChanged: async () => undefined,
+            onConflictStateChanged: async () => refreshed(),
         });
     }
+    const refreshed = vi.fn();
 
     /** As after a restart of VS Code. */
     async function reopen(): Promise<void> {
@@ -1581,6 +1594,527 @@ describe("an operation that nobody can finish any more", () => {
             expect(messages.join()).not.toContain(COPIES);
         },
     );
+
+    /** Neither a new file for Git, nor deleted by "Rollback all". */
+    async function expectCopiesSafe(): Promise<void> {
+        const saved = copies();
+        expect(saved, "control: there is no safety copy").not.toEqual([]);
+        expect(newFiles(), "Git lists a safety copy as a new file").not.toContain(COPIES);
+        await new GitOps(new GitExecutor(repo, gate)).rollbackAll();
+        expect(copies(), "Rollback deleted them").toEqual(saved);
+    }
+
+    /** As an older version left them: moved away, and nothing hides them. */
+    const unhide = () => rmSync(marker());
+
+    describe("with a .gitignore that does not hide every copy (#598)", () => {
+        beforeEach(async () => {
+            for (const text of ["theirs\n", "mine\n"]) {
+                write("three.txt", text);
+                write("four.txt", text);
+                git("commit", "-qam", text.trim());
+            }
+            await run(cherryPickToChangelist, "HEAD~1");
+            expect(git("diff", "--name-only", "--diff-filter=U")).toBe("four.txt\nthree.txt");
+            mkdirSync(path.dirname(marker()));
+        });
+
+        it.each([
+            ["a rule for the first one", "# mine\n.gitignore\n*/0\n"],
+            ["a rule that shows the second one", "*\n!*/\n!1\n"],
+        ])("a Discard moves nothing with %s", async (_, rules) => {
+            writeFileSync(marker(), rules);
+            reply.question = "Close the";
+            await control("abort");
+            expect(newFiles(), "Git lists a safety copy as a new file").not.toContain(COPIES);
+            expect(copies()).toEqual([]);
+            expect(closings().join()).toContain("Check the .gitignore in that folder");
+            expect(readFileSync(marker(), "utf8"), "the lines are gone").toBe(rules);
+        });
+
+        it("a Discard that goes on moves nothing with a rule for the first one", async () => {
+            stopAt("checkpointTargetAbort", 1, true);
+            reply.question = "Close the";
+            await control("abort");
+            await reopen();
+            writeFileSync(marker(), "# mine\n.gitignore\n*/0\n");
+            await control("abort");
+            expect(closings().join()).toContain("Check the .gitignore in that folder");
+            expect(copies()).toEqual([]);
+        });
+
+        it("a Discard works with a rule that shows nothing, as its folder is hidden", async () => {
+            writeFileSync(marker(), "*\n!1\n");
+            await control("abort");
+            await expectFree();
+            expect(copies()).toHaveLength(2);
+            await expectCopiesSafe();
+        });
+
+        it("a Discard moves nothing while Git shows a copy of an older one", async () => {
+            mkdirSync(path.join(repo, COPIES, "old"));
+            write(`${COPIES}/old/7`, "old\n");
+            writeFileSync(marker(), "*\n!*/\n!7\n");
+            reply.question = "Close the";
+            await control("abort");
+            expect(copies(), "it moved something").toHaveLength(1);
+            expect(closings().join()).toContain("Git would treat the safety copies");
+        });
+
+        it("a Discard moves nothing while Git shows the .gitignore itself", async () => {
+            writeFileSync(marker(), "*/\n");
+            reply.question = "Close the";
+            await control("abort");
+            expect(copies(), "Rollback would delete the rules, then these").toEqual([]);
+            expect(closings().join()).toContain("Check the .gitignore in that folder");
+            writeFileSync(marker(), "*/\n.gitignore\n");
+            await control("abort");
+            await expectFree();
+            await expectCopiesSafe();
+        });
+
+        it("counts as not hidden when there is no copy to ask Git about", async () => {
+            writeFileSync(marker(), ".gitignore\n");
+            const git = new GitExecutor(repo, gate);
+            await expect(hideSafetyCopies(git, repo, randomUUID(), 0)).rejects.toThrow(
+                "Git would treat the safety copies",
+            );
+        });
+
+        it.each([
+            ["a rule for the first one", "# mine\n.gitignore\n*/0\n"],
+            ["a rule that shows the .gitignore itself", "*/\n"],
+        ])("Close says that Git does not ignore the folder with %s", async (_, rules) => {
+            stopAt("checkpointTargetAbort", 4, true);
+            reply.question = "Close the";
+            await control("abort");
+            reply.question = "";
+            await reopen();
+            expect(copies(), "control: not every copy is there").toHaveLength(2);
+            writeFileSync(marker(), rules);
+            write("four.txt", "edited later\n");
+            await control("abort");
+            expect(messages.join()).toContain(`Git does not ignore the folder ${COPIES}`);
+            expect(readFileSync(marker(), "utf8"), "the lines are gone").toBe(rules);
+            await expectFree();
+        });
+    });
+
+    it.each([4, 9])(
+        "hides copies that an older version left after step %i of a Discard (#598)",
+        async (call) => {
+            await halfDiscarded(cherryPickToChangelist, call, true);
+            await reopen();
+            unhide();
+            await control("abort");
+            await expectFree();
+            await expectCopiesSafe();
+        },
+    );
+
+    it.each(["Close", "a repeated Discard"])(
+        "%s ends a Discard that stops at its last step for the .gitignore (#598)",
+        async (way) => {
+            await halfDiscarded(cherryPickToChangelist, 9, true);
+            await reopen();
+            writeFileSync(marker(), "*.log\n");
+            reply.question = way === "Close" ? "" : "Close the";
+
+            await control("abort");
+
+            expect(closings().join(), "Close was not offered").toContain("Check the .gitignore");
+            if (way === "Close") {
+                expect(messages.join()).toContain(`Git does not ignore the folder ${COPIES}`);
+                return expectFree();
+            }
+            expect(pending(), "control: it was closed").toBeDefined();
+            unhide();
+            await control("abort");
+            expect(messages).toEqual(["Targeted history changes discarded."]);
+            await expectFree();
+            await expectCopiesSafe();
+        },
+    );
+
+    it("a refused Close changes nothing about the operation (#598)", async () => {
+        await STUCK[0][2]();
+        await reopen();
+        unhide();
+        const everything = () => [
+            JSON.stringify(store.get(repo)),
+            git("ls-files", "-u"),
+            git("diff", "HEAD"),
+            copies(),
+        ];
+        const before = everything();
+        const { id, phase } = pending()!;
+        const revision = store.revision(repo);
+        const gitOps = new GitOps(new GitExecutor(repo, gate));
+        for (const wrong of [
+            { revision: revision + 1, expectedPhase: phase },
+            { revision, expectedPhase: "conflicted" as const },
+        ])
+            await expect(
+                gitOps.closeTargetOperation(repo, store, { id, ...wrong }),
+            ).rejects.toThrow(/changed/);
+        expect(everything()).toEqual(before);
+    });
+
+    it("has hidden the copies when VS Code ends right after closing (#598)", async () => {
+        // Its Discard refuses before it hides anything, so only Close can.
+        await conflicted(cherryPickToChangelist);
+        git("commit", "-q", "--amend", "--only", "-m", "by hand");
+        mkdirSync(path.join(repo, COPIES, "old"), { recursive: true });
+        write(`${COPIES}/old/0`, "old\n");
+        let hidden: boolean | undefined;
+        during.confirm = () => void (hidden = existsSync(marker()));
+        const close = ChangelistStore.prototype.closeTargetOperation;
+        vi.spyOn(store, "closeTargetOperation").mockImplementation(async (...args) => {
+            await close.apply(store, args);
+            throw new Error("closed");
+        });
+        await control("abort");
+        expect(hidden, "control: they were hidden before Close").toBe(false);
+        await expectFree();
+        expect(Object.keys(store.get(repo).files).join(), "a copy is in a list").not.toContain(
+            COPIES,
+        );
+        await expectCopiesSafe();
+    });
+
+    /** The lock files of the lists and of the repository, which a close takes in this order. */
+    const LOCKS = ["changelists/metadata.lock", "repo.lock"] as const;
+
+    /** From the close on, this lock file stays, as when another program holds it on Windows. */
+    function keepLock(name: (typeof LOCKS)[number]): void {
+        const acquire = RepositoryLock.prototype.acquire;
+        during.confirm = () =>
+            void vi.spyOn(RepositoryLock.prototype, "acquire").mockImplementation(async function (
+                this: RepositoryLock,
+                directory,
+            ) {
+                const release = await acquire.call(this, directory);
+                const { lockFileName } = this as unknown as { lockFileName: string };
+                if (lockFileName !== path.basename(name)) return release;
+                keptReleases.push(release);
+                return () => Promise.reject(new Error(`EPERM: unlink ${lockFileName}`));
+            });
+    }
+
+    describe.each(LOCKS)("when the lock file %s cannot be removed (#598)", (name) => {
+        it("Close says that it closed, and refreshes", async () => {
+            await WAYS[1][1]();
+            await reopen();
+            const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            keepLock(name);
+
+            await control("abort");
+
+            expect(existsSync(path.join(repo, ".git/intelligit", name)), "control").toBe(true);
+            expect(pending(), "control: it was not closed").toBeUndefined();
+            expect(messages).toEqual(["The unfinished operation is closed."]);
+            expect(refreshed, "the views were not refreshed").toHaveBeenCalledOnce();
+            expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
+        });
+
+        it("a close that failed gives its own cause", async () => {
+            await WAYS[1][1]();
+            await reopen();
+            const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            keepLock(name);
+            vi.spyOn(store, "closeTargetOperation").mockRejectedValue(new Error("disk full"));
+
+            await control("abort");
+
+            expect(pending(), "control: it was closed").toBeDefined();
+            expect(messages).toEqual(["The operation was not closed: disk full"]);
+            expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
+        });
+    });
+
+    describe.skipIf(!POSIX_PERMISSIONS_ENFORCED || process.getuid?.() === 0)(
+        "when the folder of a lock is read-only after the close (#598)",
+        () => {
+            it.each(LOCKS)("the window goes on after %s could not be removed", async (name) => {
+                await WAYS[1][1]();
+                await reopen();
+                vi.spyOn(console, "error").mockImplementation(() => undefined);
+                const lock = path.join(repo, ".git/intelligit", name);
+                const close = ChangelistStore.prototype.closeTargetOperation;
+                vi.spyOn(store, "closeTargetOperation").mockImplementation(async (...args) => {
+                    const closed = await close.apply(store, args);
+                    chmodSync(path.dirname(lock), 0o500);
+                    return closed;
+                });
+                try {
+                    await control("abort");
+                    expect(existsSync(lock), "control: it was removed").toBe(true);
+                } finally {
+                    chmodSync(path.dirname(lock), 0o700);
+                }
+                expect(messages).toEqual(["The unfinished operation is closed."]);
+                await store.create(repo, undefined, "later");
+                await new GitOps(new GitExecutor(repo, gate)).rollbackAll();
+                expect(existsSync(lock), "the lock stays").toBe(false);
+            });
+        },
+    );
+
+    it("Close says that another one is running, not that its lock could not be removed (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        keepLock(LOCKS[0]);
+        vi.spyOn(GitExecutor.prototype, "runWithinMutationGate").mockRejectedValue(
+            new RepositoryLockBusyError(),
+        );
+        await control("abort");
+        expect(messages.join()).toContain("Try again in a moment");
+        expect(pending(), "it was closed").toBeDefined();
+    });
+
+    it("Close says that it closed when saving it failed after the last write (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const save = ChangelistPersistence.prototype.write;
+        during.confirm = () =>
+            void vi
+                .spyOn(ChangelistPersistence.prototype, "write")
+                .mockImplementationOnce(async function (this: ChangelistPersistence, lists) {
+                    await save.call(this, lists);
+                    throw new Error("EIO: fsync");
+                });
+        await control("abort");
+        expect(messages).toEqual(["The unfinished operation is closed."]);
+        expect(String(logged.mock.calls)).toContain("EIO: fsync");
+        await expectFree();
+    });
+
+    it("gives the cause of a failed close when the lists cannot be read either (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        vi.spyOn(store, "closeTargetOperation").mockImplementation(() => {
+            vi.spyOn(store, "get").mockImplementation(() => {
+                throw new Error("unreadable");
+            });
+            return Promise.reject(new Error("disk full"));
+        });
+        await control("abort");
+        expect(messages).toEqual(["The operation was not closed: disk full"]);
+    });
+
+    it.each([
+        ["closed", "abort", "aborted"],
+        ["not closed", "continue", "applied"],
+    ] as const)(
+        "a Close that comes too late counts as %s after another window chose %s (#598)",
+        async (_, action, outcome) => {
+            await conflicted(cherryPickToChangelist);
+            resolve();
+            const { id, phase: expectedPhase } = pending()!;
+            const expected = { id, revision: store.revision(repo), expectedPhase };
+            const gitOps = new GitOps(new GitExecutor(repo, gate));
+            await control(action);
+            expect(store.get(repo).targetOperationReceipts?.[id]?.outcome).toBe(outcome);
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const closing = gitOps.closeTargetOperation(repo, store, expected);
+            if (outcome === "aborted") await expect(closing).resolves.toBe(false);
+            else await expect(closing).rejects.toThrow(/changed/);
+        },
+    );
+
+    it("leaves the normal rebase or merge step alone when nothing is unfinished (#598)", async () => {
+        await store.connect(repo, path.join(repo, ".git"));
+        expect(await control("continue")).toBe(false);
+        expect(await control("abort")).toBe(false);
+        expect([...questions, ...messages]).toEqual([]);
+    });
+
+    it("counts as handled when another window closes it before the second question (#598)", async () => {
+        write("windows.txt", "text\n");
+        git("add", "windows.txt");
+        git("commit", "-qm", "windows");
+        git("config", "core.autocrlf", "true");
+        rmSync(path.join(repo, "windows.txt"));
+        git("checkout", "--", "windows.txt");
+        closedAt("publishTargetOwnership");
+        await run(revertToChangelist, "HEAD");
+        await reopen();
+        git("config", "core.autocrlf", "false");
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
+        vi.spyOn(store, "acquireTargetOperationLease").mockImplementation(async (root) => {
+            const open = other.get(repo).pendingTargetOperation;
+            if (open?.phase === "reviewRequired")
+                await new GitOps(new GitExecutor(repo, gate)).closeTargetOperation(repo, other, {
+                    id: open.id,
+                    revision: other.revision(repo),
+                    expectedPhase: open.phase,
+                });
+            return acquire.call(store, root);
+        });
+
+        const handled = await control("abort");
+
+        expect(pending(), "control: it is still open").toBeUndefined();
+        expect(questions, "control: it was asked again").toHaveLength(1);
+        expect(handled, "the caller goes on with the rebase or merge").toBe(true);
+        expect(messages.join()).toBe("Something changed in the meantime. Try again.");
+    });
+
+    it("a refresh from before the close does not forget what must be chosen again (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        const seen = git("diff", "HEAD", "--name-only").split("\n");
+        const epoch = store.observerEpoch(repo);
+        write("late.txt", "late\n");
+
+        await control("abort");
+        const flagged = () =>
+            store.get(repo).changes["late.txt"]?.selections?.all.reviewRequired === true;
+        expect(flagged(), "control: Close did not see the file").toBe(true);
+        await store.reconcileFiles(repo, seen, epoch).catch(() => undefined);
+
+        expect(flagged(), "the next commit takes it without a choice").toBe(true);
+    });
+
+    it("Close takes no old refresh until its last lock is free, then every new one (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        const seen = git("diff", "HEAD", "--name-only").split("\n");
+        const refresh = () => store.reconcileFiles(repo, seen, store.observerEpoch(repo));
+        const acquire = ChangelistPersistence.prototype.acquire;
+        let early: unknown;
+        let late: unknown;
+        during.confirm = () => {
+            vi.spyOn(ChangelistPersistence.prototype, "acquire").mockImplementationOnce(
+                async function (this: ChangelistPersistence) {
+                    const release = await acquire.call(this);
+                    return async () => {
+                        await release();
+                        // Not awaited: one that is taken waits for the end of this.
+                        early = refresh().catch((error: unknown) => error);
+                    };
+                },
+            );
+            refreshed.mockImplementation(() => (late = refresh()));
+        };
+
+        await control("abort");
+
+        expect(await early, "an old refresh was taken").toBeInstanceOf(
+            TargetOperationLeaseHeldError,
+        );
+        await expect(late, "the views could not refresh").resolves.toBeDefined();
+    });
+
+    it("Close waits for the lists to be ready before it takes their lock (#598)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        let ready = false;
+        const hold = ChangelistStore.prototype.holdObservers;
+        vi.spyOn(store, "holdObservers").mockImplementation(async (root) => {
+            const loading = Promise.withResolvers<void>();
+            void store.observe(root, loading.promise);
+            const release = await hold.call(store, root);
+            setTimeout(() => {
+                ready = true;
+                loading.resolve();
+            }, 50);
+            return release;
+        });
+        const acquire = ChangelistStore.prototype.acquireTargetOperationLease;
+        const seen: boolean[] = [];
+        vi.spyOn(store, "acquireTargetOperationLease").mockImplementation((root) => {
+            seen.push(ready);
+            return acquire.call(store, root);
+        });
+        const { id, phase: expectedPhase } = pending()!;
+        const expected = { id, revision: store.revision(repo), expectedPhase };
+        await new GitOps(new GitExecutor(repo, gate)).closeTargetOperation(repo, store, expected);
+        expect(seen).toEqual([true]);
+    });
+
+    it.each(["the lock is busy", "the lists changed"])(
+        "a Close that fails because %s holds no later refresh back (#598)",
+        async (why) => {
+            await WAYS[1][1]();
+            await reopen();
+            const busy = why === "the lock is busy";
+            if (busy)
+                vi.spyOn(store, "acquireTargetOperationLease").mockRejectedValueOnce(
+                    new Error("busy"),
+                );
+            const { id, phase: expectedPhase } = pending()!;
+            const revision = store.revision(repo);
+            const gitOps = new GitOps(new GitExecutor(repo, gate));
+            await expect(
+                gitOps.closeTargetOperation(repo, store, {
+                    id,
+                    revision: busy ? revision : revision + 1,
+                    expectedPhase,
+                }),
+            ).rejects.toThrow(busy ? "busy" : /changed/);
+            // Only the operation itself is in the way now, as before.
+            await expect(
+                store.reconcileFiles(repo, [], store.observerEpoch(repo)),
+            ).rejects.toBeInstanceOf(PendingTargetOperationError);
+        },
+    );
+
+    it.each<[string, () => void, () => void]>([
+        [
+            "cherry-pick",
+            () => git("cherry-pick", "side"),
+            () => git("-c", "core.editor=true", "cherry-pick", "--continue"),
+        ],
+        [
+            "merge",
+            () => git("merge", "-q", "side"),
+            () => git("-c", "core.editor=true", "merge", "--continue"),
+        ],
+        [
+            "rebase",
+            () => git("rebase", "-q", "side"),
+            () => git("-c", "core.editor=true", "rebase", "--continue"),
+        ],
+    ])("Close leaves a %s alone that began while it asked (#598)", async (_, begin, finish) => {
+        git("switch", "-qc", "side");
+        write("one.txt", "side\n");
+        git("commit", "-qam", "side");
+        git("switch", "-q", "main");
+        write("one.txt", "main\n");
+        git("commit", "-qam", "main");
+        stopAt("prepareTargetOperation", 1, true);
+        await run(cherryPickToChangelist, "side");
+        await reopen();
+        write("four.txt", "");
+        git("commit", "-qam", "by hand");
+        const everything = () => [
+            state(),
+            git("ls-files", "-u"),
+            readFileSync(path.join(repo, "one.txt"), "utf8"),
+            readdirSync(path.join(repo, ".git")).filter((name) => name !== "intelligit"),
+        ];
+        let before: unknown;
+        during.confirm = () => {
+            expect(begin, "control: there is no conflict").toThrow();
+            before = everything();
+        };
+
+        await control("abort");
+
+        expect(before, "control: it did not begin").toBeDefined();
+        expect(messages).toEqual(["The unfinished operation is closed."]);
+        expect(everything(), "Git or a file was changed").toEqual(before);
+        write("one.txt", "both\n");
+        git("add", "one.txt");
+        finish();
+        expect(git("show", "HEAD:one.txt")).toBe("both");
+        await expectFree();
+    });
 
     it("is offered for closing when it needs review and the action was refused (#581)", async () => {
         await conflicted(cherryPickToChangelist);

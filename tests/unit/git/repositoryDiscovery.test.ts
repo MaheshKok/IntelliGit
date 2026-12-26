@@ -2,6 +2,8 @@ import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
 import {
     DEFAULT_REPOSITORY_SCAN_MAX_DEPTH,
     discoverGitRepositories,
@@ -383,4 +385,31 @@ describe("discoverGitRepositories", () => {
 
         expect(repos.map((repo) => repo.root)).toEqual([workspace]);
     });
+
+    // The panels read a changelist epoch under the listed root; a hold sets it under Git's root.
+    it.each(["its own path", "a small drive letter", "a link", "a folder inside it"])(
+        "lists the root that Git reports from there when opened through %s (#598)",
+        async (way) => {
+            // Not resolved, so on Windows CI this is a short name (RUNNER~1).
+            const parent = await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-discovery-"));
+            tempRoots.push(parent);
+            const repo = path.join(parent, "repo");
+            await fs.mkdir(path.join(repo, "inside"), { recursive: true });
+            await new GitExecutor(repo).run(["init"]);
+            let opened = repo;
+            if (way === "a small drive letter")
+                opened = repo.replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+            if (way === "a folder inside it") opened = path.join(repo, "inside");
+            if (way === "a link") {
+                opened = path.join(parent, "link");
+                await fs.symlink(repo, opened, process.platform === "win32" ? "junction" : "dir");
+            }
+
+            const repos = await discoverGitRepositories([opened], { maxDepth: 0 });
+
+            expect(repos).toHaveLength(1);
+            const git = new GitOps(new GitExecutor(repos[0].root));
+            expect((await git.getGitDirectories()).root).toBe(repos[0].root);
+        },
+    );
 });

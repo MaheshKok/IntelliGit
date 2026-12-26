@@ -158,7 +158,7 @@ beforeEach(async () => {
         extensionUri: createFakeExtensionUri(),
         gitOps,
         workspaceState: storage,
-        files: () => files,
+        files: () => ({ files, epoch: 0 }),
         post: (message) => posted.push(message),
         actions: {
             gitOps,
@@ -1605,7 +1605,7 @@ describe("root-bound selected-change host", () => {
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
         try {
             host = new ChangeWorkflowHost(hostDeps);
-            await host.reconcile(hostDeps.files());
+            await host.reconcile(hostDeps.files().files);
             await host.settled();
             vi.advanceTimersByTime(1000);
             posted.length = 0;
@@ -2063,7 +2063,7 @@ describe("root-bound selected-change host", () => {
             return directories;
         });
         host = new ChangeWorkflowHost(hostDeps);
-        const refresh = host.reconcile(hostDeps.files());
+        const refresh = host.reconcile(hostDeps.files().files);
         try {
             await store.saveDraft(root, "all", "", "metadata arriving during connection");
             expect(posted.at(-1), "connection-time metadata must not enable actions").toMatchObject(
@@ -2090,7 +2090,7 @@ describe("root-bound selected-change host", () => {
                 await pending;
                 return reconcileFiles.apply(store, args);
             });
-        const refresh = host.reconcile(hostDeps.files());
+        const refresh = host.reconcile(hostDeps.files().files);
         try {
             await vi.waitFor(() => expect(membership).toHaveBeenCalledOnce());
             await store.saveDraft(root, "all", "", "metadata arriving during membership update");
@@ -2103,6 +2103,25 @@ describe("root-bound selected-change host", () => {
             await refresh;
         }
         expect(posted.at(-1)).toMatchObject({ type: "setChangelists", busy: false });
+    });
+
+    it("reads the files again when a targeted operation ended during the first read (#598)", async () => {
+        host.dispose();
+        host = new ChangeWorkflowHost({ ...hostDeps, files: () => ({ files: [], epoch: 0 }) });
+        const files = await gitOps.getStatus({ withStats: false });
+        const known = files.map((file) => file.path);
+        const status = vi.spyOn(gitOps, "getStatus").mockImplementationOnce(async () => {
+            (await store.holdObservers(root))();
+            writeFileSync(path.join(root, "late.txt"), "late\n");
+            await store.reconcileFiles(root, [...known, "late.txt"]);
+            return files;
+        });
+
+        await host.handle({ type: "loadChangelists", repositoryRoot: root });
+
+        await vi.waitFor(() => expect(status, "the old files were taken").toHaveBeenCalledTimes(2));
+        await host.settled();
+        expect(store.get(root).files).toHaveProperty(["late.txt"]);
     });
 
     it("keeps actions usable while overlapping range reconciliations are pending", async () => {
@@ -2656,7 +2675,7 @@ describe("root-bound selected-change host", () => {
                 await scanning;
                 return open.apply(this, args);
             });
-        host = new ChangeWorkflowHost({ ...hostDeps, files: () => files });
+        host = new ChangeWorkflowHost({ ...hostDeps, files: () => ({ files, epoch: 0 }) });
         const load = host.handle({ type: "loadChangelists", repositoryRoot: root });
         try {
             await vi.waitFor(() => expect(opened).toHaveBeenCalledOnce());
@@ -2729,7 +2748,7 @@ describe("root-bound selected-change host", () => {
             });
         host = new ChangeWorkflowHost({
             ...hostDeps,
-            files: () => [{ path: "file.txt", status: "M" }] as never,
+            files: () => ({ files: [{ path: "file.txt", status: "M" }] as never, epoch: 0 }),
         });
         const load = host.handle({ type: "loadChangelists", repositoryRoot: root });
         try {

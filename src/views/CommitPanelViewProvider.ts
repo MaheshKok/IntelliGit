@@ -1076,7 +1076,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                     .getConfiguration("intelligit")
                     .get<boolean>("clearLastCommit", true),
             gitOps: runtime.gitOps,
-            files: () => runtime.files,
+            files: () => ({ files: runtime.files, epoch: runtime.filesEpoch }),
             post: (message) => this.postToWebview(message),
             actions: this.actionDepsForRuntime(runtime),
             runCommit: async (operation) => {
@@ -1489,6 +1489,10 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             ).catch(() => {});
         }
         try {
+            // From the store: the webview may ask for the changelists, which makes the host, later.
+            const epoch = ChangelistStore.forStorage(this.workspaceState).observerEpoch(
+                runtime.repository.root,
+            );
             const status = await runtime.gitOps.getStatus({
                 includeIgnored: runtime.showIgnoredFiles,
                 withStats: "lazy",
@@ -1543,9 +1547,10 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             if (refreshRequestId === runtime.dataRefreshSeq) {
                 runtime.folderIconsByName = folderIconsByName;
                 runtime.files = runtime.fileStats.reset(files, statsBasis);
+                runtime.filesEpoch = epoch;
                 void this.changeWorkflows
                     .get(runtime.repository.root)
-                    ?.reconcile(files)
+                    ?.reconcile(files, epoch)
                     .catch((error: unknown) => {
                         this.postToWebview({
                             type: "error",

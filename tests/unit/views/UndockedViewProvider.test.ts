@@ -49,7 +49,7 @@ import { createCommitInfoVscodeDouble } from "../../visual/recorder/commitInfoVs
 // the `vi.mock` call it feeds.
 vi.mock("vscode", () => createCommitInfoVscodeDouble());
 
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -375,6 +375,82 @@ describe("UndockedViewProvider commit-detail re-post on webview reload", () => {
         },
     );
 });
+
+it.each(["before", "while", "again after"])(
+    "reads the files again when its refresh began before a targeted operation ended, with changelists loaded %s that (#598)",
+    async (loaded) => {
+        const parentDir = await mkdtemp(path.join(tmpdir(), "intelligit-undocked-late-"));
+        resetCreatedWebviewPanelsForTests();
+        resetFakeWorkspaceConfigurationForTests();
+        setFakeWorkspaceConfiguration(buildUndockedWorkspaceConfiguration());
+        try {
+            const { root, env } = await seedFixtureTemplate(path.join(parentDir, "repo"), {
+                homeParent: parentDir,
+            });
+            const gitOps = new GitOps(new GitExecutor(root, undefined, toGitEnvironment(env)));
+            const args = [...buildUndockedProviderConstructorArguments({ repoRoot: root, gitOps })];
+            args[4] = createRecordingWorkspaceState().state;
+            const provider = createTestUndockedViewProvider(...args);
+            const panel = openTestPanel(provider);
+            const host = provider as unknown as {
+                refreshCommitPanelData(silent: boolean): Promise<void>;
+                changeWorkflow(root: string): { settled(): Promise<void> };
+            };
+            const load = async () => {
+                await panel.receiveMessage({ type: "loadChangelists", repositoryRoot: root });
+                await host.changeWorkflow(root).settled();
+            };
+            const store = ChangelistStore.forStorage(args[4]);
+            if (loaded !== "while") await load();
+            else await store.connect(root, path.join(root, ".git"));
+            const known = Object.keys(store.get(root).files);
+
+            const read = GitOps.prototype.getStatus;
+            const answer = Promise.withResolvers<void>();
+            const begun = Promise.withResolvers<void>();
+            vi.spyOn(GitOps.prototype, "getStatus").mockImplementationOnce(async function (
+                this: GitOps,
+                options,
+            ) {
+                const files = await read.call(this, options);
+                begun.resolve();
+                await answer.promise;
+                return files;
+            });
+            const refresh = host.refreshCommitPanelData(true);
+            await begun.promise;
+            if (loaded === "again after") {
+                answer.resolve();
+                await refresh;
+                await host.changeWorkflow(root).settled();
+            }
+            await writeFile(path.join(root, "late.txt"), "late\n");
+            (await store.holdObservers(root))();
+            if (loaded === "while") await load();
+            else await store.reconcileFiles(root, [...known, "late.txt"]);
+            expect(store.get(root).files, "control").toHaveProperty(["late.txt"]);
+            const reconciled = vi.spyOn(store, "reconcileFiles");
+            if (loaded === "again after") await load();
+            answer.resolve();
+            await refresh;
+
+            await vi.waitFor(() =>
+                expect(reconciled.mock.settledResults.map(({ type }) => type)).toContain(
+                    "fulfilled",
+                ),
+            );
+            expect(store.get(root).files, "the old refresh forgot the file").toHaveProperty([
+                "late.txt",
+            ]);
+            provider.dispose();
+        } finally {
+            vi.restoreAllMocks();
+            resetCreatedWebviewPanelsForTests();
+            resetFakeWorkspaceConfigurationForTests();
+            await removeScratchDirectories(parentDir);
+        }
+    },
+);
 
 describe("UndockedViewProvider CI column flag", () => {
     it("the Git Log host posts the CI column as off while the Checks tab switch is off", async () => {

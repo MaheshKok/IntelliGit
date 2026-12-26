@@ -314,6 +314,8 @@ export class UndockedViewProvider {
     private themeChangeDisposables: vscode.Disposable[] = [];
     // Commit-panel state
     private files: WorkingFile[] = [];
+    /** The changelist store's epoch from before `files` were read. */
+    private filesEpoch = 0;
     private stashes: StashEntry[] = [];
     private selectedStashIndex: number | null = null;
     private stashFiles: WorkingFile[] = [];
@@ -1815,7 +1817,7 @@ export class UndockedViewProvider {
                     .getConfiguration("intelligit")
                     .get<boolean>("clearLastCommit", true),
             gitOps,
-            files: () => (current() ? this.files : []),
+            files: () => ({ files: current() ? this.files : [], epoch: this.filesEpoch }),
             post: (message) => this.postToWebview(message),
             actions: {
                 gitOps,
@@ -2222,6 +2224,10 @@ export class UndockedViewProvider {
             // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/async-defer-await
             await this.iconTheme.initIconThemeData();
             if (!canUpdate()) return;
+            // From the store: the webview may ask for the changelists, which makes the host, later.
+            const epoch = ChangelistStore.forStorage(this.workspaceState).observerEpoch(
+                repositoryRoot,
+            );
             // The post-await root guard prevents stale refresh data from being published.
             // react-doctor-disable-next-line react-doctor/async-defer-await
             const status = await rootGitOps.getStatus({
@@ -2280,9 +2286,10 @@ export class UndockedViewProvider {
             ]);
             if (!canUpdate()) return;
             this.files = this.fileStats.reset(files, statsBasis);
+            this.filesEpoch = epoch;
             void this.changeWorkflows
                 .get(repositoryRoot)
-                ?.reconcile(files)
+                ?.reconcile(files, epoch)
                 .catch((error: unknown) => {
                     // The tab may show another repository by now; coming back reconciles again.
                     if (repositoryRoot !== this.selectedRepositoryRoot) return;

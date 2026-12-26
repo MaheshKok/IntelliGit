@@ -19,6 +19,8 @@ export class CommitPanelRepositoryRuntime {
     readonly gitOps: GitOps;
     readonly fileStats = new WorkingFileStatsLoader();
     files: WorkingFile[] = [];
+    /** The changelist store's epoch from before `files` were read. */
+    filesEpoch = 0;
     stashes: StashEntry[] = [];
     selectedStashIndex: number | null = null;
     stashFiles: WorkingFile[] = [];
