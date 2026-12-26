@@ -3963,48 +3963,68 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             );
         });
 
-        it("says nothing when another repository became active while the worktrees were read", async () => {
-            const { mine, theirs } = twins();
-            vi.spyOn(console, "error").mockImplementation(() => undefined);
-            const worktrees = holdNextWorktreeRead();
-            const started = errorOf(start(mine, theirs));
-            await worktrees.held;
-            const views = await open();
-            // The switch's read waits; the next read of `theirs`, the start's, fails.
-            let reads = 0;
-            let releaseSwitch = (): void => undefined;
-            const switchReleased = new Promise<void>((resolve) => (releaseSwitch = resolve));
-            let switchCaught = (): void => undefined;
-            const switchHeld = new Promise<void>((resolve) => (switchCaught = resolve));
-            vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (
-                this: GitOps,
-            ) {
-                const root = await this.getRepositoryRoot();
-                if (!areSameRepositoryRoot(root, theirs)) return readBranches.call(this);
-                reads++;
-                if (reads === 2) throw cannotRead(theirs);
-                const branches = await readBranches.call(this);
-                if (reads === 1) {
-                    switchCaught();
-                    await switchReleased;
-                }
-                return branches;
-            });
-            await focusFileOf(theirs);
-            await switchHeld;
-            worktrees.release();
+        it.each(["works", "fails"])(
+            "when another repository became active while the worktrees were read, and the start's read then %s",
+            async (then) => {
+                const { mine, theirs } = twins();
+                vi.spyOn(console, "error").mockImplementation(() => undefined);
+                const shown = vi.spyOn(CommitGraphViewProvider.prototype, "setBranches");
+                const worktrees = holdNextWorktreeRead();
+                const started = errorOf(start(mine, theirs));
+                await worktrees.held;
+                const views = await open();
+                // The switch's read waits; the next read of `theirs` is the start's.
+                let reads = 0;
+                let releaseSwitch = (): void => undefined;
+                const switchReleased = new Promise<void>((resolve) => (releaseSwitch = resolve));
+                let switchCaught = (): void => undefined;
+                const switchHeld = new Promise<void>((resolve) => (switchCaught = resolve));
+                vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (
+                    this: GitOps,
+                ) {
+                    const root = await this.getRepositoryRoot();
+                    if (!areSameRepositoryRoot(root, theirs)) return readBranches.call(this);
+                    const read = ++reads;
+                    if (read === 2 && then === "fails") throw cannotRead(theirs);
+                    const branches = await readBranches.call(this);
+                    if (read === 1) {
+                        switchCaught();
+                        await switchReleased;
+                    }
+                    return branches;
+                });
+                await focusFileOf(theirs);
+                await switchHeld;
+                worktrees.release();
 
-            expect.soft(await started, "the start failed").toBeUndefined();
-            expect(console.error, "control: the start read after the switch").toHaveBeenCalledWith(
-                "Initial branches refresh failed:",
-                cannotRead(theirs),
-            );
-            expect.soft(told(), "the start read for a repository it no longer shows").toEqual([]);
-            releaseSwitch();
-            await untilCommitsOf(views.slice(0, 2), theirs);
-            await untilFilled(views);
-            expect.soft(told()).toEqual([]);
-        });
+                expect.soft(await started, "the start failed").toBeUndefined();
+                if (then === "fails")
+                    expect(console.error, "control: the start read theirs").toHaveBeenCalledWith(
+                        "Initial branches refresh failed:",
+                        cannotRead(theirs),
+                    );
+                else expect(reads, "control: the start read theirs").toBeGreaterThanOrEqual(2);
+                expect
+                    .soft(told(), "the start read for a repository it no longer shows")
+                    .toEqual([]);
+                const mixed = shown.mock.calls.filter(
+                    ([branches, worktreesShown, repoKey]) =>
+                        areSameRepositoryRoot(String(repoKey), theirs) &&
+                        (worktreesShown.some(({ path: shownPath }) =>
+                            areSameRepositoryRoot(shownPath, mine),
+                        ) ||
+                            branches.some(
+                                ({ worktreePath }) =>
+                                    !!worktreePath && areSameRepositoryRoot(worktreePath, mine),
+                            )),
+                );
+                expect.soft(mixed, "branches of theirs with the worktrees of mine").toEqual([]);
+                releaseSwitch();
+                await untilCommitsOf(views.slice(0, 2), theirs);
+                await untilFilled(views);
+                expect.soft(told()).toEqual([]);
+            },
+        );
 
         it("a command that was still looking for repositories gets the error of the start", async () => {
             const { mine } = twins();
