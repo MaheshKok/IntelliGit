@@ -50,8 +50,10 @@ describe("realSpelling", () => {
     });
 
     it("follows the deepest opened folder", () => {
-        rememberRealSpelling(path.resolve("/deep/link"), path.resolve("/deep/real"));
+        // The deepest folder goes in second, so taking the first or the last match fails here.
+        rememberRealSpelling(path.resolve("/deep"), path.resolve("/top"));
         rememberRealSpelling(path.resolve("/deep/link/inner"), path.resolve("/elsewhere"));
+        rememberRealSpelling(path.resolve("/deep/link"), path.resolve("/deep/real"));
         expect(realSpelling(path.resolve("/deep/link/inner/a.ts"))).toBe(
             path.resolve("/elsewhere/a.ts"),
         );
