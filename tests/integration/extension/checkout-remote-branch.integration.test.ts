@@ -4107,6 +4107,100 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
                 { timeout: LONGEST_WAIT_MS },
             );
         });
+
+        /** The views the onboarding hands over to the repository once there is one. */
+        const ONBOARDING_VIEWS = [
+            "intelligit.commitGraph",
+            "intelligit.sidebarGraph",
+            "intelligit.commitPanel",
+        ];
+
+        /**
+         * Shows the view `viewId` like VS Code does. Once closed, as by its menu's Hide, it fires
+         * `onDidDispose` and then throws on use, as VS Code's own view does.
+         */
+        function shown(viewId: string): { close(): void; html: string[] } {
+            const html: string[] = [];
+            const closing = new Set<() => void>();
+            const on = () => ({ dispose: () => undefined });
+            let closed = false;
+            const check = () => {
+                if (closed) throw new Error("Webview is disposed");
+            };
+            const webview = {
+                asWebviewUri: (uri: unknown) => uri,
+                onDidReceiveMessage: on,
+                postMessage: async () => !closed,
+                set options(_: unknown) {
+                    check();
+                },
+                set html(value: string) {
+                    check();
+                    html.push(value);
+                },
+            };
+            host.views.get(viewId)?.resolveWebviewView(
+                {
+                    visible: true,
+                    onDidDispose: (listener: () => void) => {
+                        closing.add(listener);
+                        return { dispose: () => closing.delete(listener) };
+                    },
+                    onDidChangeVisibility: on,
+                    webview,
+                    set description(_: string) {
+                        check();
+                    },
+                    set title(_: string) {
+                        check();
+                    },
+                },
+                {},
+                {},
+            );
+            return {
+                html,
+                close: () => {
+                    closed = true;
+                    for (const listener of [...closing]) listener();
+                },
+            };
+        }
+
+        it.each(ONBOARDING_VIEWS)(
+            "starts when the onboarding view %s was closed",
+            async (viewId) => {
+                const { mine } = twins();
+                await startBefore(mine);
+                shown(viewId).close();
+
+                const error = await selectWith(host.commands.get("intelligit.selectRepository"));
+                expect.soft(error, "the start failed").toBeUndefined();
+                expect.soft(host.commands.has("intelligit.refresh"), "refresh is there").toBe(true);
+            },
+        );
+
+        // VS Code shows a view again in a new object; which arrives first is not promised.
+        it.each(
+            ONBOARDING_VIEWS.flatMap((viewId) => ["before", "after"].map((when) => [viewId, when])),
+        )("takes over %s shown again, closed %s it was shown again", async (viewId, when) => {
+            const { mine } = twins();
+            await startBefore(mine);
+            const first = shown(viewId);
+            if (when === "before") first.close();
+            const again = shown(viewId);
+            if (when === "after") first.close();
+            const onboarding = again.html.length;
+
+            const error = await selectWith(host.commands.get("intelligit.selectRepository"));
+            expect.soft(error, "the start failed").toBeUndefined();
+            expect(again.html.length, "the repository renders the view").toBeGreaterThan(
+                onboarding,
+            );
+            expect(again.html.at(-1), "no onboarding page is left").not.toContain(
+                "onboarding-shell",
+            );
+        });
     });
 });
 
