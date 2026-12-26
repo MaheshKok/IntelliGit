@@ -1438,10 +1438,8 @@ describe("A docked action after another repository became active (#544)", () => 
         ]);
 
     it("drops a click on a commit of the rows still shown, and says nothing (#605)", async () => {
-        const { mine, theirs, views } = await viewsOnMine(
-            "intelligit.commitGraph",
-            "intelligit.sidebarGraph",
-        );
+        const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
+        const { mine, theirs, views } = await viewsOnMine(...ids);
         const hash = ownCommit(mine);
         const release = await focusWithoutRows(theirs);
         const from = views.map((view) => view.rows.length);
@@ -1454,25 +1452,28 @@ describe("A docked action after another repository became active (#544)", () => 
             notices: host.notices.filter((notice) => notice.includes("Failed to load commit")),
         }).toEqual({ details: [[], []], notices: [] });
 
-        // Control: once the rows of the other repository are there, a click on them shows details.
-        await vi.waitFor(
-            () =>
-                expect(
-                    areSameRepositoryRoot(String(newest(views[0], "loadCommits")?.repoKey), theirs),
-                ).toBe(true),
-            { timeout: LONGEST_WAIT_MS },
-        );
-        const other = git(theirs, "rev-parse", "main");
-        const later = views.map((view) => view.rows.length);
-        await selectRow(views[0], other);
-        await vi.waitFor(
-            () =>
-                expect(detailsSince(views, later), "a click in the rows shown").toEqual([
-                    [other],
-                    [other],
-                ]),
-            { timeout: LONGEST_WAIT_MS },
-        );
+        // Control: once the rows of the other repository are there, a click on them in either
+        // graph shows details.
+        for (const [index, view] of views.entries()) {
+            await vi.waitFor(
+                () =>
+                    expect(
+                        areSameRepositoryRoot(String(newest(view, "loadCommits")?.repoKey), theirs),
+                    ).toBe(true),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            const other = git(theirs, "rev-parse", `main~${index}`);
+            const later = views.map((shown) => shown.rows.length);
+            await selectRow(view, other);
+            await vi.waitFor(
+                () =>
+                    expect(
+                        detailsSince(views, later),
+                        `a click in the rows ${ids[index]} shows`,
+                    ).toEqual([[other], [other]]),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        }
     });
 
     // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
