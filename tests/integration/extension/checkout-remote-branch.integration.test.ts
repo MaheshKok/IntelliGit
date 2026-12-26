@@ -4201,6 +4201,23 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
                 "onboarding-shell",
             );
         });
+
+        it.each(ONBOARDING_VIEWS)(
+            "shows the repository in %s when it is shown again after the start",
+            async (viewId) => {
+                const { mine } = twins();
+                await startBefore(mine);
+                shown(viewId).close();
+
+                const error = await selectWith(host.commands.get("intelligit.selectRepository"));
+                expect.soft(error, "the start failed").toBeUndefined();
+                const again = shown(viewId);
+                expect(again.html, "the view is rendered").not.toEqual([]);
+                expect(again.html.at(-1), "the repository renders it").not.toContain(
+                    "onboarding-shell",
+                );
+            },
+        );
     });
 });
 
