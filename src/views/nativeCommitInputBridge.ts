@@ -23,6 +23,7 @@ export interface VsCodeGitApi {
 
 /** Git repository handle exposing the native Source Control input box. */
 export interface VsCodeGitRepository {
+    /** Keeps the name of a folder opened through a link; IntelliGit's own roots are real paths. */
     rootUri: vscode.Uri;
     inputBox: { value: string };
     onDidChangeState?: (listener: () => unknown) => vscode.Disposable;
@@ -41,10 +42,9 @@ const sharedRecords = new Map<string, SharedNativeCommitInputRecord>();
  * Normalize repository roots for identity comparisons.
  *
  * VS Code Git roots and IntelliGit roots can differ in resolution, separator, or case on Windows.
- * VS Code Git also keeps the spelling of a folder opened through a link.
  */
 export function normalizedPath(value: string): string {
-    const normalized = realSpelling(path.resolve(value));
+    const normalized = path.resolve(value);
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
@@ -132,7 +132,7 @@ export class NativeCommitInputBridge {
 
     private tickRoot(root: string): void {
         const repository = this.api?.repositories.find(
-            (candidate) => normalizedPath(candidate.rootUri.fsPath) === root,
+            (candidate) => normalizedPath(realSpelling(candidate.rootUri.fsPath)) === root,
         );
         if (!repository) return;
 
@@ -251,7 +251,7 @@ export class NativeCommitInputBridge {
 
         try {
             const repository = this.api?.repositories.find(
-                (candidate) => normalizedPath(candidate.rootUri.fsPath) === key,
+                (candidate) => normalizedPath(realSpelling(candidate.rootUri.fsPath)) === key,
             );
             if (!repository || !record || record.base === undefined) {
                 const placeholder = record ?? { pending: false };

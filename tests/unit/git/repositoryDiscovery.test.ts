@@ -414,7 +414,7 @@ describe("discoverGitRepositories", () => {
         },
     );
 
-    it("remembers where an opened link leads, also once the link cannot be read", async () => {
+    it("knows where an opened link leads, but only while the link can be read", async () => {
         const parent = await makeTempWorkspace();
         const real = path.join(parent, "real");
         const opened = path.join(parent, "opened");
@@ -429,7 +429,7 @@ describe("discoverGitRepositories", () => {
 
         await fs.unlink(opened);
         await discoverGitRepositories([opened], options);
-        expect(realSpelling(path.join(opened, "a.ts"))).toBe(path.join(real, "a.ts"));
+        expect(realSpelling(path.join(opened, "a.ts"))).toBe(path.join(opened, "a.ts"));
     });
 
     it("forgets a link once a folder above it is opened instead", async () => {

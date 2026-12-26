@@ -11,6 +11,7 @@ import { CommitPanelViewProvider } from "./CommitPanelViewProvider";
 import { MergeConflictsTreeProvider } from "./MergeConflictsTreeProvider";
 import type { UndockedViewProvider } from "./UndockedViewProvider";
 import type { WorktreeService } from "../services/worktreeService";
+import { realSpelling } from "../utils/repositoryRoot";
 import {
     normalizedPath,
     type VsCodeGitExtension,
@@ -278,7 +279,10 @@ export class RefreshService implements vscode.Disposable {
 
     /** Check whether a VS Code Git repository matches this service's repository root. */
     private isActiveRepository(repository: VsCodeGitRepository): boolean {
-        return normalizedPath(repository.rootUri.fsPath) === normalizedPath(this.repoRoot);
+        return (
+            normalizedPath(realSpelling(repository.rootUri.fsPath)) ===
+            normalizedPath(this.repoRoot)
+        );
     }
 
     /** Route refresh events through one light/full coalescing policy. */
