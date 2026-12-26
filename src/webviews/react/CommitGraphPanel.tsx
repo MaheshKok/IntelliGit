@@ -29,10 +29,11 @@ import type {
     WorktreeAction,
 } from "../protocol/commitGraphTypes";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
-import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
+import type { CommitCompareView } from "../protocol/commitCompare";
 import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
 import { isAppliedSearchText } from "./commit-list/logFilterModel";
 import type { VsCodeApi } from "./shared/vscodeApi";
+import type { CommitCompareFilesRequest } from "../protocol/commitCompare";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
 import { findCiBreakHandler } from "./commit-info/checks/ciBisect";
