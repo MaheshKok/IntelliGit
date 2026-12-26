@@ -47,6 +47,11 @@ interface NativeCommitGraphState {
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
+    /**
+     * The repository of the rows shown, from the last replacing page; the list hands it back with a
+     * click from a menu, as it stood when that menu opened.
+     */
+    repoKey?: string;
 }
 
 type NativeCommitGraphAction =
@@ -57,6 +62,7 @@ type NativeCommitGraphAction =
           hasMore: boolean;
           selectedHash: string | null;
           unpushedHashes?: string[];
+          repoKey?: string;
       }
     | { type: "setSelectedBranch"; branch: string | null }
     | {
@@ -96,6 +102,12 @@ function nativeCommitGraphReducer(
                 selectedHash: action.selectedHash,
                 hasMore: action.hasMore,
                 unpushedHashes: new Set(action.unpushedHashes ?? []),
+                repoKey: action.append ? state.repoKey : action.repoKey,
+                // The list asks for the badges of its visible commits with every new page.
+                commitChecks:
+                    action.append || action.repoKey === state.repoKey
+                        ? state.commitChecks
+                        : new Map<string, CommitChecksValue>(),
             };
         case "setSelectedBranch":
             return { ...state, selectedBranch: action.branch };
@@ -155,6 +167,7 @@ export function NativeCommitGraph({
         commitChecks,
         commitChecksEnabled,
         showCiColumn,
+        repoKey,
     } = state;
     const [isViewVisible, setIsViewVisible] = useState(true);
     const [rebaseDialog, setRebaseDialog] = useState<RebaseDialogMessage | null>(null);
@@ -164,9 +177,6 @@ export function NativeCommitGraph({
     const selectFirstOnNextLoadRef = useRef(false);
     /** The repository the selected commit was chosen in. */
     const selectionRepoKeyRef = useRef<string | undefined>(undefined);
-    // The repository of the rows shown, from the last replacing page; the list hands it back with
-    // a click from a menu, as it stood when that menu opened.
-    const [repoKey, setRepoKey] = useState<string | undefined>(undefined);
     useLayoutEffect(() => {
         selectedHashRef.current = selectedHash;
     }, [selectedHash]);
@@ -211,7 +221,6 @@ export function NativeCommitGraph({
                     if (!data.append) {
                         selectFirstOnNextLoadRef.current = false;
                         selectionRepoKeyRef.current = data.repoKey;
-                        setRepoKey(data.repoKey);
                     }
                     selectedHashRef.current = nextSelectedHash;
                     dispatch({
@@ -221,6 +230,7 @@ export function NativeCommitGraph({
                         hasMore: data.hasMore,
                         selectedHash: nextSelectedHash,
                         unpushedHashes: data.unpushedHashes,
+                        repoKey: data.repoKey,
                     });
                     if (
                         !data.append &&

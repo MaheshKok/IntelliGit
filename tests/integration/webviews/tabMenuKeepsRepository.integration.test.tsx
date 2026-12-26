@@ -226,3 +226,21 @@ describe("An open menu of the tab (#544)", () => {
         expect(actions(), "a menu opened on a row of A acts after the switch").toEqual([]);
     });
 });
+
+it("the CI badge of the tab does not outlive a change of repository (#558)", async () => {
+    const title = () =>
+        document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${HASH}"]`)?.title;
+    const summary = "CI of /A";
+    receive({
+        type: "setCommitChecks",
+        snapshot: { hash: HASH, state: "success", summary, items: [] },
+    });
+    receive(COMMITS);
+    await flush();
+    expect(title(), "control: a refresh of A keeps it").toBe(summary);
+    showRepositories("/B");
+    showBranches();
+    receive(COMMITS);
+    await flush();
+    expect(title()).toBe("Commit Checks");
+});

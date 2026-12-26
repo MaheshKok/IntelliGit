@@ -140,7 +140,10 @@ function scroller(text: string, selector: string): HTMLElement {
     return row(text, selector).closest<HTMLElement>('[style*="overflow: auto"]')!;
 }
 
-async function show(view: "CommitGraphPanel" | "NativeCommitGraph"): Promise<void> {
+async function show(
+    view: "CommitGraphPanel" | "NativeCommitGraph",
+    withPage = true,
+): Promise<void> {
     vi.resetModules();
     document.body.innerHTML = '<div id="root"></div>';
     const vscode = { postMessage, getState: () => ({}), setState: vi.fn() };
@@ -163,9 +166,11 @@ async function show(view: "CommitGraphPanel" | "NativeCommitGraph"): Promise<voi
         );
     });
     await flush();
-    showBranches("/A");
-    showCommits({ repoKey: "/A" });
-    await flush();
+    if (withPage) {
+        showBranches("/A");
+        showCommits({ repoKey: "/A" });
+        await flush();
+    }
     postMessage.mockClear();
 }
 
@@ -498,6 +503,122 @@ describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
             openMenu("a commit", COMMIT_ROW);
             pick("Copy Revision Number");
             expect(named("commitAction"), "a menu opened on a row of B").toEqual(["/B"]);
+        });
+    },
+);
+
+describe.each(["CommitGraphPanel", "NativeCommitGraph"] as const)(
+    "The CI badges of %s belong to the repository of the rows (#558)",
+    (view) => {
+        const NO_RESULT = "Commit Checks";
+        const badge = () =>
+            document.querySelector<HTMLElement>(`[data-testid="commit-checks-button-${HASH}"]`);
+
+        /** Answers as the host does: only the commits of the latest request. */
+        async function answer(repo: string): Promise<void> {
+            const asked = postMessage.mock.calls
+                .map(([message]) => message)
+                .findLast((message) => message.type === "requestVisibleCommitChecks");
+            for (const hash of asked?.hashes ?? [])
+                receive({
+                    type: "setCommitChecks",
+                    snapshot: {
+                        hash,
+                        state: "success",
+                        summary: `CI of ${repo}`,
+                        items: [
+                            {
+                                id: "1",
+                                name: "build",
+                                state: "success",
+                                url: `https://ci.example${repo}`,
+                            },
+                        ],
+                    },
+                });
+            await flush();
+        }
+
+        async function showPage(...page: Parameters<typeof showCommits>): Promise<void> {
+            postMessage.mockClear();
+            showCommits(...page);
+            await flush();
+        }
+
+        async function showEmptyPage(repoKey: string): Promise<void> {
+            const page = { append: false, hasMore: false, commits: [], unpushedHashes: [] };
+            receive({ type: "loadCommits", ...page, repoKey });
+            await flush();
+        }
+
+        /** Opens the badge, clicks its check and returns the pages that were opened. */
+        function openedPages(): unknown[] {
+            act(() => badge()?.click());
+            const panel = document.querySelector('[data-testid="commit-checks-popover"]');
+            for (const button of panel?.querySelectorAll<HTMLElement>("button, a") ?? [])
+                if (button.textContent?.includes("build")) act(() => button.click());
+            act(() => badge()?.click());
+            return postMessage.mock.calls
+                .map(([message]) => message)
+                .filter((message) => message.type === "openCommitCheckUrl")
+                .map((message) => message.url);
+        }
+
+        beforeEach(async () => {
+            await show(view, false);
+            await showPage({ repoKey: "/A" });
+            expect(badge()?.title, "the first page, before the answer").toBe(NO_RESULT);
+            await answer("/A");
+            expect(badge()?.title, "the first page, answered").toBe("CI of /A");
+        });
+
+        it("a switch: no badge shows or opens A's result, and B's arrives", async () => {
+            await showPage({ repoKey: "/B" });
+            const shown = { title: badge()?.title, pages: openedPages() };
+            expect(shown, "before B's answer").toEqual({ title: NO_RESULT, pages: [] });
+            await answer("/B");
+            expect(badge()?.title).toBe("CI of /B");
+            expect(openedPages()).toEqual(["https://ci.example/B"]);
+        });
+
+        it("a refresh, a filter and more commits of the same repository keep them", async () => {
+            await showPage({ repoKey: "/A" });
+            expect(badge()?.title, "refresh").toBe("CI of /A");
+            expect(openedPages()).toEqual(["https://ci.example/A"]);
+            receive({ type: "setFilterText", text: "commit" });
+            await showPage({ repoKey: "/A" }, HASH, PARENT);
+            expect(badge()?.title, "filter").toBe("CI of /A");
+            // The host names no repository on an appended page.
+            await showPage({ append: true }, "b".repeat(40));
+            expect(badge()?.title, "more commits").toBe("CI of /A");
+            await showPage({ repoKey: "/A" });
+            expect(badge()?.title, "a refresh after more commits").toBe("CI of /A");
+        });
+
+        it("A, B and back to A: no result of B, and A's is asked for again", async () => {
+            await showPage({ repoKey: "/B" });
+            await answer("/B");
+            await showPage({ repoKey: "/A" });
+            expect(badge()?.title, "back in A").toBe(NO_RESULT);
+            await answer("/A");
+            expect(badge()?.title).toBe("CI of /A");
+        });
+
+        it("B could not be read at first: its later page shows nothing of A", async () => {
+            await showEmptyPage("/B");
+            expect(badge(), "the empty page").toBeNull();
+            await showPage({ repoKey: "/B" });
+            expect(badge()?.title, "B's first rows").toBe(NO_RESULT);
+            await answer("/B");
+            expect(badge()?.title).toBe("CI of /B");
+        });
+
+        it("a page without a name is not A's; the next one without a name keeps its own", async () => {
+            await showPage({});
+            expect(badge()?.title, "after A").toBe(NO_RESULT);
+            await answer("/unnamed");
+            await showPage({});
+            expect(badge()?.title, "a refresh without a name").toBe("CI of /unnamed");
         });
     },
 );
