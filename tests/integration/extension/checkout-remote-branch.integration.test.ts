@@ -3931,11 +3931,14 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
             onTestFinished(() => {
                 Object.assign(vscode.window, { activeTextEditor: undefined });
             });
-            const read = failBranches([theirs]);
+            failBranches([theirs]);
 
             expect.soft(await errorOf(start(mine, theirs)), "the start failed").toBeUndefined();
-            expect(read, "control: the switch read it").toHaveBeenCalled();
-            // The commit panel reads the branches too, so only this line proves the start's read.
+            // The commit panel reads the branches too, so only these lines prove whose read failed.
+            expect(console.error, "control: the switch read it").toHaveBeenCalledWith(
+                "[IntelliGit] Failed to read the selected repository:",
+                cannotRead(theirs),
+            );
             expect(console.error, "control: the start read it").toHaveBeenCalledWith(
                 "Initial branches refresh failed:",
                 cannotRead(theirs),

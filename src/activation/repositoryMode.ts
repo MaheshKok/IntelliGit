@@ -1846,8 +1846,8 @@ export async function activateRepositoryMode(
     registerRefreshServiceWatchers();
 
     /**
-     * The first read. When Git cannot list the branches, the start goes on: a later refresh reads
-     * again. Any other error still ends the start.
+     * The first read. When Git cannot list the worktrees or the branches, the start goes on: a
+     * later refresh reads again. Any other error still ends the start.
      */
     const readFirstLists = async (): Promise<void> => {
         const initialReadSeq = repositoryChangeSeq;
