@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "Ветка или цель отправки изменились после того, как диалог их прочитал. Проверьте коммиты и отправьте снова.",
     "Force push {branch} to {target}?": "Принудительно отправить {branch} в {target}?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} будет установлена на {commit} с --force-with-lease. Git отклонит отправку, если {target} уже не указывает на {lease}, коммит, прочитанный IntelliGit; иначе коммиты в ней, которых нет в {branch}, будут отброшены.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} изменилась на сервере после того, как IntelliGit её прочитал, поэтому принудительная отправка не выполнена. Сначала получите и проверьте новые коммиты."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} изменилась на сервере после того, как IntelliGit её прочитал, поэтому принудительная отправка не выполнена. Сначала получите и проверьте новые коммиты.",
+    "Searching history…": "Поиск по истории…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "История выделенных строк слишком велика, чтобы загрузить её полностью. Выделите меньше строк.",
+    "History search cancelled.": "Поиск по истории отменён.",
+    "No history found.": "История не найдена.",
+    "Lines {start}–{end}": "Строки {start}–{end}",
+    "Changed files": "Изменённые файлы",
+    "No changes in this folder.": "В этой папке нет изменений.",
+    "Select lines in a local file to show their Git history.": "Выделите строки в локальном файле, чтобы просмотреть их историю Git.",
+    "The selected lines are not committed yet, so they have no history.": "Выделенные строки ещё не зафиксированы, поэтому у них нет истории.",
+    "This file has unsaved changes. History uses the saved file.": "В этом файле есть несохранённые изменения. История использует сохранённый файл.",
+    "This file is not committed yet, so it has no history.": "Этот файл ещё не зафиксирован, поэтому у него нет истории.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Локальные изменения сместили выделенные строки. История отслеживает строки {start}–{end} последнего коммита.",
+    "Select a local folder to show Git history.": "Выберите локальную папку для просмотра истории Git.",
+    "The selected folder is outside its Git repository.": "Выбранная папка находится вне своего репозитория Git."
 }

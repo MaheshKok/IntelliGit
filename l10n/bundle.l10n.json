@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "The branch or its push target changed since the dialog read them. Review the commits and push again.",
     "Force push {branch} to {target}?": "Force push {branch} to {target}?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
+    "Searching history…": "Searching history…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "The history of the selected lines is too large to load completely. Select fewer lines.",
+    "History search cancelled.": "History search cancelled.",
+    "No history found.": "No history found.",
+    "Lines {start}–{end}": "Lines {start}–{end}",
+    "Changed files": "Changed files",
+    "No changes in this folder.": "No changes in this folder.",
+    "Select lines in a local file to show their Git history.": "Select lines in a local file to show their Git history.",
+    "The selected lines are not committed yet, so they have no history.": "The selected lines are not committed yet, so they have no history.",
+    "This file has unsaved changes. History uses the saved file.": "This file has unsaved changes. History uses the saved file.",
+    "This file is not committed yet, so it has no history.": "This file is not committed yet, so it has no history.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+    "Select a local folder to show Git history.": "Select a local folder to show Git history.",
+    "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository."
 }

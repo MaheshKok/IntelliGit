@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "La branche ou sa cible de poussée a changé depuis que la boîte de dialogue les a lues. Vérifiez les commits et poussez à nouveau.",
     "Force push {branch} to {target}?": "Forcer la poussée de {branch} vers {target} ?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} sera placé sur {commit} avec --force-with-lease. Git refuse la poussée si {target} n'est plus sur {lease}, le commit lu par IntelliGit ; sinon, les commits qu'il contient et que {branch} ne contient pas sont abandonnés.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} a changé sur le serveur depuis qu'IntelliGit l'a lu ; la poussée forcée n'a donc pas eu lieu. Récupérez et vérifiez d'abord les nouveaux commits."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} a changé sur le serveur depuis qu'IntelliGit l'a lu ; la poussée forcée n'a donc pas eu lieu. Récupérez et vérifiez d'abord les nouveaux commits.",
+    "Searching history…": "Recherche dans l’historique…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "L’historique des lignes sélectionnées est trop volumineux pour être chargé entièrement. Sélectionnez moins de lignes.",
+    "History search cancelled.": "Recherche dans l’historique annulée.",
+    "No history found.": "Aucun historique trouvé.",
+    "Lines {start}–{end}": "Lignes {start}–{end}",
+    "Changed files": "Fichiers modifiés",
+    "No changes in this folder.": "Aucune modification dans ce dossier.",
+    "Select lines in a local file to show their Git history.": "Sélectionnez des lignes dans un fichier local pour afficher leur historique Git.",
+    "The selected lines are not committed yet, so they have no history.": "Les lignes sélectionnées ne sont pas encore validées et n’ont donc pas d’historique.",
+    "This file has unsaved changes. History uses the saved file.": "Ce fichier contient des modifications non enregistrées. L’historique utilise le fichier enregistré.",
+    "This file is not committed yet, so it has no history.": "Ce fichier n’est pas encore validé et n’a donc pas d’historique.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Des modifications locales ont déplacé les lignes sélectionnées. L’historique suit les lignes {start}–{end} du dernier commit.",
+    "Select a local folder to show Git history.": "Sélectionnez un dossier local pour afficher son historique Git.",
+    "The selected folder is outside its Git repository.": "Le dossier sélectionné se trouve hors de son dépôt Git."
 }

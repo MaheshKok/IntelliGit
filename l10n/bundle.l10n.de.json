@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "Der Branch oder sein Push-Ziel hat sich geändert, seit der Dialog sie gelesen hat. Prüfen Sie die Commits und pushen Sie erneut.",
     "Force push {branch} to {target}?": "{branch} per Force-Push nach {target} übertragen?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} wird mit --force-with-lease auf {commit} gesetzt. Git lehnt den Push ab, wenn {target} nicht mehr auf {lease} steht, dem Commit, den IntelliGit gelesen hat; andernfalls werden Commits darauf verworfen, die {branch} nicht enthält.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} hat sich auf dem Server geändert, seit IntelliGit es gelesen hat, daher wurde kein Force-Push ausgeführt. Rufen Sie die neuen Commits zuerst ab und prüfen Sie sie."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} hat sich auf dem Server geändert, seit IntelliGit es gelesen hat, daher wurde kein Force-Push ausgeführt. Rufen Sie die neuen Commits zuerst ab und prüfen Sie sie.",
+    "Searching history…": "Verlauf wird durchsucht…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "Der Verlauf der ausgewählten Zeilen ist zu groß, um vollständig geladen zu werden. Wählen Sie weniger Zeilen aus.",
+    "History search cancelled.": "Verlaufssuche abgebrochen.",
+    "No history found.": "Kein Verlauf gefunden.",
+    "Lines {start}–{end}": "Zeilen {start}–{end}",
+    "Changed files": "Geänderte Dateien",
+    "No changes in this folder.": "Keine Änderungen in diesem Ordner.",
+    "Select lines in a local file to show their Git history.": "Wählen Sie Zeilen in einer lokalen Datei aus, um ihren Git-Verlauf anzuzeigen.",
+    "The selected lines are not committed yet, so they have no history.": "Die ausgewählten Zeilen sind noch nicht committet und haben daher keinen Verlauf.",
+    "This file has unsaved changes. History uses the saved file.": "Diese Datei hat nicht gespeicherte Änderungen. Der Verlauf verwendet die gespeicherte Datei.",
+    "This file is not committed yet, so it has no history.": "Diese Datei ist noch nicht committet und hat daher keinen Verlauf.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Lokale Änderungen haben die ausgewählten Zeilen verschoben. Der Verlauf folgt den Zeilen {start}–{end} des letzten Commits.",
+    "Select a local folder to show Git history.": "Wählen Sie einen lokalen Ordner aus, um den Git-Verlauf anzuzeigen.",
+    "The selected folder is outside its Git repository.": "Der ausgewählte Ordner befindet sich außerhalb seines Git-Repositorys."
 }

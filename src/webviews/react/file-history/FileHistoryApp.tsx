@@ -1,13 +1,27 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { VscEllipsis, VscListSelection, VscRefresh, VscSearch } from "react-icons/vsc";
-import { DiffViewer } from "../diff-viewer/DiffViewer";
+import { VscEllipsis, VscListSelection, VscSearch } from "react-icons/vsc";
 import { CommitMessageCell } from "../commit-list/CommitRow";
 import { ContextMenu } from "../shared/components/ContextMenu";
-import { t } from "../shared/i18n";
 import { HC_LIGHT_ORANGE_CSS } from "../shared/tokens";
+import type { FileHistoryState } from "../../protocol/fileHistory";
+import {
+    HistoryDetails,
+    HistoryMore,
+    HistoryNotices,
+    HistoryPreview,
+    HistoryRefControls,
+    HistoryStartup,
+} from "./HistoryParts";
 import { useFileHistory } from "./useFileHistory";
 import "./file-history.css";
+
+/** Row actions; opening a revision or its diff needs one file, which folder rows lack. */
+function historyActions(state: FileHistoryState) {
+    return state.scope?.kind === "folder"
+        ? (["copy", "affected", "local"] as const)
+        : (["copy", "open", "diff", "affected", "local"] as const);
+}
 
 /** Checks Git's normally one- or two-item parent list without allocating a Set per row. */
 function hasParent(parents: readonly string[], hash: string): boolean {
@@ -27,7 +41,7 @@ export function App(): React.ReactElement {
     const listRef = useRef<HTMLDivElement>(null);
     const layoutRef = useRef<HTMLDivElement>(null);
     const searchRef = useRef<HTMLInputElement>(null);
-    const { state, selected, loading } = history;
+    const { state, selected, loading, progress } = history;
     useEffect(() => {
         if (!menu) return;
         const items = Array.from(
@@ -58,9 +72,7 @@ export function App(): React.ReactElement {
     }, [searchVisible]);
     if (!state)
         return (
-            <div className="file-history-placeholder" role={history.error ? "alert" : "status"}>
-                {history.error ?? t("diff.loading")}
-            </div>
+            <HistoryStartup error={history.error} progress={progress} onCancel={history.cancel} />
         );
     const labels = state.labels;
     const query = search.toLocaleLowerCase();
@@ -156,41 +168,20 @@ export function App(): React.ReactElement {
             >
                 <section className="file-history-list-panel">
                     <header className="file-history-toolbar">
-                        <label className="file-history-branch">
-                            <span>{labels.branch}:</span>
-                            <select
-                                aria-label={labels.branch}
-                                title={state.ref}
-                                value={state.ref}
-                                disabled={loading}
-                                onChange={(event) => {
-                                    setSearch("");
-                                    setMenu(null);
-                                    anchor.current = null;
-                                    history.refresh(event.target.value);
-                                }}
-                            >
-                                {[...new Set(["HEAD", state.ref, ...state.branches])].map(
-                                    (branch) => (
-                                        <option key={branch} value={branch}>
-                                            {branch}
-                                        </option>
-                                    ),
-                                )}
-                            </select>
-                        </label>
-                        <button
-                            type="button"
-                            aria-label={labels.refresh}
-                            title={labels.refresh}
-                            disabled={loading}
-                            onClick={() => {
+                        <HistoryRefControls
+                            state={state}
+                            loading={loading}
+                            onSwitch={(ref) => {
+                                setSearch("");
+                                setMenu(null);
+                                anchor.current = null;
+                                history.refresh(ref);
+                            }}
+                            onRefresh={() => {
                                 setMenu(null);
                                 history.refresh(state.ref);
                             }}
-                        >
-                            <VscRefresh aria-hidden="true" />
-                        </button>
+                        />
                         <button
                             type="button"
                             aria-label={labels.details}
@@ -242,6 +233,7 @@ export function App(): React.ReactElement {
                             <VscEllipsis aria-hidden="true" />
                         </button>
                     </header>
+                    <HistoryNotices state={state} />
                     {searchVisible ? (
                         <div className="file-history-search">
                             <input
@@ -267,16 +259,18 @@ export function App(): React.ReactElement {
                     <div
                         className="file-history-list"
                         role="listbox"
-                        aria-label={state.path}
+                        aria-label={state.path || state.root}
                         aria-multiselectable="true"
                         aria-busy={loading}
                         ref={listRef}
                         onKeyDown={navigate}
                     >
                         {loading ? (
-                            <div className="file-history-placeholder" role="status">
-                                {t("diff.loading")}
-                            </div>
+                            <HistoryStartup
+                                error={null}
+                                progress={progress}
+                                onCancel={history.cancel}
+                            />
                         ) : (
                             entries.map((entry, index) => (
                                 <div
@@ -362,28 +356,15 @@ export function App(): React.ReactElement {
                             <div className="file-history-placeholder">{labels.empty}</div>
                         ) : null}
                     </div>
-                    {state.hasMore ? (
-                        <button
-                            className="file-history-more"
-                            type="button"
-                            disabled={loading}
-                            onClick={() => history.postMessage({ type: "historyMore" })}
-                        >
-                            {labels.more}
-                        </button>
-                    ) : null}
+                    <HistoryMore
+                        state={state}
+                        loading={loading}
+                        progress={progress}
+                        onMore={() => history.postMessage({ type: "historyMore" })}
+                        onCancel={history.cancel}
+                    />
                     {details && active ? (
-                        <section className="file-history-details" aria-label={labels.details}>
-                            <strong>{active.subject}</strong>
-                            <code>{active.hash}</code>
-                            <span>
-                                {active.authorName} &lt;{active.authorEmail}&gt;
-                            </span>
-                            <time dateTime={active.authoredAt}>
-                                {new Date(active.authoredAt).toLocaleString()}
-                            </time>
-                            <span>{active.pathAtRevision}</span>
-                        </section>
+                        <HistoryDetails entry={active} label={labels.details} />
                     ) : null}
                 </section>
                 <div
@@ -419,10 +400,10 @@ export function App(): React.ReactElement {
                     }}
                 />
                 <section className="file-history-preview" aria-label={labels.diff}>
-                    {selected.length ? (
-                        <DiffViewer host={history.host} />
-                    ) : (
+                    {!selected.length ? (
                         <div className="file-history-placeholder">{labels.select}</div>
+                    ) : (
+                        <HistoryPreview state={state} history={history} />
                     )}
                 </section>
             </div>
@@ -430,13 +411,11 @@ export function App(): React.ReactElement {
                 <ContextMenu
                     x={menu.x}
                     y={menu.y}
-                    items={(["copy", "open", "diff", "affected", "local"] as const).map(
-                        (action) => ({
-                            action,
-                            label: labels[action],
-                            disabled: selected.length !== 1,
-                        }),
-                    )}
+                    items={historyActions(state).map((action) => ({
+                        action,
+                        label: labels[action],
+                        disabled: selected.length !== 1,
+                    }))}
                     onClose={closeMenu}
                     onSelect={(action) => {
                         if (!active || selected.length !== 1) return;

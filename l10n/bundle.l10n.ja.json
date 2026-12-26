@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "ダイアログが読み取った後にブランチまたはプッシュ先が変更されました。コミットを確認して、もう一度プッシュしてください。",
     "Force push {branch} to {target}?": "{branch} を {target} に強制プッシュしますか?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} は --force-with-lease で {commit} に設定されます。{target} が IntelliGit の読み取ったコミット {lease} から移動している場合、Git はプッシュを拒否します。そうでない場合、{branch} に含まれないそのブランチ上のコミットは破棄されます。",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "IntelliGit が読み取った後に {target} がサーバー上で移動したため、強制プッシュしませんでした。先に新しいコミットをフェッチして確認してください。"
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "IntelliGit が読み取った後に {target} がサーバー上で移動したため、強制プッシュしませんでした。先に新しいコミットをフェッチして確認してください。",
+    "Searching history…": "履歴を検索しています…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "選択した行の履歴が大きすぎるため、すべてを読み込めません。選択する行を減らしてください。",
+    "History search cancelled.": "履歴の検索をキャンセルしました。",
+    "No history found.": "履歴が見つかりませんでした。",
+    "Lines {start}–{end}": "{start}～{end} 行",
+    "Changed files": "変更されたファイル",
+    "No changes in this folder.": "このフォルダーに変更はありません。",
+    "Select lines in a local file to show their Git history.": "Git 履歴を表示するには、ローカルファイルの行を選択してください。",
+    "The selected lines are not committed yet, so they have no history.": "選択した行はまだコミットされていないため、履歴がありません。",
+    "This file has unsaved changes. History uses the saved file.": "このファイルには未保存の変更があります。履歴には保存済みのファイルを使用します。",
+    "This file is not committed yet, so it has no history.": "このファイルはまだコミットされていないため、履歴がありません。",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "ローカルの変更により選択した行の位置が変わりました。履歴は最新コミットの {start}～{end} 行を追跡します。",
+    "Select a local folder to show Git history.": "Git 履歴を表示するローカルフォルダーを選択してください。",
+    "The selected folder is outside its Git repository.": "選択したフォルダーは Git リポジトリの外にあります。"
 }

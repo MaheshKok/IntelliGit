@@ -1,9 +1,56 @@
 import * as path from "node:path";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
+import { resolveCommittedLineRange } from "../git/lineHistory";
+import { diffLineHunks, mapLineRangeToOlder, splitTextLines } from "../git/lineRangeMapping";
 import { FileHistoryPanel } from "../views/FileHistoryPanel";
 import { getErrorMessage } from "../utils/errors";
+
+/**
+ * Finds the repository that owns `directory` and Git's slash-separated path of `target` in it.
+ * The repository comes from the clicked resource, never from the active graph, so nested and
+ * multi-root repositories each answer for their own files. Undefined when `target` is outside.
+ */
+async function locateInRepository(
+    directory: string,
+    target: string,
+): Promise<{ repoRoot: string; relativePath: string } | undefined> {
+    const executor = new GitExecutor(directory);
+    const output = await executor.run(["rev-parse", "--show-toplevel"]);
+    const repoRoot = output.replace(/\r?\n$/, "");
+    const relativePath = path.relative(repoRoot, target);
+    if (
+        !repoRoot ||
+        relativePath === ".." ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+    ) {
+        return undefined;
+    }
+    return { repoRoot, relativePath: relativePath.split(path.sep).join("/") };
+}
+
+/** Normalizes a symlinked parent directory without resolving the file itself. */
+async function locateFile(
+    fsPath: string,
+): Promise<{ repoRoot: string; relativePath: string } | undefined> {
+    const directory = await realpath(path.dirname(fsPath));
+    const located = await locateInRepository(
+        directory,
+        path.join(directory, path.basename(fsPath)),
+    );
+    return located?.relativePath ? located : undefined;
+}
+
+/** Reports a history command failure the same way for every history kind. */
+async function showHistoryError(error: unknown): Promise<void> {
+    await vscode.window.showErrorMessage(
+        vscode.l10n.t("Unable to show Git history: {message}", {
+            message: getErrorMessage(error),
+        }),
+    );
+}
 
 /**
  * Captures the clicked file before asynchronous discovery, including inactive editor tabs.
@@ -16,30 +63,139 @@ export async function showFileHistory(extensionUri: vscode.Uri, uri?: vscode.Uri
         if (!target || target.scheme !== "file" || typeof target.fsPath !== "string") {
             throw new Error(vscode.l10n.t("Select a local file to show Git history."));
         }
-        const directory = await realpath(path.dirname(target.fsPath));
-        const executor = new GitExecutor(directory);
-        const output = await executor.run(["rev-parse", "--show-toplevel"]);
-        const repoRoot = output.replace(/\r?\n$/, "");
-        const relativePath = path.relative(
-            repoRoot,
-            path.join(directory, path.basename(target.fsPath)),
-        );
-        if (
-            !repoRoot ||
-            !relativePath ||
-            relativePath === ".." ||
-            relativePath.startsWith(`..${path.sep}`) ||
-            path.isAbsolute(relativePath)
-        ) {
+        const located = await locateFile(target.fsPath);
+        if (!located) {
             throw new Error(vscode.l10n.t("The selected file is outside its Git repository."));
         }
-        const filePath = relativePath.split(path.sep).join("/");
-        await FileHistoryPanel.open({ extensionUri, repoRoot, filePath });
+        await FileHistoryPanel.open({
+            extensionUri,
+            repoRoot: located.repoRoot,
+            filePath: located.relativePath,
+        });
     } catch (error) {
-        await vscode.window.showErrorMessage(
-            vscode.l10n.t("Unable to show Git history: {message}", {
-                message: getErrorMessage(error),
-            }),
+        await showHistoryError(error);
+    }
+}
+
+/**
+ * Opens the history of the selected lines, or of the caret's line without a selection.
+ *
+ * The selection, text and dirty state are captured before any await. Git only sees the saved
+ * file, so unsaved edits are mapped back to saved lines in memory and the user is told; local
+ * changes are then mapped to the last commit, where `git log -L` starts. Lines that exist only
+ * locally have no history and are reported instead of silently showing other lines.
+ */
+export async function showSelectionHistory(
+    extensionUri: vscode.Uri,
+    uri?: vscode.Uri,
+): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    try {
+        const document = editor?.document;
+        if (
+            !editor ||
+            !document ||
+            document.uri.scheme !== "file" ||
+            (uri !== undefined && uri.toString() !== document.uri.toString())
+        ) {
+            throw new Error(
+                vscode.l10n.t("Select lines in a local file to show their Git history."),
+            );
+        }
+        const { selection } = editor;
+        const fsPath = document.uri.fsPath;
+        const dirty = document.isDirty;
+        const lines = splitTextLines(document.getText());
+        let endLine = selection.end.line + 1;
+        // A selection ending at column 0 does not include that last line, as in the editor.
+        if (
+            !selection.isEmpty &&
+            selection.end.character === 0 &&
+            endLine > selection.start.line + 1
+        )
+            endLine--;
+        endLine = Math.min(endLine, lines.length);
+        const startLine = Math.min(selection.start.line + 1, endLine);
+        const notCommitted = vscode.l10n.t(
+            "The selected lines are not committed yet, so they have no history.",
         );
+        if (startLine < 1) throw new Error(notCommitted);
+        const located = await locateFile(fsPath);
+        if (!located) {
+            throw new Error(vscode.l10n.t("The selected file is outside its Git repository."));
+        }
+        const notices: string[] = [];
+        let range = { startLine, endLine };
+        let moved = false;
+        if (dirty) {
+            const saved = splitTextLines(await readFile(fsPath, "utf8"));
+            const mapped = mapLineRangeToOlder(diffLineHunks(saved, lines), range);
+            if (!mapped.range) throw new Error(notCommitted);
+            range = mapped.range;
+            moved = mapped.changed;
+            notices.push(
+                vscode.l10n.t("This file has unsaved changes. History uses the saved file."),
+            );
+        }
+        const committed = await resolveCommittedLineRange(
+            new GitExecutor(located.repoRoot),
+            located.relativePath,
+            range,
+        );
+        if (committed.status === "uncommitted-file") {
+            throw new Error(vscode.l10n.t("This file is not committed yet, so it has no history."));
+        }
+        if (committed.status === "uncommitted-lines") throw new Error(notCommitted);
+        if (moved || committed.moved) {
+            notices.push(
+                vscode.l10n.t(
+                    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+                    { start: committed.range.startLine, end: committed.range.endLine },
+                ),
+            );
+        }
+        await FileHistoryPanel.open({
+            kind: "selection",
+            extensionUri,
+            repoRoot: located.repoRoot,
+            filePath: located.relativePath,
+            selection: { ref: committed.ref, ...committed.range, notices },
+        });
+    } catch (error) {
+        await showHistoryError(error);
+    }
+}
+
+/**
+ * Opens the history of a folder from the Explorer. The folder's own repository answers, so a
+ * workspace or nested repository root lists that repository's whole history. Without a folder
+ * (Command Palette), the active IntelliGit repository's root is used.
+ */
+export async function showFolderHistory(
+    extensionUri: vscode.Uri,
+    uri?: vscode.Uri,
+    activeRepositoryRoot?: string,
+): Promise<void> {
+    try {
+        const notFolder = vscode.l10n.t("Select a local folder to show Git history.");
+        if (uri !== undefined && (uri.scheme !== "file" || typeof uri.fsPath !== "string")) {
+            throw new Error(notFolder);
+        }
+        const target = uri?.fsPath ?? activeRepositoryRoot;
+        if (!target) throw new Error(notFolder);
+        const directory = await realpath(target);
+        if (!(await stat(directory)).isDirectory()) throw new Error(notFolder);
+        const located = await locateInRepository(directory, directory);
+        if (!located) {
+            throw new Error(vscode.l10n.t("The selected folder is outside its Git repository."));
+        }
+        await FileHistoryPanel.open({
+            kind: "folder",
+            extensionUri,
+            repoRoot: located.repoRoot,
+            folderPath: located.relativePath,
+        });
+    } catch (error) {
+        await showHistoryError(error);
     }
 }

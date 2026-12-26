@@ -1091,5 +1091,19 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "自對話方塊讀取以來，分支或其推送目標已變更。請檢查提交後重新推送。",
     "Force push {branch} to {target}?": "要將 {branch} 強制推送到 {target} 嗎？",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "將使用 --force-with-lease 把 {target} 設定為 {commit}。如果 {target} 已不在 IntelliGit 讀取到的提交 {lease}，Git 會拒絕推送；否則其中 {branch} 不包含的提交將被捨棄。",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "自 IntelliGit 讀取以來，{target} 已在伺服器上移動，因此未執行強制推送。請先擷取並檢查新的提交。"
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "自 IntelliGit 讀取以來，{target} 已在伺服器上移動，因此未執行強制推送。請先擷取並檢查新的提交。",
+    "Searching history…": "正在搜尋歷史記錄…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "所選行的歷史記錄過大，無法完整載入。請選擇較少的行。",
+    "History search cancelled.": "已取消搜尋歷史記錄。",
+    "No history found.": "找不到歷史記錄。",
+    "Lines {start}–{end}": "第 {start}–{end} 行",
+    "Changed files": "已變更的檔案",
+    "No changes in this folder.": "此資料夾中沒有變更。",
+    "Select lines in a local file to show their Git history.": "在本機檔案中選擇行以顯示其 Git 歷史記錄。",
+    "The selected lines are not committed yet, so they have no history.": "所選行尚未提交，因此沒有歷史記錄。",
+    "This file has unsaved changes. History uses the saved file.": "此檔案有未儲存的變更。歷史記錄使用已儲存的檔案。",
+    "This file is not committed yet, so it has no history.": "此檔案尚未提交，因此沒有歷史記錄。",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "本機變更移動了所選行。歷史記錄追蹤最近一次提交中的第 {start}–{end} 行。",
+    "Select a local folder to show Git history.": "選擇本機資料夾以顯示 Git 歷史記錄。",
+    "The selected folder is outside its Git repository.": "所選資料夾位於其 Git 存放庫之外。"
 }
