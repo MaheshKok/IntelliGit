@@ -396,6 +396,8 @@ class MockCommitGraphViewProvider {
     onCommitSelected = this.commitSelectedEmitter.event;
     onBranchFilterChanged = this.branchFilterEmitter.event;
     onBranchAction = this.branchActionEmitter.event;
+    private tagActionEmitter = new MockEventEmitter<{ action: string; tagName: string }>();
+    onTagAction = this.tagActionEmitter.event;
     onDeleteBranches = this.deleteBranchesEmitter.event;
     onCommitAction = this.commitActionEmitter.event;
     onRebaseDialogSubmit = this.rebaseDialogSubmitEmitter.event;
@@ -438,6 +440,10 @@ class MockCommitGraphViewProvider {
     /** Emits branch-menu actions from the mocked graph provider. */
     emitBranchAction(payload: { action: string; branchName: string; isRemote: boolean }): void {
         this.branchActionEmitter.fire(payload);
+    }
+    /** Emits tag-menu actions from the mocked graph provider. */
+    emitTagAction(payload: { action: string; tagName: string }): void {
+        this.tagActionEmitter.fire(payload);
     }
     /** Emits bulk branch deletion from the mocked graph provider. */
     emitDeleteBranches(branches: Array<{ name: string } | string>): void {
@@ -654,6 +660,8 @@ class MockUndockedViewProvider {
 
     onCommitSelected = this.commitSelectedEmitter.event;
     onBranchAction = this.branchActionEmitter.event;
+    private tagActionEmitter = new MockEventEmitter<{ action: string; tagName: string }>();
+    onTagAction = this.tagActionEmitter.event;
     onCommitAction = this.commitActionEmitter.event;
     onRebaseDialogSubmit = this.rebaseDialogSubmitEmitter.event;
     onRebaseDialogCancel = this.rebaseDialogCancelEmitter.event;
@@ -3268,6 +3276,19 @@ describe("extension integration", () => {
                 branchName: "main",
                 isRemote: false,
             });
+            await waitForAsync();
+
+            expect(showErrorMessage).toHaveBeenCalledWith(
+                "A rebase is in progress — continue or abort it first.",
+            );
+            expect(executorRun).not.toHaveBeenCalled();
+        });
+
+        it("refuses checkout of a tag during a rebase through the graph event path", async () => {
+            await activateCommitGraph();
+            gitOpsState.getActiveOperation.mockResolvedValue("rebase");
+
+            latestCommitGraphProvider!.emitTagAction({ action: "checkoutTag", tagName: "v1.0" });
             await waitForAsync();
 
             expect(showErrorMessage).toHaveBeenCalledWith(

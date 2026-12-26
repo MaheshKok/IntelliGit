@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => {
         }>,
         discoverGitRepositories: vi.fn(async () => []),
         runGitOperationFromPanel: vi.fn(async () => undefined),
+        runTagAction: vi.fn(async (_deps: unknown, _request: unknown) => undefined),
     };
 });
 
@@ -140,6 +141,11 @@ vi.mock("../../../src/commands/branchCommands", () => ({
     createBranchCommands: mocks.createBranchCommands,
 }));
 
+vi.mock("../../../src/commands/tagCommands", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../src/commands/tagCommands")>()),
+    runTagAction: mocks.runTagAction,
+}));
+
 vi.mock("../../../src/services/worktreeService", () => ({
     WorktreeService: class {
         constructor(
@@ -188,7 +194,12 @@ import {
     findPayloadBranch,
     registerRepositoryCommands,
 } from "../../../src/activation/repositoryCommands";
-import { BRANCH_COMMAND_FENCE_DECISIONS } from "../../../src/commands/operationFence";
+import {
+    BRANCH_COMMAND_FENCE_DECISIONS,
+    TAG_ACTION_FENCE_DECISIONS,
+} from "../../../src/commands/operationFence";
+import type { TagCommandDeps } from "../../../src/commands/tagCommands";
+import { TAG_ACTION_VALUES, type TagAction } from "../../../src/webviews/protocol/tags";
 import type { GitOps } from "../../../src/git/operations";
 import type { Branch } from "../../../src/types";
 
@@ -1408,6 +1419,122 @@ describe("registerRepositoryCommands", () => {
 
         expect(handler).not.toHaveBeenCalled();
         expect(mocks.showErrorMessage).toHaveBeenCalledTimes(1);
+    });
+
+    describe("intelligit.tagAction", () => {
+        const FENCED_TAG_ACTIONS = TAG_ACTION_VALUES.filter(
+            (action) => TAG_ACTION_FENCE_DECISIONS[action],
+        );
+        const UNFENCED_TAG_ACTIONS = TAG_ACTION_VALUES.filter(
+            (action) => !TAG_ACTION_FENCE_DECISIONS[action],
+        );
+
+        it("fences exactly the tag actions that move HEAD", () => {
+            expect(FENCED_TAG_ACTIONS).toEqual(["checkoutTag", "mergeTagIntoCurrent"]);
+        });
+
+        it("runs a tag action with Git and refresh bound to the row's repository", async () => {
+            const gitOps = makeGitOps();
+            gitOps.getActiveOperation = vi.fn(async () => "none");
+            const deps = makeDeps(gitOps);
+            const scopedExecutor = { scoped: true };
+            deps.executor.deriveFor = vi.fn(() => scopedExecutor) as never;
+            deps.refreshRepository = vi.fn(async () => undefined);
+            registerRepositoryCommands(deps);
+
+            await mocks.commands.get("intelligit.tagAction")?.({
+                action: "mergeTagIntoCurrent",
+                tagName: "release/v1",
+                seenCurrentBranch: "main",
+                repositoryRoot: "/repo",
+            });
+
+            expect(deps.executor.deriveFor).toHaveBeenCalledWith("/repo");
+            expect(gitOps.deriveFor).toHaveBeenCalledWith("/repo");
+            const [tagDeps, request] = mocks.runTagAction.mock.calls[0] as [
+                TagCommandDeps,
+                unknown,
+            ];
+            expect(request).toEqual({
+                action: "mergeTagIntoCurrent",
+                tagName: "release/v1",
+                seenCurrentBranch: "main",
+            });
+            expect(tagDeps.executor).toBe(scopedExecutor);
+            expect(tagDeps.gitOps).toBe(gitOps);
+            await tagDeps.refresh();
+            expect(deps.refreshRepository).toHaveBeenCalledWith("/repo");
+            await tagDeps.openConflictSession({ sourceBranch: "release/v1" });
+            expect(deps.openConflictSessionForRepository).toHaveBeenCalledWith(gitOps, "/repo", {
+                sourceBranch: "release/v1",
+            });
+        });
+
+        it.each([
+            [{ action: "pushTag", tagName: "v1", repositoryRoot: "/elsewhere" }],
+            [{ action: "pushTag", tagName: "v1" }],
+        ])("refuses a repository it does not know: %j", async (item) => {
+            const gitOps = makeGitOps();
+            gitOps.getActiveOperation = vi.fn(async () => "none");
+            registerRepositoryCommands(makeDeps(gitOps));
+
+            await expect(mocks.commands.get("intelligit.tagAction")?.(item)).rejects.toThrow(
+                "xx:The requested repository is no longer available.",
+            );
+            expect(mocks.runTagAction).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [{ action: "pushTag", tagName: "--mirror", repositoryRoot: "/repo" }],
+            [{ action: "deleteBranch", tagName: "v1", repositoryRoot: "/repo" }],
+            [undefined],
+        ])("refuses a malformed payload before any Git: %j", async (item) => {
+            const gitOps = makeGitOps();
+            gitOps.getActiveOperation = vi.fn(async () => "none");
+            registerRepositoryCommands(makeDeps(gitOps));
+
+            await expect(mocks.commands.get("intelligit.tagAction")?.(item)).rejects.toThrow();
+            expect(gitOps.getActiveOperation).not.toHaveBeenCalled();
+            expect(mocks.runTagAction).not.toHaveBeenCalled();
+        });
+
+        it.each(FENCED_TAG_ACTIONS)("refuses %s while a rebase is active", async (action) => {
+            const gitOps = makeGitOps();
+            gitOps.getActiveOperation = vi.fn(async () => "rebase");
+            registerRepositoryCommands(makeDeps(gitOps));
+
+            await mocks.commands.get("intelligit.tagAction")?.({
+                action,
+                tagName: "v1",
+                repositoryRoot: "/repo",
+            });
+
+            expect(mocks.runTagAction).not.toHaveBeenCalled();
+            expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                "xx:A rebase is in progress — continue or abort it first.",
+            );
+        });
+
+        it.each(UNFENCED_TAG_ACTIONS)(
+            "keeps %s available while a rebase is active",
+            async (action: TagAction) => {
+                const gitOps = makeGitOps();
+                gitOps.getActiveOperation = vi.fn(async () => "rebase");
+                registerRepositoryCommands(makeDeps(gitOps));
+
+                await mocks.commands.get("intelligit.tagAction")?.({
+                    action,
+                    tagName: "v1",
+                    repositoryRoot: "/repo",
+                });
+
+                expect(mocks.runTagAction).toHaveBeenCalledWith(expect.anything(), {
+                    action,
+                    tagName: "v1",
+                });
+                expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+            },
+        );
     });
 
     it("preserves the validated item payload for a fenced dispatch when nothing blocks", async () => {

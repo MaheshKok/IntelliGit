@@ -48,6 +48,7 @@ import type {
     CommitFileStatsMessage,
     CompareVersionsOutbound,
 } from "./commitChanges";
+import type { TagsInbound, TagsOutbound } from "./tags";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
 // `src/git/**` directly, which the webview architecture rule forbids. The protocol layer is the
@@ -346,7 +347,8 @@ export type CommitGraphOutbound =
     | CommitCompareOutbound
     | LogFiltersOutbound
     | CompareVersionsOutbound
-    | CommitChangesPaneOutbound;
+    | CommitChangesPaneOutbound
+    | TagsOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
 export type ReviewPromptDecision = "rated" | "declined" | "later";
@@ -541,4 +543,5 @@ export type CommitGraphInbound =
     | OpenChecksTabMessage
     | CommitCompareInbound
     | LogFiltersInbound
-    | CommitFileStatsMessage;
+    | CommitFileStatsMessage
+    | TagsInbound;

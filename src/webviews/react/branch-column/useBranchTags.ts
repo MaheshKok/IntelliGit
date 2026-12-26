@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { TagAction, TagsInbound, TagsOutbound } from "../../protocol/tags";
+import { getVsCodeApi } from "../shared/vscodeApi";
+
+// One counter per webview, so a request ID is never reused by another branch column.
+let lastRequestId = 0;
+
+/** The host's answer for the Tags section: one window of the filtered tags and their counts. */
+export type BranchTagsAnswer = Omit<TagsInbound, "type" | "requestId">;
+
+function isTagsAnswer(value: unknown): value is TagsInbound {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        (value as { type?: unknown }).type === "setTags" &&
+        typeof (value as { requestId?: unknown }).requestId === "number"
+    );
+}
+
+/** What the Tags section asks for. */
+interface BranchTagsRequest {
+    /** Whether the section is open; nothing is asked while it is closed. */
+    readonly open: boolean;
+    /** The branch search text, trimmed and lowercased. */
+    readonly filter: string;
+    /** How many matching tags to show. */
+    readonly limit: number;
+    /** Changes whenever the host sends the branch lists again, which is when tags may change. */
+    readonly refreshKey: unknown;
+}
+
+/**
+ * The Tags section's rows. The host is asked only while the section is open: when it opens, when
+ * the search or the window changes, and when the branch lists arrive again. The answer shown last
+ * stays on screen until the next one arrives, and only the answer to the newest request is taken.
+ */
+export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsRequest): {
+    answer: BranchTagsAnswer | null;
+    runAction: (action: TagAction, tagName: string, seenCurrentBranch: string) => void;
+} {
+    const [answer, setAnswer] = useState<BranchTagsAnswer | null>(null);
+    const newest = useRef<number | null>(null);
+
+    useEffect(() => {
+        const onMessage = (event: MessageEvent<unknown>): void => {
+            const data = event.data;
+            if (!isTagsAnswer(data) || data.requestId !== newest.current) return;
+            setAnswer({
+                tags: data.tags,
+                matched: data.matched,
+                total: data.total,
+                ...(data.repoKey === undefined ? {} : { repoKey: data.repoKey }),
+                ...(data.failed ? { failed: true as const } : {}),
+            });
+        };
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, []);
+
+    // The host owns the tags; this keeps its answer in step with what the section shows.
+    useEffect(() => {
+        if (!open) return;
+        const requestId = ++lastRequestId;
+        newest.current = requestId;
+        getVsCodeApi<TagsOutbound>().postMessage({ type: "requestTags", requestId, filter, limit });
+    }, [open, filter, limit, refreshKey]);
+
+    const repoKey = answer?.repoKey;
+    const runAction = useCallback(
+        (action: TagAction, tagName: string, seenCurrentBranch: string) => {
+            getVsCodeApi<TagsOutbound>().postMessage({
+                type: "tagAction",
+                action,
+                tagName,
+                seenCurrentBranch,
+                ...(repoKey === undefined ? {} : { repositoryRoot: repoKey }),
+            });
+        },
+        [repoKey],
+    );
+
+    return { answer, runAction };
+}

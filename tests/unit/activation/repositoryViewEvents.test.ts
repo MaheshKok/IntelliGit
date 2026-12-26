@@ -156,6 +156,7 @@ describe("registerRepositoryViewEvents commit-file-diff wiring (spec 3.7)", () =
             onCommitSelected: fakeEmitter<string>().event,
             onBranchFilterChanged: fakeEmitter<string | null>().event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -276,6 +277,7 @@ function wireTwoGraphs() {
             onCommitChangesRequested: changesRequested.event,
             onBranchFilterChanged: branchFilter.event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -506,6 +508,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
             onCommitSelected: fakeEmitter<string>().event,
             onBranchFilterChanged: fakeEmitter<string | null>().event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -593,5 +596,138 @@ describe("registerRepositoryViewEvents branch actions", () => {
             ],
             ["intelligit.deleteBranches", { branches: [remote], repositoryRoot: "/repo" }],
         ]);
+    });
+});
+
+describe("registerRepositoryViewEvents tag actions", () => {
+    it("sends a tag action from either graph to the tag command with the active repository", async () => {
+        const commitGraphTags = fakeEmitter<unknown>();
+        const sidebarGraphTags = fakeEmitter<unknown>();
+        const fakeProvider = () => ({
+            onCommitSelected: fakeEmitter<string>().event,
+            onBranchFilterChanged: fakeEmitter<string | null>().event,
+            onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
+            onCommitAction: fakeEmitter<unknown>().event,
+            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
+            onRebaseDialogCancel: fakeEmitter<unknown>().event,
+            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+            onCommitChangesRequested: fakeEmitter<unknown>().event,
+        });
+        const deps: RepositoryViewEventDeps = {
+            context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
+            executor: {} as unknown as GitExecutor,
+            gitOps: {} as unknown as GitOps,
+            commitGraph: {
+                ...fakeProvider(),
+                onTagAction: commitGraphTags.event,
+            } as unknown as CommitGraphViewProvider,
+            sidebarGraph: {
+                ...fakeProvider(),
+                onTagAction: sidebarGraphTags.event,
+            } as unknown as CommitGraphViewProvider,
+            commitPanel: {
+                ...fakeProvider(),
+                onRebaseControl: fakeEmitter<unknown>().event,
+            } as unknown as CommitPanelViewProvider,
+            commitInfo: {
+                onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+                onCommitChangesRequested: fakeEmitter<unknown>().event,
+                setCommitDetail: vi.fn(),
+                clear: vi.fn(),
+            } as unknown as CommitInfoViewProvider,
+            getRepoRoot: () => "/repo",
+            getRepositoryChangeSeq: () => 0,
+            getCurrentBranches: () => [],
+            getCurrentWorktrees: () => [],
+            refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
+            pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
+            mutationGate: {} as unknown as RepositoryMutationGate,
+        };
+        registerRepositoryViewEvents(
+            deps,
+            vi.fn(async () => undefined),
+        );
+
+        commitGraphTags.fire({ action: "deleteTag", tagName: "v1.0" });
+        sidebarGraphTags.fire({
+            action: "mergeTagIntoCurrent",
+            tagName: "release/v2",
+            seenCurrentBranch: "main",
+        });
+        await Promise.resolve();
+
+        // The command checks the repository and looks the tag up in Git again.
+        expect(vscodeMock.commands.executeCommand.mock.calls).toEqual([
+            [
+                "intelligit.tagAction",
+                { action: "deleteTag", tagName: "v1.0", repositoryRoot: "/repo" },
+            ],
+            [
+                "intelligit.tagAction",
+                {
+                    action: "mergeTagIntoCurrent",
+                    tagName: "release/v2",
+                    seenCurrentBranch: "main",
+                    repositoryRoot: "/repo",
+                },
+            ],
+        ]);
+    });
+
+    it("reports a failed tag command instead of leaving the promise unhandled", async () => {
+        const tags = fakeEmitter<unknown>();
+        vscodeMock.commands.executeCommand.mockRejectedValueOnce(new Error("repository gone"));
+        const fakeProvider = () => ({
+            onCommitSelected: fakeEmitter<string>().event,
+            onBranchFilterChanged: fakeEmitter<string | null>().event,
+            onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
+            onCommitAction: fakeEmitter<unknown>().event,
+            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
+            onRebaseDialogCancel: fakeEmitter<unknown>().event,
+            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+            onCommitChangesRequested: fakeEmitter<unknown>().event,
+        });
+        registerRepositoryViewEvents(
+            {
+                context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
+                executor: {} as unknown as GitExecutor,
+                gitOps: {} as unknown as GitOps,
+                commitGraph: {
+                    ...fakeProvider(),
+                    onTagAction: tags.event,
+                } as unknown as CommitGraphViewProvider,
+                sidebarGraph: fakeProvider() as unknown as CommitGraphViewProvider,
+                commitPanel: {
+                    ...fakeProvider(),
+                    onRebaseControl: fakeEmitter<unknown>().event,
+                } as unknown as CommitPanelViewProvider,
+                commitInfo: {
+                    onOpenCommitFileDiff: fakeEmitter<{
+                        commitHash: string;
+                        filePath: string;
+                    }>().event,
+                    onCommitChangesRequested: fakeEmitter<unknown>().event,
+                    setCommitDetail: vi.fn(),
+                    clear: vi.fn(),
+                } as unknown as CommitInfoViewProvider,
+                getRepoRoot: () => "/repo",
+                getRepositoryChangeSeq: () => 0,
+                getCurrentBranches: () => [],
+                getCurrentWorktrees: () => [],
+                refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
+                pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
+                mutationGate: {} as unknown as RepositoryMutationGate,
+            },
+            vi.fn(async () => undefined),
+        );
+
+        tags.fire({ action: "pushTag", tagName: "v1.0" });
+        await vi.waitFor(() =>
+            expect(vscodeMock.window.showErrorMessage).toHaveBeenCalledWith(
+                "Tag action failed: repository gone",
+            ),
+        );
     });
 });

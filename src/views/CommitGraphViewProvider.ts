@@ -78,6 +78,7 @@ import {
     readSelectCommitParentRequest,
     readSelectCommitRequest,
     type CommitFileDiffRequest,
+    readTagActionRequest,
 } from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
@@ -102,6 +103,8 @@ import { runGitOperationFromPanel, type CommitPanelGitOperation } from "./commit
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
 import { CommitCompareController } from "./commitCompareSession";
 import { CommitLogFilterController } from "./commitLogFilters";
+import { BranchTagListController } from "./branchTagList";
+import type { TagActionRequest } from "../webviews/protocol/tags";
 import { startAsync } from "../utils/concurrency";
 import type { CommitChangesRequest } from "../git/commitChanges";
 import { CommitFileStatsReads } from "./commitFileStats";
@@ -151,6 +154,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         invalidateDemand: () => {
             this.commitCheckDemandSeq += 1;
         },
+    });
+    /** The branch tree's Tags section, read only while the webview has it open. */
+    private readonly tags = new BranchTagListController({
+        git: () => this.gitOps,
+        post: (message) => this.postToWebview(message),
+        repoKey: () => this.rowsRepoKey(),
     });
 
     private branches: Branch[] = [];
@@ -206,6 +215,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
     private readonly _onDeleteBranches = new vscode.EventEmitter<Branch[]>();
     readonly onDeleteBranches = this._onDeleteBranches.event;
+
+    private readonly _onTagAction = new vscode.EventEmitter<TagActionRequest>();
+    readonly onTagAction = this._onTagAction.event;
 
     private readonly _onWorktreeAction = new vscode.EventEmitter<{
         action: WorktreeAction;
@@ -471,6 +483,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 this.requestSeq += 1;
                 this.compare.stopReads();
                 this.logFilters.stopReads();
+                this.tags.stopReads();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -599,6 +612,13 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "requestLogAuthors":
                     case "pickLogPaths":
                         await this.logFilters.handleMessage(msg);
+                        break;
+                    case "requestTags":
+                        await this.tags.handleMessage(msg);
+                        break;
+                    case "tagAction":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
+                        this._onTagAction.fire(readTagActionRequest(msg));
                         break;
                     case "worktreeAction":
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
@@ -741,6 +761,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 const label =
                     msg.type === "branchAction" ||
                     msg.type === "deleteBranches" ||
+                    msg.type === "tagAction" ||
                     msg.type === "worktreeAction"
                         ? "Branch action error: {message}"
                         : "Commit graph error: {message}";
@@ -853,6 +874,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.worktrees = worktrees;
         this.branchesRepoKey = repoKey;
         this.compare.branchesChanged();
+        this.tags.branchesChanged();
         // Cache-only until a view exists. `sendBranches` is asynchronous and this call does not
         // await it, so without this guard a call made before `resolveWebviewView` still posts --
         // the await lets the view attach first, and the `ready` handler then posts the identical
@@ -916,6 +938,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.filterText = "";
         this.compare.reset();
         this.logFilters.reset();
+        this.tags.reset();
         this.commitChecks.clearProviderResolution();
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
@@ -1044,13 +1067,19 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.loadingMore = false;
         this.logFilters.startFirstPage();
 
+        const filter = this.currentBranch;
         if (
             !this.applyDefaultBranchFilter() &&
-            this.currentBranch &&
-            !isBranchHistoryFilter(this.branches, this.currentBranch)
+            filter &&
+            !isBranchHistoryFilter(this.branches, filter)
         ) {
-            this.currentBranch = null;
-            this.postToWebview({ type: "setSelectedBranch", branch: null });
+            // A filter set from the Tags section is the tag's full ref; only a tag lookup keeps it.
+            const keep = await this.tags.isTagHistoryFilter(filter);
+            if (requestId !== this.requestSeq || !shouldContinue()) return;
+            if (!keep) {
+                this.currentBranch = null;
+                this.postToWebview({ type: "setSelectedBranch", branch: null });
+            }
         }
 
         // The page names the repository its log is read from: a "Find where CI broke" menu takes
@@ -1536,6 +1565,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.commitCheckDemandSeq += 1;
         this.requestSeq += 1;
         this.compare.stopReads();
+        this.tags.stopReads();
         this.ciDetailLoops.dispose();
         this.ciBisectRuns.dispose();
         this.iconTheme.dispose();
@@ -1544,6 +1574,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this._onBranchFilterChanged.dispose();
         this._onBranchAction.dispose();
         this._onDeleteBranches.dispose();
+        this._onTagAction.dispose();
         this._onWorktreeAction.dispose();
         this._onCommitAction.dispose();
         this._onRebaseDialogSubmit.dispose();

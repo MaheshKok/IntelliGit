@@ -683,6 +683,15 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "setLogFilters", mutating: false },
     { kind: "webview", id: "requestLogAuthors", mutating: false },
     { kind: "webview", id: "pickLogPaths", mutating: false },
+    // Read-only branch tree section. Runtime scenario: tests/e2e/branchTags.spec.ts.
+    { kind: "webview", id: "requestTags", mutating: false },
+    {
+        kind: "webview",
+        id: "tagAction",
+        mutating: true,
+        // Checkout, push, delete and delete on the server from the Tags section's menu.
+        coveredBySpec: "tests/e2e/branchTags.spec.ts",
+    },
     { kind: "webview", id: "branchAction", mutating: true, coveredBy: "branch-checkout" },
     { kind: "webview", id: "deleteBranches", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },

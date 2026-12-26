@@ -7,6 +7,8 @@ import {
     assertBoolean,
     readBranchActionRequest,
     readCommitLogFilters,
+    readTagActionRequest,
+    readTagListRequest,
 } from "../../../src/views/messageValidation";
 
 describe("readBranchActionRequest", () => {
@@ -114,5 +116,75 @@ describe("readCommitLogFilters", () => {
         ],
     ])("rejects %s", (_name, filters, message) => {
         expect(() => readCommitLogFilters(filters)).toThrow(message);
+    });
+});
+
+describe("readTagActionRequest", () => {
+    it("returns the action, the tag name and the current branch the menu named", () => {
+        expect(
+            readTagActionRequest({
+                type: "tagAction",
+                action: "mergeTagIntoCurrent",
+                tagName: "release/v1.0",
+                seenCurrentBranch: "main",
+                repositoryRoot: "/repo",
+            }),
+        ).toEqual({
+            action: "mergeTagIntoCurrent",
+            tagName: "release/v1.0",
+            seenCurrentBranch: "main",
+        });
+        expect(readTagActionRequest({ action: "deleteTag", tagName: "v1" })).toEqual({
+            action: "deleteTag",
+            tagName: "v1",
+        });
+    });
+
+    it("rejects an unknown action and a branch action", () => {
+        expect(() => readTagActionRequest({ action: "runShell", tagName: "v1" })).toThrow(
+            "Invalid tag action",
+        );
+        expect(() => readTagActionRequest({ action: "deleteBranch", tagName: "v1" })).toThrow(
+            "Invalid tag action",
+        );
+    });
+
+    it.each(["", "-d", "a..b", "v1.lock", "bad name", "x\ny", 42])(
+        "rejects the tag name %j before it can reach Git",
+        (tagName) => {
+            expect(() => readTagActionRequest({ action: "pushTag", tagName })).toThrow();
+        },
+    );
+
+    it("rejects a current branch that is not a string", () => {
+        expect(() =>
+            readTagActionRequest({
+                action: "mergeTagIntoCurrent",
+                tagName: "v1",
+                seenCurrentBranch: 1,
+            }),
+        ).toThrow("seenCurrentBranch");
+    });
+});
+
+describe("readTagListRequest", () => {
+    it("returns the request ID, the filter and the window", () => {
+        expect(readTagListRequest({ requestId: 3, filter: "rel", limit: 400 })).toEqual({
+            requestId: 3,
+            filter: "rel",
+            limit: 400,
+        });
+    });
+
+    it.each([
+        [{ requestId: "3", filter: "", limit: 200 }, "requestId"],
+        [{ requestId: 3, filter: null, limit: 200 }, "filter"],
+        [{ requestId: 3, filter: "x".repeat(256), limit: 200 }, "filter"],
+        [{ requestId: 3, filter: "", limit: 0 }, "limit"],
+        [{ requestId: 3, filter: "", limit: 10.5 }, "limit"],
+        [{ requestId: 3, filter: "", limit: 50_001 }, "limit"],
+        [{ requestId: 3, filter: "", limit: Number.POSITIVE_INFINITY }, "limit"],
+    ])("rejects %j", (payload, field) => {
+        expect(() => readTagListRequest(payload)).toThrow(field);
     });
 });

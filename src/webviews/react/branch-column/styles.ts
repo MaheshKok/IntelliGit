@@ -167,6 +167,24 @@ export const INDENT_GUIDE_STYLE: CSSProperties = {
     pointerEvents: "none",
 };
 
+export const FOLDER_ICON_WRAPPER_STYLE: CSSProperties = {
+    display: "inline-flex",
+    marginRight: 4,
+    flexShrink: 0,
+};
+
+/** Stands where a folder row has its chevron, so a leaf row's icon lines up with the folder's. */
+export const BRANCH_ICON_SPACER_STYLE: CSSProperties = {
+    display: "inline-block",
+    width: 14,
+    marginRight: 4,
+    flexShrink: 0,
+};
+
+/** How far the spacer above pushes a leaf row's icon past the indent. */
+export const BRANCH_ICON_SPACER_ADVANCE =
+    Number(BRANCH_ICON_SPACER_STYLE.width) + Number(BRANCH_ICON_SPACER_STYLE.marginRight);
+
 export const BRANCH_SECTION_GUIDE_STYLE: CSSProperties = {
     ...INDENT_GUIDE_STYLE,
     left: 16,

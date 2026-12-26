@@ -1,0 +1,399 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
+
+// The Tags section against real Git and a bare origin: what the list reads, the history filter
+// a tag sets, and every tag action, for annotated and lightweight tags.
+
+const ui = vi.hoisted(() => ({
+    errors: [] as string[],
+    warnings: [] as string[],
+    infos: [] as string[],
+    /** Modal questions with their detail. */
+    questions: [] as string[],
+    /** The button pressed on each modal question, in order; none means it was dismissed. */
+    answers: [] as Array<string | undefined>,
+    /** Runs while a modal question is open, as another process could. */
+    whileAsking: undefined as (() => void) | undefined,
+    /** The button pressed on the note after a delete. */
+    noteAnswer: undefined as string | undefined,
+    /** Buttons each note offered. */
+    notes: [] as Array<{ message: string; buttons: string[] }>,
+    input: undefined as string | undefined,
+    pick: undefined as string | undefined,
+    picks: [] as Array<{ items: string[]; placeHolder?: string }>,
+}));
+
+vi.mock("vscode", () => ({
+    l10n: {
+        t: (message: string, args?: Record<string, unknown>) =>
+            message.replace(/\{(\w+)\}/g, (_match, key: string) => String(args?.[key] ?? "")),
+    },
+    window: {
+        showErrorMessage: async (message: string) => void ui.errors.push(message),
+        showWarningMessage: async (message: string, ...rest: unknown[]) => {
+            const options = rest.find((item) => typeof item === "object") as
+                { modal?: boolean; detail?: string } | undefined;
+            if (!options?.modal) {
+                ui.warnings.push(message);
+                return undefined;
+            }
+            ui.questions.push([message, options.detail].filter(Boolean).join("\n"));
+            ui.whileAsking?.();
+            return ui.answers.shift();
+        },
+        showInformationMessage: async (message: string, ...buttons: string[]) => {
+            ui.notes.push({ message, buttons });
+            return ui.noteAnswer;
+        },
+        showInputBox: async () => ui.input,
+        showQuickPick: async (items: string[], options?: { placeHolder?: string }) => {
+            ui.picks.push({ items, placeHolder: options?.placeHolder });
+            return ui.pick;
+        },
+        createOutputChannel: () => ({ appendLine: () => undefined }),
+    },
+}));
+
+vi.mock("../../../src/utils/notifications", () => ({
+    runWithNotificationProgress: async (_title: string, task: () => Promise<unknown>) => task(),
+    showTimedInformationMessage: (message: string) => void ui.infos.push(message),
+    showTimedWarningMessage: (message: string) => void ui.warnings.push(message),
+}));
+
+import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { runTagAction, type TagCommandDeps } from "../../../src/commands/tagCommands";
+import type { TagAction } from "../../../src/webviews/protocol/tags";
+
+const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+} as Record<string, string>;
+
+/** Runs fixture-only Git commands without user configuration. */
+function git(cwd: string, ...args: string[]): string {
+    return execFileSync(
+        "git",
+        [
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            ...args,
+        ],
+        { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trimEnd();
+}
+
+/** Commits one file at a fixed date, so tag dates sort predictably, and returns the commit. */
+function commitAt(repo: string, file: string, message: string, day: number): string {
+    writeFileSync(path.join(repo, file), `${message}\n`);
+    git(repo, "add", "--", file);
+    const when = `@${1_767_225_600 + day * 86_400} +0000`;
+    execFileSync("git", ["commit", "-qm", message], {
+        cwd: repo,
+        env: {
+            ...gitEnv,
+            GIT_AUTHOR_DATE: when,
+            GIT_COMMITTER_DATE: when,
+            GIT_AUTHOR_NAME: "T",
+            GIT_AUTHOR_EMAIL: "t@example.com",
+            GIT_COMMITTER_NAME: "T",
+            GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+        stdio: "ignore",
+    });
+    return git(repo, "rev-parse", "HEAD");
+}
+
+/** Creates an annotated tag whose tagger date is `day`. */
+function annotatedTag(repo: string, name: string, target: string, day: number): void {
+    const when = `@${1_767_225_600 + day * 86_400} +0000`;
+    execFileSync("git", ["tag", "-a", name, "-m", `release ${name}`, target], {
+        cwd: repo,
+        env: {
+            ...gitEnv,
+            GIT_COMMITTER_DATE: when,
+            GIT_COMMITTER_NAME: "T",
+            GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+        stdio: "ignore",
+    });
+}
+
+/** The object a ref holds in `repo`, or "" when it has none. */
+function refIn(repo: string, ref: string): string {
+    return git(repo, "for-each-ref", "--format=%(objectname)", ref);
+}
+
+let base: string;
+let origin: string;
+let mine: string;
+let gitOps: GitOps;
+let first: string;
+let second: string;
+let third: string;
+const diffs: string[] = [];
+const refreshes = { count: 0 };
+
+function deps(): TagCommandDeps {
+    const executor = new GitExecutor(mine, undefined, gitEnv);
+    return {
+        executor,
+        gitOps,
+        refresh: async () => {
+            refreshes.count += 1;
+        },
+        openConflictSession: async () => undefined,
+        refreshConflictUi: async () => undefined,
+        showDiffWithWorkingTree: async (tagName) => void diffs.push(tagName),
+    };
+}
+
+function run(action: TagAction, tagName: string, seenCurrentBranch?: string): Promise<void> {
+    return runTagAction(deps(), {
+        action,
+        tagName,
+        ...(seenCurrentBranch === undefined ? {} : { seenCurrentBranch }),
+    });
+}
+
+beforeEach(() => {
+    base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "intelligit-tags-")));
+    origin = path.join(base, "origin.git");
+    mine = path.join(base, "mine");
+    git(base, "init", "-q", "--bare", "-b", "main", "origin.git");
+    git(base, "clone", "-q", origin, "mine");
+    git(mine, "config", "user.name", "T");
+    git(mine, "config", "user.email", "t@example.com");
+    git(mine, "config", "commit.gpgsign", "false");
+    git(mine, "config", "tag.gpgsign", "false");
+    first = commitAt(mine, "a.txt", "first", 0);
+    second = commitAt(mine, "b.txt", "second", 1);
+    git(mine, "push", "-q", "-u", "origin", "main");
+    git(mine, "checkout", "-q", "-b", "side", first);
+    third = commitAt(mine, "c.txt", "third on side", 3);
+    git(mine, "checkout", "-q", "main");
+    // Lightweight on the first commit (day 0), annotated on the second (tagged on day 2), and a
+    // slash-named lightweight tag on the side branch (day 3).
+    git(mine, "tag", "v1.0", first);
+    annotatedTag(mine, "v2.0", second, 2);
+    git(mine, "tag", "release/side", third);
+    gitOps = new GitOps(new GitExecutor(mine, undefined, gitEnv));
+    for (const list of [ui.errors, ui.warnings, ui.infos, ui.questions, ui.notes, ui.picks]) {
+        list.length = 0;
+    }
+    ui.answers = [];
+    ui.whileAsking = undefined;
+    ui.noteAnswer = undefined;
+    ui.input = undefined;
+    ui.pick = undefined;
+    diffs.length = 0;
+    refreshes.count = 0;
+});
+
+afterEach(() => {
+    removeScratchDirectoriesSync(base);
+});
+
+describe("tag reads, with real Git", () => {
+    it("lists annotated and lightweight tags newest first, each with the commit it points to", async () => {
+        const v2Object = refIn(mine, "refs/tags/v2.0");
+        expect(v2Object).not.toBe(second);
+        await expect(gitOps.listTagRefs()).resolves.toEqual([
+            { name: "release/side", objectHash: third, hash: third, annotated: false },
+            { name: "v2.0", objectHash: v2Object, hash: second, annotated: true },
+            { name: "v1.0", objectHash: first, hash: first, annotated: false },
+        ]);
+    });
+
+    it("looks up exactly one tag", async () => {
+        await expect(gitOps.readTagRef("v2.0")).resolves.toMatchObject({
+            name: "v2.0",
+            hash: second,
+            annotated: true,
+        });
+        await expect(gitOps.readTagRef("release")).resolves.toBeUndefined();
+    });
+
+    it("shows a tag's history by its full ref even when a branch has the same name", async () => {
+        git(mine, "branch", "v1.0", third);
+        const commits = await gitOps.getLog(500, "refs/tags/v1.0");
+        expect(commits.map((commit) => commit.hash)).toEqual([first]);
+    });
+});
+
+describe("tag actions, with real Git and a bare origin", () => {
+    it("pushes refs/tags/<name> to the only remote, annotated tags with their tag object", async () => {
+        await run("pushTag", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe(refIn(mine, "refs/tags/v2.0"));
+        expect(ui.infos).toEqual(["Pushed tag v2.0 to origin."]);
+        expect(ui.picks).toEqual([]);
+
+        await run("pushTag", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+    });
+
+    it("asks which remote to push to when there are several, origin first", async () => {
+        git(base, "init", "-q", "--bare", "-b", "main", "backup.git");
+        git(mine, "remote", "add", "backup", path.join(base, "backup.git"));
+        ui.pick = "backup";
+        await run("pushTag", "v1.0");
+        expect(ui.picks).toEqual([
+            { items: ["origin", "backup"], placeHolder: "Push tag v1.0 to which remote?" },
+        ]);
+        expect(refIn(path.join(base, "backup.git"), "refs/tags/v1.0")).toBe(first);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+
+        // Dismissing the pick pushes nothing.
+        ui.pick = undefined;
+        await run("pushTag", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
+    });
+
+    it("reports Git's refusal when the remote has another tag of that name", async () => {
+        git(mine, "push", "-q", "origin", `${second}:refs/tags/v1.0`);
+        await run("pushTag", "v1.0");
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(/^Push failed: /);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(second);
+    });
+
+    it("deletes only the local tag after a question, then restores exactly the tag object", async () => {
+        const object = refIn(mine, "refs/tags/v2.0");
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        ui.answers = ["Delete"];
+        ui.noteAnswer = "Restore";
+        await run("deleteTag", "v2.0");
+
+        expect(ui.questions).toEqual([
+            "Delete tag v2.0?\nOnly the local tag is deleted. A remote that has the tag keeps it until you delete it on the server.",
+        ]);
+        expect(ui.notes).toEqual([
+            { message: "Deleted tag v2.0", buttons: ["Restore", "Delete on Server"] },
+        ]);
+        // Restore puts the annotated tag back, not a lightweight tag on its commit.
+        expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
+        expect(git(mine, "cat-file", "-t", "refs/tags/v2.0")).toBe("tag");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe(object);
+        expect(ui.infos).toEqual(["Restored v2.0"]);
+    });
+
+    it("deletes the tag on the server from the note after a local delete", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        ui.answers = ["Delete", "Delete on Server"];
+        ui.noteAnswer = "Delete on Server";
+        await run("deleteTag", "v1.0");
+
+        expect(ui.questions[1]).toBe(
+            "Delete tag v1.0 on origin?\nIntelliGit runs git push origin --delete refs/tags/v1.0. Local tags are not changed.",
+        );
+        expect(refIn(mine, "refs/tags/v1.0")).toBe("");
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+        expect(ui.infos).toEqual(["Deleted tag v1.0 on origin."]);
+    });
+
+    it("offers no Delete on Server after a local delete in a repository without remotes", async () => {
+        git(mine, "remote", "remove", "origin");
+        ui.answers = ["Delete"];
+        await run("deleteTag", "v1.0");
+        expect(ui.notes).toEqual([{ message: "Deleted tag v1.0", buttons: ["Restore"] }]);
+        expect(refIn(mine, "refs/tags/v1.0")).toBe("");
+    });
+
+    it("keeps the tag when the question is dismissed", async () => {
+        ui.answers = [undefined];
+        await run("deleteTag", "v1.0");
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+        expect(ui.notes).toEqual([]);
+    });
+
+    it("refuses to delete a tag that was moved while the question was open", async () => {
+        ui.answers = ["Delete"];
+        ui.whileAsking = () => git(mine, "tag", "-f", "v1.0", second);
+        await run("deleteTag", "v1.0");
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(second);
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(/^Delete failed: /);
+        expect(ui.notes).toEqual([]);
+    });
+
+    it("deletes on the server from the menu and keeps the local tag", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
+        expect(refIn(mine, "refs/tags/v2.0")).not.toBe("");
+
+        // Without the confirmation nothing is deleted on the server.
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        ui.answers = [undefined];
+        await run("deleteTagOnServer", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).not.toBe("");
+    });
+
+    it("checks a tag out as a detached HEAD after the question", async () => {
+        ui.answers = ["Checkout"];
+        await run("checkoutTag", "v2.0");
+        expect(ui.questions).toEqual(["Checkout tag v2.0? This creates a detached HEAD state."]);
+        expect(git(mine, "rev-parse", "HEAD")).toBe(second);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
+        expect(git(mine, "status")).toContain("HEAD detached at v2.0");
+        expect(refreshes.count).toBe(1);
+    });
+
+    it("checks out the tag, not a branch of the same name", async () => {
+        git(mine, "branch", "v1.0", third);
+        ui.answers = ["Checkout"];
+        await run("checkoutTag", "v1.0");
+        expect(git(mine, "rev-parse", "HEAD")).toBe(first);
+    });
+
+    it("creates and checks out a branch at the tag's commit", async () => {
+        ui.input = "hotfix/from-tag";
+        await run("newBranchFromTag", "v2.0");
+        expect(git(mine, "symbolic-ref", "--short", "HEAD")).toBe("hotfix/from-tag");
+        expect(git(mine, "rev-parse", "HEAD")).toBe(second);
+    });
+
+    it("merges a tag into the current branch with Git's tag merge message", async () => {
+        ui.answers = ["Merge"];
+        await run("mergeTagIntoCurrent", "release/side", "main");
+        expect(git(mine, "log", "-1", "--format=%s")).toBe("Merge tag 'release/side'");
+        expect(git(mine, "rev-parse", "HEAD^2")).toBe(third);
+    });
+
+    it("refuses the merge once another branch is checked out than the menu named", async () => {
+        git(mine, "checkout", "-q", "side");
+        await run("mergeTagIntoCurrent", "v2.0", "main");
+        expect(ui.questions).toEqual([]);
+        expect(ui.warnings).toEqual([
+            "'side' is checked out now, not 'main' as the menu showed, so nothing was changed.",
+        ]);
+        expect(git(mine, "rev-parse", "HEAD")).toBe(third);
+    });
+
+    it("opens the working-tree comparison for the tag", async () => {
+        await run("showTagDiffWithWorkingTree", "release/side");
+        expect(diffs).toEqual(["release/side"]);
+    });
+
+    it("reports a tag deleted since the list was shown instead of acting", async () => {
+        git(mine, "tag", "-d", "v1.0");
+        await run("pushTag", "v1.0");
+        expect(ui.errors).toEqual([
+            "Tag v1.0 no longer exists. Refresh the repository and try again.",
+        ]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+    });
+});
