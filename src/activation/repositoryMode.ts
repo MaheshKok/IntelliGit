@@ -601,7 +601,10 @@ export async function activateRepositoryMode(
                 onWorktreesUpdated: (worktrees) => {
                     currentWorktrees = worktrees;
                 },
-                getUndocked: () => undocked,
+                getUndocked: () => {
+                    const panel = undocked;
+                    return panel && { refreshSilent: () => refreshUndockedSilently(panel) };
+                },
                 beginRead: () => {
                     const read = ++listReadSeq;
                     return {
@@ -658,7 +661,10 @@ export async function activateRepositoryMode(
         repositories.find((repository) => repository.root === activeRepository.root) ??
         activeRepository;
 
-    const loadCurrentUndockedRepositoryData = async (): Promise<{
+    /** Reads the lists of the tab's repository; `unreadWorktrees` stand in for ones that fail. */
+    const loadCurrentUndockedRepositoryData = async (
+        unreadWorktrees: () => GitWorktree[] = () => [],
+    ): Promise<{
         branches: Branch[];
         worktrees: GitWorktree[];
     }> => {
@@ -670,12 +676,14 @@ export async function activateRepositoryMode(
             runtime.gitOps.getBranches(),
             runtime.worktreeService.refresh().catch((err) => {
                 console.error("[IntelliGit] Undocked worktrees refresh failed:", err);
-                return [] as GitWorktree[];
+                return undefined;
             }),
         ]);
+        // Asked for only now: another read may have stored newer ones since this one failed.
+        const worktrees = refreshedWorktrees ?? unreadWorktrees();
         return {
-            branches: runtime.worktreeService.decorateBranches(branches, refreshedWorktrees),
-            worktrees: refreshedWorktrees,
+            branches: runtime.worktreeService.decorateBranches(branches, worktrees),
+            worktrees,
         };
     };
 
@@ -711,6 +719,29 @@ export async function activateRepositoryMode(
         if (!commitUndockedRepositoryData(panel, capturedRoot, read, data)) return false;
         panel.setBranches(undockedBranches, undockedWorktrees);
         return true;
+    };
+
+    /**
+     * Refreshes the tab every few seconds and after file changes. Only the active repository is
+     * watched, so for another one this is also where new and deleted branches are noticed.
+     */
+    const refreshUndockedSilently = async (panel: UndockedViewProvider): Promise<void> => {
+        const root = getUndockedSelectedRepositoryRoot();
+        if (root === repoRoot) return panel.refreshSilent();
+        const read = ++listReadSeq;
+        let data: { branches: Branch[]; worktrees: GitWorktree[] };
+        try {
+            data = await loadCurrentUndockedRepositoryData(() =>
+                undockedListsLoaded ? undockedWorktrees : [],
+            );
+        } catch (err) {
+            console.error("[IntelliGit] Undocked branches refresh failed:", err);
+            // The tab keeps its list; while it has none yet, the load that runs sends everything.
+            if (undocked === panel && undockedListsLoaded) await panel.refreshSilent();
+            return;
+        }
+        if (!commitUndockedRepositoryData(panel, root, read, data)) return;
+        await panel.refreshSilent({ branches: undockedBranches, worktrees: undockedWorktrees });
     };
 
     /** Clears selected commit state from every visible IntelliGit surface at once. */

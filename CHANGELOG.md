@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.44.9] - 2026-12-26
+## [0.44.10] - 2026-12-26
 
 ### Fixed
 
@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scrolling to the end of the commit list while it refreshes, filters, or opens, swaps or closes a comparison no longer shows the newest commits twice. This applies to the Git log, the sidebar, the Commit panel and the IntelliGit tab.
 - Compare with Current no longer shows the old side's commits under the new heading while the new ones load, so they are not offered for Cherry-pick. Swap and Close work right after you switch the repository in the Git log, and a file named like a full commit ID no longer makes the comparison fail.
 - After a slow comparison, the commit-graph offer appears only once and writes the file in the repository that was slow, even if you switched before answering. A comparison's background Git read stops when you go back to another comparison or close the view.
+
+## [0.44.9] - 2026-12-26
+
+### Fixed
+
+- With several repositories open, the IntelliGit tab now shows new and deleted branches of its repository within a few seconds, also while you edit files of another one. Before, the tab showed the new commits after a fetch in a terminal, but kept the old branch list until you clicked something.
 
 ## [0.44.8] - 2026-12-26
 

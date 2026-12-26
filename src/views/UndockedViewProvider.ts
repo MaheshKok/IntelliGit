@@ -812,12 +812,22 @@ export class UndockedViewProvider {
         await this.refreshCommitPanelData(false, shouldContinue);
     }
 
-    /** Refreshes graph and commit-panel data without showing commit-panel refresh feedback. */
-    async refreshSilent(): Promise<void> {
+    /**
+     * Refreshes graph and commit-panel data without showing commit-panel refresh feedback.
+     *
+     * `lists` replace the cached ones before anything is awaited, so the caller can store and hand
+     * them over in one step. Whoever replaces them again meanwhile sends the newer ones itself.
+     */
+    async refreshSilent(lists?: { branches: Branch[]; worktrees: GitWorktree[] }): Promise<void> {
+        if (lists) {
+            this.branches = lists.branches;
+            this.worktrees = lists.worktrees;
+            this.compare.branchesChanged();
+        }
         // Silent refresh keeps the same theme -> branches -> log ordering as visible refresh.
         // react-doctor-disable-next-line react-doctor/async-parallel
         await this.iconTheme.initIconThemeData();
-        await this.sendBranches();
+        await this.sendBranches(lists && (() => this.branches === lists.branches), lists?.branches);
         await this.loadInitial();
         await this.refreshCommitPanelData(true);
     }
@@ -2341,13 +2351,24 @@ export class UndockedViewProvider {
     // --- Branch sending -----------------------------------------------------
     /**
      * Sends cached branches with folder icons derived from branch path segments.
+     *
+     * A caller that has just read the branches passes them as `justRead`, so Git is not asked for
+     * them again to describe the current one.
      */
-    private async sendBranches(shouldContinue: () => boolean = () => true): Promise<void> {
+    private async sendBranches(
+        shouldContinue: () => boolean = () => true,
+        justRead?: Branch[],
+    ): Promise<void> {
         if (!shouldContinue()) return;
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const [folderIconsByName, currentBranchStatus] = await Promise.all([
             this.iconTheme.getFolderIconsByBranches(this.branches),
-            this.currentBranchStatus(),
+            this.currentBranchStatus(
+                justRead && {
+                    getBranches: () => Promise.resolve(justRead),
+                    getRemotes: () => this.gitOps.getRemotes(),
+                },
+            ),
         ]);
         if (!shouldContinue()) return;
         this.branchFolderIconsByName = folderIconsByName;
