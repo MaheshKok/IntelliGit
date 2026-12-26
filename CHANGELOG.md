@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.9] - 2026-12-26
+
+### Fixed
+
+- With several repositories open, the IntelliGit tab now shows new and deleted branches of its repository within a few seconds, also while you edit files of another one. Before, the tab showed the new commits after a fetch in a terminal, but kept the old branch list until you clicked something.
+
 ## [0.44.8] - 2026-12-26
 
 ### Fixed
