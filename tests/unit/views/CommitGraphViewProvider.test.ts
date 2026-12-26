@@ -1832,3 +1832,157 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         }
     });
 });
+
+describe("CommitGraphViewProvider log filters", () => {
+    /** The hashes `git log` itself lists for these arguments over the seeded repository. */
+    function gitLogHashes(args: string[]): string[] {
+        return execFileSync("git", ["log", "--format=%H", ...args], {
+            cwd: workspace.root,
+            env: { ...process.env, ...toGitEnvironment(workspace.env) },
+            encoding: "utf8",
+        })
+            .split("\n")
+            .filter(Boolean);
+    }
+
+    function filterMessages(posted: readonly unknown[]): Record<string, unknown>[] {
+        return posted.filter(
+            (message): message is Record<string, unknown> =>
+                isRecord(message) && message.type === "logFilters",
+        );
+    }
+
+    const none = { authors: [], me: false, date: null, paths: [] };
+
+    async function resolveCardGraph() {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches(), []);
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await view.receiveMessage({ type: "ready" });
+        return { provider, gitOps, ...view };
+    }
+
+    it("lists only the commits that changed a path, keeps the filter for a reloaded webview and clears it with the repository", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            // A webview starts without filters, so none are posted until one is set.
+            expect(filterMessages(posted)).toEqual([]);
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await receiveMessage({ type: "setLogFilters", filters });
+            expect(filterMessages(posted).at(-1)).toEqual({ type: "logFilters", filters });
+            const expected = gitLogHashes(["--all", "--", "conflict.txt"]);
+            expect(expected.length).toBeGreaterThan(0);
+            expect(loadedCommitHashes(posted)).toEqual(expected);
+
+            // A webview that VS Code reloaded learns the filters before its first page.
+            const before = posted.length;
+            await receiveMessage({ type: "ready" });
+            const afterReady = posted.slice(before);
+            const filtersAt = afterReady.findIndex(
+                (message) => isRecord(message) && message.type === "logFilters",
+            );
+            const pageAt = afterReady.findIndex(
+                (message) => isRecord(message) && message.type === "loadCommits",
+            );
+            expect(afterReady[filtersAt]).toEqual({ type: "logFilters", filters });
+            expect(filtersAt).toBeLessThan(pageAt);
+            expect(loadedCommitHashes(posted)).toEqual(expected);
+
+            provider.resetFilters();
+            expect(filterMessages(posted).at(-1)).toEqual({ type: "logFilters", filters: none });
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("combines authors and dates with the branch filter", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            await receiveMessage({
+                type: "setLogFilters",
+                filters: { ...none, authors: ["intelligit FIXTURE"] },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(gitLogHashes(["--all"]));
+
+            await receiveMessage({
+                type: "setLogFilters",
+                filters: { ...none, authors: ["someone else"] },
+            });
+            expect(loadedCommitHashes(posted)).toEqual([]);
+
+            // The fixture's commits are dated in 2000.
+            await receiveMessage({
+                type: "setLogFilters",
+                filters: { ...none, date: { kind: "preset", preset: "last24Hours" } },
+            });
+            expect(loadedCommitHashes(posted)).toEqual([]);
+
+            await receiveMessage({ type: "filterBranch", branch: FIXTURE_REFS.feature });
+            await receiveMessage({
+                type: "setLogFilters",
+                filters: { ...none, date: { kind: "range", until: Date.UTC(2001, 0, 1) } },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(
+                gitLogHashes([`refs/heads/${FIXTURE_REFS.feature}`]),
+            );
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("refuses a path outside the repository before reading the log", async () => {
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        try {
+            await receiveMessage({ type: "setLogFilters", filters: { ...none, paths: ["../x"] } });
+            expect(getLog).not.toHaveBeenCalled();
+            expect(posted.at(-1)).toMatchObject({ type: "error" });
+            // The webview showed the refused filter; it is told that none holds.
+            expect(filterMessages(posted)).toEqual([{ type: "logFilters", filters: none }]);
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("filters the IntelliGit tab's log too", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await panel.receiveMessage({ type: "setLogFilters", filters });
+            expect(filterMessages(posted()).at(-1)).toEqual({ type: "logFilters", filters });
+            expect(loadedCommitHashes(posted())).toEqual(
+                gitLogHashes(["--all", "--", "conflict.txt"]),
+            );
+        } finally {
+            provider.dispose();
+        }
+    });
+});

@@ -1,0 +1,402 @@
+// @vitest-environment jsdom
+
+// The Git log's User, Date and Paths filters in the commit list: the buttons and their values,
+// the menus and "Select…" forms, the lazily read author list, and the graph of a filtered list.
+
+import React, { act } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Commit } from "../../../src/types";
+import {
+    EMPTY_LOG_FILTERS,
+    type CommitLogFilters,
+} from "../../../src/webviews/protocol/logFilters";
+import { CommitList } from "../../../src/webviews/react/CommitList";
+import {
+    dateFilterValue,
+    formatLocalDay,
+    graphStubParents,
+    listIsFiltered,
+    localDayEnd,
+    localDayStart,
+    parseUserFilterInput,
+} from "../../../src/webviews/react/commit-list/logFilterModel";
+import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
+import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
+
+const vscode = vi.hoisted(() => ({ postMessage: vi.fn() }));
+vi.mock("../../../src/webviews/react/shared/vscodeApi", () => ({
+    getVsCodeApi: () => ({
+        postMessage: vscode.postMessage,
+        getState: () => undefined,
+        setState: vi.fn(),
+    }),
+}));
+
+initReactDomTestEnvironment();
+installWebviewI18n();
+
+beforeEach(() => {
+    vscode.postMessage.mockReset();
+});
+
+function commit(hash: string, parentHashes: string[]): Commit {
+    return {
+        hash,
+        shortHash: hash,
+        message: `subject ${hash}`,
+        author: "A",
+        email: "a@example.test",
+        date: "2026-01-01T00:00:00Z",
+        parentHashes,
+        refs: [],
+    };
+}
+
+function filters(overrides: Partial<CommitLogFilters> = {}): CommitLogFilters {
+    return { ...EMPTY_LOG_FILTERS, ...overrides };
+}
+
+function renderList(
+    logFilters: CommitLogFilters = filters(),
+    handlers: { onChange?: (next: CommitLogFilters) => void; onPick?: () => void } = {},
+) {
+    const onChange = vi.fn(handlers.onChange);
+    const onPick = vi.fn(handlers.onPick);
+    const mounted = mount(
+        <CommitList
+            commits={[commit("c2", ["c1"]), commit("c1", [])]}
+            selectedHash={null}
+            filterText=""
+            hasMore={false}
+            unpushedHashes={new Set()}
+            selectedBranch={null}
+            onSelectCommit={vi.fn()}
+            onFilterText={vi.fn()}
+            onLoadMore={vi.fn()}
+            onCommitAction={vi.fn()}
+            logFilters={logFilters}
+            onLogFiltersChange={onChange}
+            onPickLogPaths={onPick}
+        />,
+    );
+    return { ...mounted, onChange, onPick };
+}
+
+function chip(container: HTMLElement, kind: "user" | "date" | "paths"): HTMLElement {
+    const element = container.querySelector<HTMLElement>(`[data-testid="commit-filter-${kind}"]`);
+    if (!element) throw new Error(`no ${kind} filter`);
+    return element;
+}
+
+function openMenu(container: HTMLElement, kind: "user" | "date" | "paths"): void {
+    const button = chip(container, kind).querySelector<HTMLButtonElement>("button[aria-haspopup]");
+    act(() => {
+        button?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+}
+
+function menuItems(): HTMLElement[] {
+    return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+function menuItem(label: string): HTMLElement {
+    const item = menuItems().find((row) => row.textContent?.startsWith(label));
+    if (!item)
+        throw new Error(`no menu item "${label}" in ${menuItems().map((row) => row.textContent)}`);
+    return item;
+}
+
+function click(element: Element | null | undefined): void {
+    act(() => {
+        (element as HTMLElement | null)?.click();
+    });
+}
+
+function answerAuthors(data: Record<string, unknown>): void {
+    act(() => {
+        window.dispatchEvent(
+            new MessageEvent("message", { data: { type: "logAuthors", ...data } }),
+        );
+    });
+}
+
+function setInput(input: HTMLInputElement, value: string): void {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+        setter?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+}
+
+describe("log filter buttons", () => {
+    it("show each filter's name while unset, and nothing to clear", () => {
+        const { container, root } = renderList();
+        expect(chip(container, "user").textContent).toBe("User");
+        expect(chip(container, "date").textContent).toBe("Date");
+        expect(chip(container, "paths").textContent).toBe("Paths");
+        expect(container.querySelector('button[aria-label^="Clear"]')).toBeNull();
+        unmount(root, container);
+    });
+
+    it("show the values of set filters and clear one filter at a time", () => {
+        const set = filters({
+            me: true,
+            authors: ["Bob"],
+            date: { kind: "preset", preset: "last7Days" },
+            paths: ["src", "docs/guide.md"],
+        });
+        const { container, root, onChange } = renderList(set);
+        expect(chip(container, "user").textContent).toBe("User: me, Bob");
+        expect(chip(container, "date").textContent).toBe("Date: Last 7 days");
+        expect(chip(container, "paths").textContent).toBe("Paths: src, docs/guide.md");
+
+        click(container.querySelector('button[aria-label="Clear User filter"]'));
+        click(container.querySelector('button[aria-label="Clear Date filter"]'));
+        click(container.querySelector('button[aria-label="Clear Paths filter"]'));
+        expect(onChange.mock.calls.map(([next]) => next)).toEqual([
+            { ...set, authors: [], me: false },
+            { ...set, date: null },
+            { ...set, paths: [] },
+        ]);
+        unmount(root, container);
+    });
+
+    it("are left out where the host does not apply them", () => {
+        const { container, root } = mount(
+            <CommitList
+                commits={[]}
+                selectedHash={null}
+                filterText=""
+                hasMore={false}
+                unpushedHashes={new Set()}
+                selectedBranch={null}
+                onSelectCommit={vi.fn()}
+                onFilterText={vi.fn()}
+                onLoadMore={vi.fn()}
+                onCommitAction={vi.fn()}
+                logFilters={filters()}
+            />,
+        );
+        expect(container.querySelector('[data-testid="commit-filter-user"]')).toBeNull();
+        unmount(root, container);
+    });
+});
+
+describe("User filter", () => {
+    it("asks for the authors only when its menu opens, and lists them with their emails", () => {
+        const { container, root, onChange } = renderList();
+        expect(vscode.postMessage).not.toHaveBeenCalled();
+        openMenu(container, "user");
+        const request = vscode.postMessage.mock.calls[0]?.[0] as {
+            type: string;
+            requestId: number;
+        };
+        expect(request.type).toBe("requestLogAuthors");
+        expect(menuItem("Loading…").getAttribute("aria-disabled")).toBe("true");
+
+        answerAuthors({
+            requestId: request.requestId,
+            authors: [
+                { name: "Bob Smith", email: "bob@example.test" },
+                { name: "", email: "ci@example.test" },
+            ],
+            me: { name: "Jane Doe", email: "jane@example.test" },
+        });
+        expect(menuItem("Bob Smith").textContent).toContain("bob@example.test");
+        expect(menuItem("me").textContent).toContain("Jane Doe");
+        expect(menuItems().some((row) => row.textContent === "Loading…")).toBe(false);
+
+        click(menuItem("Bob Smith"));
+        expect(onChange).toHaveBeenLastCalledWith(filters({ authors: ["Bob Smith"] }));
+        unmount(root, container);
+    });
+
+    it("replaces the users with me, and offers no me without a configured Git user", () => {
+        const { container, root, onChange } = renderList(filters({ authors: ["Bob"] }));
+        openMenu(container, "user");
+        const { requestId } = vscode.postMessage.mock.calls[0]?.[0] as { requestId: number };
+        answerAuthors({ requestId, authors: [], me: { name: "Jane", email: "" } });
+        // The typed name stays in view, ticked.
+        expect(menuItem("Bob").querySelector("svg")).not.toBeNull();
+        click(menuItem("me"));
+        expect(onChange).toHaveBeenLastCalledWith(filters({ me: true }));
+
+        openMenu(container, "user");
+        const second = vscode.postMessage.mock.calls.at(-1)?.[0] as { requestId: number };
+        answerAuthors({ requestId: second.requestId, authors: [], me: null });
+        expect(menuItem("me").getAttribute("aria-disabled")).toBe("true");
+        unmount(root, container);
+    });
+
+    it("ignores an answer to an older request and says when the list cannot be read", () => {
+        const { container, root } = renderList();
+        openMenu(container, "user");
+        const { requestId } = vscode.postMessage.mock.calls[0]?.[0] as { requestId: number };
+        answerAuthors({
+            requestId: requestId - 1,
+            authors: [{ name: "Stale", email: "" }],
+            me: null,
+        });
+        expect(menuItems().some((row) => row.textContent?.startsWith("Stale"))).toBe(false);
+        answerAuthors({ requestId, authors: [], me: null, failed: true });
+        expect(menuItem("Could not read the authors").getAttribute("aria-disabled")).toBe("true");
+        unmount(root, container);
+    });
+
+    it("takes several users and me from its text field", () => {
+        const { container, root, onChange } = renderList(filters({ authors: ["Bob"] }));
+        openMenu(container, "user");
+        click(menuItem("Select…"));
+        const form = document.body.querySelector('[data-testid="commit-filter-user-form"]');
+        const input = form?.querySelector<HTMLInputElement>("input");
+        expect(input?.value).toBe("Bob");
+        expect(document.activeElement).toBe(input);
+        setInput(input!, "me, Alice ,, alice, bob@example.test");
+        act(() => {
+            form?.querySelector("form")?.requestSubmit();
+        });
+        expect(onChange).toHaveBeenLastCalledWith(
+            filters({ me: true, authors: ["Alice", "bob@example.test"] }),
+        );
+        expect(document.body.querySelector('[data-testid="commit-filter-user-form"]')).toBeNull();
+        unmount(root, container);
+    });
+
+    it("closes the menu when its own button is pressed again", () => {
+        const { container, root } = renderList();
+        openMenu(container, "user");
+        expect(menuItems().length).toBeGreaterThan(0);
+        openMenu(container, "user");
+        expect(menuItems()).toEqual([]);
+        unmount(root, container);
+    });
+});
+
+describe("Date filter", () => {
+    it("offers the presets and ticks the one in use", () => {
+        const { container, root, onChange } = renderList(
+            filters({ date: { kind: "preset", preset: "last30Days" } }),
+        );
+        openMenu(container, "date");
+        expect(menuItems().map((row) => row.textContent)).toEqual([
+            "Last 24 hours",
+            "Last 7 days",
+            "Last 30 days",
+            "Select…",
+        ]);
+        expect(menuItem("Last 30 days").querySelector("svg")).not.toBeNull();
+        click(menuItem("Last 24 hours"));
+        expect(onChange).toHaveBeenLastCalledWith(
+            filters({ date: { kind: "preset", preset: "last24Hours" } }),
+        );
+        unmount(root, container);
+    });
+
+    it("takes a range of whole days and refuses one that ends before it starts", () => {
+        const { container, root, onChange } = renderList();
+        openMenu(container, "date");
+        click(menuItem("Select…"));
+        const form = document.body.querySelector('[data-testid="commit-filter-date-form"]');
+        const [from, to] = [...(form?.querySelectorAll<HTMLInputElement>("input") ?? [])];
+        const apply = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+        expect(apply?.disabled).toBe(true);
+
+        setInput(from!, "2026-12-10");
+        setInput(to!, "2026-12-01");
+        expect(form?.querySelector('[role="alert"]')?.textContent).toBe(
+            "The last day is before the first day.",
+        );
+        expect(apply?.disabled).toBe(true);
+
+        setInput(to!, "2026-12-24");
+        act(() => {
+            form?.querySelector("form")?.requestSubmit();
+        });
+        expect(onChange).toHaveBeenLastCalledWith(
+            filters({
+                date: {
+                    kind: "range",
+                    since: new Date(2026, 11, 10).getTime(),
+                    until: new Date(2026, 11, 25).getTime() - 1,
+                },
+            }),
+        );
+        unmount(root, container);
+    });
+
+    it("closes its form on Escape without changing the filter", () => {
+        const { container, root, onChange } = renderList();
+        openMenu(container, "date");
+        click(menuItem("Select…"));
+        const form = document.body.querySelector('[data-testid="commit-filter-date-form"]');
+        act(() => {
+            form?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        });
+        expect(document.body.querySelector('[data-testid="commit-filter-date-form"]')).toBeNull();
+        expect(onChange).not.toHaveBeenCalled();
+        unmount(root, container);
+    });
+});
+
+describe("Paths filter", () => {
+    it("lists the paths in use, takes one out when chosen, and opens the host's picker", () => {
+        const { container, root, onChange, onPick } = renderList(
+            filters({ paths: ["src", "docs"] }),
+        );
+        openMenu(container, "paths");
+        expect(menuItems().map((row) => row.textContent)).toEqual([
+            "src",
+            "docs",
+            "Select Files or Folders…",
+        ]);
+        click(menuItem("src"));
+        expect(onChange).toHaveBeenLastCalledWith(filters({ paths: ["docs"] }));
+
+        openMenu(container, "paths");
+        click(menuItem("Select Files or Folders…"));
+        expect(onPick).toHaveBeenCalledTimes(1);
+        unmount(root, container);
+    });
+});
+
+describe("log filter model", () => {
+    it("reads the User filter's text field", () => {
+        expect(parseUserFilterInput(" me ,Bob, bob,,  Alice ")).toEqual({
+            me: true,
+            authors: ["Bob", "Alice"],
+        });
+        expect(parseUserFilterInput("")).toEqual({ me: false, authors: [] });
+    });
+
+    it("converts calendar days to and from instants in this time zone", () => {
+        const start = localDayStart("2026-03-01")!;
+        expect(formatLocalDay(start)).toBe("2026-03-01");
+        expect(formatLocalDay(localDayEnd("2026-03-01")!)).toBe("2026-03-01");
+        expect(localDayEnd("2026-03-01")! + 1).toBe(localDayStart("2026-03-02"));
+        expect(localDayStart("2026-02-30")).toBeUndefined();
+        expect(localDayStart("yesterday")).toBeUndefined();
+    });
+
+    it("names a chosen range by its days", () => {
+        const since = localDayStart("2026-12-01")!;
+        const until = localDayEnd("2026-12-24")!;
+        expect(dateFilterValue({ kind: "range", since, until })).toBe("2026-12-01 – 2026-12-24");
+        expect(dateFilterValue({ kind: "range", since })).toBe("since 2026-12-01");
+        expect(dateFilterValue({ kind: "range", until })).toBe("until 2026-12-24");
+    });
+
+    it("counts a list as filtered by its search text or any log filter", () => {
+        expect(listIsFiltered("", filters())).toBe(false);
+        expect(listIsFiltered("ab", undefined)).toBe(false);
+        expect(listIsFiltered("abc", undefined)).toBe(true);
+        expect(listIsFiltered("", filters({ paths: ["src"] }))).toBe(true);
+    });
+
+    it("draws a filtered list's missing parents as stubs and keeps listed ones as lanes", () => {
+        const commits = [commit("c3", ["c2", "x"]), commit("c2", ["y"])];
+        expect(graphStubParents(commits, false, undefined)).toBeUndefined();
+        expect(graphStubParents(commits, false, ["b"])).toEqual(new Set(["b"]));
+        expect(graphStubParents(commits, true, ["b"])).toEqual(new Set(["b", "x", "y"]));
+    });
+});

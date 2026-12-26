@@ -156,6 +156,9 @@ export function useCommitGraphMessages(params: {
                 case "setFilterText":
                     dispatch({ type: "setFilterText", text: data.text });
                     break;
+                case "logFilters":
+                    dispatch({ type: "setLogFilters", filters: data.filters });
+                    break;
                 case "setCompare":
                     // Opening, swapping or closing a comparison replaces the rows, like a
                     // branch change; a count update alone keeps the selection.

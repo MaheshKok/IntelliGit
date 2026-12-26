@@ -54,6 +54,7 @@ import type {
 } from "../protocol/undockedMessages";
 import { useRebaseDialogController } from "./shared/hooks/useRebaseDialogController";
 import type { CommitCompareView } from "../protocol/commitCompare";
+import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
 
 // --- Helpers ----------------------------------------------------------------
 
@@ -86,6 +87,8 @@ interface GraphState {
     showCiColumn: boolean;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
+    /** The User, Date and Paths filters, as the host last applied them. */
+    logFilters: CommitLogFilters;
 }
 
 const initialGraphState: GraphState = {
@@ -104,6 +107,7 @@ const initialGraphState: GraphState = {
     commitChecksEnabled: true,
     showCiColumn: false,
     compare: null,
+    logFilters: EMPTY_LOG_FILTERS,
 };
 
 function graphReducer(state: GraphState, action: GraphAction): GraphState {
@@ -175,6 +179,8 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
+        case "setLogFilters":
+            return { ...state, logFilters: action.filters };
         case "setCompare":
             // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
             // shown, paged or cherry-picked under the new banner; a count update keeps them.
@@ -253,6 +259,7 @@ function App(): React.ReactElement {
         commitChecksEnabled,
         showCiColumn,
         compare,
+        logFilters,
     } = graphState;
     const loadingMore = useRef(false);
     const currentBranch = useMemo(
@@ -648,6 +655,9 @@ function App(): React.ReactElement {
                 handleSelectBranch={actions.handleSelectBranch}
                 handleBranchAction={actions.handleBranchAction}
                 compare={compare}
+                logFilters={logFilters}
+                handleLogFilters={actions.handleLogFilters}
+                handlePickLogPaths={actions.handlePickLogPaths}
                 handleCompareWithCurrent={actions.handleCompareWithCurrent}
                 handleSwapCompare={actions.handleSwapCompare}
                 handleCloseCompare={actions.handleCloseCompare}

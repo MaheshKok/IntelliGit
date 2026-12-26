@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { ROW_HEIGHT } from "../graph";
-import { JETBRAINS_UI, MOTION, Z_INDEX } from "../shared/tokens";
+import { JETBRAINS_UI, MOTION, SHADOW, Z_INDEX } from "../shared/tokens";
 
 export const AUTHOR_COL_WIDTH = 104;
 export const DATE_COL_WIDTH = 118;
@@ -239,6 +239,199 @@ export const BRANCH_SCOPE_STYLE: CSSProperties = {
     // restore `min-width: auto` and this whole defect with it, silently.
     minWidth: 0,
 };
+
+/** The User, Date and Paths filter buttons, kept together after the search field. */
+export const LOG_FILTER_GROUP_STYLE: CSSProperties = {
+    display: "flex",
+    alignItems: "center",
+    gap: 2,
+    // Shrinks with the branch-scope label once the search field is at its floor; each button's
+    // text yields to its own ellipsis, and no button shrinks past its icon.
+    flex: "0 1 auto",
+    minWidth: 0,
+};
+
+/**
+ * Narrower than this, a commit list shows its filter buttons as icons, which the search field and
+ * the branch-scope label leave room for down to the narrowest pane. The name and value stay in the
+ * button's accessible name and tooltip.
+ */
+export const LOG_FILTER_LABELS_MIN_LIST_WIDTH = 560;
+
+export const LOG_FILTER_CHIP_CLASS = "commit-log-filter";
+
+/** One filter: the button that opens its menu and, while it is set, the button that clears it. */
+export function logFilterChipStyle(active: boolean): CSSProperties {
+    return {
+        display: "inline-flex",
+        alignItems: "center",
+        height: 22,
+        maxWidth: 220,
+        // The icon, and the clear button of a set filter, always stay whole.
+        minWidth: active ? 42 : 24,
+        flex: "0 1 auto",
+        overflow: "hidden",
+        borderRadius: JETBRAINS_UI.size.radius,
+        border: `1px solid ${active ? JETBRAINS_UI.color.inputBorder : "transparent"}`,
+        // A set filter reads as a value, like JetBrains' "User: me"; an unset one recedes.
+        background: active
+            ? `color-mix(in srgb, ${JETBRAINS_UI.color.focus} 14%, transparent)`
+            : "transparent",
+        color: active ? JETBRAINS_UI.color.foreground : JETBRAINS_UI.color.muted,
+        fontSize: "12px",
+    };
+}
+
+export const LOG_FILTER_BUTTON_STYLE: CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    height: "100%",
+    flex: "0 1 auto",
+    minWidth: 0,
+    overflow: "hidden",
+    padding: "0 4px",
+    border: "none",
+    borderRadius: JETBRAINS_UI.size.radius,
+    background: "transparent",
+    color: "inherit",
+    font: "inherit",
+    cursor: "pointer",
+};
+
+export const LOG_FILTER_LABEL_STYLE: CSSProperties = {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+};
+
+export const LOG_FILTER_CLEAR_STYLE: CSSProperties = {
+    width: 18,
+    height: 18,
+    marginRight: 2,
+    flexShrink: 0,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 0,
+    border: "none",
+    borderRadius: JETBRAINS_UI.size.badgeRadius,
+    background: "transparent",
+    color: "var(--vscode-icon-foreground)",
+    cursor: "pointer",
+};
+
+export const LOG_FILTER_CSS = `
+.${LOG_FILTER_CHIP_CLASS} button { transition: background-color ${MOTION.state}; }
+.${LOG_FILTER_CHIP_CLASS} button:hover,
+.${LOG_FILTER_CHIP_CLASS} button[aria-expanded="true"] { background-color: ${JETBRAINS_UI.color.toolbarHover}; }
+.${LOG_FILTER_CHIP_CLASS} button:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
+.${LOG_FILTER_CHIP_CLASS} button:hover > svg[data-chevron] { transform: translateY(1px); }
+.${LOG_FILTER_CHIP_CLASS} svg[data-chevron] { transition: transform ${MOTION.transform}; }
+@media (prefers-reduced-motion: reduce) {
+    .${LOG_FILTER_CHIP_CLASS} button, .${LOG_FILTER_CHIP_CLASS} svg[data-chevron] { transition: none; }
+}
+`;
+
+/** The small form a filter's "Select…" opens under its button. */
+export const LOG_FILTER_POPOVER_STYLE: CSSProperties = {
+    position: "fixed",
+    // A `<dialog>` is centred by its default styles; this one is placed under its button.
+    right: "auto",
+    bottom: "auto",
+    margin: 0,
+    zIndex: Z_INDEX.popover,
+    width: 300,
+    maxWidth: "calc(100vw - 16px)",
+    boxSizing: "border-box",
+    padding: 12,
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+    background: JETBRAINS_UI.color.panel,
+    color: JETBRAINS_UI.color.foreground,
+    border: `1px solid var(--vscode-menu-border, ${JETBRAINS_UI.color.menuBorder})`,
+    borderRadius: JETBRAINS_UI.size.floatingRadius,
+    boxShadow: SHADOW.menu,
+    fontSize: "12px",
+};
+
+export const LOG_FILTER_POPOVER_TITLE_STYLE: CSSProperties = {
+    margin: 0,
+    fontSize: "12px",
+    fontWeight: 600,
+};
+
+export const LOG_FILTER_FIELD_STYLE: CSSProperties = {
+    display: "flex",
+    flexDirection: "column",
+    gap: 4,
+    color: JETBRAINS_UI.color.muted,
+};
+
+export const LOG_FILTER_INPUT_STYLE: CSSProperties = {
+    height: 26,
+    padding: "0 8px",
+    background: JETBRAINS_UI.color.input,
+    color: "var(--vscode-input-foreground)",
+    border: `1px solid ${JETBRAINS_UI.color.inputBorder}`,
+    borderRadius: JETBRAINS_UI.size.radius,
+    fontSize: "12px",
+    // The date fields' picker follows the theme instead of a white popup on a dark panel.
+    colorScheme: "light dark",
+};
+
+export const LOG_FILTER_HINT_STYLE: CSSProperties = {
+    margin: 0,
+    color: JETBRAINS_UI.color.muted,
+    lineHeight: "16px",
+};
+
+export const LOG_FILTER_ERROR_STYLE: CSSProperties = {
+    margin: 0,
+    color: "var(--vscode-errorForeground, #f48771)",
+    lineHeight: "16px",
+};
+
+export const LOG_FILTER_ACTIONS_STYLE: CSSProperties = {
+    display: "flex",
+    justifyContent: "flex-end",
+    gap: 8,
+};
+
+const LOG_FILTER_ACTION_BASE: CSSProperties = {
+    height: JETBRAINS_UI.size.rowHeight,
+    padding: "0 10px",
+    borderRadius: JETBRAINS_UI.size.radius,
+    fontSize: "12px",
+    cursor: "pointer",
+};
+
+export const LOG_FILTER_PRIMARY_STYLE: CSSProperties = {
+    ...LOG_FILTER_ACTION_BASE,
+    border: "1px solid transparent",
+    background: JETBRAINS_UI.color.primary,
+    color: JETBRAINS_UI.color.primaryForeground,
+    fontWeight: 600,
+};
+
+export const LOG_FILTER_SECONDARY_STYLE: CSSProperties = {
+    ...LOG_FILTER_ACTION_BASE,
+    border: "1px solid var(--vscode-button-border, rgba(176, 186, 205, 0.62))",
+    background: "var(--vscode-button-secondaryBackground, rgba(255,255,255,0.03))",
+    color: JETBRAINS_UI.color.foreground,
+};
+
+export const LOG_FILTER_POPOVER_CSS = `
+.commit-log-filter-popover input:focus-visible,
+.commit-log-filter-popover button:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
+.commit-log-filter-popover button[type="submit"]:hover:not(:disabled) { background: ${JETBRAINS_UI.color.primaryHover}; }
+.commit-log-filter-popover button[type="submit"]:disabled { opacity: 0.55; cursor: default; }
+.commit-log-filter-popover { animation: commit-log-filter-in 120ms cubic-bezier(0.25, 1, 0.5, 1); }
+@keyframes commit-log-filter-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .commit-log-filter-popover { animation: none; } }
+`;
 
 /** The "Compare with Current" banner: a full-width row under the filter bar. */
 export const COMPARE_BANNER_STYLE: CSSProperties = {

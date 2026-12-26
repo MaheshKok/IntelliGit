@@ -123,6 +123,28 @@ describe("useCommitGraphMessages", () => {
         }
     });
 
+    it("takes the log filters the host applies", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        const filters = { authors: ["Bob"], me: true, date: null, paths: ["src"] };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness dispatch={dispatch} postMessage={vi.fn()} selectedHash={null} />,
+                );
+            });
+            post({ type: "logFilters", filters });
+            expect(dispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
     it("selects the first commit after a branch change", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
