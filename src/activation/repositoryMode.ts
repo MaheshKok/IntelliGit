@@ -1845,7 +1845,10 @@ export async function activateRepositoryMode(
     context.subscriptions.push({ dispose: () => refreshService.dispose() });
     registerRefreshServiceWatchers();
 
-    /** The first read. When Git fails, the start goes on: the next change or refresh reads again. */
+    /**
+     * The first read. When Git cannot list the branches, the start goes on: a later refresh reads
+     * again. Any other error still ends the start.
+     */
     const readFirstLists = async (): Promise<void> => {
         const initialReadSeq = repositoryChangeSeq;
         const initialRead = ++listReadSeq;
@@ -1855,17 +1858,19 @@ export async function activateRepositoryMode(
         } catch (err) {
             console.error("Initial worktrees refresh failed:", err);
         }
+        let initialBranches: Branch[];
         try {
-            const initialBranches = await gitOps.getBranches();
-            showRepositoryData(initialReadSeq, initialRead, initialBranches, initialWorktrees);
+            initialBranches = await gitOps.getBranches();
         } catch (err) {
             console.error("Initial branches refresh failed:", err);
-            // A switch tells of its own errors. Lists of this repository are from a newer read, or
-            // were emptied by a switch that told the user already.
+            // A switch tells of its own errors. The views may already show this repository's
+            // lists, or a switch already told the user.
             if (initialReadSeq === repositoryChangeSeq && dockedListsRoot !== repoRoot) {
                 showReadFailure(err);
             }
+            return;
         }
+        showRepositoryData(initialReadSeq, initialRead, initialBranches, initialWorktrees);
     };
     await readFirstLists();
     void headChecks?.onRepositoryChanged();

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- When Git cannot list the branches while IntelliGit starts, IntelliGit now starts anyway and tells you why the list is missing. Before, the whole start failed, and it did not look for merge conflicts. The branches appear at the next change, or when you refresh.
+- When Git cannot list the branches while IntelliGit starts, IntelliGit now starts anyway and tells you why the list is missing. Before, the whole start failed, and it did not look for merge conflicts. The branches appear when a branch or commit changes, or when you refresh.
 - The same now applies when you open a folder without a repository and create or find one there later.
 
 ## [0.44.12] - 2026-12-26
