@@ -89,13 +89,21 @@ export class SwitchableWebviewViewProvider implements vscode.WebviewViewProvider
 
     /**
      * Records the resolved VS Code view and delegates initial rendering to the active provider.
+     *
+     * The record is dropped when VS Code disposes that view (the user hid it): a disposed view
+     * throws on every use, so {@link setProvider} must not re-resolve it.
      */
     resolveWebviewView(
         webviewView: vscode.WebviewView,
         context: vscode.WebviewViewResolveContext,
         token: vscode.CancellationToken,
     ): void | Thenable<void> {
-        this.resolved = { view: webviewView, context, token };
+        const resolved = { view: webviewView, context, token };
+        this.resolved = resolved;
+        // VS Code does not promise that an old view is disposed before its replacement resolves.
+        webviewView.onDidDispose(() => {
+            if (this.resolved === resolved) this.resolved = undefined;
+        });
         return this.currentProvider.resolveWebviewView(webviewView, context, token);
     }
 

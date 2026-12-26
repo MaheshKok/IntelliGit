@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.14] - 2026-12-26
+
+### Fixed
+
+- When you open a folder without a repository, hide one of IntelliGit's views, and then create or find a repository there, IntelliGit now starts normally. Before, it stopped halfway: its commands answered with "Webview is disposed" until you reloaded the window.
+
 ## [0.44.13] - 2026-12-26
 
 ### Fixed
