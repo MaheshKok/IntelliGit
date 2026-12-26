@@ -4218,6 +4218,22 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
                 );
             },
         );
+
+        it.each(ONBOARDING_VIEWS)(
+            "starts when %s was shown twice and both views were closed",
+            async (viewId) => {
+                const { mine } = twins();
+                await startBefore(mine);
+                const first = shown(viewId);
+                const second = shown(viewId);
+                first.close();
+                second.close();
+
+                const error = await selectWith(host.commands.get("intelligit.selectRepository"));
+                expect.soft(error, "the start failed").toBeUndefined();
+                expect.soft(host.commands.has("intelligit.refresh"), "refresh is there").toBe(true);
+            },
+        );
     });
 });
 
