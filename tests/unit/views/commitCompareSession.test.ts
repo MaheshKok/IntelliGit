@@ -25,6 +25,7 @@ vi.mock("../../../src/utils/notifications", () => ({
 
 import {
     PackedObjectIds,
+    type CommitGraphState,
     type RangeLogOptions,
     type SymmetricDifferenceRead,
 } from "../../../src/git/commitRange";
@@ -88,6 +89,11 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
     let listing = deferred<SymmetricDifferenceRead>();
     const listingSignals: AbortSignal[] = [];
     const sideFor = (include: string) => (include === tips.current ? options.right : options.left);
+    /** The facade the commit-graph offer pins to the compared repository. */
+    const pinned = {
+        readCommitGraphState: vi.fn(async (): Promise<CommitGraphState> => "absent"),
+        writeCommitGraph: vi.fn(async () => undefined),
+    };
     const git = {
         resolveCommitObjectId: vi.fn(async (ref: string) =>
             ref === "HEAD" ? tips.current : tips.selected,
@@ -109,12 +115,12 @@ function createGit(options: { left: string[]; right: string[]; boundary?: string
             gitDir: "/r/.git",
             commonDir: "/r/.git",
         })),
-        readCommitGraphState: vi.fn(async () => "absent" as const),
-        writeCommitGraph: vi.fn(async () => undefined),
+        deriveFor: vi.fn((_root: string) => pinned),
     };
     return {
         git: git as unknown as CommitCompareHostGit & typeof git,
         mocks: git,
+        pinned,
         tips,
         listingSignals,
         finishListing(read?: SymmetricDifferenceRead) {
@@ -542,35 +548,64 @@ describe("offerCommitGraphAfterSlowCompare", () => {
     });
 
     it("offers once per repository and writes only when the user asks", async () => {
-        const { git } = createGit({ left: LEFT, right: RIGHT });
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
         vscodeMock.showInformationMessage.mockResolvedValueOnce("Write Commit-Graph");
         await offerCommitGraphAfterSlowCompare(git, 2_400);
         expect(vscodeMock.showInformationMessage).toHaveBeenCalledWith(
             expect.stringContaining("took 2.4 s"),
             "Write Commit-Graph",
         );
-        expect(git.writeCommitGraph).toHaveBeenCalledTimes(1);
+        expect(pinned.writeCommitGraph).toHaveBeenCalledTimes(1);
         expect(notifications.info).toHaveBeenCalledWith("Wrote the commit-graph file.");
 
         await offerCommitGraphAfterSlowCompare(git, 2_400);
         expect(vscodeMock.showInformationMessage).toHaveBeenCalledTimes(1);
     });
 
+    it("checks and writes in the compared repository, also after a switch", async () => {
+        const { git, mocks, pinned } = createGit({ left: LEFT, right: RIGHT });
+        const answer = deferred<string | undefined>();
+        vscodeMock.showInformationMessage.mockReturnValueOnce(answer.promise);
+        const offer = offerCommitGraphAfterSlowCompare(git, 2_000);
+        await vi.waitFor(() => expect(vscodeMock.showInformationMessage).toHaveBeenCalled());
+        // The host's facade now follows another repository.
+        mocks.getGitDirectories.mockResolvedValue({
+            root: "/other",
+            gitDir: "/other/.git",
+            commonDir: "/other/.git",
+        });
+        answer.resolve("Write Commit-Graph");
+        await offer;
+        expect(mocks.deriveFor.mock.calls).toEqual([["/r"]]);
+        expect(pinned.readCommitGraphState).toHaveBeenCalledTimes(1);
+        expect(pinned.writeCommitGraph).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers once when two slow comparisons finish together", async () => {
+        const { git } = createGit({ left: LEFT, right: RIGHT });
+        vscodeMock.showInformationMessage.mockResolvedValue(undefined);
+        await Promise.all([
+            offerCommitGraphAfterSlowCompare(git, 2_000),
+            offerCommitGraphAfterSlowCompare(git, 2_100),
+        ]);
+        expect(vscodeMock.showInformationMessage).toHaveBeenCalledTimes(1);
+    });
+
     it("does not offer when a commit-graph exists, and writes nothing when dismissed", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.readCommitGraphState.mockResolvedValueOnce("present" as never);
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.readCommitGraphState.mockResolvedValueOnce("present");
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showInformationMessage).not.toHaveBeenCalled();
 
         resetCommitGraphOffersForTests();
         vscodeMock.showInformationMessage.mockResolvedValueOnce(undefined);
         await offerCommitGraphAfterSlowCompare(git, 2_000);
-        expect(git.writeCommitGraph).not.toHaveBeenCalled();
+        expect(pinned.writeCommitGraph).not.toHaveBeenCalled();
     });
 
     it("offers again after a failed commit-graph check", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.readCommitGraphState.mockRejectedValueOnce(new Error("config broke"));
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.readCommitGraphState.mockRejectedValueOnce(new Error("config broke"));
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showInformationMessage).not.toHaveBeenCalled();
         await offerCommitGraphAfterSlowCompare(git, 2_000);
@@ -578,8 +613,8 @@ describe("offerCommitGraphAfterSlowCompare", () => {
     });
 
     it("reports a failed write", async () => {
-        const { git, mocks } = createGit({ left: LEFT, right: RIGHT });
-        mocks.writeCommitGraph.mockRejectedValueOnce(new Error("lock exists"));
+        const { git, pinned } = createGit({ left: LEFT, right: RIGHT });
+        pinned.writeCommitGraph.mockRejectedValueOnce(new Error("lock exists"));
         vscodeMock.showInformationMessage.mockResolvedValueOnce("Write Commit-Graph");
         await offerCommitGraphAfterSlowCompare(git, 2_000);
         expect(vscodeMock.showErrorMessage).toHaveBeenCalledWith(

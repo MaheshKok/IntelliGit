@@ -425,9 +425,19 @@ function countOf(outcome: ListingOutcome | undefined, limit: number): CommitComp
     }
 }
 
+/** The commit-graph check and write, in the repository they were pinned to. */
+type CommitGraphGit = Pick<GitOps, "readCommitGraphState" | "writeCommitGraph">;
+
+/**
+ * What the commit-graph offer reads through: the host's facade, which follows a repository switch,
+ * and `deriveFor`, which pins the repository the slow comparison ran in.
+ */
+type CommitGraphOfferGit = Pick<GitOps, "getGitDirectories"> & {
+    deriveFor(repoRoot: string): CommitGraphGit;
+};
+
 /** Git reads a host's comparison needs, including the commit-graph offer. */
-export type CommitCompareHostGit = CommitCompareGit &
-    Pick<GitOps, "getGitDirectories" | "readCommitGraphState" | "writeCommitGraph">;
+export type CommitCompareHostGit = CommitCompareGit & CommitGraphOfferGit;
 
 /** What a graph host lends its comparison controller. */
 export interface CommitCompareHost {
@@ -589,7 +599,7 @@ const offeredCommitGraphDirectories = new Set<string>();
  * the offer, so it never rejects: an unexpected failure is logged.
  */
 export async function offerCommitGraphAfterSlowCompare(
-    git: Pick<GitOps, "getGitDirectories" | "readCommitGraphState" | "writeCommitGraph">,
+    git: CommitGraphOfferGit,
     elapsedMs: number,
 ): Promise<void> {
     try {
@@ -599,18 +609,27 @@ export async function offerCommitGraphAfterSlowCompare(
     }
 }
 
-async function offerCommitGraph(
-    git: Pick<GitOps, "getGitDirectories" | "readCommitGraphState" | "writeCommitGraph">,
-    elapsedMs: number,
-): Promise<void> {
+async function offerCommitGraph(git: CommitGraphOfferGit, elapsedMs: number): Promise<void> {
+    let directories: { root: string; commonDir: string };
+    try {
+        // Asked before anything else awaits, so it names the repository that was just compared.
+        directories = await git.getGitDirectories();
+    } catch (error) {
+        logGitOpsWarning("Could not check for a commit-graph file", error);
+        return;
+    }
+    const { root, commonDir } = directories;
+    if (offeredCommitGraphDirectories.has(commonDir)) return;
+    // Reserved before the check awaits, so two slow comparisons finishing together offer once.
+    offeredCommitGraphDirectories.add(commonDir);
+    // The check and the write stay in this repository when the user switches to another one.
+    const repository = git.deriveFor(root);
     let offer: boolean;
     try {
-        const { commonDir } = await git.getGitDirectories();
-        if (offeredCommitGraphDirectories.has(commonDir)) return;
-        offer = (await git.readCommitGraphState()) === "absent";
-        // Recorded only once the check succeeded, so a failed check can be retried later.
-        offeredCommitGraphDirectories.add(commonDir);
+        offer = (await repository.readCommitGraphState()) === "absent";
     } catch (error) {
+        // Released, so a later slow comparison can check again.
+        offeredCommitGraphDirectories.delete(commonDir);
         logGitOpsWarning("Could not check for a commit-graph file", error);
         return;
     }
@@ -626,7 +645,7 @@ async function offerCommitGraph(
     if (choice !== write) return;
     try {
         await runWithNotificationProgress(vscode.l10n.t("Writing commit-graph..."), () =>
-            git.writeCommitGraph(),
+            repository.writeCommitGraph(),
         );
         showTimedInformationMessage(vscode.l10n.t("Wrote the commit-graph file."));
     } catch (error) {
