@@ -291,7 +291,7 @@ describe("RefreshService refresh scheduling", () => {
         await vi.advanceTimersByTimeAsync(500);
 
         expect(deps.worktrees.refresh).toHaveBeenCalledTimes(1);
-        expect(deps.worktrees.decorateBranches).toHaveBeenCalledWith(rawBranches);
+        expect(deps.worktrees.decorateBranches).toHaveBeenCalledWith(rawBranches, []);
         expect(deps.onBranchesUpdated).toHaveBeenCalledWith(decoratedBranches);
         expect(deps.commitGraph.setBranches).toHaveBeenCalledWith(
             decoratedBranches,

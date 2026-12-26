@@ -73,15 +73,15 @@ export class WorktreeService implements vscode.Disposable {
     }
 
     /**
-     * Returns fresh branch objects annotated from the current worktree cache.
+     * Returns fresh branch objects annotated from `worktrees`, by default the current cache.
      *
-     * Callers refresh or list worktrees before decoration when they need live Git
-     * state; this method stays synchronous so one decorated branch snapshot can be
-     * shared consistently across host state and every webview provider.
+     * Callers that read the worktrees together with the branches pass them: a newer refresh
+     * empties the cache when it begins. This method stays synchronous so one decorated branch
+     * snapshot can be shared consistently across host state and every webview provider.
      */
-    decorateBranches(branches: Branch[]): Branch[] {
+    decorateBranches(branches: Branch[], worktrees: GitWorktree[] = this.cache ?? []): Branch[] {
         const worktreesByBranch = new Map(
-            (this.cache ?? [])
+            worktrees
                 .filter((worktree) => worktree.branch !== null)
                 .map((worktree) => [worktree.branch as string, worktree]),
         );

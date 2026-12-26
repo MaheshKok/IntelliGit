@@ -402,8 +402,10 @@ export async function activateRepositoryMode(
         )?.root ?? activeRepository.root;
     let undockedBranches: Branch[] = [];
     let undockedWorktrees: GitWorktree[] = [];
-    /** Numbers the reads for the tab in starting order. */
-    let undockedReadSeq = 0;
+    /** Numbers the reads for the tab and the docked views in starting order. */
+    let listReadSeq = 0;
+    /** The newest read the docked views show. A read that fails never gets here. */
+    let dockedStoredRead = 0;
     /** The newest read in the two lists above; reads with a lower number come too late. */
     let undockedStoredRead = 0;
     /** Whether the two lists above belong to the tab's repository. */
@@ -414,7 +416,7 @@ export async function activateRepositoryMode(
      */
     const setUndockedRepositoryRoot = (root: string): void => {
         undockedSelectedRepositoryRoot = root;
-        undockedStoredRead = ++undockedReadSeq;
+        undockedStoredRead = ++listReadSeq;
         undockedListsLoaded = false;
     };
     let undockedSelectionWrite = Promise.resolve();
@@ -597,10 +599,13 @@ export async function activateRepositoryMode(
                     currentWorktrees = worktrees;
                 },
                 getUndocked: () => undocked,
-                beginUndockedRead: () => {
-                    const read = ++undockedReadSeq;
-                    return (data) => {
-                        if (undocked) showUndockedRepositoryData(undocked, root, read, data);
+                beginRead: () => {
+                    const read = ++listReadSeq;
+                    return {
+                        keepDocked: () => keepDockedRead(read),
+                        showUndocked: (data) => {
+                            if (undocked) showUndockedRepositoryData(undocked, root, read, data);
+                        },
                     };
                 },
             },
@@ -666,7 +671,7 @@ export async function activateRepositoryMode(
             }),
         ]);
         return {
-            branches: runtime.worktreeService.decorateBranches(branches),
+            branches: runtime.worktreeService.decorateBranches(branches, refreshedWorktrees),
             worktrees: refreshedWorktrees,
         };
     };
@@ -713,18 +718,28 @@ export async function activateRepositoryMode(
         commitInfo.clear(options);
     };
 
+    /** Whether the docked views take this read: not when they show one that began later. */
+    const keepDockedRead = (read: number): boolean => {
+        if (read < dockedStoredRead) return false;
+        dockedStoredRead = read;
+        return true;
+    };
+
     /**
-     * Stores the lists and shows them in the docked views. Lists asked for before the repository
-     * changed (`readSeq`) are dropped, because the change loads its own. Returns whether they were kept.
+     * Stores the lists and shows them in the docked views, unless these show a newer read. Lists
+     * asked for before the repository changed (`readSeq`) are dropped, because the change loads its
+     * own. Returns whether the stored lists are of the repository that was read.
      */
     const showRepositoryData = (
         readSeq: number,
+        read: number,
         branches: Branch[],
         worktrees: GitWorktree[],
     ): boolean => {
         if (readSeq !== repositoryChangeSeq) return false;
+        if (!keepDockedRead(read)) return true;
         currentWorktrees = worktrees;
-        currentBranches = worktreeService.decorateBranches(branches);
+        currentBranches = worktreeService.decorateBranches(branches, worktrees);
         commitGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
         sidebarGraph.setBranches(currentBranches, currentWorktrees, repoRoot);
         commitPanel.setBranches(currentBranches);
@@ -744,7 +759,7 @@ export async function activateRepositoryMode(
         if (!shouldContinue()) return false;
         const switchSeq = repositorySwitchSeq;
         const readSeq = repositoryChangeSeq;
-        const undockedRead = ++undockedReadSeq;
+        const read = ++listReadSeq;
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const [branches, refreshedWorktrees] = await Promise.all([
             gitOps.getBranches(),
@@ -754,7 +769,7 @@ export async function activateRepositoryMode(
             }),
         ]);
         if (!shouldContinue()) return false;
-        if (!showRepositoryData(readSeq, branches, refreshedWorktrees)) return false;
+        if (!showRepositoryData(readSeq, read, branches, refreshedWorktrees)) return false;
         const undockedData = { branches: currentBranches, worktrees: currentWorktrees };
         void headChecks?.onRepositoryChanged();
         if (afterBranchDataApplied) {
@@ -774,7 +789,7 @@ export async function activateRepositoryMode(
         if (
             panel &&
             switchSeq === repositorySwitchSeq &&
-            showUndockedRepositoryData(panel, repoRoot, undockedRead, undockedData)
+            showUndockedRepositoryData(panel, repoRoot, read, undockedData)
         ) {
             refreshes.push(panel.refresh(() => shouldContinue() && undocked === panel));
         }
@@ -1083,7 +1098,7 @@ export async function activateRepositoryMode(
                 selectedRepositoryRoot: initialUndockedRepository.root,
                 loadRepositoryData: async (capturedRoot) => {
                     const panel = undocked;
-                    const read = ++undockedReadSeq;
+                    const read = ++listReadSeq;
                     const data = await loadCurrentUndockedRepositoryData();
                     if (!panel || !commitUndockedRepositoryData(panel, capturedRoot, read, data))
                         return data;
@@ -1451,7 +1466,7 @@ export async function activateRepositoryMode(
         const panel = undocked;
         const capturedRoot = getUndockedSelectedRepositoryRoot();
         if (!panel || !shouldContinue()) return;
-        const read = ++undockedReadSeq;
+        const read = ++listReadSeq;
         // The panel can be replaced while loading; commit only to the requesting instance.
         // react-doctor-disable-next-line react-doctor/async-defer-await
         const data = await loadCurrentUndockedRepositoryData();
@@ -1750,14 +1765,19 @@ export async function activateRepositoryMode(
         refreshAfterMutation: () => getRefreshService().refreshCommitPanels(),
     });
 
+    // Before the first read, so a change made outside while it runs is not missed.
+    context.subscriptions.push({ dispose: () => refreshService.dispose() });
+    registerRefreshServiceWatchers();
+
     const initialReadSeq = repositoryChangeSeq;
+    const initialRead = ++listReadSeq;
     let initialWorktrees: GitWorktree[] = [];
     try {
         initialWorktrees = await worktreeService.refresh();
     } catch (err) {
         console.error("Initial worktrees refresh failed:", err);
     }
-    showRepositoryData(initialReadSeq, await gitOps.getBranches(), initialWorktrees);
+    showRepositoryData(initialReadSeq, initialRead, await gitOps.getBranches(), initialWorktrees);
     void headChecks?.onRepositoryChanged();
 
     commitPanel.refreshSilent().catch((err) => {
@@ -1766,12 +1786,10 @@ export async function activateRepositoryMode(
     refreshService.refreshMergeConflicts().catch((err) => {
         console.error("Initial merge conflicts refresh failed:", err);
     });
-    registerRefreshServiceWatchers();
 
     context.subscriptions.push(
         fileCountBadgeSubscription,
         commitMessageGenerationCoordinator,
-        { dispose: () => refreshService.dispose() },
         commitGraph,
         commitInfo,
         commitPanel,
