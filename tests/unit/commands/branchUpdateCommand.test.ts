@@ -58,8 +58,30 @@ const OTHER: Branch = {
     behind: 1,
 };
 
-function makeDeps(overrides: { hasUncommittedChanges?: boolean } = {}) {
-    const executor = { run: vi.fn(async () => "") };
+/** Branch mapping settings as `git config --null --get-regexp` prints them. */
+function configOutput(...entries: [string, string][]): string {
+    return entries.map(([key, value]) => `${key}\n${value}\0`).join("");
+}
+const DEFAULT_FETCH: [string, string] = [
+    "remote.origin.fetch",
+    "+refs/heads/*:refs/remotes/origin/*",
+];
+/** Shows the server's `team/release` as `origin/release`, while the server also has a `release`. */
+const TEAM_FETCH: [string, string] = [
+    "remote.origin.fetch",
+    "+refs/heads/team/*:refs/remotes/origin/*",
+];
+
+function makeDeps(overrides: { hasUncommittedChanges?: boolean; config?: string } = {}) {
+    const executor = {
+        run: vi.fn(async () => ""),
+        runBinary: vi.fn(async () => ({
+            stdout: Buffer.from(overrides.config ?? configOutput(DEFAULT_FETCH)),
+            stderr: Buffer.from(""),
+            exitCode: 0,
+            truncated: false,
+        })),
+    };
     const gitOps = {
         pullRebase: vi.fn(async () => undefined),
         hasUncommittedChanges: vi.fn(async () => overrides.hasUncommittedChanges ?? false),
@@ -167,5 +189,44 @@ describe("intelligit.updateBranch", () => {
             gitOps.pullRebase,
             "updating a branch that is not checked out pulled into the checked-out branch instead",
         ).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["the fetch setting of the remote", []],
+        [
+            "the tracking setting of the branch",
+            [
+                ["branch.release.remote", "origin"],
+                ["branch.release.merge", "refs/heads/team/release"],
+            ],
+        ],
+    ] as [string, [string, string][]][])(
+        "fetches the branch on the server that %s names",
+        async (_name, tracking) => {
+            const { executor, deps } = makeDeps({ config: configOutput(TEAM_FETCH, ...tracking) });
+
+            await updateHandler(deps)({ branch: OTHER });
+
+            expect(executor.run).toHaveBeenCalledExactlyOnceWith([
+                "fetch",
+                "origin",
+                "team/release:release",
+                "--recurse-submodules=no",
+                "--progress",
+                "--prune",
+            ]);
+        },
+    );
+
+    it("fetches nothing and says why when the fetch settings name two branches", async () => {
+        const { executor, deps } = makeDeps({ config: configOutput(DEFAULT_FETCH, TEAM_FETCH) });
+
+        await updateHandler(deps)({ branch: OTHER });
+
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Update failed: The fetch settings map more than one branch on the server to origin/release (refs/heads/release (origin), refs/heads/team/release (origin)), so IntelliGit cannot tell which one it is.",
+        );
+        expect(executor.run).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
     });
 });

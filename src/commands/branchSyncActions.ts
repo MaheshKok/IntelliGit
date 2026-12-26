@@ -9,6 +9,7 @@ import type {
 } from "../git/checkoutAndUpdate";
 import type { GitExecutor } from "../git/executor";
 import type { GitOps } from "../git/operations";
+import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { PullUpdateStrategy } from "../git/updateWithLocalChanges";
 import type { Branch } from "../types";
 import { getErrorMessage } from "../utils/errors";
@@ -21,7 +22,9 @@ import {
 import {
     checkoutBranch,
     getLocalNameFromRemote,
-    resolveRemoteDeleteTarget,
+    resolveServerBranch,
+    resolveTrackedServerBranch,
+    type ServerBranchResolution,
 } from "../services/gitHelpers";
 import { pullFromPanel, type PanelPullDeps } from "../views/commitPanelActions";
 import { rejectWhenOperationInProgress } from "./operationFence";
@@ -49,7 +52,7 @@ interface RemoteBranchTarget {
     trackingName: string;
 }
 
-/** What Checkout and Update must do for the selected row, decided from loaded branch data only. */
+/** What Checkout and Update must do for the selected row, decided without running Git. */
 export type CheckoutUpdatePlan =
     | { kind: "update-current"; branch: string }
     | { kind: "open-worktree"; branch: string; path: string }
@@ -57,10 +60,13 @@ export type CheckoutUpdatePlan =
     | { kind: "create"; remoteRow: Branch; upstream: RemoteBranchTarget }
     | { kind: "refused"; message: string };
 
-/** Splits a validated short remote-tracking name into its remote and branch. */
-function toRemoteTarget(branch: Branch): RemoteBranchTarget | undefined {
-    const target = resolveRemoteDeleteTarget(branch);
-    return target ? { ...target, trackingName: branch.name } : undefined;
+/** Adds the remote-tracking name to a resolved branch on the server; a refusal is kept. */
+function toRemoteTarget(
+    server: ServerBranchResolution,
+    trackingName: string,
+): RemoteBranchTarget | Extract<CheckoutUpdatePlan, { kind: "refused" }> {
+    if (server.kind === "refused") return server;
+    return { remote: server.remote, remoteBranch: server.remoteBranch, trackingName };
 }
 
 /** Plans the update of a local branch from the remote-tracking branch it is configured to track. */
@@ -68,6 +74,7 @@ function planLocal(
     branch: Branch,
     branches: Branch[],
     currentName: string | undefined,
+    config: BranchMappingConfig,
 ): CheckoutUpdatePlan {
     if (branch.isCurrent || branch.name === currentName) {
         return { kind: "update-current", branch: branch.name };
@@ -87,8 +94,7 @@ function planLocal(
     const upstreamRow = branches.find(
         (candidate) => candidate.isRemote && candidate.name === branch.upstream,
     );
-    const upstream = upstreamRow ? toRemoteTarget(upstreamRow) : undefined;
-    if (!upstream) {
+    if (!upstreamRow) {
         return {
             kind: "refused",
             message: vscode.l10n.t(
@@ -97,6 +103,11 @@ function planLocal(
             ),
         };
     }
+    const upstream = toRemoteTarget(
+        resolveTrackedServerBranch(branch.name, upstreamRow.name, config),
+        upstreamRow.name,
+    );
+    if ("message" in upstream) return upstream;
     return { kind: "update", branch: branch.name, upstream };
 }
 
@@ -105,26 +116,22 @@ function planLocal(
  *
  * A remote row checks out the local branch of the same name when that branch tracks it, and
  * creates it otherwise. A same-name local branch that tracks something else is refused, because
- * updating it from this remote branch would change what it tracks.
+ * updating it from this remote branch would change what it tracks. `config` names the branch on
+ * the server that is fetched.
  */
 export function planCheckoutAndUpdate(
     selected: Branch,
     branches: Branch[],
     currentName: string | undefined,
+    config: BranchMappingConfig,
 ): CheckoutUpdatePlan {
-    if (!selected.isRemote) return planLocal(selected, branches, currentName);
-    const upstream = toRemoteTarget(selected);
-    if (!upstream) {
-        return {
-            kind: "refused",
-            message: vscode.l10n.t("unable to determine remote target for '{branch}'", {
-                branch: selected.name,
-            }),
-        };
-    }
+    if (!selected.isRemote) return planLocal(selected, branches, currentName, config);
     const localName = getLocalNameFromRemote(selected.name);
     const local = branches.find((candidate) => !candidate.isRemote && candidate.name === localName);
-    if (!local) return { kind: "create", remoteRow: selected, upstream };
+    if (!local) {
+        const upstream = toRemoteTarget(resolveServerBranch(selected.name, config), selected.name);
+        return "message" in upstream ? upstream : { kind: "create", remoteRow: selected, upstream };
+    }
     if (local.upstream !== selected.name) {
         return {
             kind: "refused",
@@ -134,7 +141,7 @@ export function planCheckoutAndUpdate(
             ),
         };
     }
-    return planLocal(local, branches, currentName);
+    return planLocal(local, branches, currentName, config);
 }
 
 /** Pull dependencies bound to the captured repository; conflicts open with the given labels. */
@@ -195,6 +202,22 @@ function fetchUpstream(deps: BranchSyncDeps, upstream: RemoteBranchTarget): Prom
         assertValidRemoteName(upstream.remote),
         assertValidBranchName(upstream.remoteBranch, "remote branch name"),
     );
+}
+
+/**
+ * Reads the settings that name the branches on the server. A failure is shown with `failed`, which
+ * gets Git's message, and leaves nothing to act on.
+ */
+async function readMappingOrShow(
+    deps: BranchSyncDeps,
+    failed: (message: string) => string,
+): Promise<BranchMappingConfig | undefined> {
+    try {
+        return await readBranchMappingConfig(deps.executor);
+    } catch (error) {
+        void vscode.window.showErrorMessage(failed(getErrorMessage(error)));
+        return undefined;
+    }
 }
 
 /** One progress notification for the whole fetch-then-checkout, so toasts do not stack up. */
@@ -371,10 +394,15 @@ export async function runCheckoutAndUpdate(
     selected: Branch | undefined,
 ): Promise<void> {
     if (!selected) return;
+    const config = await readMappingOrShow(deps, (message) =>
+        vscode.l10n.t("Checkout and Update failed: {message}", { message }),
+    );
+    if (!config) return;
     const plan = planCheckoutAndUpdate(
         selected,
         deps.getCurrentBranches(),
         deps.getCurrentBranchName(),
+        config,
     );
     switch (plan.kind) {
         case "update-current":
@@ -409,13 +437,13 @@ export async function runPullIntoCurrent(
     strategy: PullUpdateStrategy,
 ): Promise<void> {
     if (!selected?.isRemote) return;
-    const target = toRemoteTarget(selected);
-    if (!target) {
-        void vscode.window.showErrorMessage(
-            vscode.l10n.t("unable to determine remote target for '{branch}'", {
-                branch: selected.name,
-            }),
-        );
+    const config = await readMappingOrShow(deps, (message) =>
+        vscode.l10n.t("Pull failed: {message}", { message }),
+    );
+    if (!config) return;
+    const target = resolveServerBranch(selected.name, config);
+    if (target.kind === "refused") {
+        void vscode.window.showErrorMessage(target.message);
         return;
     }
     await pullFromPanel(pullDeps(deps, selected.name), {

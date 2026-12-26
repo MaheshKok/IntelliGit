@@ -50,6 +50,7 @@ import {
     runPullIntoCurrent,
     type BranchSyncDeps,
 } from "../../../src/commands/branchSyncActions";
+import { parseBranchMappingConfig } from "../../../src/git/serverBranchMapping";
 
 const FETCHED = "f".repeat(40);
 
@@ -71,6 +72,23 @@ const ORIGIN_FEATURE = branch({ name: "origin/feature", isRemote: true, remote: 
 const ORIGIN_NEW = branch({ name: "origin/fresh/work", isRemote: true, remote: "origin" });
 const BRANCHES = [MAIN, FEATURE, ORIGIN_MAIN, ORIGIN_FEATURE, ORIGIN_NEW];
 
+/** Branch mapping settings as `git config --null --get-regexp` prints them. */
+function configOutput(...entries: [string, string][]): string {
+    return entries.map(([key, value]) => `${key}\n${value}\0`).join("");
+}
+const DEFAULT_FETCH: [string, string] = [
+    "remote.origin.fetch",
+    "+refs/heads/*:refs/remotes/origin/*",
+];
+/** Shows the server's `team/topic` as `origin/topic`, while the server also has a `topic`. */
+const TEAM_FETCH: [string, string] = [
+    "remote.origin.fetch",
+    "+refs/heads/team/*:refs/remotes/origin/*",
+];
+const DEFAULT_CONFIG = parseBranchMappingConfig(configOutput(DEFAULT_FETCH));
+const TOPIC = branch({ name: "topic", upstream: "origin/topic", behind: 1 });
+const ORIGIN_TOPIC = branch({ name: "origin/topic", isRemote: true, remote: "origin" });
+
 const FORK_POINT = "e".repeat(40);
 const CONTEXT = {
     repositoryRoot: "/captured",
@@ -87,9 +105,18 @@ function makeDeps(
         pull?: PullUpdateResult;
         dirty?: boolean;
         fetchError?: Error;
+        config?: string;
     } = {},
 ) {
-    const executor = { run: vi.fn(async (_args: string[]) => "") };
+    const executor = {
+        run: vi.fn(async (_args: string[]) => ""),
+        runBinary: vi.fn(async (_args: string[]) => ({
+            stdout: Buffer.from(options.config ?? configOutput(DEFAULT_FETCH)),
+            stderr: Buffer.from(""),
+            exitCode: 0,
+            truncated: false,
+        })),
+    };
     const gitOps = {
         readForkPoint: vi.fn(async () => FORK_POINT),
         fetchRemoteBranch: vi.fn(async () => {
@@ -170,12 +197,14 @@ describe("planCheckoutAndUpdate", () => {
             },
         ],
     ])("plans %s", (_name, selected, expected) => {
-        expect(planCheckoutAndUpdate(selected, BRANCHES, "main")).toMatchObject(expected);
+        expect(planCheckoutAndUpdate(selected, BRANCHES, "main", DEFAULT_CONFIG)).toMatchObject(
+            expected,
+        );
     });
 
     it("opens the worktree that already has the branch checked out", () => {
         const elsewhere = { ...FEATURE, isCheckedOutInWorktree: true, worktreePath: "/linked" };
-        expect(planCheckoutAndUpdate(elsewhere, BRANCHES, "main")).toEqual({
+        expect(planCheckoutAndUpdate(elsewhere, BRANCHES, "main", DEFAULT_CONFIG)).toEqual({
             kind: "open-worktree",
             branch: "feature",
             path: "/linked",
@@ -195,16 +224,72 @@ describe("planCheckoutAndUpdate", () => {
             [MAIN, { ...FEATURE, upstream: "upstream/feature" }, ORIGIN_FEATURE],
         ],
     ])("refuses a branch %s", (_name, selected, branches) => {
-        expect(planCheckoutAndUpdate(selected, branches, "main")).toMatchObject({
+        expect(planCheckoutAndUpdate(selected, branches, "main", DEFAULT_CONFIG)).toMatchObject({
             kind: "refused",
         });
+    });
+
+    it.each([
+        ["the fetch setting of the remote", []],
+        [
+            "the tracking setting of the local branch",
+            [
+                ["branch.topic.remote", "origin"],
+                ["branch.topic.merge", "refs/heads/team/topic"],
+            ],
+        ],
+    ] as [string, [string, string][]][])(
+        "fetches the branch on the server that %s names",
+        (_name, tracking) => {
+            const config = parseBranchMappingConfig(configOutput(TEAM_FETCH, ...tracking));
+            const upstream = {
+                remote: "origin",
+                remoteBranch: "team/topic",
+                trackingName: "origin/topic",
+            };
+            expect(
+                planCheckoutAndUpdate(ORIGIN_TOPIC, [MAIN, ORIGIN_TOPIC], "main", config),
+            ).toEqual({ kind: "create", remoteRow: ORIGIN_TOPIC, upstream });
+            for (const selected of [TOPIC, ORIGIN_TOPIC]) {
+                expect(
+                    planCheckoutAndUpdate(selected, [MAIN, TOPIC, ORIGIN_TOPIC], "main", config),
+                ).toEqual({ kind: "update", branch: "topic", upstream });
+            }
+        },
+    );
+
+    it("follows the tracking setting of the local branch over an unclear fetch setting", () => {
+        const config = parseBranchMappingConfig(
+            configOutput(
+                DEFAULT_FETCH,
+                TEAM_FETCH,
+                ["branch.topic.remote", "origin"],
+                ["branch.topic.merge", "refs/heads/team/topic"],
+            ),
+        );
+        expect(
+            planCheckoutAndUpdate(ORIGIN_TOPIC, [MAIN, TOPIC, ORIGIN_TOPIC], "main", config),
+        ).toMatchObject({ kind: "update", upstream: { remoteBranch: "team/topic" } });
+    });
+
+    it("refuses, and says why, when the fetch settings map two branches to the remote one", () => {
+        const config = parseBranchMappingConfig(configOutput(DEFAULT_FETCH, TEAM_FETCH));
+        expect(planCheckoutAndUpdate(ORIGIN_TOPIC, [MAIN, ORIGIN_TOPIC], "main", config)).toEqual({
+            kind: "refused",
+            message:
+                "The fetch settings map more than one branch on the server to origin/topic (refs/heads/topic (origin), refs/heads/team/topic (origin)), so IntelliGit cannot tell which one it is.",
+        });
+        expect(
+            planCheckoutAndUpdate(TOPIC, [MAIN, TOPIC, ORIGIN_TOPIC], "main", config),
+        ).toMatchObject({ kind: "refused" });
     });
 });
 
 describe("runCheckoutAndUpdate", () => {
     it("fetches only the upstream, fast-forwards and checks out once, then refreshes once", async () => {
-        const { gitOps, deps } = makeDeps();
+        const { executor, gitOps, deps } = makeDeps();
         await runCheckoutAndUpdate(deps, FEATURE);
+        expect(executor.runBinary, "the settings are read once").toHaveBeenCalledOnce();
         expect(gitOps.fetchRemoteBranch).toHaveBeenCalledExactlyOnceWith("origin", "feature");
         expect(gitOps.fastForwardAndCheckout).toHaveBeenCalledExactlyOnceWith("feature", FETCHED);
         expect(gitOps.pullPreservingLocalChanges).not.toHaveBeenCalled();
@@ -407,6 +492,45 @@ describe("runCheckoutAndUpdate", () => {
         expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
         expect(deps.refreshRepository).not.toHaveBeenCalled();
     });
+
+    it("fetches and tracks the branch on the server that the fetch setting names", async () => {
+        const { gitOps, deps } = makeDeps({
+            branches: [MAIN, ORIGIN_TOPIC],
+            config: configOutput(TEAM_FETCH),
+        });
+        await runCheckoutAndUpdate(deps, ORIGIN_TOPIC);
+        expect(gitOps.fetchRemoteBranch).toHaveBeenCalledExactlyOnceWith("origin", "team/topic");
+        expect(gitOps.createTrackingBranch).toHaveBeenCalledExactlyOnceWith({
+            branch: "topic",
+            fetchedTip: FETCHED,
+            remote: "origin",
+            remoteBranch: "team/topic",
+        });
+    });
+
+    it("changes nothing when the fetch settings name no single branch", async () => {
+        const { gitOps, deps } = makeDeps({
+            branches: [MAIN, ORIGIN_TOPIC],
+            config: configOutput(DEFAULT_FETCH, TEAM_FETCH),
+        });
+        await runCheckoutAndUpdate(deps, ORIGIN_TOPIC);
+        expect(mocks.showTimedWarningMessage).toHaveBeenCalledWith(
+            expect.stringContaining("map more than one branch on the server to origin/topic"),
+        );
+        expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("changes nothing and says why when Git cannot read the settings", async () => {
+        const { executor, gitOps, deps } = makeDeps();
+        executor.runBinary.mockRejectedValueOnce(new Error("bad config line 3"));
+        await runCheckoutAndUpdate(deps, FEATURE);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Checkout and Update failed: bad config line 3",
+        );
+        expect(gitOps.fetchRemoteBranch).not.toHaveBeenCalled();
+        expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
 });
 
 describe("runPullIntoCurrent", () => {
@@ -444,6 +568,42 @@ describe("runPullIntoCurrent", () => {
     it("ignores a local branch, which the menu never offers", async () => {
         const { gitOps, deps } = makeDeps();
         await runPullIntoCurrent(deps, FEATURE, "merge");
+        expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
+    });
+
+    it("pulls the branch on the server that the fetch setting names", async () => {
+        const { gitOps, deps } = makeDeps({ config: configOutput(TEAM_FETCH) });
+        await runPullIntoCurrent(deps, ORIGIN_TOPIC, "merge");
+        const source = { kind: "remoteBranch", remote: "origin", branch: "team/topic" };
+        expect(gitOps.preparePullWithLocalChanges).toHaveBeenCalledExactlyOnceWith(source);
+        expect(gitOps.pullPreservingLocalChanges).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ source }),
+        );
+    });
+
+    it.each([
+        [
+            "the fetch settings name no single branch",
+            configOutput(DEFAULT_FETCH, TEAM_FETCH),
+            expect.stringContaining("map more than one branch on the server to origin/topic"),
+        ],
+        [
+            "no fetch setting names one",
+            "",
+            "No remote's fetch setting maps a branch on the server to origin/topic, so IntelliGit cannot tell which branch it is.",
+        ],
+    ])("pulls nothing and says why when %s", async (_name, config, message) => {
+        const { gitOps, deps } = makeDeps({ config });
+        await runPullIntoCurrent(deps, ORIGIN_TOPIC, "rebase");
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(message);
+        expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
+    });
+
+    it("pulls nothing and says why when Git cannot read the settings", async () => {
+        const { executor, gitOps, deps } = makeDeps();
+        executor.runBinary.mockRejectedValueOnce(new Error("bad config line 3"));
+        await runPullIntoCurrent(deps, ORIGIN_FEATURE, "merge");
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith("Pull failed: bad config line 3");
         expect(gitOps.preparePullWithLocalChanges).not.toHaveBeenCalled();
     });
 });

@@ -9,6 +9,7 @@ import { runCheckoutAndUpdate, runPullIntoCurrent, type BranchSyncDeps } from ".
 import { GitExecutor } from "../git/executor";
 import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
 import { branchRevision } from "../git/branchRefs";
+import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { Branch } from "../types";
 import type { CreateWorktreeOptions } from "../services/worktreeService";
 import { getErrorMessage, isBranchNotFullyMergedError } from "../utils/errors";
@@ -25,9 +26,10 @@ import {
     getLocalBranchMergeStatusForDelete,
     isValidBranchName,
     promptRebaseAfterPushRejection,
-    resolveRemoteDeleteTarget,
     resolveRemoteName,
+    resolveServerBranch,
     resolveTrackedRemoteBranch,
+    resolveTrackedServerBranch,
     showDeletedBranchActions,
 } from "../services/gitHelpers";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
@@ -347,16 +349,14 @@ async function deleteLocalRef(
  * Deletes either a local branch ref or its remote-tracking target without mixing the two paths.
  * Returns the commit a local branch had.
  */
-async function deleteBranchRef(executor: GitExecutor, branch: Branch): Promise<string> {
+async function deleteBranchRef(
+    executor: GitExecutor,
+    branch: Branch,
+    config: BranchMappingConfig,
+): Promise<string> {
     if (branch.isRemote) {
-        const target = resolveRemoteDeleteTarget(branch);
-        if (!target) {
-            throw new Error(
-                vscode.l10n.t("unable to determine remote target for '{branch}'", {
-                    branch: branch.name,
-                }),
-            );
-        }
+        const target = resolveServerBranch(branch.name, config);
+        if (target.kind === "refused") throw new Error(target.message);
         await deleteOnServer(executor, target, branch.seenHash);
         return "";
     }
@@ -450,16 +450,13 @@ async function deleteRemoteBranch(
     executor: GitExecutor,
     refresh: () => Promise<void>,
 ): Promise<void> {
-    const target = resolveRemoteDeleteTarget(branch);
-    if (!target) {
+    const target = resolveServerBranch(branch.name, await readBranchMappingConfig(executor));
+    if (target.kind === "refused") {
         vscode.window.showErrorMessage(
-            vscode.l10n.t("Delete failed: unable to determine remote target for '{branch}'.", {
-                branch: branch.name,
-            }),
+            vscode.l10n.t("Delete failed: {message}", { message: target.message }),
         );
         return;
     }
-    if (!validateTrackedRemote(target)) return;
 
     await runWithNotificationProgress(
         vscode.l10n.t("Deleting remote branch {remote}/{remoteBranch}...", {
@@ -487,11 +484,13 @@ async function deleteLocalBranch(
     forceDelete: boolean,
     refresh: () => Promise<void>,
 ): Promise<void> {
-    // Delete must complete before refresh/actions observe the new branch state.
-    // react-doctor-disable-next-line react-doctor/async-parallel
+    // Git deletes a branch's tracking settings with it, and Delete Tracked Branch needs them, so they
+    // are read first. Delete must complete before refresh/actions observe the new branch state.
+    const config = await readBranchMappingConfig(executor);
+    // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
     const hash = await deleteLocalRef(executor, branch.name, forceDelete);
     await refresh();
-    await showDeletedBranchActions({ ...branch, hash }, getCurrentBranches(), executor);
+    await showDeletedBranchActions({ ...branch, hash }, getCurrentBranches(), executor, config);
 }
 
 /** Offers the force-delete fallback only for Git's unmerged-branch failure and handles its final error. */
@@ -855,13 +854,26 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         return;
                     }
 
+                    // The list names remote-tracking branches; the branch on the server, which
+                    // the fetch below names, can be called differently.
+                    const server = resolveTrackedServerBranch(
+                        name,
+                        `${tracked.remote}/${tracked.remoteBranch}`,
+                        await readBranchMappingConfig(executor),
+                    );
+                    if (server.kind === "refused") {
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t("Update failed: {message}", { message: server.message }),
+                        );
+                        return;
+                    }
                     await runWithNotificationProgress(
                         vscode.l10n.t("Updating {branch}...", { branch: name }),
                         async () => {
                             await executor.run([
                                 "fetch",
-                                tracked.remote,
-                                `${tracked.remoteBranch}:${name}`,
+                                server.remote,
+                                `${server.remoteBranch}:${name}`,
                                 "--recurse-submodules=no",
                                 "--progress",
                                 "--prune",
@@ -1089,18 +1101,21 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     }
                     if (!(await confirmBulkBranchDelete(branches))) return;
 
+                    // Read before any delete: Git deletes a branch's tracking settings with it.
+                    const config = await readBranchMappingConfig(executor);
                     const deleted: string[] = [];
                     for (const branch of branches) {
                         try {
                             // Bulk delete is intentionally ordered so the first failure reports partial progress.
                             // react-doctor-disable-next-line react-doctor/async-await-in-loop
-                            const hash = await deleteBranchRef(executor, branch);
+                            const hash = await deleteBranchRef(executor, branch, config);
                             deleted.push(branch.name);
                             if (!branch.isRemote) {
                                 void showDeletedBranchActions(
                                     { ...branch, hash },
                                     getCurrentBranches(),
                                     executor,
+                                    config,
                                 );
                             }
                         } catch (err) {
