@@ -12,8 +12,14 @@ import { ICON_ACCENTS } from "../shared/tokens";
 type SeparatorAction = `sep-${string}`;
 /** The webview's own row action: it opens the bisect view instead of asking the host to run a Git command. */
 export const FIND_CI_BREAK_ACTION = "findCiBreak";
+/** The webview's own row action: the list names the two selected rows to compare. */
+export const COMPARE_VERSIONS_ACTION = "compareVersions";
 type CommitMenuItem = Omit<MenuItem, "action"> & {
-    action: CommitAction | SeparatorAction | typeof FIND_CI_BREAK_ACTION;
+    action:
+        | CommitAction
+        | SeparatorAction
+        | typeof FIND_CI_BREAK_ACTION
+        | typeof COMPARE_VERSIONS_ACTION;
 };
 const STANDARD_MENU_ICON_COLOR = "var(--vscode-menu-foreground, var(--vscode-icon-foreground))";
 
@@ -39,7 +45,8 @@ function commitMenuIcon(color: string, path: React.ReactNode): React.ReactElemen
  * `canSquashSelection` adds only the multi-row eligibility gate; omitting it
  * preserves the existing single-row squash behavior. `canFindCiBreak` adds
  * "Find where CI broke" for a selected range, and only while the Checks tab
- * switch is on.
+ * switch is on. `canCompareVersions` adds Compare Versions, for exactly two
+ * selected rows, beside Checkout Revision as JetBrains IDEs place it.
  */
 export function getCommitMenuItems(
     commit: Commit,
@@ -47,6 +54,7 @@ export function getCommitMenuItems(
     canCherryPick: boolean,
     canSquashSelection = true,
     canFindCiBreak = false,
+    canCompareVersions = false,
 ): CommitMenuItem[] {
     const isPushed = !isUnpushed;
     const isMergeCommit = commit.parentHashes.length > 1;
@@ -69,6 +77,9 @@ export function getCommitMenuItems(
     ];
 
     items.push({ label: t("commit.menu.checkoutRevision"), action: "checkoutRevision" });
+    if (canCompareVersions) {
+        items.push({ label: t("commit.menu.compareVersions"), action: COMPARE_VERSIONS_ACTION });
+    }
 
     items.push({ separator: true, label: "", action: "sep-reset" });
     items.push({

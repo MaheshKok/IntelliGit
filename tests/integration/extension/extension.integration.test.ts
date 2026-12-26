@@ -403,6 +403,8 @@ class MockCommitGraphViewProvider {
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
     onOpenCommitInChecks = this.openCommitInChecksEmitter.event;
     onFindCiBreakInChecks = this.findCiBreakInChecksEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     getCommitCiDetail = vi.fn(async () => undefined);
     loadedCommits = vi.fn((): unknown[] => []);
     ciDetailSource = vi.fn((repoKey: () => string) => ({
@@ -480,10 +482,13 @@ class MockCommitInfoViewProvider {
     setCommitDetail = vi.fn();
     clear = vi.fn();
     setCiSource = vi.fn();
+    setCommitFileStatsSource = vi.fn();
     openChecksTab = vi.fn();
     startCiBisect = vi.fn();
     refreshChecksTab = vi.fn();
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     dispose = vi.fn();
 }
 
@@ -655,6 +660,8 @@ class MockUndockedViewProvider {
     onRebaseDialogCancel = this.rebaseDialogCancelEmitter.event;
     onRebaseControl = this.rebaseControlEmitter.event;
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     onDidChangeFileCount = this.fileCountEmitter.event;
     onDidChangeWorkingTree = this.workingTreeEmitter.event;
     onDockRequested = this.dockRequestedEmitter.event;

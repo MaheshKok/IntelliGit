@@ -112,6 +112,15 @@ import {
 import { parseStashFiles } from "./stashFiles";
 import { normalizeGitNumstatPath } from "./numstat";
 import {
+    readCommitChanges,
+    readRevisionFileStats,
+    type CommitChangesRequest,
+} from "./commitChanges";
+import type {
+    CommitFileStatsReplyFile,
+    CommitFileStatsRequestFile,
+} from "../webviews/protocol/commitChanges";
+import {
     LAZY_WORKING_FILE_THRESHOLD,
     readWorkingFileStats,
     readWorkingFileStatsBasis,
@@ -1000,6 +1009,9 @@ export class GitOps {
      * Name/status output is authoritative for file presence, while numstat augments additions and
      * deletions; numstat failures are downgraded to warnings so details still render. The user is
      * not warned once `isCurrent` says that nobody waits for these details any more.
+     *
+     * A merge commit lists its changes against its first parent; another parent is a
+     * {@link getCommitChanges} scope of its own.
      */
     async getCommitDetail(
         hash: string,
@@ -1011,6 +1023,12 @@ export class GitOps {
             "--no-patch",
             hash,
         ]);
+        const parentHashes = parseCommitDetail(info, hash, []).parentHashes;
+        // Two trees for a merge: `-m` alone would list its changes against every parent at once.
+        const diffTree = (format: "--name-status" | "--numstat"): string[] =>
+            parentHashes.length > 1
+                ? ["diff-tree", "-r", format, "-M", "-z", parentHashes[0], hash]
+                : ["diff-tree", "--no-commit-id", "-r", "-m", format, "-M", "-z", hash];
         const filesByPath = new Map<string, CommitFile>();
         const upsertFile = (
             path: string,
@@ -1047,30 +1065,12 @@ export class GitOps {
         // Rename detection is off for plumbing commands such as `diff-tree`, so a pure
         // rename would otherwise arrive as an unrelated addition and deletion. `-z` keeps
         // path bytes literal and makes the source/destination pair unambiguous.
-        const nameStatus = await this.executor.run([
-            "diff-tree",
-            "--no-commit-id",
-            "-r",
-            "-m",
-            "--name-status",
-            "-M",
-            "-z",
-            hash,
-        ]);
+        const nameStatus = await this.executor.run(diffTree("--name-status"));
         for (const record of parseCommitNameStatus(nameStatus)) {
             upsertFile(record.path, record.status, record.oldPath);
         }
         try {
-            const numstat = await this.executor.run([
-                "diff-tree",
-                "--no-commit-id",
-                "-r",
-                "-m",
-                "--numstat",
-                "-M",
-                "-z",
-                hash,
-            ]);
+            const numstat = await this.executor.run(diffTree("--numstat"));
             for (const record of parseCommitNumstat(numstat)) {
                 const file = upsertFile(record.path, "M");
                 const newAdd = Math.max(file.additions, record.additions);
@@ -1088,6 +1088,33 @@ export class GitOps {
             );
         }
         return parseCommitDetail(info, hash, Array.from(filesByPath.values()));
+    }
+    /**
+     * Loads the detail a Changed Files list shows for a request: a merge commit against another
+     * parent, Compare Versions, or consecutive selected commits together. The first parent and a
+     * selection that is not one line of history read the selected commit as {@link getCommitDetail}
+     * does. A stopped `signal` stops the Git process and rejects.
+     */
+    async getCommitChanges(
+        request: CommitChangesRequest,
+        isCurrent: () => boolean = () => true,
+        signal?: AbortSignal,
+    ): Promise<CommitDetail> {
+        if (request.kind === "parent" && request.parent === 1) {
+            return this.getCommitDetail(request.hash, isCurrent);
+        }
+        const detail = await readCommitChanges(this.executor, request, signal);
+        signal?.throwIfAborted();
+        return detail ?? this.getCommitDetail(request.hash, isCurrent);
+    }
+    /** Line counts of files a {@link getCommitChanges} list holds, for its visible rows. */
+    readCommitFileStats(
+        from: string,
+        to: string,
+        files: readonly CommitFileStatsRequestFile[],
+        signal?: AbortSignal,
+    ): Promise<CommitFileStatsReplyFile[]> {
+        return readRevisionFileStats(this.executor, from, to, files, signal);
     }
     // --- Working tree operations ---
     /**

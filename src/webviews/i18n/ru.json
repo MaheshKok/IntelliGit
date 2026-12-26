@@ -135,6 +135,7 @@
     "commit.menu.createPatch": "Создать патч…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Извлечь ревизию",
+    "commit.menu.compareVersions": "Сравнить версии",
     "commit.menu.resetCurrentToHere": "Сбросить текущую ветку сюда…",
     "commit.menu.revertCommit": "Отменить коммит",
     "commit.menu.pushAllUpToHere": "Push всех коммитов до этой точки…",
@@ -230,6 +231,28 @@
         "many": "Файлы {count} изменены",
         "one": "{count} файл изменен",
         "other": "{count} файлов изменено"
+    },
+    "commitInfo.scope.changesTo": "Изменения относительно",
+    "commitInfo.scope.parent": "Родитель {number} ({hash})",
+    "commitInfo.scope.versions": "Изменения между {older} и {newer}",
+    "commitInfo.scope.combined": {
+        "few": "Совокупные изменения {count} коммитов ({oldest}..{newest})",
+        "many": "Совокупные изменения {count} коммитов ({oldest}..{newest})",
+        "one": "Совокупные изменения {count} коммита ({oldest}..{newest})",
+        "other": "Совокупные изменения {count} коммитов ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "few": "Показаны только первые {count} файла.",
+        "many": "Показаны только первые {count} файлов.",
+        "one": "Показан только первый {count} файл.",
+        "other": "Показаны только первые {count} файла."
+    },
+    "commitInfo.scope.versionsTitle": "Сравнить версии",
+    "commitInfo.scope.combinedTitle": {
+        "few": "{count} выбранных коммита",
+        "many": "{count} выбранных коммитов",
+        "one": "{count} выбранный коммит",
+        "other": "{count} выбранных коммита"
     },
     "commitPanel.noChanges": "Без изменений",
     "commitPanel.changes": "Изменения",

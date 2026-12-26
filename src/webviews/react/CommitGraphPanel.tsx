@@ -8,7 +8,7 @@ import React, {
     useReducer,
 } from "react";
 import { BranchColumn } from "./BranchColumn";
-import { CommitList } from "./CommitList";
+import { CommitList, type CompareVersionsRequest } from "./CommitList";
 import type {
     Branch,
     Commit,
@@ -30,6 +30,7 @@ import type {
 } from "../protocol/commitGraphTypes";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
 import type { CommitCompareView } from "../protocol/commitCompare";
+import type { OpenCommitFileDiffMessage } from "../protocol/commitChanges";
 import type { VsCodeApi } from "./shared/vscodeApi";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
@@ -456,9 +457,25 @@ export function CommitGraphPanel({
     }, [branchWidth, infoWidth, stateKeyPrefix, vscode]);
 
     const handleSelectCommit = useCallback(
-        (hash: string) => {
+        (hash: string, selection?: string[]) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash, repositoryRoot: pageRepoKey });
+            vscode.postMessage({
+                type: "selectCommit",
+                hash,
+                repositoryRoot: pageRepoKey,
+                ...(selection && { selection }),
+            });
+        },
+        [vscode, pageRepoKey],
+    );
+
+    const handleCompareVersions = useCallback(
+        (request: CompareVersionsRequest) => {
+            vscode.postMessage({
+                type: "compareVersions",
+                ...request,
+                repositoryRoot: pageRepoKey,
+            });
         },
         [vscode, pageRepoKey],
     );
@@ -563,8 +580,8 @@ export function CommitGraphPanel({
     );
 
     const handleOpenDiff = useCallback(
-        (commitHash: string, filePath: string) => {
-            vscode.postMessage({ type: "openCommitFileDiff", commitHash, filePath });
+        (request: OpenCommitFileDiffMessage) => {
+            vscode.postMessage(request);
         },
         [vscode],
     );
@@ -678,6 +695,7 @@ export function CommitGraphPanel({
                         onFilterText={handleFilterText}
                         onLoadMore={handleLoadMore}
                         onCommitAction={handleCommitAction}
+                        onCompareVersions={handleCompareVersions}
                         commitChecks={commitChecks}
                         onRequestCommitChecks={
                             commitChecksEnabled ? handleRequestCommitChecks : undefined

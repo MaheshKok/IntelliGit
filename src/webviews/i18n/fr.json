@@ -134,6 +134,7 @@
     "commit.menu.createPatch": "Créer un correctif…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Extraire la révision",
+    "commit.menu.compareVersions": "Comparer les versions",
     "commit.menu.resetCurrentToHere": "Réinitialiser la branche actuelle ici…",
     "commit.menu.revertCommit": "Annuler la validation",
     "commit.menu.pushAllUpToHere": "Tout pousser jusqu’ici…",
@@ -225,6 +226,22 @@
         "many": "Fichiers {count} modifiés",
         "one": "Le fichier {count} a été modifié.",
         "other": "{count} fichiers modifiés"
+    },
+    "commitInfo.scope.changesTo": "Modifications par rapport à",
+    "commitInfo.scope.parent": "Parent {number} ({hash})",
+    "commitInfo.scope.versions": "Modifications entre {older} et {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Modifications combinées de {count} commit ({oldest}..{newest})",
+        "other": "Modifications combinées de {count} commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Seul {count} fichier est affiché.",
+        "other": "Seuls les {count} premiers fichiers sont affichés."
+    },
+    "commitInfo.scope.versionsTitle": "Comparer les versions",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} commit sélectionné",
+        "other": "{count} commits sélectionnés"
     },
     "commitPanel.noChanges": "Aucun changement",
     "commitPanel.changes": "Changements",

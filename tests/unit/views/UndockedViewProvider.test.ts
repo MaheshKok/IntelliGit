@@ -1375,3 +1375,90 @@ describe("UndockedViewProvider Checks tab loops", () => {
         });
     });
 });
+
+describe("UndockedViewProvider Compare Versions, parents and line counts", () => {
+    const OLDER = "b".repeat(40);
+    const NEWER = "c".repeat(64);
+
+    it("hands Compare Versions and several rows to the loader, only for the tab's repository", async () => {
+        const { provider } = createBridgeProvider("/repo-b", [
+            { root: "/repo-a", label: "A", kind: "repository" },
+            { root: "/repo-b", label: "B", kind: "repository" },
+        ]);
+        const changes = vi.fn();
+        const selected = vi.fn();
+        provider.onCommitChangesRequested(changes);
+        provider.onCommitSelected(selected);
+        const panel = openTestPanel(provider);
+        try {
+            const versions = { type: "compareVersions", hash: NEWER, older: OLDER, newer: NEWER };
+            await expect(
+                panel.receiveMessage({ ...versions, repositoryRoot: "/repo-a" }),
+            ).rejects.toThrow("The requested repository is no longer available.");
+            await expect(panel.receiveMessage(versions)).rejects.toThrow(
+                "The requested repository is no longer available.",
+            );
+            expect(changes).not.toHaveBeenCalled();
+
+            await panel.receiveMessage({ ...versions, repositoryRoot: "/repo-b" });
+            expect(changes).toHaveBeenCalledWith({
+                kind: "versions",
+                hash: NEWER,
+                older: OLDER,
+                newer: NEWER,
+            });
+            await panel.receiveMessage({
+                type: "selectCommit",
+                hash: OLDER,
+                selection: [NEWER, OLDER],
+            });
+            expect(changes).toHaveBeenLastCalledWith({
+                kind: "selection",
+                hash: OLDER,
+                hashes: [NEWER, OLDER],
+            });
+            await panel.receiveMessage({ type: "selectCommitParent", hash: OLDER, parent: 2 });
+            expect(changes).toHaveBeenLastCalledWith({ kind: "parent", hash: OLDER, parent: 2 });
+            await panel.receiveMessage({ type: "selectCommit", hash: OLDER });
+            expect(selected).toHaveBeenCalledWith(OLDER);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("answers line counts with the tab repository's Git and posts them back", async () => {
+        const { provider, gitOps } = createBridgeProvider("/repo-b");
+        const counts = vi.fn(async () => [
+            { path: "a.ts", additions: 3, deletions: 1, statsState: "ready" as const },
+        ]);
+        const spy = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ readCommitFileStats: counts } as never);
+        const panel = openTestPanel(provider);
+        const posted = attachPostedMessageRecorder(panel);
+        try {
+            await panel.receiveMessage({
+                type: "requestCommitFileStats",
+                from: OLDER,
+                to: NEWER,
+                files: [{ path: "a.ts" }],
+            });
+            expect(spy).toHaveBeenCalledWith("/repo-b");
+            expect(counts).toHaveBeenCalledWith(
+                OLDER,
+                NEWER,
+                [{ path: "a.ts" }],
+                expect.any(AbortSignal),
+            );
+            expect(posted).toContainEqual({
+                type: "commitFileStats",
+                from: OLDER,
+                to: NEWER,
+                files: [{ path: "a.ts", additions: 3, deletions: 1, statsState: "ready" }],
+            });
+        } finally {
+            spy.mockRestore();
+            provider.dispose();
+        }
+    });
+});

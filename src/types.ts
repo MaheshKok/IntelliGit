@@ -411,6 +411,11 @@ export interface CommitFile {
     status: "A" | "M" | "D" | "R" | "C" | "T";
     additions: number;
     deletions: number;
+    /**
+     * Line counts of a {@link CommitChangesScope} list load per visible row: `pending` until then,
+     * `unavailable` when they could not be read. Absent means the counts above are final.
+     */
+    statsState?: "pending" | "ready" | "unavailable";
     icon?: ThemeTreeIcon;
 }
 
@@ -420,11 +425,45 @@ export type CiChangedFile = CommitFile;
 /** What opening a file's two-revision diff needs. */
 export type CiRangeDiffFile = Pick<CiChangedFile, "path" | "status" | "oldPath">;
 
+/** One commit a comparison names in its Details: the commit row's identity, subject and author. */
+export type CommitSummary = Pick<Commit, "hash" | "shortHash" | "message" | "author" | "date">;
+
+/**
+ * What a detail's Changed Files list compares when it is not the commit against its first parent:
+ *
+ * - `parent`: a merge commit against another of its parents (JetBrains "Changes to Parents").
+ * - `versions`: Compare Versions of two commits, the older one on the left.
+ * - `combined`: consecutive selected commits on one line of history, from the first parent of the
+ *   oldest (the empty tree for a root commit) to the newest.
+ *
+ * `from` and `to` are full object IDs of the two sides; `truncated` says the list stopped at its
+ * bound. Line counts of such a list load per visible row (`CommitFile.statsState`).
+ */
+export type CommitChangesScope =
+    | {
+          kind: "parent";
+          /** 1-based parent number of `from`; always 2 or more, the first parent needs no scope. */
+          parent: number;
+          from: string;
+          to: string;
+          truncated: boolean;
+      }
+    | {
+          kind: "versions" | "combined";
+          from: string;
+          to: string;
+          /** The commits compared, newest first: both versions, or every selected commit. */
+          commits: CommitSummary[];
+          truncated: boolean;
+      };
+
 /**
  * Full commit detail payload sent to panes that render metadata and changed files.
  *
  * The file list is already normalized for webview display; consumers should request
  * fresh details by `hash` rather than mutating this payload when a repository changes.
+ * `hash` is the selected commit; with a `scope`, `files` lists the changes from `scope.from` to
+ * `scope.to` instead of that commit's own changes against its first parent.
  */
 export interface CommitDetail {
     hash: string;
@@ -437,6 +476,7 @@ export interface CommitDetail {
     parentHashes: string[];
     refs: string[];
     files: CommitFile[];
+    scope?: CommitChangesScope;
 }
 
 /**

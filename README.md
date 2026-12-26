@@ -148,6 +148,10 @@ The graph view combines branch search, branch lanes, commit search, changed
 files, commit metadata, and CI/CD checks. Commit check badges show provider
 status directly in history, and the popover exposes individual GitHub, GitLab,
 Bitbucket Cloud, or Bitbucket Server checks with links back to the provider.
+Changed Files shows several selected commits together when they are one line of
+history, and a merge commit's changes to the parent you choose; **Compare
+Versions** on two selected commits lists the files between them. See
+[Compare Versions and Changes to Parents](docs/features/compare-versions.md).
 
 ### Branch Actions
 
@@ -174,7 +178,8 @@ per-file diff; untracked files are left out, as in `git diff`.
 ![IntelliGit commit action menu with patch, cherry-pick, reset, revert, rebase, branch, and tag actions](media/screenshots/commit-actions.png)
 
 Commit history is actionable, not read-only. Right-click a commit to copy its
-hash, create a patch, cherry-pick, checkout the revision, reset the current
+hash, create a patch, cherry-pick, checkout the revision, compare two selected
+commits (Compare Versions), reset the current
 branch, revert, push up to that commit, undo, edit the message, squash, drop,
 start an interactive rebase, create a branch, or create a tag. Risky actions are
 guarded by context and confirmations.

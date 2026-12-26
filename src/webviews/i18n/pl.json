@@ -135,6 +135,7 @@
     "commit.menu.createPatch": "Utwórz poprawkę…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Przełącz na rewizję",
+    "commit.menu.compareVersions": "Porównaj wersje",
     "commit.menu.resetCurrentToHere": "Zresetuj bieżącą gałąź do tego miejsca…",
     "commit.menu.revertCommit": "Cofnij commit",
     "commit.menu.pushAllUpToHere": "Push wszystkiego do tego miejsca…",
@@ -230,6 +231,28 @@
         "many": "Zmieniono pliki {count}",
         "one": "{count} plik został zmieniony",
         "other": "{count} zmienionych plików"
+    },
+    "commitInfo.scope.changesTo": "Zmiany względem",
+    "commitInfo.scope.parent": "Rodzic {number} ({hash})",
+    "commitInfo.scope.versions": "Zmiany między {older} a {newer}",
+    "commitInfo.scope.combined": {
+        "few": "Łączne zmiany z {count} commitów ({oldest}..{newest})",
+        "many": "Łączne zmiany z {count} commitów ({oldest}..{newest})",
+        "one": "Łączne zmiany z {count} commita ({oldest}..{newest})",
+        "other": "Łączne zmiany z {count} commitów ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "few": "Wyświetlono tylko pierwsze {count} pliki.",
+        "many": "Wyświetlono tylko pierwszych {count} plików.",
+        "one": "Wyświetlono tylko {count} plik.",
+        "other": "Wyświetlono tylko pierwszych {count} plików."
+    },
+    "commitInfo.scope.versionsTitle": "Porównaj wersje",
+    "commitInfo.scope.combinedTitle": {
+        "few": "{count} wybrane commity",
+        "many": "{count} wybranych commitów",
+        "one": "{count} wybrany commit",
+        "other": "{count} wybranych commitów"
     },
     "commitPanel.noChanges": "Bez zmian",
     "commitPanel.changes": "Zmiany",

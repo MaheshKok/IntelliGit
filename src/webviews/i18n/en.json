@@ -280,6 +280,7 @@
     "commit.menu.cherryPick": "Cherry-Pick",
     "commit.menu.cherryPickToChangelist": "Cherry-Pick to Changelist (Uncommitted)…",
     "commit.menu.checkoutRevision": "Checkout Revision",
+    "commit.menu.compareVersions": "Compare Versions",
     "commit.menu.resetCurrentToHere": "Reset Current Branch to Here…",
     "commit.menu.revertCommit": "Revert Commit",
     "commit.menu.revertToChangelist": "Revert to Changelist (Uncommitted)…",
@@ -384,6 +385,22 @@
     "commitInfo.filesChanged": {
         "one": "{count} file changed",
         "other": "{count} files changed"
+    },
+    "commitInfo.scope.changesTo": "Changes to",
+    "commitInfo.scope.parent": "Parent {number} ({hash})",
+    "commitInfo.scope.versions": "Changes between {older} and {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Combined changes of {count} commit ({oldest}..{newest})",
+        "other": "Combined changes of {count} commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Only the first {count} file is listed.",
+        "other": "Only the first {count} files are listed."
+    },
+    "commitInfo.scope.versionsTitle": "Compare Versions",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} selected commit",
+        "other": "{count} selected commits"
     },
     "commitPanel.noChanges": "No changes",
     "commitPanel.noChanges.hint": "Edit a file in the workspace and it will appear here.",
