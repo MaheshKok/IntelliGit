@@ -11,7 +11,11 @@ const mocks = vi.hoisted(() => ({
     html: vi.fn(() => "html"),
     warning: vi.fn(),
     history: vi.fn(),
+    lineHistory: vi.fn(),
+    folderHistory: vi.fn(),
+    folderChanges: vi.fn(),
     load: vi.fn(),
+    openDocument: vi.fn(),
 }));
 vi.mock("vscode", () => ({
     ViewColumn: { Active: -1 },
@@ -19,6 +23,7 @@ vi.mock("vscode", () => ({
     l10n: { t: (value: string) => value },
     commands: { executeCommand: mocks.move },
     extensions: { all: [] },
+    workspace: { openTextDocument: mocks.openDocument },
     window: {
         createWebviewPanel: () => {
             const state = {
@@ -58,12 +63,21 @@ vi.mock("../../../src/git/executor", () => ({
         run = vi.fn().mockResolvedValue("a".repeat(40));
     },
 }));
-vi.mock("../../../src/git/fileHistory", () => ({
+vi.mock("../../../src/git/fileHistory", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../src/git/fileHistory")>()),
     getFileHistory: mocks.history,
     getFileHistoryParentPath: async (
         _executor: unknown,
         entry: { previousPath?: string; pathAtRevision: string },
     ) => entry.previousPath ?? entry.pathAtRevision,
+}));
+vi.mock("../../../src/git/lineHistory", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../src/git/lineHistory")>()),
+    getLineHistory: mocks.lineHistory,
+}));
+vi.mock("../../../src/git/folderHistory", () => ({
+    getFolderHistory: mocks.folderHistory,
+    getFolderChanges: mocks.folderChanges,
 }));
 vi.mock("../../../src/diff/sideLoader", () => ({
     loadDiffSide: mocks.load,
@@ -274,5 +288,262 @@ describe("standalone file history", () => {
             requestId: 1,
         });
         expect(mocks.load).not.toHaveBeenCalled();
+    });
+});
+
+const loaded = { status: "loaded", bytes: new Uint8Array(), text: "text\n", lineCount: 1 };
+const pinned = "c".repeat(40);
+const selectionOptions = {
+    kind: "selection" as const,
+    extensionUri: {} as never,
+    repoRoot: "/repo",
+    filePath: "new.txt",
+    selection: { ref: pinned, startLine: 3, endLine: 4, notices: ["Unsaved notice"] },
+};
+const folderOptions = {
+    kind: "folder" as const,
+    extensionUri: {} as never,
+    repoRoot: "/repo",
+    folderPath: "src",
+};
+const { pathAtRevision: _path, previousPath: _previous, status: _status, ...folderEntry } = entry;
+
+/** Opens a window and completes its move handshake so the next ready loads history. */
+async function openLoaded(options: Parameters<typeof FileHistoryPanel.open>[0]) {
+    await FileHistoryPanel.open(options);
+    const panel = mocks.panels.at(-1)!;
+    await panel.receive({ type: "historyReady" });
+    await panel.receive({ type: "historyReady" });
+    return panel;
+}
+
+describe("selection history window", () => {
+    it("reads from the pinned commit with cancellable progress and no branch listing", async () => {
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map([[entry.hash, "@@ -3,2 +3,2 @@\n-a\n+b\n c\n"]]),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        const loading = panel.messages.findIndex((m: any) => m.type === "historyLoading");
+        const state = panel.messages.findIndex((m: any) => m.type === "historyState");
+        expect(loading).toBeGreaterThanOrEqual(0);
+        expect(loading).toBeLessThan(state);
+        expect(panel.messages[loading]).toMatchObject({ cancellable: true });
+        expect(panel.messages[state]).toMatchObject({
+            state: {
+                path: "new.txt",
+                ref: pinned,
+                branches: [],
+                scope: { kind: "selection", startLine: 3, endLine: 4, notices: ["Unsaved notice"] },
+            },
+        });
+        expect(mocks.lineHistory).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                filePath: "new.txt",
+                ref: pinned,
+                limit: 100,
+                range: expect.objectContaining({ startLine: 3, endLine: 4 }),
+            }),
+        );
+
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 4 });
+        expect(mocks.load, "the range diff comes from the line-log patch").not.toHaveBeenCalled();
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyDiff",
+            requestId: 4,
+            data: {
+                path: "new.txt",
+                leftLabel: `${"b".repeat(8)} old.txt:3–4`,
+                rightLabel: `${"a".repeat(8)} new.txt:3–4`,
+            },
+        });
+
+        await panel.receive({ type: "historyRefresh", ref: "other" });
+        expect(mocks.lineHistory).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ ref: pinned }),
+        );
+    });
+
+    it("falls back to the whole-file diff for a commit without a range patch", async () => {
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map([[entry.hash, ""]]),
+            truncated: false,
+        });
+        mocks.load.mockResolvedValue(loaded);
+        const panel = await openLoaded(selectionOptions);
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 2 });
+        expect(mocks.load).toHaveBeenCalledWith(expect.objectContaining({ filePath: "old.txt" }));
+        expect(panel.messages.at(-1)).toMatchObject({ type: "historyDiff", requestId: 2 });
+    });
+
+    it("cancels a slow page, keeps the rows shown, and retries from the shown limit", async () => {
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: true,
+            patches: new Map(),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        let signal: AbortSignal | undefined;
+        mocks.lineHistory.mockImplementationOnce(
+            (_executor: unknown, options: { signal: AbortSignal }) =>
+                new Promise((_resolve, reject) => {
+                    signal = options.signal;
+                    signal.addEventListener("abort", () => reject(new Error("killed")));
+                }),
+        );
+        const more = panel.receive({ type: "historyMore" });
+        await vi.waitFor(() => expect(signal).toBeDefined());
+        await panel.receive({ type: "historyCancel" });
+        await more;
+        expect(signal?.aborted).toBe(true);
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyError",
+            message: "History search cancelled.",
+        });
+        await panel.receive({ type: "historyMore" });
+        expect(mocks.lineHistory).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ limit: 200 }),
+        );
+    });
+
+    it("stops the Git walk when the window closes and tells the user about a cut-short page", async () => {
+        mocks.lineHistory.mockResolvedValueOnce({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map(),
+            truncated: true,
+        });
+        const panel = await openLoaded(selectionOptions);
+        expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
+        expect(panel.messages.at(-2)).toMatchObject({ type: "historyState" });
+        let signal: AbortSignal | undefined;
+        mocks.lineHistory.mockImplementationOnce(
+            (_executor: unknown, options: { signal: AbortSignal }) =>
+                new Promise((_resolve, reject) => {
+                    signal = options.signal;
+                    signal.addEventListener("abort", () => reject(new Error("killed")));
+                }),
+        );
+        const pending = panel.receive({ type: "historyRefresh" });
+        await vi.waitFor(() => expect(signal).toBeDefined());
+        panel.close();
+        await pending;
+        expect(signal?.aborted).toBe(true);
+    });
+
+    it("keeps one window per selected range of a commit", async () => {
+        await FileHistoryPanel.open(selectionOptions);
+        await FileHistoryPanel.open(selectionOptions);
+        await FileHistoryPanel.open({
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, endLine: 9 },
+        });
+        await FileHistoryPanel.open(options);
+        expect(mocks.panels).toHaveLength(3);
+    });
+});
+
+describe("folder history window", () => {
+    it("lists commits, then a commit's files under the folder, and previews only listed files", async () => {
+        mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+        mocks.folderChanges.mockResolvedValue([
+            { path: "src/a.ts", status: "modified" },
+            { path: "src/b.ts", previousPath: "src/old.ts", status: "renamed" },
+        ]);
+        mocks.load.mockResolvedValue(loaded);
+        const panel = await openLoaded(folderOptions);
+        expect(mocks.folderHistory).toHaveBeenCalledWith(
+            expect.anything(),
+            "src",
+            expect.objectContaining({ limit: 100 }),
+        );
+        expect(panel.messages.find((m: any) => m.type === "historyState")).toMatchObject({
+            state: { path: "src", scope: { kind: "folder" } },
+        });
+
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
+        expect(mocks.folderChanges).toHaveBeenCalledWith(expect.anything(), {
+            folderPath: "src",
+            base: "b".repeat(40),
+            target: entry.hash,
+        });
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyDiff",
+            requestId: 1,
+            file: "src/a.ts",
+            files: [{ path: "src/a.ts" }, { path: "src/b.ts" }],
+            data: { path: "src/a.ts" },
+        });
+
+        mocks.load.mockClear();
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 2,
+            file: "src/b.ts",
+        });
+        expect(
+            mocks.folderChanges,
+            "switching files reuses the listed comparison",
+        ).toHaveBeenCalledTimes(1);
+        expect(mocks.load).toHaveBeenCalledWith(
+            expect.objectContaining({
+                filePath: "src/old.ts",
+                side: { kind: "ref", ref: "b".repeat(40) },
+            }),
+        );
+        expect(mocks.load).toHaveBeenCalledWith(
+            expect.objectContaining({
+                filePath: "src/b.ts",
+                side: { kind: "ref", ref: entry.hash },
+            }),
+        );
+        expect(panel.messages.at(-1)).toMatchObject({ requestId: 2, file: "src/b.ts" });
+
+        const count = panel.messages.length;
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 3,
+            file: "src/unlisted.ts",
+        });
+        expect(panel.messages).toHaveLength(count);
+
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 4,
+            local: true,
+        });
+        expect(mocks.folderChanges).toHaveBeenLastCalledWith(expect.anything(), {
+            folderPath: "src",
+            base: entry.hash,
+            target: undefined,
+        });
+    });
+
+    it("reports a comparison without files under the folder", async () => {
+        mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+        mocks.folderChanges.mockResolvedValue([]);
+        const panel = await openLoaded(folderOptions);
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 6 });
+        expect(panel.messages.at(-1)).toEqual({ type: "historyDiff", requestId: 6, files: [] });
+    });
+
+    it("neither opens a revision nor its diff for a folder row", async () => {
+        mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+        const panel = await openLoaded(folderOptions);
+        await panel.receive({ type: "historyAction", action: "open", hash: entry.hash });
+        await panel.receive({ type: "historyAction", action: "diff", hash: entry.hash });
+        expect(mocks.load).not.toHaveBeenCalled();
+        expect(mocks.openDocument).not.toHaveBeenCalled();
     });
 });

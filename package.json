@@ -643,6 +643,18 @@
                 "icon": "$(history)"
             },
             {
+                "command": "intelligit.showSelectionHistory",
+                "title": "%command.showSelectionHistory%",
+                "category": "%intelligit%",
+                "icon": "$(history)"
+            },
+            {
+                "command": "intelligit.showFolderHistory",
+                "title": "%command.showFolderHistory%",
+                "category": "%intelligit%",
+                "icon": "$(history)"
+            },
+            {
                 "command": "intelligit.compareWithBranch",
                 "title": "%command.compareWithBranch%",
                 "category": "%intelligit%",
@@ -854,6 +866,11 @@
                 "icon": "$(git-branch)"
             },
             {
+                "id": "intelligit.folderContext",
+                "label": "%intelligit%",
+                "icon": "$(git-branch)"
+            },
+            {
                 "id": "intelligit.githubContext",
                 "label": "%submenu.github%",
                 "icon": "$(github)"
@@ -973,6 +990,18 @@
                 {
                     "submenu": "intelligit.fileContext",
                     "when": "resourceScheme == file && !explorerResourceIsFolder",
+                    "group": "2_history@1"
+                },
+                {
+                    "submenu": "intelligit.folderContext",
+                    "when": "resourceScheme == file && explorerResourceIsFolder",
+                    "group": "2_history@1"
+                }
+            ],
+            "intelligit.folderContext": [
+                {
+                    "command": "intelligit.showFolderHistory",
+                    "when": "resourceScheme == file",
                     "group": "2_history@1"
                 }
             ],
@@ -1110,6 +1139,11 @@
                     "group": "2_history@1"
                 },
                 {
+                    "command": "intelligit.showSelectionHistory",
+                    "when": "resourceScheme == file",
+                    "group": "2_history@2"
+                },
+                {
                     "command": "intelligit.compareWithRevision",
                     "when": "resourceScheme == file",
                     "group": "1_compare@1"
@@ -1127,12 +1161,12 @@
                 {
                     "command": "intelligit.showCurrentRevision",
                     "when": "resourceScheme == file",
-                    "group": "2_history@2"
+                    "group": "2_history@3"
                 },
                 {
                     "command": "intelligit.annotateWithGitBlame",
                     "when": "resourceScheme == file",
-                    "group": "2_history@3"
+                    "group": "2_history@4"
                 },
                 {
                     "command": "intelligit.fileRollback",

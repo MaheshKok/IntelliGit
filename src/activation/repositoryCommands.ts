@@ -7,7 +7,11 @@ import {
     rejectWhenOperationInProgress,
 } from "../commands/operationFence";
 import { GitExecutor } from "../git/executor";
-import { showFileHistory } from "../commands/fileHistoryCommand";
+import {
+    showFileHistory,
+    showFolderHistory,
+    showSelectionHistory,
+} from "../commands/fileHistoryCommand";
 import {
     addFileToVcsFromContext,
     annotateWithGitBlame,
@@ -230,6 +234,12 @@ export function registerRepositoryCommands(deps: RepositoryCommandsDeps): void {
     deps.context.subscriptions.push(
         vscode.commands.registerCommand("intelligit.showFileHistory", (uri?: vscode.Uri) =>
             showFileHistory(deps.context.extensionUri, uri),
+        ),
+        vscode.commands.registerCommand("intelligit.showSelectionHistory", (uri?: vscode.Uri) =>
+            showSelectionHistory(deps.context.extensionUri, uri),
+        ),
+        vscode.commands.registerCommand("intelligit.showFolderHistory", (uri?: vscode.Uri) =>
+            showFolderHistory(deps.context.extensionUri, uri, deps.getRepoRoot()),
         ),
     );
     registerWindowAndRepositoryCommands(deps);

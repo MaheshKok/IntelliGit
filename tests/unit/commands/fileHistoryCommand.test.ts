@@ -5,13 +5,21 @@ const mocks = vi.hoisted(() => ({
     open: vi.fn(),
     error: vi.fn(),
     realpath: vi.fn(async (value: string) => value),
-    active: { uri: { scheme: "file", fsPath: "/active/other.txt" } },
+    readFile: vi.fn(),
+    stat: vi.fn(async () => ({ isDirectory: () => true })),
+    committed: vi.fn(),
+    active: { uri: { scheme: "file", fsPath: "/active/other.txt" } } as Record<string, unknown>,
+    selection: undefined as unknown,
 }));
-vi.mock("node:fs/promises", () => ({ realpath: mocks.realpath }));
+vi.mock("node:fs/promises", () => ({
+    realpath: mocks.realpath,
+    readFile: mocks.readFile,
+    stat: mocks.stat,
+}));
 vi.mock("vscode", () => ({
     window: {
         get activeTextEditor() {
-            return { document: mocks.active };
+            return { document: mocks.active, selection: mocks.selection };
         },
         showErrorMessage: mocks.error,
     },
@@ -23,8 +31,18 @@ vi.mock("../../../src/git/executor", () => ({
     },
 }));
 vi.mock("../../../src/views/FileHistoryPanel", () => ({ FileHistoryPanel: { open: mocks.open } }));
-import { showFileHistory } from "../../../src/commands/fileHistoryCommand";
-afterEach(() => vi.clearAllMocks());
+vi.mock("../../../src/git/lineHistory", () => ({ resolveCommittedLineRange: mocks.committed }));
+import {
+    showFileHistory,
+    showFolderHistory,
+    showSelectionHistory,
+} from "../../../src/commands/fileHistoryCommand";
+const initialActive = mocks.active;
+afterEach(() => {
+    vi.clearAllMocks();
+    mocks.active = initialActive;
+    mocks.selection = undefined;
+});
 
 describe("file history command target", () => {
     it("normalizes a symlinked parent directory without resolving the file itself", async () => {
@@ -62,5 +80,157 @@ describe("file history command target", () => {
         expect(mocks.run).not.toHaveBeenCalled();
         expect(mocks.open).not.toHaveBeenCalled();
         expect(mocks.error).toHaveBeenCalled();
+    });
+});
+
+const commit = "c".repeat(40);
+const fileUri = {
+    scheme: "file",
+    fsPath: "/repo/src/file.ts",
+    toString: () => "file:///repo/src/file.ts",
+};
+
+/** Makes the active editor show `text` with a selection between two zero-based positions. */
+function editor(
+    text: string,
+    start: [number, number],
+    end: [number, number] = start,
+    isDirty = false,
+): void {
+    mocks.active = { uri: fileUri, isDirty, getText: () => text };
+    mocks.selection = {
+        start: { line: start[0], character: start[1] },
+        end: { line: end[0], character: end[1] },
+        isEmpty: start[0] === end[0] && start[1] === end[1],
+    };
+}
+
+describe("selection history command", () => {
+    it("maps the selected lines to the last commit and opens a window pinned to it", async () => {
+        editor("1\n2\n3\n4\n5\n", [1, 0], [3, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({
+            status: "found",
+            ref: commit,
+            range: { startLine: 2, endLine: 3 },
+            moved: false,
+        });
+        await showSelectionHistory({} as never, fileUri as never);
+        expect(
+            mocks.committed,
+            "a selection ending at column 0 excludes that line",
+        ).toHaveBeenCalledWith(expect.anything(), "src/file.ts", { startLine: 2, endLine: 3 });
+        expect(mocks.open).toHaveBeenCalledWith({
+            kind: "selection",
+            extensionUri: {},
+            repoRoot: "/repo",
+            filePath: "src/file.ts",
+            selection: { ref: commit, startLine: 2, endLine: 3, notices: [] },
+        });
+        expect(mocks.error).not.toHaveBeenCalled();
+    });
+
+    it("uses the caret's line without a selection, never the empty line after the last newline", async () => {
+        editor("a\nb\n", [2, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({
+            status: "found",
+            ref: commit,
+            range: { startLine: 2, endLine: 2 },
+            moved: false,
+        });
+        await showSelectionHistory({} as never);
+        expect(mocks.committed).toHaveBeenCalledWith(expect.anything(), "src/file.ts", {
+            startLine: 2,
+            endLine: 2,
+        });
+    });
+
+    it("maps unsaved edits through the saved file and says what the history leaves out", async () => {
+        editor("unsaved\na\nb\nc\n", [2, 0], [3, 1], true);
+        mocks.readFile.mockResolvedValue("a\nb\nc\n");
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({
+            status: "found",
+            ref: commit,
+            range: { startLine: 2, endLine: 3 },
+            moved: false,
+        });
+        await showSelectionHistory({} as never, fileUri as never);
+        expect(mocks.readFile).toHaveBeenCalledWith("/repo/src/file.ts", "utf8");
+        expect(mocks.committed).toHaveBeenCalledWith(expect.anything(), "src/file.ts", {
+            startLine: 2,
+            endLine: 3,
+        });
+        expect(mocks.open.mock.calls[0][0].selection.notices).toEqual([
+            "This file has unsaved changes. History uses the saved file.",
+            "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+        ]);
+    });
+
+    it("tells the user when the file or the lines are not committed", async () => {
+        editor("a\n", [0, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({ status: "uncommitted-file" });
+        await showSelectionHistory({} as never);
+        expect(mocks.error).toHaveBeenLastCalledWith("Unable to show Git history: {message}");
+        editor("only unsaved\na\n", [0, 0], [0, 4], true);
+        mocks.readFile.mockResolvedValue("a\n");
+        mocks.committed.mockClear();
+        await showSelectionHistory({} as never);
+        expect(
+            mocks.committed,
+            "lines that exist only unsaved never reach Git",
+        ).not.toHaveBeenCalled();
+        expect(mocks.open).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledTimes(2);
+    });
+
+    it("rejects a resource that is not the active editor's document", async () => {
+        editor("a\n", [0, 0]);
+        await showSelectionHistory(
+            {} as never,
+            {
+                scheme: "file",
+                fsPath: "/repo/other.ts",
+                toString: () => "file:///repo/other.ts",
+            } as never,
+        );
+        expect(mocks.run).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalled();
+    });
+});
+
+describe("folder history command", () => {
+    it("opens the clicked folder in its own repository, with the root as the whole repository", async () => {
+        mocks.run.mockResolvedValue("/repo\n");
+        await showFolderHistory({} as never, { scheme: "file", fsPath: "/repo/src/app" } as never);
+        expect(mocks.open).toHaveBeenLastCalledWith({
+            kind: "folder",
+            extensionUri: {},
+            repoRoot: "/repo",
+            folderPath: "src/app",
+        });
+        await showFolderHistory({} as never, { scheme: "file", fsPath: "/repo" } as never);
+        expect(mocks.open).toHaveBeenLastCalledWith(expect.objectContaining({ folderPath: "" }));
+    });
+
+    it("uses the active repository from the Command Palette", async () => {
+        mocks.run.mockResolvedValue("/active-repo\n");
+        await showFolderHistory({} as never, undefined, "/active-repo");
+        expect(mocks.realpath).toHaveBeenCalledWith("/active-repo");
+        expect(mocks.open).toHaveBeenCalledWith(
+            expect.objectContaining({ repoRoot: "/active-repo", folderPath: "" }),
+        );
+    });
+
+    it("rejects files, other schemes and folders outside the repository", async () => {
+        mocks.stat.mockResolvedValueOnce({ isDirectory: () => false });
+        await showFolderHistory({} as never, { scheme: "file", fsPath: "/repo/a.txt" } as never);
+        await showFolderHistory({} as never, { scheme: "untitled", fsPath: "x" } as never);
+        mocks.run.mockResolvedValue("/repo/nested\n");
+        await showFolderHistory({} as never, { scheme: "file", fsPath: "/repo" } as never);
+        expect(mocks.open).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledTimes(3);
     });
 });

@@ -717,6 +717,18 @@ describe("extension manifest", () => {
             when: "resourceScheme == file && !explorerResourceIsFolder",
             group: "2_history@1",
         });
+        expect(manifest.contributes?.menus?.["explorer/context"]).toContainEqual({
+            submenu: "intelligit.folderContext",
+            when: "resourceScheme == file && explorerResourceIsFolder",
+            group: "2_history@1",
+        });
+        expect(manifest.contributes?.menus?.["intelligit.folderContext"]).toEqual([
+            {
+                command: "intelligit.showFolderHistory",
+                when: "resourceScheme == file",
+                group: "2_history@1",
+            },
+        ]);
         expect(fileMenu).toContainEqual({
             command: "intelligit.compareWithRevision",
             when: "resourceScheme == file",
@@ -761,15 +773,23 @@ describe("extension manifest", () => {
                 group: "2_history@2",
             },
         ]);
+        // The editor menu has Show History for Selection right after Show File History.
         expect(
             (manifest.contributes?.menus?.["intelligit.editorContext"] ?? []).filter(
-                (entry) => entry.command === "intelligit.showCurrentRevision",
+                (entry) =>
+                    entry.command === "intelligit.showSelectionHistory" ||
+                    entry.command === "intelligit.showCurrentRevision",
             ),
         ).toEqual([
             {
-                command: "intelligit.showCurrentRevision",
+                command: "intelligit.showSelectionHistory",
                 when: "resourceScheme == file",
                 group: "2_history@2",
+            },
+            {
+                command: "intelligit.showCurrentRevision",
+                when: "resourceScheme == file",
+                group: "2_history@3",
             },
         ]);
         const showCurrentRevision = manifest.contributes?.commands?.find(
@@ -791,17 +811,17 @@ describe("extension manifest", () => {
                 icon: "$(git-commit)",
             },
         ]);
-        for (const menu of [
-            fileMenu,
-            manifest.contributes?.menus?.["intelligit.editorContext"] ?? [],
-        ]) {
+        for (const [menu, annotateGroup] of [
+            [fileMenu, "2_history@3"],
+            [manifest.contributes?.menus?.["intelligit.editorContext"] ?? [], "2_history@4"],
+        ] as const) {
             expect(
                 menu.filter((entry) => entry.command === "intelligit.annotateWithGitBlame"),
             ).toEqual([
                 {
                     command: "intelligit.annotateWithGitBlame",
                     when: "resourceScheme == file",
-                    group: "2_history@3",
+                    group: annotateGroup,
                 },
             ]);
             expect(menu.filter((entry) => entry.command === "intelligit.fileFetch")).toEqual([

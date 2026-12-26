@@ -9,6 +9,10 @@ import {
     getFileHistoryParentPath,
     type FileHistoryEntry,
 } from "../git/fileHistory";
+import { getFolderChanges, getFolderHistory } from "../git/folderHistory";
+import { getLineHistory, parseLineRangePatch } from "../git/lineHistory";
+import type { LineRange } from "../git/lineRangeMapping";
+import type { HistoryChangedFile } from "../git/fileHistoryTypes";
 import { loadDiffSide, toViewerSide } from "../diff/sideLoader";
 import { exceedsDiffBudget } from "../diff/diffBudgets";
 import { computeDiffSegments } from "../diff/diffSegments";
@@ -19,15 +23,48 @@ import { DiffViewerPanel } from "./DiffViewerPanel";
 import { DiffSyntaxThemeService } from "./shared/DiffSyntaxThemeService";
 import type {
     HistoryInbound,
+    HistoryListEntry,
     HistoryOutbound,
     FileHistoryState,
 } from "../webviews/protocol/fileHistory";
+import type { DiffViewerData } from "../webviews/protocol/diffViewerTypes";
+
+/** Rows per history page, and the step of each "Load more". */
+const HISTORY_PAGE_SIZE = 100;
+
+/** Lines of one committed file version that selection history follows. */
+interface SelectionHistoryRange extends LineRange {
+    /** Commit the line numbers belong to; the history always starts there. */
+    ref: string;
+    /** Localized explanations of local changes the history leaves out. */
+    notices: string[];
+}
 
 /** Inputs captured before opening a root-bound history window. */
-export interface FileHistoryPanelOptions {
+export type FileHistoryPanelOptions = {
     extensionUri: vscode.Uri;
     repoRoot: string;
-    filePath: string;
+} & (
+    | { kind?: "file"; filePath: string }
+    | { kind: "selection"; filePath: string; selection: SelectionHistoryRange }
+    /** `folderPath` is repository-relative; "" lists the whole repository. */
+    | { kind: "folder"; folderPath: string }
+);
+
+/** One page of any history kind; patches exist only for selection history. */
+interface HistoryPage {
+    entries: HistoryListEntry[];
+    hasMore: boolean;
+    patches?: Map<string, string>;
+    truncated?: boolean;
+}
+
+/** The comparison whose changed files folder history shows, reused while switching files. */
+interface FolderComparison {
+    selection: string;
+    base?: string;
+    target?: string;
+    files: HistoryChangedFile[];
 }
 
 function isHistorySelection(
@@ -37,20 +74,68 @@ function isHistorySelection(
         message.type === "historySelect" &&
         Array.isArray(message.hashes) &&
         Number.isSafeInteger(message.requestId) &&
-        message.hashes.every((hash) => typeof hash === "string")
+        message.hashes.every((hash) => typeof hash === "string") &&
+        (message.file === undefined || typeof message.file === "string")
     );
 }
 
-/** Owns the standalone file history window. */
+/** Whether a listed revision names one file, which folder history rows never do. */
+function hasFile(entry: HistoryListEntry): entry is FileHistoryEntry {
+    return entry.pathAtRevision !== undefined && entry.status !== undefined;
+}
+
+/** The text of whole lines, as both sides of a range diff are compared. */
+function joinLines(lines: readonly string[]): string {
+    return lines.length ? `${lines.join("\n")}\n` : "";
+}
+
+/** Names one side of a range diff by revision, file and lines, or ∅ when the lines did not exist. */
+function rangeLabel(revision: string | undefined, file: string, range: LineRange | undefined) {
+    if (!revision || !range) return "∅";
+    return `${revision.slice(0, 8)} ${file}:${range.startLine}–${range.endLine}`;
+}
+
+/** Window identity: one window per file, per selected range of a commit, and per folder. */
+function historyKey(options: FileHistoryPanelOptions): string {
+    if (options.kind === "folder")
+        return JSON.stringify([options.repoRoot, options.folderPath, "folder"]);
+    if (options.kind === "selection") {
+        const { ref, startLine, endLine } = options.selection;
+        return JSON.stringify([options.repoRoot, options.filePath, ref, startLine, endLine]);
+    }
+    return JSON.stringify([options.repoRoot, options.filePath]);
+}
+
+/** The listed path: the file, or the folder ("" for the repository root). */
+function historyPath(options: FileHistoryPanelOptions): string {
+    return options.kind === "folder" ? options.folderPath : options.filePath;
+}
+
+/** The window title's subject: a file, `file:start–end`, `folder/`, or the repository name. */
+function historyTitle(options: FileHistoryPanelOptions): string {
+    if (options.kind === "selection") {
+        return `${options.filePath}:${options.selection.startLine}–${options.selection.endLine}`;
+    }
+    if (options.kind === "folder") {
+        return options.folderPath ? `${options.folderPath}/` : path.basename(options.repoRoot);
+    }
+    return options.filePath;
+}
+
+/** Owns the standalone history window of a file, a selected line range, or a folder. */
 export class FileHistoryPanel {
     private static readonly windows = new Map<string, FileHistoryPanel>();
     private readonly executor: GitExecutor;
     private readonly syntaxTheme: DiffSyntaxThemeService;
     private readonly disposables: vscode.Disposable[] = [];
-    private entries: FileHistoryEntry[] = [];
+    private entries: HistoryListEntry[] = [];
+    private patches = new Map<string, string>();
+    private folderComparison: FolderComparison | undefined;
+    private loadController: AbortController | undefined;
     private ref = "HEAD";
     private snapshotRef = "HEAD";
-    private limit = 100;
+    private limit = HISTORY_PAGE_SIZE;
+    private shownLimit = HISTORY_PAGE_SIZE;
     private generation = 0;
     private previewGeneration = 0;
     private closed = false;
@@ -64,7 +149,7 @@ export class FileHistoryPanel {
         this.executor = new GitExecutor(options.repoRoot);
         this.syntaxTheme = new DiffSyntaxThemeService(
             panel.webview,
-            vscode.Uri.file(path.resolve(options.repoRoot, options.filePath)),
+            vscode.Uri.file(path.resolve(options.repoRoot, historyPath(options))),
         );
         this.disposables.push(
             this.syntaxTheme,
@@ -74,6 +159,8 @@ export class FileHistoryPanel {
             this.closed = true;
             this.generation++;
             this.previewGeneration++;
+            // Stops a slow line-level or folder walk instead of letting it finish unseen.
+            this.loadController?.abort();
             this.disposables.forEach((d) => {
                 d.dispose();
             });
@@ -95,9 +182,9 @@ export class FileHistoryPanel {
         });
     }
 
-    /** Opens or reveals one file's window; only newly created panels are moved. */
+    /** Opens or reveals one history window; only newly created panels are moved. */
     static open(options: FileHistoryPanelOptions): Promise<void> {
-        const key = JSON.stringify([options.repoRoot, options.filePath]);
+        const key = historyKey(options);
         const existing = this.windows.get(key);
         if (existing) {
             existing.panel.reveal();
@@ -105,7 +192,7 @@ export class FileHistoryPanel {
         }
         const rawPanel = vscode.window.createWebviewPanel(
             "intelligit.fileHistory",
-            vscode.l10n.t("History: {file}", { file: options.filePath }),
+            vscode.l10n.t("History: {file}", { file: historyTitle(options) }),
             vscode.ViewColumn.Active,
             {
                 enableScripts: true,
@@ -130,34 +217,18 @@ export class FileHistoryPanel {
         }
         try {
             if (message.type === "historyReady") {
-                if (!this.moveStarted) {
-                    // VS Code recreates the iframe across windows. Do not dispose its initial
-                    // bootstrap before the content script has established its message channel.
-                    this.moveStarted = true;
-                    this.panel.reveal();
-                    try {
-                        await vscode.commands.executeCommand(
-                            "workbench.action.moveEditorToNewWindow",
-                        );
-                    } catch (error) {
-                        void vscode.window.showWarningMessage(
-                            vscode.l10n.t("Unable to move History to a new window: {message}", {
-                                message: getErrorMessage(error),
-                            }),
-                        );
-                        if (!this.closed) await this.refresh();
-                    }
-                    return;
-                }
-                await this.refresh();
+                await this.receiveReady();
             } else if (message.type === "historyRefresh") {
                 if (message.ref !== undefined && typeof message.ref !== "string") return;
-                this.ref = message.ref ?? this.ref;
-                this.limit = 100;
+                // Selection line numbers belong to one commit, so that history never changes ref.
+                if (this.options.kind !== "selection") this.ref = message.ref ?? this.ref;
+                this.limit = HISTORY_PAGE_SIZE;
                 await this.refresh();
             } else if (message.type === "historyMore") {
-                this.limit += 100;
+                this.limit += HISTORY_PAGE_SIZE;
                 await this.refresh(false);
+            } else if (message.type === "historyCancel") {
+                this.loadController?.abort();
             } else if (isHistorySelection(message)) {
                 await this.select(message);
             } else if (message.type === "historyAction" && typeof message.hash === "string") {
@@ -169,6 +240,28 @@ export class FileHistoryPanel {
         }
     }
 
+    /** Moves a new window on its first handshake; the moved document then loads history. */
+    private async receiveReady(): Promise<void> {
+        if (this.moveStarted) {
+            await this.refresh();
+            return;
+        }
+        // VS Code recreates the iframe across windows. Do not dispose its initial
+        // bootstrap before the content script has established its message channel.
+        this.moveStarted = true;
+        this.panel.reveal();
+        try {
+            await vscode.commands.executeCommand("workbench.action.moveEditorToNewWindow");
+        } catch (error) {
+            void vscode.window.showWarningMessage(
+                vscode.l10n.t("Unable to move History to a new window: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            );
+            if (!this.closed) await this.refresh();
+        }
+    }
+
     /** Handles syntax requests separately from history selection and transfer. */
     private async receiveThemeRequest(message: Partial<HistoryOutbound>): Promise<boolean> {
         if (message.type !== "requestSyntaxTheme") return false;
@@ -176,64 +269,201 @@ export class FileHistoryPanel {
         return true;
     }
 
-    /** Reloads one immutable ref snapshot, retaining rename continuity when extending the limit. */
+    /**
+     * Reloads one immutable ref snapshot, retaining rename continuity when extending the limit.
+     * Line-level and folder walks can be slow: they report progress, stop on `historyCancel`,
+     * and a newer load or closing the window stops the older Git process.
+     */
     private async refresh(resolveRef = true): Promise<void> {
         const generation = ++this.generation;
         this.previewGeneration++;
+        this.loadController?.abort();
+        const controller = new AbortController();
+        this.loadController = controller;
+        const { options } = this;
+        const limit = this.limit;
         try {
-            const ref = this.ref;
-            const limit = this.limit;
-            const snapshot = resolveRef
-                ? (
-                      await this.executor.run([
-                          "rev-parse",
-                          "--verify",
-                          "--end-of-options",
-                          `${ref}^{commit}`,
-                      ])
-                  ).trim()
-                : this.snapshotRef;
+            if (options.kind === "selection" || options.kind === "folder") {
+                await this.post({
+                    type: "historyLoading",
+                    message: vscode.l10n.t("Searching history…"),
+                    cancellable: true,
+                });
+            }
+            const ref = options.kind === "selection" ? options.selection.ref : this.ref;
+            const snapshot =
+                options.kind === "selection"
+                    ? options.selection.ref
+                    : resolveRef
+                      ? (
+                            await this.executor.run([
+                                "rev-parse",
+                                "--verify",
+                                "--end-of-options",
+                                `${ref}^{commit}`,
+                            ])
+                        ).trim()
+                      : this.snapshotRef;
             if (generation !== this.generation || this.closed) return;
-            const result = await getFileHistory(this.executor, this.options.filePath, {
-                ref: snapshot,
-                limit,
-            });
-            const branches = (
-                await this.executor.run([
-                    "for-each-ref",
-                    "--format=%(refname:short)",
-                    "refs/heads",
-                    "refs/remotes",
-                ])
-            )
-                .trim()
-                .split("\n")
-                .filter(Boolean);
+            const result = await this.loadPage(snapshot, limit, controller.signal);
+            // Selection history has no branch picker, so it skips the branch listing.
+            const branches =
+                options.kind === "selection"
+                    ? []
+                    : (
+                          await this.executor.run([
+                              "for-each-ref",
+                              "--format=%(refname:short)",
+                              "refs/heads",
+                              "refs/remotes",
+                          ])
+                      )
+                          .trim()
+                          .split("\n")
+                          .filter(Boolean);
             if (generation !== this.generation || this.closed) return;
             this.snapshotRef = snapshot;
             this.entries = result.entries;
+            this.patches = result.patches ?? new Map<string, string>();
+            this.folderComparison = undefined;
+            this.shownLimit = limit;
             const state: FileHistoryState = {
-                path: this.options.filePath,
-                root: this.options.repoRoot,
+                path: historyPath(options),
+                root: options.repoRoot,
                 ref,
                 branches,
-                ...result,
-                labels: historyLabels(),
+                entries: result.entries,
+                hasMore: result.hasMore,
+                labels: historyLabels(options),
             };
+            if (options.kind === "selection") {
+                const { startLine, endLine, notices } = options.selection;
+                state.scope = { kind: "selection", startLine, endLine, notices };
+            } else if (options.kind === "folder") state.scope = { kind: "folder" };
             await this.post({ type: "historyState", state });
+            if (result.truncated) {
+                await this.post({
+                    type: "historyError",
+                    message: vscode.l10n.t(
+                        "The history of the selected lines is too large to load completely. Select fewer lines.",
+                    ),
+                });
+            }
         } catch (error) {
-            if (generation === this.generation)
-                await this.post({ type: "historyError", message: getErrorMessage(error) });
+            if (generation !== this.generation) return;
+            if (controller.signal.aborted) {
+                // A cancelled "Load more" keeps the rows already shown and can be retried.
+                this.limit = this.shownLimit;
+                await this.post({
+                    type: "historyError",
+                    message: vscode.l10n.t("History search cancelled."),
+                });
+            } else await this.post({ type: "historyError", message: getErrorMessage(error) });
+        } finally {
+            if (this.loadController === controller) this.loadController = undefined;
         }
     }
 
-    /** Loads immutable sides separately so old names survive renames and deletions. */
+    /** Reads one page of this window's history kind from an immutable commit. */
+    private async loadPage(ref: string, limit: number, signal: AbortSignal): Promise<HistoryPage> {
+        const { options } = this;
+        if (options.kind === "selection") {
+            return await getLineHistory(this.executor, {
+                filePath: options.filePath,
+                range: options.selection,
+                ref,
+                limit,
+                signal,
+            });
+        }
+        if (options.kind === "folder") {
+            return await getFolderHistory(this.executor, options.folderPath, {
+                ref,
+                limit,
+                signal,
+            });
+        }
+        return await getFileHistory(this.executor, options.filePath, { ref, limit });
+    }
+
+    /** Routes a validated selection to the preview of this window's history kind. */
     private async select(
         message: Extract<HistoryOutbound, { type: "historySelect" }>,
     ): Promise<void> {
         const requestedHashes = new Set(message.hashes);
         const selected = this.entries.filter((entry) => requestedHashes.has(entry.hash));
         if (selected.length === 0 || selected.length !== requestedHashes.size) return;
+        if (this.options.kind === "folder") {
+            await this.selectFolder(message, selected);
+            return;
+        }
+        if (message.file !== undefined) return;
+        const files = selected.filter(hasFile);
+        if (files.length !== selected.length) return;
+        if (this.options.kind === "selection" && !message.local) {
+            const data = this.rangePreview(
+                message,
+                files[0],
+                files.length > 1 ? files[files.length - 1] : undefined,
+            );
+            if (data) {
+                ++this.previewGeneration;
+                await this.post({ type: "historyDiff", requestId: message.requestId, data });
+                return;
+            }
+        }
+        await this.selectFile(message, files);
+    }
+
+    /**
+     * Builds the selected lines' diff from line-log patches: one commit compares the range with
+     * its parent, two commits compare the range as each left it. Undefined when a commit has no
+     * patch of its own (a merge), so the caller falls back to the whole-file diff.
+     */
+    private rangePreview(
+        message: Extract<HistoryOutbound, { type: "historySelect" }>,
+        newer: FileHistoryEntry,
+        older: FileHistoryEntry | undefined,
+    ): DiffViewerData | undefined {
+        const newerChange = parseLineRangePatch(this.patches.get(newer.hash) ?? "");
+        if (!newerChange) return undefined;
+        let leftLines = newerChange.before;
+        let leftLabel = rangeLabel(
+            newer.parents[0],
+            newer.previousPath ?? newer.pathAtRevision,
+            newerChange.oldRange,
+        );
+        if (older) {
+            const olderChange = parseLineRangePatch(this.patches.get(older.hash) ?? "");
+            if (!olderChange) return undefined;
+            leftLines = olderChange.after;
+            leftLabel = rangeLabel(older.hash, older.pathAtRevision, olderChange.newRange);
+        }
+        const ignoreWhitespace = message.ignoreWhitespace === true;
+        return {
+            path: newer.pathAtRevision,
+            languageId: this.languageId(newer.pathAtRevision),
+            documentId: JSON.stringify([
+                this.options.repoRoot,
+                "selection",
+                older?.hash ?? newer.parents[0],
+                newer.hash,
+            ]),
+            leftLabel,
+            rightLabel: rangeLabel(newer.hash, newer.pathAtRevision, newerChange.newRange),
+            ...computeDiffSegments(joinLines(leftLines), joinLines(newerChange.after), {
+                ignoreWhitespace,
+            }),
+            ignoreWhitespace,
+        };
+    }
+
+    /** Loads immutable sides separately so old names survive renames and deletions. */
+    private async selectFile(
+        message: Extract<HistoryOutbound, { type: "historySelect" }>,
+        selected: FileHistoryEntry[],
+    ): Promise<void> {
+        const filePath = historyPath(this.options);
         const generation = ++this.previewGeneration;
         try {
             const newer = selected[0];
@@ -263,14 +493,14 @@ export class FileHistoryPanel {
                 ? await this.load(beforeRef, beforePath)
                 : toViewerSide({ status: "missing" });
             const right = message.local
-                ? await this.load(null, this.options.filePath)
+                ? await this.load(null, filePath)
                 : await this.load(newer.hash, newer.pathAtRevision);
             if (generation !== this.previewGeneration || this.closed) return;
             if (exceedsDiffBudget(left, right))
                 throw new Error(vscode.l10n.t("This file exceeds the diff viewer size limit."));
             const data = {
-                path: this.options.filePath,
-                languageId: this.languageId(),
+                path: filePath,
+                languageId: this.languageId(filePath),
                 documentId: JSON.stringify([
                     this.options.repoRoot,
                     beforeRef,
@@ -298,6 +528,145 @@ export class FileHistoryPanel {
         }
     }
 
+    /**
+     * Lists the files a commit (against its parent), a pair of commits, or a commit and the
+     * working tree changed under the folder, then previews one of them. Switching files reuses
+     * the listed comparison, so a merge asks for its parent only once; a file the host did not
+     * list for the current comparison is ignored.
+     */
+    private async selectFolder(
+        message: Extract<HistoryOutbound, { type: "historySelect" }>,
+        selected: HistoryListEntry[],
+    ): Promise<void> {
+        if (this.options.kind !== "folder") return;
+        const generation = ++this.previewGeneration;
+        const key = JSON.stringify([
+            selected[0].hash,
+            selected.length > 1 ? selected[selected.length - 1].hash : null,
+            message.local === true,
+        ]);
+        const cached = this.folderComparison?.selection === key ? this.folderComparison : undefined;
+        if (!cached && message.file !== undefined) return;
+        let comparison: FolderComparison | undefined;
+        try {
+            comparison =
+                cached ??
+                (await this.compareFolder(this.options.folderPath, message, selected, key));
+        } catch (error) {
+            if (generation === this.previewGeneration)
+                await this.post({
+                    type: "historyDiff",
+                    requestId: message.requestId,
+                    error: getErrorMessage(error),
+                });
+            return;
+        }
+        if (!comparison || generation !== this.previewGeneration || this.closed) return;
+        this.folderComparison = comparison;
+        const { files } = comparison;
+        const file =
+            message.file === undefined
+                ? files[0]
+                : files.find((candidate) => candidate.path === message.file);
+        if (!file) {
+            if (message.file === undefined)
+                await this.post({ type: "historyDiff", requestId: message.requestId, files });
+            return;
+        }
+        let reply: HistoryInbound;
+        try {
+            const data = await this.folderFilePreview(message, comparison, file);
+            reply = {
+                type: "historyDiff",
+                requestId: message.requestId,
+                data,
+                files,
+                file: file.path,
+            };
+        } catch (error) {
+            reply = {
+                type: "historyDiff",
+                requestId: message.requestId,
+                error: getErrorMessage(error),
+                files,
+                file: file.path,
+            };
+        }
+        if (generation === this.previewGeneration) await this.post(reply);
+    }
+
+    /**
+     * Lists the changed files of a new folder comparison. Undefined after the user dismissed the
+     * merge parent question, which is already reported to the preview.
+     */
+    private async compareFolder(
+        folderPath: string,
+        message: Extract<HistoryOutbound, { type: "historySelect" }>,
+        selected: HistoryListEntry[],
+        key: string,
+    ): Promise<FolderComparison | undefined> {
+        const newer = selected[0];
+        const older = selected.length > 1 ? selected[selected.length - 1] : undefined;
+        let base: string | undefined = message.local ? newer.hash : older?.hash;
+        const target = message.local ? undefined : newer.hash;
+        if (!message.local && !older) {
+            base = newer.parents[0];
+            if (newer.parents.length > 1) {
+                base = await vscode.window.showQuickPick(newer.parents, {
+                    title: vscode.l10n.t("Choose merge parent"),
+                });
+                if (!base) {
+                    await this.post({
+                        type: "historyDiff",
+                        requestId: message.requestId,
+                        error: vscode.l10n.t("No merge parent selected."),
+                    });
+                    return undefined;
+                }
+            }
+        }
+        const files = await getFolderChanges(this.executor, { folderPath, base, target });
+        return { selection: key, base, target, files };
+    }
+
+    /** Diffs one listed file of a folder comparison, reading each side under its own name. */
+    private async folderFilePreview(
+        message: Extract<HistoryOutbound, { type: "historySelect" }>,
+        comparison: FolderComparison,
+        file: HistoryChangedFile,
+    ): Promise<DiffViewerData> {
+        const { base, target } = comparison;
+        const beforePath = file.previousPath ?? file.path;
+        const left =
+            base && file.status !== "added"
+                ? await this.load(base, beforePath)
+                : toViewerSide({ status: "missing" });
+        const right =
+            file.status === "deleted"
+                ? toViewerSide({ status: "missing" })
+                : await this.load(target ?? null, file.path);
+        if (exceedsDiffBudget(left, right))
+            throw new Error(vscode.l10n.t("This file exceeds the diff viewer size limit."));
+        const ignoreWhitespace = message.ignoreWhitespace === true;
+        return {
+            path: file.path,
+            languageId: this.languageId(file.path),
+            documentId: JSON.stringify([
+                this.options.repoRoot,
+                base ?? null,
+                beforePath,
+                target ?? null,
+                file.path,
+            ]),
+            leftLabel: `${base?.slice(0, 8) ?? "∅"} ${beforePath}`,
+            rightLabel: target
+                ? `${target.slice(0, 8)} ${file.path}`
+                : `${vscode.l10n.t("Working tree")} ${file.path}`,
+            ...computeDiffSegments(left.text, right.text, { ignoreWhitespace }),
+            ignoreWhitespace,
+        };
+    }
+
     /** Preserves unsupported/missing distinctions from the shared bounded side loader. */
     private async load(ref: string | null, filePath: string) {
         if (assertRepoRelativePath(filePath) !== filePath)
@@ -316,10 +685,13 @@ export class FileHistoryPanel {
         return toViewerSide(result);
     }
 
-    /** Runs only file-history inspection actions with a validated selected revision. */
-    private async action(entry: FileHistoryEntry, action: string | undefined): Promise<void> {
+    /**
+     * Runs only history inspection actions with a validated selected revision. Opening a
+     * revision or its diff needs one file, so folder rows offer neither.
+     */
+    private async action(entry: HistoryListEntry, action: string | undefined): Promise<void> {
         if (action === "copy") await vscode.env.clipboard.writeText(entry.hash);
-        else if (action === "open") {
+        else if (action === "open" && hasFile(entry)) {
             const side = await this.load(entry.hash, entry.pathAtRevision);
             const doc = await vscode.workspace.openTextDocument(
                 createReadonlyDiffUri(entry.pathAtRevision, side.text, entry.hash.slice(0, 8)),
@@ -352,7 +724,7 @@ export class FileHistoryPanel {
                     revision: entry.hash.slice(0, 8),
                 }),
             });
-        } else if (action === "diff") {
+        } else if (action === "diff" && hasFile(entry)) {
             const parent =
                 entry.parents.length > 1
                     ? await vscode.window.showQuickPick(entry.parents, {
@@ -374,7 +746,7 @@ export class FileHistoryPanel {
                 path: entry.pathAtRevision,
                 leftLabel: parent?.slice(0, 8) ?? "∅",
                 rightLabel: entry.hash.slice(0, 8),
-                languageId: this.languageId(),
+                languageId: this.languageId(historyPath(this.options)),
                 leftText: left.text,
                 rightText: right.text,
             });
@@ -382,9 +754,9 @@ export class FileHistoryPanel {
     }
 
     /** Uses installed language contributions for the shared viewer syntax highlighter. */
-    private languageId(): string {
+    private languageId(filePath: string): string {
         const associations = createLanguageAssociations();
-        const filename = path.basename(this.options.filePath).toLowerCase();
+        const filename = path.basename(filePath).toLowerCase();
         return (
             associations.byFilename.get(filename) ??
             associations.byExtension.get(path.extname(filename)) ??
@@ -399,13 +771,16 @@ export class FileHistoryPanel {
 }
 
 /** Localizes history chrome in the extension host using static extension catalogs. */
-function historyLabels(): Record<string, string> {
-    return {
+function historyLabels(options: FileHistoryPanelOptions): Record<string, string> {
+    const labels: Record<string, string> = {
         branch: vscode.l10n.t("Branch"),
         refresh: vscode.l10n.t("Refresh"),
         search: vscode.l10n.t("Search history"),
         more: vscode.l10n.t("Load more"),
-        empty: vscode.l10n.t("No file history found."),
+        empty:
+            options.kind === "selection" || options.kind === "folder"
+                ? vscode.l10n.t("No history found.")
+                : vscode.l10n.t("No file history found."),
         select: vscode.l10n.t("Select a revision to view its changes."),
         details: vscode.l10n.t("Show Details"),
         actions: vscode.l10n.t("History Actions"),
@@ -419,4 +794,14 @@ function historyLabels(): Record<string, string> {
         subject: vscode.l10n.t("Commit"),
         resize: vscode.l10n.t("Resize history list"),
     };
+    if (options.kind === "selection") {
+        labels.lines = vscode.l10n.t("Lines {start}–{end}", {
+            start: options.selection.startLine,
+            end: options.selection.endLine,
+        });
+    } else if (options.kind === "folder") {
+        labels.files = vscode.l10n.t("Changed files");
+        labels.noChanges = vscode.l10n.t("No changes in this folder.");
+    }
+    return labels;
 }

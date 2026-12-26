@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?",
     "Its changes stay in your files.": "Its changes stay in your files.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.",
+    "Searching history…": "Searching history…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "The history of the selected lines is too large to load completely. Select fewer lines.",
+    "History search cancelled.": "History search cancelled.",
+    "No history found.": "No history found.",
+    "Lines {start}–{end}": "Lines {start}–{end}",
+    "Changed files": "Changed files",
+    "No changes in this folder.": "No changes in this folder.",
+    "Select lines in a local file to show their Git history.": "Select lines in a local file to show their Git history.",
+    "The selected lines are not committed yet, so they have no history.": "The selected lines are not committed yet, so they have no history.",
+    "This file has unsaved changes. History uses the saved file.": "This file has unsaved changes. History uses the saved file.",
+    "This file is not committed yet, so it has no history.": "This file is not committed yet, so it has no history.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+    "Select a local folder to show Git history.": "Select a local folder to show Git history.",
+    "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository."
 }

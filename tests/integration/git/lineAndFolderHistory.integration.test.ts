@@ -1,0 +1,262 @@
+import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import { getFolderChanges, getFolderHistory } from "../../../src/git/folderHistory";
+import {
+    getLineHistory,
+    parseLineRangePatch,
+    resolveCommittedLineRange,
+} from "../../../src/git/lineHistory";
+import { removeScratchDirectories } from "../../helpers/scratchDirectories";
+
+let root: string;
+let git: GitExecutor;
+let tick = 0;
+
+beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), "intelligit-line-history-"));
+    git = new GitExecutor(root);
+    tick = 0;
+    await git.run(["init", "-q", "-b", "main"]);
+    await git.run(["config", "user.name", "History Author"]);
+    await git.run(["config", "user.email", "author@example.test"]);
+});
+
+afterEach(async () => {
+    await removeScratchDirectories(root);
+});
+
+/** Writes a repository-relative file, creating its folder. */
+async function write(file: string, text: string): Promise<void> {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), text);
+}
+
+/** Commits everything with increasing dates so newest-first order is unambiguous. */
+async function commit(subject: string): Promise<string> {
+    tick += 1;
+    const date = `2026-01-01T00:${String(tick).padStart(2, "0")}:00+00:00`;
+    await git.run(["add", "--all"]);
+    await git.run(["commit", "-q", "-m", subject], {
+        env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+    });
+    return (await git.run(["rev-parse", "HEAD"])).trim();
+}
+
+/** Numbered lines with an optional replacement per line number. */
+function lines(count: number, replace: Record<number, string> = {}): string {
+    return Array.from({ length: count }, (_, index) => replace[index + 1] ?? `line ${index + 1}`)
+        .map((line) => `${line}\n`)
+        .join("");
+}
+
+describe("line history with real Git", () => {
+    it("follows a range that moved down the file and through a rename", async () => {
+        await write("old name.ts", lines(10));
+        const created = await commit("create");
+        await write("old name.ts", `inserted a\ninserted b\n${lines(10)}`);
+        await commit("insert above the range");
+        await write("old name.ts", `inserted a\ninserted b\n${lines(10, { 5: "line 5 edited" })}`);
+        const editedBeforeRename = await commit("edit inside the range");
+        await rename(path.join(root, "old name.ts"), path.join(root, "src-new.ts"));
+        await commit("rename");
+        await write(
+            "src-new.ts",
+            `inserted a\ninserted b\n${lines(10, { 5: "line 5 edited", 6: "line 6 edited" })}`,
+        );
+        const editedAfterRename = await commit("edit after rename");
+        const head = (await git.run(["rev-parse", "HEAD"])).trim();
+
+        // Original lines 4-6 now sit at 6-8.
+        const page = await getLineHistory(git, {
+            filePath: "src-new.ts",
+            range: { startLine: 6, endLine: 8 },
+            ref: head,
+            limit: 10,
+        });
+
+        expect(
+            page.entries.map((entry) => [entry.hash, entry.pathAtRevision, entry.status]),
+        ).toEqual([
+            [editedAfterRename, "src-new.ts", "modified"],
+            [editedBeforeRename, "old name.ts", "modified"],
+            [created, "old name.ts", "added"],
+        ]);
+        expect(page.hasMore).toBe(false);
+        expect(page.truncated).toBe(false);
+        const latest = parseLineRangePatch(page.patches.get(editedAfterRename)!);
+        expect(latest).toEqual({
+            before: ["line 4", "line 5 edited", "line 6"],
+            after: ["line 4", "line 5 edited", "line 6 edited"],
+            oldRange: { startLine: 6, endLine: 8 },
+            newRange: { startLine: 6, endLine: 8 },
+        });
+        const older = parseLineRangePatch(page.patches.get(editedBeforeRename)!);
+        expect(older?.before).toEqual(["line 4", "line 5", "line 6"]);
+        expect(older?.after).toEqual(["line 4", "line 5 edited", "line 6"]);
+        const origin = parseLineRangePatch(page.patches.get(created)!);
+        expect(origin?.oldRange).toBeUndefined();
+        expect(origin?.after).toEqual(["line 4", "line 5", "line 6"]);
+    });
+
+    it("reports a renamed file when the rename commit also changed the range", async () => {
+        await write("before.txt", lines(4));
+        await commit("create");
+        await rename(path.join(root, "before.txt"), path.join(root, "after.txt"));
+        await write("after.txt", lines(4, { 2: "line 2 renamed" }));
+        const renamed = await commit("rename and edit");
+        const page = await getLineHistory(git, {
+            filePath: "after.txt",
+            range: { startLine: 1, endLine: 4 },
+            ref: renamed,
+            limit: 10,
+        });
+        expect(page.entries[0]).toMatchObject({
+            hash: renamed,
+            pathAtRevision: "after.txt",
+            previousPath: "before.txt",
+            status: "renamed",
+        });
+        expect(page.entries[1]).toMatchObject({ pathAtRevision: "before.txt", status: "added" });
+    });
+
+    it("pages from the same commit and stops when cancelled", async () => {
+        await write("paged.txt", lines(3));
+        await commit("one");
+        for (let revision = 2; revision <= 4; revision++) {
+            await write("paged.txt", lines(3, { 2: `line 2 v${revision}` }));
+            await commit(`revision ${revision}`);
+        }
+        const head = (await git.run(["rev-parse", "HEAD"])).trim();
+        const range = { startLine: 2, endLine: 2 };
+        const first = await getLineHistory(git, {
+            filePath: "paged.txt",
+            range,
+            ref: head,
+            limit: 2,
+        });
+        expect(first.entries.map((entry) => entry.subject)).toEqual(["revision 4", "revision 3"]);
+        expect(first.hasMore).toBe(true);
+        const all = await getLineHistory(git, {
+            filePath: "paged.txt",
+            range,
+            ref: head,
+            limit: 4,
+        });
+        expect(all.entries.map((entry) => entry.subject)).toEqual([
+            "revision 4",
+            "revision 3",
+            "revision 2",
+            "one",
+        ]);
+        expect(all.hasMore).toBe(false);
+
+        const controller = new AbortController();
+        controller.abort();
+        await expect(
+            getLineHistory(git, {
+                filePath: "paged.txt",
+                range,
+                ref: head,
+                limit: 4,
+                signal: controller.signal,
+            }),
+        ).rejects.toThrow();
+    });
+
+    it("maps saved local edits back to the last commit before asking Git", async () => {
+        await write("mapped.txt", lines(8));
+        const head = await commit("create");
+        // Two saved lines above and one inside the range; lines 3-5 are now 5-8.
+        await write("mapped.txt", `new 1\nnew 2\n${lines(8, { 4: "line 4\nlocal only" })}`);
+
+        await expect(
+            resolveCommittedLineRange(git, "mapped.txt", { startLine: 5, endLine: 8 }),
+        ).resolves.toEqual({
+            status: "found",
+            ref: head,
+            range: { startLine: 3, endLine: 5 },
+            moved: true,
+        });
+        await expect(
+            resolveCommittedLineRange(git, "mapped.txt", { startLine: 1, endLine: 2 }),
+        ).resolves.toEqual({ status: "uncommitted-lines" });
+        await expect(
+            resolveCommittedLineRange(git, "mapped.txt", { startLine: 10, endLine: 10 }),
+        ).resolves.toEqual({
+            status: "found",
+            ref: head,
+            range: { startLine: 7, endLine: 7 },
+            moved: true,
+        });
+    });
+
+    it("treats untracked files and unborn repositories as having no history", async () => {
+        await write("untracked.txt", lines(2));
+        await expect(
+            resolveCommittedLineRange(git, "untracked.txt", { startLine: 1, endLine: 1 }),
+        ).resolves.toEqual({ status: "uncommitted-file" });
+        await write("tracked.txt", lines(2));
+        await commit("tracked");
+        await write("later.txt", lines(2));
+        await git.run(["add", "later.txt"]);
+        await expect(
+            resolveCommittedLineRange(git, "later.txt", { startLine: 1, endLine: 1 }),
+        ).resolves.toEqual({ status: "uncommitted-file" });
+        await expect(
+            resolveCommittedLineRange(git, "tracked.txt", { startLine: 1, endLine: 2 }),
+        ).resolves.toMatchObject({ status: "found", moved: false });
+    });
+});
+
+describe("folder history with real Git", () => {
+    it("lists only commits touching the folder and its changed files per comparison", async () => {
+        await write("app/a.txt", lines(2));
+        await write("other/b.txt", lines(2));
+        const root1 = await commit("root");
+        await write("other/b.txt", lines(2, { 1: "outside" }));
+        await commit("outside only");
+        await rename(path.join(root, "app/a.txt"), path.join(root, "app/renamed.txt"));
+        await write("app/new.txt", lines(1));
+        const moved = await commit("rename inside the folder");
+        const head = moved;
+
+        const page = await getFolderHistory(git, "app", { ref: head, limit: 10 });
+        expect(page.entries.map((entry) => entry.subject)).toEqual([
+            "rename inside the folder",
+            "root",
+        ]);
+        expect(page.hasMore).toBe(false);
+        const limited = await getFolderHistory(git, "app", { ref: head, limit: 1 });
+        expect(limited).toMatchObject({ hasMore: true, entries: [{ hash: moved }] });
+        const repository = await getFolderHistory(git, "", { ref: head, limit: 10 });
+        expect(repository.entries).toHaveLength(3);
+
+        await expect(
+            getFolderChanges(git, { folderPath: "app", base: root1, target: moved }),
+        ).resolves.toEqual([
+            { path: "app/new.txt", previousPath: undefined, status: "added" },
+            { path: "app/renamed.txt", previousPath: "app/a.txt", status: "renamed" },
+        ]);
+        await expect(getFolderChanges(git, { folderPath: "app", target: root1 })).resolves.toEqual([
+            { path: "app/a.txt", previousPath: undefined, status: "added" },
+        ]);
+
+        await write("app/new.txt", lines(1, { 1: "local" }));
+        await expect(getFolderChanges(git, { folderPath: "app", base: moved })).resolves.toEqual([
+            { path: "app/new.txt", previousPath: undefined, status: "modified" },
+        ]);
+    });
+
+    it("treats a folder name literally", async () => {
+        await write("[ab]*/x.txt", lines(1));
+        await write("a/y.txt", lines(1));
+        const head = await commit("glob-like folder");
+        await write("a/y.txt", lines(1, { 1: "only a" }));
+        const second = await commit("touch a");
+        const page = await getFolderHistory(git, "[ab]*", { ref: second, limit: 10 });
+        expect(page.entries.map((entry) => entry.hash)).toEqual([head]);
+    });
+});

@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit больше не может отменить незавершённое действие «{name}», его можно только завершить. Завершить без создания коммита?",
     "Its changes stay in your files.": "Его изменения останутся в ваших файлах.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Сейчас извлечена ветка '{current}', а не '{seen}', как показывало меню, поэтому ничего не изменено.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено.",
+    "Searching history…": "Поиск по истории…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "История выделенных строк слишком велика, чтобы загрузить её полностью. Выделите меньше строк.",
+    "History search cancelled.": "Поиск по истории отменён.",
+    "No history found.": "История не найдена.",
+    "Lines {start}–{end}": "Строки {start}–{end}",
+    "Changed files": "Изменённые файлы",
+    "No changes in this folder.": "В этой папке нет изменений.",
+    "Select lines in a local file to show their Git history.": "Выделите строки в локальном файле, чтобы просмотреть их историю Git.",
+    "The selected lines are not committed yet, so they have no history.": "Выделенные строки ещё не зафиксированы, поэтому у них нет истории.",
+    "This file has unsaved changes. History uses the saved file.": "В этом файле есть несохранённые изменения. История использует сохранённый файл.",
+    "This file is not committed yet, so it has no history.": "Этот файл ещё не зафиксирован, поэтому у него нет истории.",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Локальные изменения сместили выделенные строки. История отслеживает строки {start}–{end} последнего коммита.",
+    "Select a local folder to show Git history.": "Выберите локальную папку для просмотра истории Git.",
+    "The selected folder is outside its Git repository.": "Выбранная папка находится вне своего репозитория Git."
 }

@@ -1080,5 +1080,19 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已無法捨棄未完成的操作「{name}」，只能完成它。要在不建立提交的情況下完成嗎?",
     "Its changes stay in your files.": "其變更會保留在你的檔案中。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "目前檢出的是「{current}」，而不是選單中顯示的「{seen}」，因此未做任何變更。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在「{seen}」上開始的，但目前檢出的是「{current}」，因此未拉取任何內容。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在「{seen}」上開始的，但目前檢出的是「{current}」，因此未拉取任何內容。",
+    "Searching history…": "正在搜尋歷史記錄…",
+    "The history of the selected lines is too large to load completely. Select fewer lines.": "所選行的歷史記錄過大，無法完整載入。請選擇較少的行。",
+    "History search cancelled.": "已取消搜尋歷史記錄。",
+    "No history found.": "找不到歷史記錄。",
+    "Lines {start}–{end}": "第 {start}–{end} 行",
+    "Changed files": "已變更的檔案",
+    "No changes in this folder.": "此資料夾中沒有變更。",
+    "Select lines in a local file to show their Git history.": "在本機檔案中選擇行以顯示其 Git 歷史記錄。",
+    "The selected lines are not committed yet, so they have no history.": "所選行尚未提交，因此沒有歷史記錄。",
+    "This file has unsaved changes. History uses the saved file.": "此檔案有未儲存的變更。歷史記錄使用已儲存的檔案。",
+    "This file is not committed yet, so it has no history.": "此檔案尚未提交，因此沒有歷史記錄。",
+    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "本機變更移動了所選行。歷史記錄追蹤最近一次提交中的第 {start}–{end} 行。",
+    "Select a local folder to show Git history.": "選擇本機資料夾以顯示 Git 歷史記錄。",
+    "The selected folder is outside its Git repository.": "所選資料夾位於其 Git 存放庫之外。"
 }
