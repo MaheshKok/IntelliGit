@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HistoryChangedFile } from "../../../git/fileHistoryTypes";
+import type { HistoryChangedFile } from "../../protocol/fileHistory";
 import type { FileHistoryState, HistoryInbound, HistoryOutbound } from "../../protocol/fileHistory";
 import type { DiffViewerData } from "../../protocol/diffViewerTypes";
 import type { DiffViewerHost } from "../diff-viewer/diffViewerHost";

@@ -1,5 +1,5 @@
 import React from "react";
-import type { HistoryChangedFile } from "../../../git/fileHistoryTypes";
+import type { HistoryChangedFile } from "../../protocol/fileHistory";
 import { DiffViewer } from "../diff-viewer/DiffViewer";
 import type { DiffViewerHost } from "../diff-viewer/diffViewerHost";
 import { t } from "../shared/i18n";

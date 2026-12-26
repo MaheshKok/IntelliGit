@@ -6,6 +6,8 @@ import type {
 import type { DiffViewerData } from "./diffViewerTypes";
 import type { SyntaxThemeInbound, SyntaxThemeOutbound } from "./syntaxTheme";
 
+export type { HistoryChangedFile };
+
 /** One listed revision; folder history rows carry no single file name or status. */
 export type HistoryListEntry = HistoryCommit &
     Partial<Pick<FileHistoryEntry, "pathAtRevision" | "previousPath" | "status">>;

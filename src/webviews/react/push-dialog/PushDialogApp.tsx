@@ -3,7 +3,6 @@
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import type { PushTagMode } from "../../../git/pushTypes";
 import { isValidBranchName } from "../../../utils/gitRefs";
 import type {
     PushDialogCommit,
@@ -11,6 +10,7 @@ import type {
     PushDialogInbound,
     PushDialogOutbound,
     PushDialogState,
+    PushTagMode,
 } from "../../protocol/pushDialog";
 import { formatDateTime } from "../shared/date";
 import { t } from "../shared/i18n";
