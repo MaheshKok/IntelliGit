@@ -34,6 +34,7 @@ import type { OpenCommitFileDiffMessage } from "../protocol/commitChanges";
 import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
 import { isAppliedSearchText } from "./commit-list/logFilterModel";
 import type { VsCodeApi } from "./shared/vscodeApi";
+import type { CommitCompareFilesRequest } from "../protocol/commitCompare";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
 import { findCiBreakHandler } from "./commit-info/checks/ciBisect";
@@ -545,6 +546,13 @@ export function CommitGraphPanel({
         vscode.postMessage({ type: "closeCompare", repositoryRoot: compareRepoKey });
     }, [vscode, compareRepoKey]);
 
+    const handleCompareRequest = useCallback(
+        (request: CommitCompareFilesRequest) => {
+            vscode.postMessage({ ...request, repositoryRoot: compareRepoKey });
+        },
+        [vscode, compareRepoKey],
+    );
+
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             vscode.postMessage({
@@ -730,6 +738,7 @@ export function CommitGraphPanel({
                         compare={compare}
                         onSwapCompare={handleSwapCompare}
                         onCloseCompare={handleCloseCompare}
+                        onCompareRequest={handleCompareRequest}
                         logFilters={logFilters}
                         onLogFiltersChange={handleLogFilters}
                         onPickLogPaths={handlePickLogPaths}

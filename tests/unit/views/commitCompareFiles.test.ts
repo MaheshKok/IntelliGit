@@ -1,0 +1,492 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("vscode", () => ({
+    window: { showInformationMessage: vi.fn(), showErrorMessage: vi.fn() },
+    l10n: {
+        t: (message: string, args?: Record<string, unknown>) =>
+            message.replace(/\{(\w+)\}/g, (_match, key: string) => String(args?.[key] ?? "")),
+    },
+}));
+
+import type { CompareFileEntry, CompareFileList } from "../../../src/git/compareFiles";
+import {
+    CommitCompareFiles,
+    type CommitCompareFilesGit,
+    type CompareFilesSubject,
+} from "../../../src/views/commitCompareFiles";
+import type { RevisionPairFileDiff } from "../../../src/services/diffService";
+import type {
+    CommitCompareFilesState,
+    CommitCompareInbound,
+} from "../../../src/webviews/protocol/commitCompare";
+
+const SELECTED = "1".repeat(40);
+const CURRENT = "2".repeat(40);
+const BASE = "3".repeat(40);
+const MOVED = "4".repeat(40);
+
+interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+        resolve = res;
+    });
+    return { promise, resolve };
+}
+
+async function flush(): Promise<void> {
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+}
+
+function entry(path: string, extra: Partial<CompareFileEntry> = {}): CompareFileEntry {
+    return { path, status: "M", ...extra };
+}
+
+function listOf(...files: CompareFileEntry[]): CompareFileList {
+    return { files, truncated: false, renameDetectionSkipped: false };
+}
+
+function createGit(lists: Record<string, CompareFileList>) {
+    const git = {
+        resolveCommitObjectId: vi.fn(async (ref: string) => (ref === "HEAD" ? CURRENT : SELECTED)),
+        getMergeBase: vi.fn(
+            async (_left: string, _right: string, _signal?: AbortSignal) =>
+                BASE as string | undefined,
+        ),
+        getCompareFiles: vi.fn(async (_base: string, tip: string, _signal?: AbortSignal) => {
+            const list = lists[tip];
+            if (!list) throw new Error(`no list for ${tip}`);
+            return list;
+        }),
+        getCompareFileStats: vi.fn(
+            async (
+                _base: string,
+                _tip: string,
+                entries: readonly CompareFileEntry[],
+                _signal?: AbortSignal,
+            ) =>
+                new Map(
+                    entries.map((file, index) => [
+                        file.path,
+                        { additions: index + 1, deletions: 1 },
+                    ]),
+                ),
+        ),
+        getGitDirectories: vi.fn(async () => ({
+            root: "/repo",
+            gitDir: "/repo/.git",
+            commonDir: "/repo/.git",
+        })),
+        getFileContentAtRef: vi.fn(async () => ""),
+    };
+    return { git, facade: git as unknown as CommitCompareFilesGit };
+}
+
+function setup(
+    lists: Record<string, CompareFileList> = {
+        [SELECTED]: listOf(
+            entry("src/a.ts"),
+            entry("src/new.ts", { status: "R", oldPath: "src/old.ts" }),
+        ),
+        [CURRENT]: listOf(entry("main-only.txt", { status: "A" })),
+    },
+) {
+    const { git, facade } = createGit(lists);
+    const posted: CommitCompareInbound[] = [];
+    let subject: CompareFilesSubject | undefined = {
+        selectedRef: "refs/heads/feature",
+        selectedLabel: "feature",
+        currentLabel: "main",
+        direction: "selected",
+        tips: { selected: SELECTED, current: CURRENT },
+    };
+    const openDiff = vi.fn(
+        async (_request: RevisionPairFileDiff, _git: CommitCompareFilesGit) => undefined,
+    );
+    const log = vi.fn();
+    const files = new CommitCompareFiles({
+        git: () => facade,
+        post: (message) => posted.push(message),
+        subject: () => subject,
+        openDiff,
+        log,
+    });
+    return {
+        files,
+        git,
+        posted,
+        openDiff,
+        log,
+        setSubject(next: Partial<CompareFilesSubject> | undefined) {
+            subject =
+                next === undefined ? undefined : { ...(subject as CompareFilesSubject), ...next };
+        },
+        last(): Extract<CommitCompareInbound, { type: "setCompareFiles" }> {
+            const found = posted.filter((message) => message.type === "setCompareFiles").at(-1);
+            if (!found || found.type !== "setCompareFiles") throw new Error("nothing posted");
+            return found;
+        },
+    };
+}
+
+function listed(
+    state: CommitCompareFilesState,
+): Extract<CommitCompareFilesState, { kind: "listed" }> {
+    if (state.kind !== "listed") throw new Error(`expected a list, got ${state.kind}`);
+    return state;
+}
+
+describe("CommitCompareFiles", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it("reads nothing until the open Files view asks for its list", async () => {
+        const { files, git, posted } = setup();
+        files.update();
+        files.request();
+        files.setOpen(true);
+        await flush();
+        expect(posted).toEqual([]);
+        expect(git.getMergeBase).not.toHaveBeenCalled();
+
+        files.request();
+        await flush();
+        expect(git.getMergeBase).toHaveBeenCalledWith(SELECTED, CURRENT, expect.any(AbortSignal));
+        expect(git.getCompareFiles).toHaveBeenCalledWith(BASE, SELECTED, expect.any(AbortSignal));
+        expect(
+            posted.map((message) => message.type === "setCompareFiles" && message.files.kind),
+        ).toEqual(["loading", "listed"]);
+    });
+
+    it("lists the selected side against the merge base, and the current side after a swap", async () => {
+        const { files, git, last, setSubject } = setup();
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const selected = last();
+        expect(selected.direction).toBe("selected");
+        expect(listed(selected.files)).toMatchObject({
+            base: BASE,
+            truncated: false,
+            files: [
+                { path: "src/a.ts", status: "M" },
+                { path: "src/new.ts", oldPath: "src/old.ts", status: "R" },
+            ],
+        });
+
+        setSubject({ direction: "current" });
+        files.update();
+        expect(last().files.kind).toBe("loading");
+        await flush();
+        expect(last().direction).toBe("current");
+        expect(listed(last().files).files).toEqual([{ path: "main-only.txt", status: "A" }]);
+        // Both directions share the merge base, read once.
+        expect(git.getMergeBase).toHaveBeenCalledTimes(1);
+
+        // Swapping back shows the cached list without asking Git again.
+        setSubject({ direction: "selected" });
+        files.update();
+        expect(listed(last().files).files).toHaveLength(2);
+        expect(git.getCompareFiles).toHaveBeenCalledTimes(2);
+    });
+
+    it("lists nothing for a side that is behind, without a diff", async () => {
+        const { files, git, last } = setup();
+        git.getMergeBase.mockResolvedValue(SELECTED);
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(listed(last().files).files).toEqual([]);
+        expect(git.getCompareFiles).not.toHaveBeenCalled();
+    });
+
+    it("says so when the branches share no history", async () => {
+        const { files, git, last } = setup();
+        git.getMergeBase.mockResolvedValue(undefined);
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(last().files).toEqual({ kind: "unrelated" });
+        expect(git.getCompareFiles).not.toHaveBeenCalled();
+    });
+
+    it("resolves both tips itself before the Log view did, and reports a missing branch", async () => {
+        const { files, git, last, setSubject } = setup();
+        setSubject({ tips: undefined });
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(git.resolveCommitObjectId).toHaveBeenCalledWith("refs/heads/feature");
+        expect(git.resolveCommitObjectId).toHaveBeenCalledWith("HEAD");
+        expect(last().files.kind).toBe("listed");
+
+        git.resolveCommitObjectId.mockImplementation(async (ref: string) =>
+            ref === "HEAD" ? CURRENT : undefined,
+        );
+        setSubject({ direction: "current" });
+        files.request();
+        await flush();
+        expect(last().files).toEqual({
+            kind: "error",
+            message: "Comparison closed: feature no longer exists.",
+        });
+    });
+
+    it("keeps a list on screen while new tips are read, and re-reads only changed tips", async () => {
+        const { files, git, posted, last, setSubject } = setup({
+            [SELECTED]: listOf(entry("a.txt")),
+            [MOVED]: listOf(entry("a.txt"), entry("b.txt")),
+        });
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const count = posted.length;
+        files.update();
+        await flush();
+        expect(posted).toHaveLength(count);
+
+        setSubject({ tips: { selected: MOVED, current: CURRENT } });
+        files.update();
+        expect(posted).toHaveLength(count);
+        await flush();
+        expect(listed(last().files).files.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
+        expect(git.getMergeBase).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops a superseded read and never posts its answer", async () => {
+        const { files, git, posted, setSubject } = setup();
+        const slow = deferred<CompareFileList>();
+        git.getCompareFiles.mockImplementationOnce(async (_base, _tip, signal?: AbortSignal) => {
+            const result = await slow.promise;
+            if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+            return result;
+        });
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const signal = git.getCompareFiles.mock.calls[0][2];
+        setSubject({ direction: "current" });
+        files.update();
+        expect(signal?.aborted).toBe(true);
+        await flush();
+        slow.resolve(listOf(entry("stale.txt")));
+        await flush();
+        const paths = posted.flatMap((message) =>
+            message.type === "setCompareFiles" && message.files.kind === "listed"
+                ? message.files.files.map((file) => file.path)
+                : [],
+        );
+        expect(paths).not.toContain("stale.txt");
+        expect(paths).toContain("main-only.txt");
+    });
+
+    it("stops reading when the Files view closes, and posts the list again when asked", async () => {
+        const { files, git, posted, last } = setup();
+        const slow = deferred<CompareFileList>();
+        git.getCompareFiles.mockImplementationOnce(async () => slow.promise);
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const signal = git.getCompareFiles.mock.calls[0][2];
+        files.setOpen(false);
+        expect(signal?.aborted).toBe(true);
+        slow.resolve(listOf(entry("late.txt")));
+        await flush();
+        expect(posted.at(-1)).toMatchObject({ files: { kind: "loading" } });
+
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const generation = last().generation;
+        files.request();
+        expect(last().generation).toBe(generation);
+        expect(git.getCompareFiles).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a failed read as an error of that list", async () => {
+        const { files, git, last } = setup();
+        git.getCompareFiles.mockRejectedValueOnce(new Error("fatal: bad object"));
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(last().files).toEqual({ kind: "error", message: "fatal: bad object" });
+    });
+
+    describe("line counts", () => {
+        async function opened(lists?: Record<string, CompareFileList>) {
+            const context = setup(lists);
+            context.files.setOpen(true);
+            context.files.request();
+            await flush();
+            return context;
+        }
+
+        it("reads the requested rows of the shown list and keeps them for a repost", async () => {
+            const { files, git, posted, last } = await opened();
+            const { generation } = last();
+            files.requestStats(generation, ["src/new.ts", "src/a.ts"]);
+            await flush();
+            expect(git.getCompareFileStats).toHaveBeenCalledWith(
+                BASE,
+                SELECTED,
+                [entry("src/new.ts", { status: "R", oldPath: "src/old.ts" }), entry("src/a.ts")],
+                expect.any(AbortSignal),
+            );
+            expect(posted.at(-1)).toEqual({
+                type: "compareFileStats",
+                generation,
+                stats: [
+                    ["src/new.ts", 1, 1],
+                    ["src/a.ts", 2, 1],
+                ],
+            });
+            // Counted rows are not read again, and a repost carries their counts.
+            files.requestStats(generation, ["src/a.ts"]);
+            await flush();
+            expect(git.getCompareFileStats).toHaveBeenCalledTimes(1);
+            files.request();
+            expect(listed(last().files).files[0]).toMatchObject({ additions: 2, deletions: 1 });
+        });
+
+        it("reads a few files per Git run, one run at a time", async () => {
+            const many = Array.from({ length: 70 }, (_, index) => entry(`f${index}.txt`));
+            const { files, git, last } = await opened({ [SELECTED]: listOf(...many) });
+            let running = 0;
+            let most = 0;
+            git.getCompareFileStats.mockImplementation(async (_base, _tip, entries) => {
+                running += 1;
+                most = Math.max(most, running);
+                await Promise.resolve();
+                running -= 1;
+                return new Map(entries.map((file) => [file.path, { additions: 1, deletions: 0 }]));
+            });
+            files.requestStats(
+                last().generation,
+                many.map((file) => file.path),
+            );
+            await flush();
+            await flush();
+            await flush();
+            expect(git.getCompareFileStats.mock.calls.map((call) => call[2].length)).toEqual([
+                32, 32, 6,
+            ]);
+            expect(most).toBe(1);
+        });
+
+        it("skips rows of a replaced list and refuses rows the list does not hold", async () => {
+            const { files, git, last } = await opened();
+            const { generation } = last();
+            files.requestStats(generation - 1, ["src/a.ts"]);
+            await flush();
+            expect(git.getCompareFileStats).not.toHaveBeenCalled();
+            expect(() => files.requestStats(generation, ["../etc/passwd"])).toThrow(/not listed/);
+            expect(() => files.requestStats(generation, "src/a.ts")).toThrow();
+            expect(() => files.requestStats("1", ["src/a.ts"])).toThrow();
+            expect(() =>
+                files.requestStats(
+                    generation,
+                    Array.from({ length: 513 }, () => "src/a.ts"),
+                ),
+            ).toThrow(/Too many/);
+        });
+
+        it("marks rows Git could not count as unavailable and logs why", async () => {
+            const { files, git, posted, log, last } = await opened();
+            git.getCompareFileStats.mockRejectedValueOnce(new Error("numstat failed"));
+            const { generation } = last();
+            files.requestStats(generation, ["src/a.ts"]);
+            await flush();
+            expect(posted.at(-1)).toEqual({
+                type: "compareFileStats",
+                generation,
+                stats: [],
+                unavailable: ["src/a.ts"],
+            });
+            expect(log).toHaveBeenCalledWith("Comparison line counts failed", expect.any(Error));
+        });
+
+        it("drops counts that arrive after the list was replaced", async () => {
+            const { files, git, posted, last, setSubject } = await opened();
+            const slow = deferred<Map<string, { additions: number; deletions: number }>>();
+            git.getCompareFileStats.mockImplementationOnce(async () => slow.promise);
+            files.requestStats(last().generation, ["src/a.ts"]);
+            await flush();
+            const signal = git.getCompareFileStats.mock.calls[0][3];
+            setSubject({ direction: "current" });
+            files.update();
+            expect(signal?.aborted).toBe(true);
+            slow.resolve(new Map([["src/a.ts", { additions: 9, deletions: 9 }]]));
+            await flush();
+            expect(posted.some((message) => message.type === "compareFileStats")).toBe(false);
+        });
+    });
+
+    describe("opening a file", () => {
+        it("opens the merge base against the listed tip, a rename at its old path", async () => {
+            const { files, openDiff, last, setSubject } = setup();
+            files.setOpen(true);
+            files.request();
+            await flush();
+            await files.openFile(last().generation, "src/new.ts");
+            expect(openDiff).toHaveBeenCalledWith(
+                {
+                    repoRoot: "/repo",
+                    leftOid: BASE,
+                    rightOid: SELECTED,
+                    leftLabel: `merge base ${BASE.slice(0, 7)}`,
+                    rightLabel: "feature",
+                    file: { path: "src/new.ts", oldPath: "src/old.ts", status: "R" },
+                },
+                expect.anything(),
+            );
+
+            setSubject({ direction: "current" });
+            files.update();
+            await flush();
+            await files.openFile(last().generation, "main-only.txt");
+            expect(openDiff).toHaveBeenLastCalledWith(
+                expect.objectContaining({ rightOid: CURRENT, rightLabel: "main" }),
+                expect.anything(),
+            );
+        });
+
+        it("refuses a replaced list and a file it does not hold", async () => {
+            const { files, openDiff, last } = setup();
+            files.setOpen(true);
+            files.request();
+            await flush();
+            const { generation } = last();
+            await expect(files.openFile(generation - 1, "src/a.ts")).rejects.toThrow(
+                /file list changed/,
+            );
+            await expect(files.openFile(generation, "src/missing.ts")).rejects.toThrow(
+                /not listed/,
+            );
+            await expect(files.openFile(generation, 7)).rejects.toThrow();
+            files.close();
+            await expect(files.openFile(generation, "src/a.ts")).rejects.toThrow(
+                /file list changed/,
+            );
+            expect(openDiff).not.toHaveBeenCalled();
+        });
+    });
+
+    it("forgets every list on a reset", async () => {
+        const { files, git } = setup();
+        files.setOpen(true);
+        files.request();
+        await flush();
+        files.reset();
+        expect(files.isOpen).toBe(false);
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(git.getCompareFiles).toHaveBeenCalledTimes(2);
+        expect(git.getMergeBase).toHaveBeenCalledTimes(2);
+    });
+});

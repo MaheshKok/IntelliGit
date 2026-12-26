@@ -931,6 +931,83 @@ async function fileExists(uri: vscode.Uri): Promise<boolean> {
     }
 }
 
+/** One listed file of a comparison between two commits, as the comparison's Files view opens it. */
+export interface RevisionPairFileDiff {
+    readonly repoRoot: string;
+    /** Full object ID of the left side, the merge base the list was read against. */
+    readonly leftOid: string;
+    /** Full object ID of the right side, the listed branch's tip the list was read at. */
+    readonly rightOid: string;
+    /** Names the sides in the title, such as `merge base 1a2b3c4` and `feature`. */
+    readonly leftLabel: string;
+    readonly rightLabel: string;
+    /** The file as Git listed it; a rename's left side is read at its old path. */
+    readonly file: CiRangeDiffFile;
+}
+
+/**
+ * Opens one listed file of a two-commit comparison read-only: the left commit's content against
+ * the right one's, an added file with an empty left side and a deleted one with an empty right
+ * side. Content the viewer refuses falls back to VS Code's diff.
+ *
+ * @throws When a revision or path is unsafe.
+ */
+export async function openRevisionPairFileDiff(
+    request: RevisionPairFileDiff,
+    gitOps: Pick<GitOps, "getFileContentAtRef">,
+): Promise<void> {
+    const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+    if (!objectId.test(request.leftOid) || !objectId.test(request.rightOid))
+        throw new Error("Invalid revision for a comparison diff.");
+    const filePath = assertListedRepoRelativePath(request.file.path);
+    const oldPath =
+        request.file.oldPath === undefined
+            ? undefined
+            : assertListedRepoRelativePath(request.file.oldPath);
+    const { left, right } = rangeDiffSides(
+        {
+            status: request.file.status,
+            path: filePath,
+            ...(oldPath === undefined ? {} : { oldPath }),
+        },
+        request.leftOid,
+        request.rightOid,
+    );
+    const leftPath = left?.path ?? filePath;
+    const title = `${filePath} (${request.leftLabel} ↔ ${request.rightLabel})`;
+    await openUnifiedDiff(
+        {
+            repoRoot: request.repoRoot,
+            path: filePath,
+            left: {
+                kind: "ref",
+                ref: request.leftOid,
+                ...(leftPath === filePath ? {} : { path: leftPath }),
+            },
+            right: { kind: "ref", ref: request.rightOid },
+            languageId: "",
+            title,
+        },
+        async (cancellationToken) => {
+            const read = (side: { path: string; rev: string } | null): Promise<string> =>
+                side ? readFileAtRefOrEmpty(gitOps, side.path, side.rev) : Promise.resolve("");
+            const [leftContent, rightContent] = await Promise.all([read(left), read(right)]);
+            if (cancellationToken.isCancellationRequested) return;
+            const leftUri = createReadonlyDiffUri(
+                leftPath,
+                leftContent,
+                request.leftOid.slice(0, 8),
+            );
+            const rightUri = createReadonlyDiffUri(
+                filePath,
+                rightContent,
+                request.rightOid.slice(0, 8),
+            );
+            await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title);
+        },
+    );
+}
+
 /**
  * Opens the selected working document against its content at `HEAD`.
  *

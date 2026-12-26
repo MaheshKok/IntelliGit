@@ -40,6 +40,7 @@ const COMPARE = {
     selectedIsRemote: false,
     current: "main",
     direction: "selected",
+    view: "log",
     count: { kind: "counting" },
     boundary: [],
 };
