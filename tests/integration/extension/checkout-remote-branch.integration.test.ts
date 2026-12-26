@@ -2866,3 +2866,430 @@ describe("Two refreshes at the same time (#580, #547)", () => {
         expect(await shownBranches(tab)).toMatchObject({ treed: "theirs-tree" });
     });
 });
+
+const DOCKED_LISTS = [
+    "intelligit.commitGraph",
+    "intelligit.sidebarGraph",
+    "intelligit.commitPanel",
+];
+
+/** A file of `repo` gets the focus. */
+async function focusFileOf(repo: string): Promise<void> {
+    const { Uri } = await import("vscode");
+    host.openEditor?.({ document: { uri: Uri.file(path.join(repo, "file.txt")) } });
+}
+
+/** Like `focusFileOf`, but ends when both graphs were sent the branches of `repo`. */
+async function changeTo(repo: string, views: ReturnType<typeof dock>[]): Promise<void> {
+    await focusFileOf(repo);
+    await vi.waitFor(
+        () => {
+            // The commit panel does not name the repository of its lists.
+            for (const view of views.slice(0, 2))
+                expect(
+                    areSameRepositoryRoot(String(newest(view, "setBranches")?.repoKey), repo),
+                ).toBe(true);
+        },
+        { timeout: LONGEST_WAIT_MS },
+    );
+}
+
+describe("Commit details that load while the repository changes (#574)", () => {
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    const PLACES = ["docked views", "tab"];
+    /** An option that only this one of the three Git commands for the details has. */
+    const COMMANDS = ["--no-patch", "--name-status", "--numstat"];
+    const EACH_COMMAND = PLACES.flatMap((place) => COMMANDS.map((command) => [place, command]));
+
+    /** Opens every page that shows details, on `mine`. */
+    async function open(place: string) {
+        const docked = place === "docked views";
+        const { mine, theirs, views } = docked
+            ? await viewsOnMine(...DOCKED_LISTS)
+            : { ...twins(), views: [] };
+        if (docked) {
+            views.push(dock("intelligit.commitFiles"));
+            await views.at(-1)?.send({ type: "ready" });
+        } else {
+            await start(mine, theirs);
+            await openTab();
+        }
+        const pages = docked ? views : [{ rows: host.posted, send: host.receive }];
+        const goTo = async (repo: string): Promise<void> => {
+            if (docked) return changeTo(repo, views);
+            const sent = host.posted.length;
+            void host.receive?.({ type: "selectRepository", repositoryRoot: repo });
+            await vi.waitFor(
+                () =>
+                    expect(
+                        host.posted.slice(sent).findLast((row) => row.type === "repositories"),
+                    ).toMatchObject({ selectedRepositoryRoot: repo }),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        };
+        /** Selects the repository that is selected already. */
+        const selectAgain = async (): Promise<void> => {
+            if (docked) await host.commands.get("intelligit.selectRepository")?.();
+            else await goTo(mine);
+        };
+        const select = (hash: string) => void pages[0].send?.({ type: "selectCommit", hash });
+        return { mine, theirs, pages, goTo, selectAgain, select };
+    }
+
+    /** Holds the answer to one Git command for the details of `hash`, or its error if it `fails`. */
+    function holdDetails(hash: string, command: string, fails = false) {
+        const reads = vi.spyOn(GitOps.prototype, "getCommitDetail");
+        let release = (): void => undefined;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        const runBinary = GitExecutor.prototype.runBinary;
+        let waiting = true;
+        const held = new Promise<void>((caught) => {
+            vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(async function (
+                this: GitExecutor,
+                ...asked
+            ) {
+                const late = waiting && asked[0].includes(command) && asked[0].includes(hash);
+                if (late) waiting = false;
+                const result = await runBinary.apply(this, asked);
+                if (!late) return result;
+                caught();
+                await released;
+                if (fails) throw new Error("too late");
+                return result;
+            });
+        });
+        const end = async (): Promise<void> => {
+            const read = reads.mock.calls.findIndex(([asked]) => asked === hash);
+            release();
+            await vi.waitFor(
+                () => expect(reads.mock.settledResults[read].type).not.toBe("incomplete"),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            // Its answer or error is used or dropped before the next macrotask.
+            await new Promise((resolve) => setImmediate(resolve));
+        };
+        return { held, end };
+    }
+
+    type Pages = Awaited<ReturnType<typeof open>>["pages"];
+
+    /** Which details each page was sent after its first `from` messages, with the line counts. */
+    const shownDetails = (pages: Pages, from = pages.map(() => 0)): string[][] =>
+        pages.map(({ rows }, index) => {
+            const details = rows
+                .slice(from[index])
+                .filter((row) => row.type === "setCommitDetail")
+                .map((row) => {
+                    const { hash, files } = row.detail as {
+                        hash: string;
+                        files: { path: string; additions: number; deletions: number }[];
+                    };
+                    const counts = files.map(
+                        (file) => `${file.path} +${file.additions} -${file.deletions}`,
+                    );
+                    return [hash, ...counts].join(" ");
+                });
+            // They are sent once more with the icons of the folders.
+            return [...new Set(details)];
+        });
+
+    const untilShownIn = (pages: Pages, hash: string) =>
+        vi.waitFor(
+            () => {
+                for (const page of shownDetails(pages)) expect(page.join("\n")).toContain(hash);
+            },
+            { timeout: LONGEST_WAIT_MS },
+        );
+
+    /** Lets the held read end; no page may get details from it, and nobody may be told. */
+    async function expectDropped(pages: Pages, end: () => Promise<void>): Promise<void> {
+        const from = pages.map(({ rows }) => rows.length);
+        host.notices.length = 0;
+        await end();
+        expect({ details: shownDetails(pages, from), notices: host.notices }).toEqual({
+            details: pages.map(() => []),
+            notices: [],
+        });
+    }
+
+    it.each(EACH_COMMAND)(
+        "%s: do not appear after a change to another repository during %s",
+        async (place, command) => {
+            const { mine, theirs, pages, goTo, select } = await open(place);
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, command);
+            select(hash);
+            await held;
+            await goTo(theirs);
+
+            await expectDropped(pages, end);
+        },
+    );
+
+    it.each(EACH_COMMAND)(
+        "%s: do not appear when the first repository is back after a change during %s",
+        async (place, command) => {
+            const { mine, theirs, pages, goTo, select } = await open(place);
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, command);
+            select(hash);
+            await held;
+            await goTo(theirs);
+            await goTo(mine);
+
+            await expectDropped(pages, end);
+        },
+    );
+
+    it.each(PLACES)("%s: an error is not told after the change", async (place) => {
+        const { mine, theirs, pages, goTo, select } = await open(place);
+        const hash = ownCommit(mine);
+        const { held, end } = holdDetails(hash, "--no-patch", true);
+        select(hash);
+        await held;
+        await goTo(theirs);
+
+        await expectDropped(pages, end);
+    });
+
+    it.each(PLACES.flatMap((place) => [false, true].map((fails) => [place, fails] as const)))(
+        "%s: do not replace those of a commit selected later (the read fails: %s)",
+        async (place, fails) => {
+            const { mine, pages, select } = await open(place);
+            const hash = ownCommit(mine);
+            const later = git(mine, "rev-parse", "main~1");
+            const { held, end } = holdDetails(hash, "--no-patch", fails);
+            select(hash);
+            await held;
+            select(later);
+            await untilShownIn(pages, later);
+
+            await expectDropped(pages, end);
+        },
+    );
+
+    it.each(PLACES)(
+        "%s: do not replace those of a commit selected in the other repository",
+        async (place) => {
+            const { mine, theirs, pages, goTo, select } = await open(place);
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, "--no-patch");
+            select(hash);
+            await held;
+            await goTo(theirs);
+            const other = git(theirs, "rev-parse", "main");
+            select(other);
+            await untilShownIn(pages, other);
+
+            await expectDropped(pages, end);
+        },
+    );
+
+    it.each(PLACES)("%s, control: appear with their line counts", async (place) => {
+        const { mine, pages, select } = await open(place);
+        const hash = ownCommit(mine);
+        select(hash);
+        await untilShownIn(pages, hash);
+
+        expect(shownDetails(pages)).toEqual(pages.map(() => [`${hash} own.txt +2 -0`]));
+    });
+
+    it.each(PLACES)(
+        "%s, control: appear when the same repository was selected again",
+        async (place) => {
+            const { mine, pages, select, selectAgain } = await open(place);
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, "--name-status");
+            select(hash);
+            await held;
+            await selectAgain();
+            await end();
+
+            expect(shownDetails(pages)).toEqual(pages.map(() => [`${hash} own.txt +2 -0`]));
+        },
+    );
+});
+
+describe("A repository that cannot be read when it becomes active (#552)", () => {
+    afterEach(() => {
+        host.agree = false;
+    });
+
+    type Views = ReturnType<typeof dock>[];
+
+    const told = () =>
+        host.notices.filter((notice) => notice.includes("Repository views could not be refreshed"));
+    const message = (repo: string): string =>
+        `error: Repository views could not be refreshed: cannot read ${path.basename(repo)}`;
+    const untilTold = (repo: string) =>
+        vi.waitFor(() => expect(told()).toEqual([message(repo)]), { timeout: LONGEST_WAIT_MS });
+
+    /** Reading the branches of these repositories fails, each time only after its promise. */
+    function failBranches(...failing: [repo: string, after?: Promise<void>][]) {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        return vi.spyOn(GitOps.prototype, "getBranches").mockImplementation(async function (
+            this: GitOps,
+        ) {
+            const root = await this.getRepositoryRoot();
+            const found = failing.find(([repo]) => areSameRepositoryRoot(root, repo));
+            if (!found) return readBranches.call(this);
+            await found[1];
+            throw new Error(`cannot read ${path.basename(found[0])}`);
+        });
+    }
+
+    /** Names of the branches a view lists now, and for a graph the subjects of the commits. */
+    const listed = (views: Views) =>
+        views.map((view, index) => {
+            const branches = newest(view, "setBranches")?.branches as Branch[];
+            const commits = newest(view, "loadCommits")?.commits as { message: string }[];
+            return {
+                view: DOCKED_LISTS[index],
+                branches: branches.map(({ name }) => name),
+                commits: index < 2 ? commits.map((commit) => commit.message) : "none here",
+            };
+        });
+
+    const expectEmpty = (views: Views) =>
+        vi.waitFor(
+            () =>
+                expect(listed(views)).toEqual(
+                    DOCKED_LISTS.map((view, index) => ({
+                        view,
+                        branches: [],
+                        commits: index < 2 ? [] : "none here",
+                    })),
+                ),
+            { timeout: LONGEST_WAIT_MS },
+        );
+
+    it("empties the lists of the one before, says so once, and recovers", async () => {
+        const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const read = failBranches([theirs]);
+        await focusFileOf(theirs);
+        await untilTold(theirs);
+
+        await expectEmpty(views);
+        for (const view of views.slice(0, 2))
+            for (const type of ["setBranches", "loadCommits"])
+                expect(
+                    areSameRepositoryRoot(String(newest(view, type)?.repoKey), theirs),
+                    `${type} names the one before`,
+                ).toBe(true);
+
+        read.mockImplementation(readBranches);
+        await host.commands.get("intelligit.refresh")?.();
+        for (const { view, branches, commits } of listed(views)) {
+            expect.soft(branches, view).toContain("develop");
+            if (commits !== "none here") expect.soft(commits, view).toContain("third");
+        }
+        expect(told()).toEqual([message(theirs)]);
+    });
+
+    it("says so once when it was selected with the command", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        await changeTo(theirs, views);
+        failBranches([mine]);
+        // It picks the first repository. VS Code would tell of an error of the command as well.
+        await expect(host.commands.get("intelligit.selectRepository")?.()).resolves.toBeUndefined();
+
+        expect(told()).toEqual([message(mine)]);
+        await expectEmpty(views);
+    });
+
+    it("says it only for the latest of two, and keeps the lists that are its own", async () => {
+        const { mine, theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const before = listed(views);
+        let release = (): void => undefined;
+        const late = new Promise<void>((resolve) => (release = resolve));
+        const read = failBranches([theirs, late], [mine]);
+        await focusFileOf(theirs);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1), { timeout: LONGEST_WAIT_MS });
+        await focusFileOf(mine);
+        await untilTold(mine);
+        release();
+        await vi.waitFor(
+            () =>
+                expect(read.mock.settledResults.map(({ type }) => type)).not.toContain(
+                    "incomplete",
+                ),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(told()).toEqual([message(mine)]);
+        expect(listed(views)).toEqual(before);
+    });
+
+    it("keeps its own lists when a refresh already brought them", async () => {
+        const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const [graph] = views;
+        let release = (): void => undefined;
+        const late = new Promise<void>((resolve) => (release = resolve));
+        const read = failBranches([theirs, late]);
+        const sent = graph.rows.length;
+        const since = (type: string) => graph.rows.slice(sent).filter((row) => row.type === type);
+        await focusFileOf(theirs);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1), { timeout: LONGEST_WAIT_MS });
+        read.mockImplementation(readBranches);
+        refsChanged(theirs);
+        await vi.waitFor(() => expect(since("loadCommits")).not.toEqual([]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        release();
+        await untilTold(theirs);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        for (const row of [...since("loadCommits"), ...since("setBranches")]) {
+            expect(row.commits ?? row.branches, `${row.type} was emptied`).not.toEqual([]);
+            expect(areSameRepositoryRoot(String(row.repoKey), theirs), "other rows").toBe(true);
+        }
+    });
+
+    it("control: a failed refresh of the same repository keeps its lists", async () => {
+        const { mine, views } = await viewsOnMine(...DOCKED_LISTS);
+        const before = listed(views);
+        failBranches([mine]);
+        await expect(host.commands.get("intelligit.refresh")?.()).rejects.toThrow("cannot read");
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(listed(views)).toEqual(before);
+        expect(told()).toEqual([]);
+    });
+
+    // The page itself keeps its rows on this error while it waits for more of them.
+    it("empties the commits when only they cannot be read while more were asked for", async () => {
+        const { theirs, views } = await viewsOnMine(...DOCKED_LISTS);
+        const [graph] = views;
+        let answer = (): void => undefined;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        onTestFinished(() => answer());
+        const log = vi.spyOn(GitOps.prototype, "getLog").mockImplementation(async function (
+            this: GitOps,
+            ...args: Parameters<GitOps["getLog"]>
+        ) {
+            if (!args[3]) throw new Error("cannot read commits");
+            await answered;
+            return readLog.apply(this, args);
+        });
+        void graph.send({ type: "loadMore" });
+        await vi.waitFor(() => expect(log).toHaveBeenCalled(), { timeout: LONGEST_WAIT_MS });
+        await changeTo(theirs, views);
+        await vi.waitFor(() => expect(newest(graph, "loadError")).toBeDefined(), {
+            timeout: LONGEST_WAIT_MS,
+        });
+
+        expect(listed([graph])[0].commits).toEqual([]);
+    });
+});
+
+/** Adds a commit that only `repo` has. */
+function ownCommit(repo: string): string {
+    writeFileSync(path.join(repo, "own.txt"), "a\nb\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "own");
+    return git(repo, "rev-parse", "HEAD");
+}
