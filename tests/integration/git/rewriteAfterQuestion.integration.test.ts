@@ -1123,10 +1123,10 @@ describe("an operation that nobody can finish any more", () => {
         expect(pending()?.id, "the new one was closed").toBe(second);
     });
 
-    it("gives the real cause when only the lock could not be released (#581)", async () => {
+    it("says that it completed when only the lock could not be released (#581, #612)", async () => {
         await conflicted(cherryPickToChangelist);
         resolve();
-        const { id } = pending()!;
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
         const acquire = ChangelistPersistence.prototype.acquire;
         during.confirm = () =>
             void vi
@@ -1142,9 +1142,8 @@ describe("an operation that nobody can finish any more", () => {
         await control("continue");
 
         expect(pending(), "control: it was not completed").toBeUndefined();
-        expect(messages.join()).toBe(
-            `Targeted history operation ${id} requires review: Error: no access`,
-        );
+        expect(messages).toEqual(["Targeted history completed without a commit."]);
+        expect(String(logged.mock.calls), "nobody can see why").toContain("no access");
     });
 
     it("is not offered for closing while a Revert of the same commit goes on (#581)", async () => {
@@ -1832,6 +1831,68 @@ describe("an operation that nobody can finish any more", () => {
         });
     });
 
+    /** Complete and Discard, how each one ends well, and the step each one fails at otherwise. */
+    const ENDS = [
+        [
+            "Complete",
+            "continue",
+            "Targeted history completed without a commit.",
+            "publishTargetOwnership",
+        ],
+        ["Discard", "abort", "Targeted history changes discarded.", "checkpointTargetAbort"],
+    ] as const;
+
+    /** An operation with a conflict, ready to be completed or discarded; Close offers are declined. */
+    async function readyFor(action: "continue" | "abort"): Promise<void> {
+        await conflicted(cherryPickToChangelist);
+        if (action === "continue") resolve();
+        Object.assign(reply, { question: "Close the", button: undefined });
+    }
+
+    // Only the lists' lock: repo.lock is taken again for each step of a Discard, so it never ends.
+    describe.each(LOCKS.slice(0, 1))("when the lock file %s cannot be removed (#612)", (name) => {
+        it.each(ENDS)("%s says that it finished, and logs why", async (_, action, done) => {
+            await readyFor(action);
+            const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            keepLock(name);
+
+            await control(action);
+
+            expect(existsSync(path.join(repo, ".git/intelligit", name)), "control").toBe(true);
+            expect(pending(), "control: it did not finish").toBeUndefined();
+            expect(messages).toEqual([done]);
+            expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
+        });
+
+        it.each(ENDS)("a %s that failed gives its own cause", async (_, action, _done, step) => {
+            await readyFor(action);
+            const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            keepLock(name);
+            vi.spyOn(store, step).mockRejectedValue(new Error("disk full"));
+
+            await control(action);
+
+            expect(pending(), "control: it finished").toBeDefined();
+            const shown = [...messages, ...questions].join("\n");
+            expect(shown, "its own cause is not shown").toContain("disk full");
+            expect(shown, "the lock is blamed").not.toContain("EPERM");
+            expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
+        });
+    });
+
+    it.each(ENDS)(
+        "a %s that failed with its locks free gives its own cause (#612)",
+        async (_, action, _done, step) => {
+            await readyFor(action);
+            vi.spyOn(store, step).mockRejectedValue(new Error("disk full"));
+
+            await control(action);
+
+            expect(pending(), "control: it finished").toBeDefined();
+            expect([...messages, ...questions].join("\n")).toContain("disk full");
+        },
+    );
+
     describe.skipIf(!POSIX_PERMISSIONS_ENFORCED || process.getuid?.() === 0)(
         "when the folder of a lock is read-only after the close (#598)",
         () => {
@@ -1978,6 +2039,27 @@ describe("an operation that nobody can finish any more", () => {
         await store.reconcileFiles(repo, seen, epoch).catch(() => undefined);
 
         expect(flagged(), "the next commit takes it without a choice").toBe(true);
+    });
+
+    it("a refresh in another window from before the close does not forget it either (#612)", async () => {
+        await WAYS[1][1]();
+        await reopen();
+        const other = new ChangelistStore();
+        await other.connect(repo, path.join(repo, ".git"));
+        const seen = git("diff", "HEAD", "--name-only").split("\n");
+        const epoch = other.observerEpoch(repo);
+        write("late.txt", "late\n");
+
+        await control("abort");
+        const flagged = (lists: ChangelistStore) =>
+            lists.get(repo).changes["late.txt"]?.selections?.all.reviewRequired === true;
+        expect(flagged(store), "control: Close did not see the file").toBe(true);
+        await other.reconcileFiles(repo, seen, epoch).catch(() => undefined);
+
+        expect(
+            { here: flagged(store), there: flagged(other) },
+            "a next commit takes it without a choice",
+        ).toEqual({ here: true, there: true });
     });
 
     it("Close takes no old refresh until its last lock is free, then every new one (#598)", async () => {
