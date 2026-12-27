@@ -116,18 +116,6 @@ const VISUALLY_HIDDEN_STYLE: React.CSSProperties = {
     border: 0,
 };
 
-/**
- * The repository the Checks tab asks, when it shows: it needs one and its switch on, and a
- * comparison of other commits than the selected one has no checks of its own.
- */
-function checksRepoKeyFor(
-    ciRepoKey: string | undefined,
-    detail: CommitDetail | null,
-): string | undefined {
-    if (!isChecksTabEnabled() || (detail && commitsScope(detail))) return undefined;
-    return ciRepoKey;
-}
-
 function sumCommitFileStats(files: CommitFile[]): FileStats {
     return files.reduce<FileStats>(
         (stats, file) => ({
@@ -219,8 +207,9 @@ export function CommitInfoPane({
         window.addEventListener(OPEN_CHECKS_TAB_EVENT, showChecks);
         return () => window.removeEventListener(OPEN_CHECKS_TAB_EVENT, showChecks);
     }, []);
-    const checksRepoKey = checksRepoKeyFor(ciRepoKey, detail);
-    const checksAvailable = checksRepoKey !== undefined;
+    // Also beside a comparison: the tab shows the commit clicked last, and "Find where CI broke"
+    // shows its run over the selected rows there.
+    const checksAvailable = ciRepoKey !== undefined && isChecksTabEnabled();
     const showChecks = checksAvailable && tab === "checks";
     const tabsId = useId();
     const shownTab: CommitInfoTab = showChecks ? "checks" : "files";
@@ -322,7 +311,7 @@ export function CommitInfoPane({
             >
                 {showChecks ? (
                     <ChecksTab
-                        repoKey={checksRepoKey}
+                        repoKey={ciRepoKey}
                         hash={detail.hash}
                         parentHashes={detail.parentHashes}
                         enabled={commitChecksEnabled}

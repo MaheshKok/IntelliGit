@@ -4,9 +4,10 @@
 // their line counts loaded per visible row and diffs opened between the two compared sides.
 
 import React, { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommitDetail } from "../../../src/types";
 import { CommitInfoPane } from "../../../src/webviews/react/commit-info/CommitInfoPane";
+import { openChecksTab } from "../../../src/webviews/react/commit-info/checks/checksTabState";
 import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
 
@@ -185,8 +186,7 @@ describe("Compare Versions in the Changed Files pane", () => {
         expect(container.textContent).toContain("Compare Versions");
         expect(container.textContent).toContain("Older");
         expect(container.textContent).toContain("by Bo");
-        // A comparison is not one commit: no Checks tab, no per-commit file actions.
-        expect(container.querySelector('[role="tablist"]')).toBeNull();
+        // A comparison is not one commit: no per-commit file actions on its rows.
         expect(
             fileRow(container, "src/lib.ts → src/core.ts").getAttribute("data-vscode-context"),
         ).not.toContain("commitInfoFile");
@@ -281,6 +281,39 @@ describe("Compare Versions in the Changed Files pane", () => {
         expect(posted("requestCommitFileStats"), "every row is asked for once").toHaveLength(1);
         unmount(root, container);
     });
+});
+
+describe("the Checks tab beside a comparison", () => {
+    afterEach(() => {
+        delete window.intelligitE2E;
+    });
+
+    it.each(["versions", "combined"] as const)(
+        "stays with the clicked commit for a %s list, where Find where CI broke shows its run",
+        (kind) => {
+            window.intelligitE2E = true;
+            const detail: CommitDetail = {
+                ...versions,
+                hash: OLDER,
+                scope: {
+                    kind,
+                    from: OLDER,
+                    to: NEWER,
+                    commits: [NEWER_SUMMARY],
+                    truncated: false,
+                },
+            };
+            const { root, container } = mount(<CommitInfoPane detail={detail} ciRepoKey="/repo" />);
+            expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+            // "Find where CI broke" over the selected rows opens the Checks tab.
+            act(() => openChecksTab());
+            expect(container.querySelector('[data-testid="checks-tab"]')).not.toBeNull();
+            expect(posted("requestCommitCiDetail")).toContainEqual(
+                expect.objectContaining({ repoKey: "/repo", hash: OLDER }),
+            );
+            unmount(root, container);
+        },
+    );
 });
 
 describe("consecutive selected commits together", () => {
