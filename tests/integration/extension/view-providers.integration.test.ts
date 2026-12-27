@@ -7645,6 +7645,40 @@ describe("view providers integration", () => {
         provider.dispose();
     });
 
+    it("CommitPanelViewProvider recounts a collapsed repository another view changed", async () => {
+        const { provider } = await setupCommitPanelProvider();
+        const counts: number[] = [];
+        const disposable = provider.onDidChangeFileCount((count) => counts.push(count));
+        gitStatusByRoot.set("/repo-b", [
+            { path: "src/b.ts", status: "M", staged: false, additions: 2, deletions: 0 },
+        ]);
+        provider.setRepositories(
+            [
+                { root: "/repo", label: "Repo A" },
+                { root: "/repo-b", label: "Repo B" },
+            ],
+            "/repo",
+        );
+        await flushMicrotasks();
+        expect(counts.at(-1), "the control: A's one file plus B's one file").toBe(2);
+
+        // The IntelliGit tab changed B, which the docked panel shows collapsed.
+        gitStatusByRoot.set("/repo-b", [
+            { path: "src/b.ts", status: "M", staged: false, additions: 2, deletions: 0 },
+            { path: "src/c.ts", status: "A", staged: false, additions: 1, deletions: 0 },
+            { path: "src/d.ts", status: "?", staged: false, additions: 0, deletions: 0 },
+        ]);
+        await provider.refreshSilent();
+        await flushMicrotasks();
+        expect(counts.at(-1), "the control: a silent refresh rereads only the watched A").toBe(2);
+
+        await provider.refreshUnwatchedFileCounts();
+        await flushMicrotasks();
+        expect(counts.at(-1), "the total counts B's new files").toBe(4);
+        disposable.dispose();
+        provider.dispose();
+    });
+
     it("CommitPanelViewProvider restores cached changed-file counts before status scans finish", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date(1_000));

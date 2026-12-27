@@ -874,6 +874,20 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         this.postRepositoryListHydration();
     }
 
+    /**
+     * Recounts every repository this panel does not watch, after another view such as the
+     * IntelliGit tab changed one, so the activity bar total includes its new files.
+     */
+    async refreshUnwatchedFileCounts(): Promise<void> {
+        const watched = new Set(this.watchedRuntimes());
+        const unwatched = Array.from(this.runtimes.values()).filter(
+            (runtime) => !watched.has(runtime),
+        );
+        await mapWithConcurrency(unwatched, COLLAPSED_COUNT_SCAN_CONCURRENCY, (runtime) =>
+            this.scanRepositoryFileCount(runtime),
+        );
+    }
+
     /** Starts one-time status scans for collapsed rows whose count has not been hydrated yet. */
     private scanInitialCollapsedCounts(): void {
         const pending: CommitPanelRepositoryRuntime[] = [];

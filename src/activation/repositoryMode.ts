@@ -1521,11 +1521,13 @@ export async function activateRepositoryMode(
                 commitPanel.refreshSilent().catch((err) => {
                     console.error("[IntelliGit] Docked commit panel refresh failed:", err);
                 });
+                commitPanel.refreshUnwatchedFileCounts().catch((err) => {
+                    console.error("[IntelliGit] Docked changed-file recount failed:", err);
+                });
                 commitGraph.refresh().catch((err) => {
                     console.error("[IntelliGit] Docked commit graph refresh failed:", err);
                 });
             }),
-            undocked.onDidChangeFileCount(updateFileCountBadge),
         );
 
         return undocked;

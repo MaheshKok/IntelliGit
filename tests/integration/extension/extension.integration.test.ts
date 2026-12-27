@@ -536,6 +536,7 @@ class MockCommitPanelViewProvider {
         await commitPanelRefreshHook?.(this);
     });
     getLastKnownFileCount = vi.fn(() => 0);
+    refreshUnwatchedFileCounts = vi.fn(async () => undefined);
     setRepositories = vi.fn();
     setRepositoryRootUri = vi.fn();
     setRepositoryLabel = vi.fn();
@@ -1665,6 +1666,31 @@ describe("extension integration", () => {
         latestUndockedProvider!.emitFileCount(4);
         latestCommitPanelProvider!.emitFileCount(0);
         expect(badgeView!.badge, "a clean docked count clears it").toBeUndefined();
+    });
+
+    it("recounts the docked panel's unwatched repositories when the IntelliGit tab changes files", async () => {
+        showQuickPick.mockResolvedValueOnce({
+            label: "Undock in Editor Tab",
+            target: "editorTab",
+        });
+        const { activate } = await import("../../../src/extension");
+        const context = {
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext;
+
+        await activate(context);
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        expect(latestUndockedProvider).toBeDefined();
+        latestCommitPanelProvider!.refreshUnwatchedFileCounts.mockClear();
+
+        latestUndockedProvider!.emitWorkingTreeChanged();
+        await waitForAsync();
+
+        expect(
+            latestCommitPanelProvider!.refreshUnwatchedFileCounts,
+            "a change the tab made reaches the repositories the docked panel does not watch",
+        ).toHaveBeenCalledTimes(1);
     });
 
     it("disposes stale restored undocked panels instead of leaving an empty editor", async () => {
