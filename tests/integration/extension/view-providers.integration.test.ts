@@ -7672,7 +7672,7 @@ describe("view providers integration", () => {
         await flushMicrotasks();
         expect(counts.at(-1), "the control: a silent refresh rereads only the watched A").toBe(2);
 
-        await provider.refreshUnwatchedFileCounts();
+        await provider.refreshFileCountFor("/repo-b");
         await flushMicrotasks();
         expect(counts.at(-1), "the total counts B's new files").toBe(4);
         disposable.dispose();

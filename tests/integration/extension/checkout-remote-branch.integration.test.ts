@@ -694,6 +694,33 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
     });
 });
 
+describe("The activity bar count with the undocked tab open (#610)", () => {
+    const changedFiles = () => host.trees.get("intelligit.fileCountBadge")?.badge?.value;
+
+    it("counts a collapsed repository's new files once the tab reloads it", async () => {
+        const first = repositories();
+        const second = repositories();
+        writeFileSync(path.join(first.mine, "a.txt"), "a\n");
+        await start(first.mine, second.mine);
+        await vi.waitFor(
+            () => expect(changedFiles(), "the control: A's one file, B clean").toBe(1),
+            { timeout: LONGEST_WAIT_MS },
+        );
+        await openTab();
+        await host.receive?.({ type: "selectRepository", repositoryRoot: second.mine });
+        await settle();
+
+        writeFileSync(path.join(second.mine, "b.txt"), "b\n");
+        writeFileSync(path.join(second.mine, "c.txt"), "c\n");
+        await host.commands.get("intelligit.refresh")?.();
+
+        await vi.waitFor(
+            () => expect(changedFiles(), "the total counts B's two new files").toBe(3),
+            { timeout: LONGEST_WAIT_MS },
+        );
+    });
+});
+
 describe("The undocked tab's branch list (#480)", () => {
     it("stays with the selected repository when another one is fetched", async () => {
         const first = repositories();
