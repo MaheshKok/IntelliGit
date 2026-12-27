@@ -1026,10 +1026,21 @@ export class GitOps {
         const info = await read(["show", `--format=${COMMIT_DETAIL_FORMAT}`, "--no-patch", hash]);
         const parentHashes = parseCommitDetail(info, hash, []).parentHashes;
         // Two trees for a merge: `-m` alone would list its changes against every parent at once.
+        // A root commit lists nothing without `--root`, which compares it with the empty tree.
         const diffTree = (format: "--name-status" | "--numstat"): string[] =>
             parentHashes.length > 1
                 ? ["diff-tree", "-r", format, "-M", "-z", parentHashes[0], hash]
-                : ["diff-tree", "--no-commit-id", "-r", "-m", format, "-M", "-z", hash];
+                : [
+                      "diff-tree",
+                      "--no-commit-id",
+                      ...(parentHashes.length === 0 ? ["--root"] : []),
+                      "-r",
+                      "-m",
+                      format,
+                      "-M",
+                      "-z",
+                      hash,
+                  ];
         const filesByPath = new Map<string, CommitFile>();
         const upsertFile = (
             path: string,

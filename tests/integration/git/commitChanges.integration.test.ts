@@ -135,6 +135,13 @@ describe("a merge commit's changes", () => {
         ).rejects.toThrow("has no parent 3");
     });
 
+    it("lists a root commit's own files, which Git shows only against the empty tree", async () => {
+        const root = await repo.ops.getCommitDetail(hash("base"));
+        expect(root.parentHashes).toEqual([]);
+        expect(root.files.length).toBeGreaterThan(0);
+        expect(root.files.every((file) => file.status === "A")).toBe(true);
+    });
+
     it("stops the first parent's read too once its signal is stopped", async () => {
         const stopped = new AbortController();
         stopped.abort();
