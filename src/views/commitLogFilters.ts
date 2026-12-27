@@ -5,7 +5,7 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
-import { userAuthorPatterns, type LogQuery } from "../git/logQuery";
+import { userAuthorPatterns, type GitUserIdentity, type LogQuery } from "../git/logQuery";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
 import type { Commit } from "../types";
@@ -97,12 +97,14 @@ async function repositoryPath(fsPath: string, root: string): Promise<string | nu
 export class CommitLogFilterController {
     private filters: CommitLogFilters = EMPTY_LOG_FILTERS;
     /** The patterns that stand for "me", read once per repository when "me" is first chosen. */
-    private mePatterns?: readonly string[];
+    private mePatterns?: ReturnType<typeof userAuthorPatterns>;
     private resolved?: LogQuery;
     private reads = new AbortController();
     private authorsRead?: AbortController;
     /** Advances on a repository switch, so an answer read for the previous repository is dropped. */
     private generation = 0;
+    /** Counts filter changes, so one still reading the user's identity yields to a newer one. */
+    private requests = 0;
 
     /** Creates the controller for one graph host; it posts and reloads through `host`. */
     constructor(private readonly host: CommitLogFilterHost) {}
@@ -194,10 +196,13 @@ export class CommitLogFilterController {
     private resolve(): LogQuery | undefined {
         const filters = this.filters;
         if (!hasLogFilters(filters)) return undefined;
-        const authors = [...filters.authors, ...(filters.me ? (this.mePatterns ?? []) : [])];
+        const me = filters.me ? this.mePatterns : undefined;
+        const authors = [...filters.authors, ...(me?.authors ?? [])];
+        const authorNames = me?.authorNames ?? [];
         const { since, until } = dateBounds(filters.date, (this.host.now ?? Date.now)());
         return {
             ...(authors.length > 0 && { authors }),
+            ...(authorNames.length > 0 && { authorNames }),
             ...(since !== undefined && { since }),
             ...(until !== undefined && { until }),
             ...(filters.paths.length > 0 && { paths: filters.paths }),
@@ -207,17 +212,30 @@ export class CommitLogFilterController {
     /**
      * Applies validated filters and reloads the first page. "Me" is resolved first; without a
      * configured Git user it is dropped with a warning, so the User filter never silently lists
-     * every author.
+     * every author. A newer change made while the identity is read wins over this one.
      */
     private async apply(requested: CommitLogFilters): Promise<void> {
         const generation = this.generation;
+        const request = ++this.requests;
+        const current = (): boolean => generation === this.generation && request === this.requests;
         let filters = requested;
         if (filters.me && this.mePatterns === undefined) {
-            const identity = await this.host.git().getUserIdentity();
-            if (generation !== this.generation) return;
-            this.mePatterns = identity ? userAuthorPatterns(identity) : [];
+            let identity: GitUserIdentity | null;
+            try {
+                identity = await this.host.git().getUserIdentity();
+            } catch (error) {
+                // The webview already shows "me"; it must show the filters that still hold.
+                if (current()) this.post();
+                throw error;
+            }
+            if (!current()) return;
+            this.mePatterns = userAuthorPatterns(identity ?? { name: "", email: "" });
         }
-        if (filters.me && this.mePatterns?.length === 0) {
+        if (
+            filters.me &&
+            this.mePatterns?.authors.length === 0 &&
+            this.mePatterns.authorNames.length === 0
+        ) {
             void vscode.window.showWarningMessage(
                 vscode.l10n.t(
                     "Set user.name or user.email in your Git config to show your own commits.",

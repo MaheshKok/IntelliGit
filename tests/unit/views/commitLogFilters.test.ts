@@ -204,8 +204,46 @@ describe("CommitLogFilterController", () => {
         });
         expect(git.getUserIdentity).toHaveBeenCalledTimes(1);
         expect(await queryOfNextPage(controller, git)).toEqual({
-            authors: ["Bob", "Jane <", "<jane@example.test>"],
+            authors: ["Bob", "<jane@example.test>"],
+            authorNames: ["Jane"],
         });
+    });
+
+    it("lets a change made while me is resolved win over me", async () => {
+        const git = fakeGit();
+        let answer!: (identity: { name: string; email: string }) => void;
+        git.getUserIdentity.mockImplementationOnce(
+            () => new Promise((resolve) => (answer = resolve)),
+        );
+        const { controller, posted, reload } = controllerWith(git);
+        const choosingMe = controller.handleMessage({
+            type: "setLogFilters",
+            filters: filters({ me: true }),
+        });
+        await controller.handleMessage({ type: "setLogFilters", filters: EMPTY_LOG_FILTERS });
+        answer({ name: "Jane", email: "jane@example.test" });
+        await choosingMe;
+        expect(posted).toEqual([{ type: "logFilters", filters: EMPTY_LOG_FILTERS }]);
+        expect(reload).toHaveBeenCalledTimes(1);
+        expect(await queryOfNextPage(controller, git)).toBeUndefined();
+    });
+
+    it("tells the webview what still holds when the user's identity cannot be read", async () => {
+        const git = fakeGit();
+        const { controller, posted, reload } = controllerWith(git);
+        await controller.handleMessage({
+            type: "setLogFilters",
+            filters: filters({ paths: ["src"] }),
+        });
+        git.getUserIdentity.mockRejectedValueOnce(new Error("config unreadable"));
+        await expect(
+            controller.handleMessage({
+                type: "setLogFilters",
+                filters: filters({ me: true, paths: ["src"] }),
+            }),
+        ).rejects.toThrow("config unreadable");
+        expect(posted.at(-1)).toEqual({ type: "logFilters", filters: filters({ paths: ["src"] }) });
+        expect(reload).toHaveBeenCalledTimes(1);
     });
 
     it("drops me with a warning when no Git user is configured, never listing everyone", async () => {
