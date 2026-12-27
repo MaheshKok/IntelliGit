@@ -2,6 +2,7 @@
 // Provides branch resolution, hash validation, and commit utilities
 // used by multiple command modules.
 
+import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
@@ -478,69 +479,42 @@ export async function checkoutBranch(
         return { kind: "checkedOut", branch: existingLocal.name };
     }
 
-    // `checkout --track` stages the branch's files before Git finds that it cannot track the
-    // ref, and leaves them staged. `branch --track` reaches Git's verdict without touching the
-    // index or the files, so the branch is made first and checked out after.
+    // `checkout --track` stages the branch's files before Git finds that it cannot track the ref,
+    // and leaves them staged. `branch --track` gives Git's verdict without touching HEAD, the
+    // index or the files, so it runs first on a branch name only this call uses.
     await executor.runWithinMutationGate(async (run) => {
-        const existed = (await readRef(run, `refs/heads/${localName}`)) !== "";
-        const hadSettings = await hasBranchSettings(run, localName);
+        const probe = `intelligit-track-probe-${randomUUID()}`;
         try {
-            await run(["branch", "--track", "--", localName, branchRevision(branch)]);
-            await run(["checkout", localName, "--"]);
-        } catch (error) {
-            if (!existed) await removeBranchMadeForCheckout(run, localName, hadSettings);
-            throw error;
+            await run(["branch", "--track", "--", probe, branchRevision(branch)]);
+        } finally {
+            await removeTrackingProbe(run, probe);
         }
+        await run(["checkout", "--track", branchRevision(branch)]);
     });
     return { kind: "checkedOut", branch: localName };
 }
 
 type RunGit = Parameters<Parameters<GitExecutor["runWithinMutationGate"]>[0]>[0];
 
-/** The commit `ref` points at, or `""` when it does not exist. */
-async function readRef(run: RunGit, ref: string): Promise<string> {
-    const output = await run(["rev-parse", "--verify", "--quiet", ref], {
-        expectedExitCodes: [0, 1],
-    });
-    return output.trim();
-}
-
-/** Whether Git has any `branch.<name>.*` setting; the name may hold dots, the key does not. */
-async function hasBranchSettings(run: RunGit, name: string): Promise<boolean> {
-    const keys = await run(
-        ["config", "--null", "--name-only", "--get-regexp", String.raw`^branch\.`],
-        {
-            expectedExitCodes: [0, 1],
-        },
-    );
-    const prefix = `branch.${name}.`;
-    return keys
-        .split("\0")
-        .some((key) => key.startsWith(prefix) && !key.slice(prefix.length).includes("."));
-}
-
 /**
- * Removes the branch a failed checkout made, and its settings when it had none before. A branch
- * HEAD is on stays: the switch happened and only a hook after it failed. A failure here is only
- * logged, so the caller still reports Git's reason for the failed checkout.
+ * Removes the probe branch and its settings, which Git may have made even while refusing. A
+ * failure is only logged, so the caller still reports Git's verdict on tracking.
  */
-async function removeBranchMadeForCheckout(
-    run: RunGit,
-    name: string,
-    hadSettings: boolean,
-): Promise<void> {
-    const ref = `refs/heads/${name}`;
+async function removeTrackingProbe(run: RunGit, probe: string): Promise<void> {
+    const ref = `refs/heads/${probe}`;
     try {
-        const head = await run(["symbolic-ref", "--quiet", "HEAD"], { expectedExitCodes: [0, 1] });
-        if (head.trim() === ref) return;
-        const made = await readRef(run, ref);
-        if (made) await run(["update-ref", "-d", ref, made]);
-        if (!hadSettings && (await hasBranchSettings(run, name))) {
-            await run(["config", "--remove-section", `branch.${name}`]);
-        }
+        const made = await run(["rev-parse", "--verify", "--quiet", ref], {
+            expectedExitCodes: [0, 1],
+        });
+        if (made) await run(["update-ref", "-d", ref, made.trim()]);
+        // The probe's name holds only letters, digits and dashes, so it is safe in a pattern.
+        const settings = await run(["config", "--get-regexp", String.raw`^branch\.${probe}\.`], {
+            expectedExitCodes: [0, 1],
+        });
+        if (settings) await run(["config", "--remove-section", `branch.${probe}`]);
     } catch (cleanupError) {
         console.error(
-            "[IntelliGit] Could not remove the branch a failed checkout made:",
+            "[IntelliGit] Could not remove the branch IntelliGit made to ask Git about tracking:",
             cleanupError,
         );
     }
