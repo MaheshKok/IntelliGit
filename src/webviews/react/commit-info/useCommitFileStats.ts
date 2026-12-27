@@ -57,6 +57,14 @@ export function useCommitFileStats(detail: CommitDetail | null): {
         };
     }, []);
 
+    // A list left before its counts arrived asks again when it is shown again: the host stops the
+    // reads of a list it leaves and answers none of them.
+    useEffect(() => {
+        if (asked.current.key === listKey) return;
+        asked.current = { key: listKey, paths: new Set() };
+        queued.current = undefined;
+    }, [listKey]);
+
     const scope = detail?.scope;
     const onVisible = useCallback(
         (file: CommitFile) => {

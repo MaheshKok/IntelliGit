@@ -141,7 +141,15 @@ describe("Changes to Parents", () => {
         expect(posted("selectCommitParent")).toEqual([
             { type: "selectCommitParent", hash: MERGE, parent: 2 },
         ]);
-        expect(select.value, "the choice shows while the host reads it").toBe("2");
+        // The picker keeps naming the parent the files show until the host's detail arrives, so a
+        // request that failed can be made again.
+        expect(select.value).toBe("1");
+        expect(select.getAttribute("aria-busy")).toBe("true");
+        act(() => {
+            select.value = "2";
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(posted("selectCommitParent")).toHaveLength(2);
         unmount(root, container);
 
         const second: CommitDetail = {
@@ -279,6 +287,29 @@ describe("Compare Versions in the Changed Files pane", () => {
             vi.advanceTimersByTime(50);
         });
         expect(posted("requestCommitFileStats"), "every row is asked for once").toHaveLength(1);
+        unmount(root, container);
+    });
+
+    it("asks again for a list shown again before its counts arrived", async () => {
+        vi.useFakeTimers();
+        const { root, container } = mount(<CommitInfoPane detail={versions} />);
+        await act(async () => {
+            vi.advanceTimersByTime(50);
+        });
+        expect(posted("requestCommitFileStats")).toHaveLength(1);
+        // Another list replaces it; the host stops the read and never answers it.
+        act(() => {
+            root.render(<CommitInfoPane detail={{ ...versions, scope: undefined }} />);
+        });
+        // The host sends that list again as a fresh detail.
+        const again = { ...versions, files: versions.files.map((file) => ({ ...file })) };
+        act(() => {
+            root.render(<CommitInfoPane detail={again} />);
+        });
+        await act(async () => {
+            vi.advanceTimersByTime(50);
+        });
+        expect(posted("requestCommitFileStats")).toHaveLength(2);
         unmount(root, container);
     });
 });

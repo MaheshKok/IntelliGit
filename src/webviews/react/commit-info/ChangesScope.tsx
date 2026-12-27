@@ -117,13 +117,14 @@ function comparedLabel(scope: CommitsScope): string {
 function ParentPicker({ detail }: { detail: CommitDetail }): React.ReactElement {
     const id = useId();
     const shown = detail.scope?.kind === "parent" ? detail.scope.parent : 1;
-    // The choice shows at once; the list follows when the host's detail for it arrives.
-    const [chosen, setChosen] = useState<{ detail: CommitDetail; parent: number } | null>(null);
-    const value = chosen?.detail === detail ? chosen.parent : shown;
+    // The picker names the parent the files are compared with, so a request that fails leaves it
+    // matching them and can be made again; it is busy until the host's detail arrives.
+    const [pending, setPending] = useState<{ detail: CommitDetail; parent: number } | null>(null);
+    const loading = pending?.detail === detail ? pending.parent : undefined;
     const truncated = detail.scope?.kind === "parent" && detail.scope.truncated;
     const choose = (parent: number): void => {
-        if (parent === value) return;
-        setChosen({ detail, parent });
+        if (parent === shown && loading === undefined) return;
+        setPending(parent === shown ? null : { detail, parent });
         getVsCodeApi<CommitChangesPaneOutbound>().postMessage({
             type: "selectCommitParent",
             hash: detail.hash,
@@ -136,8 +137,8 @@ function ParentPicker({ detail }: { detail: CommitDetail }): React.ReactElement 
             <select
                 id={id}
                 data-testid="commit-parent-select"
-                value={value}
-                aria-busy={value !== shown}
+                value={shown}
+                aria-busy={loading !== undefined}
                 onChange={(event) => choose(Number(event.currentTarget.value))}
                 style={SELECT_STYLE}
             >
