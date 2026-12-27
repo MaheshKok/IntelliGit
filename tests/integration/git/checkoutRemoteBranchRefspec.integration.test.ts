@@ -120,6 +120,20 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         return [...new Set(keys.split("\n").map((key) => key.slice(7, key.lastIndexOf("."))))];
     }
 
+    /** Branches and branch settings left by the branch IntelliGit makes to ask Git about tracking. */
+    function probeLeftovers(): string[] {
+        return [...localBranches(), ...branchSections()].filter((name) =>
+            name.startsWith("intelligit-track-probe-"),
+        );
+    }
+
+    /** Git's own reason reaches the user, and it names the ref the user picked, not the probe. */
+    async function expectGitReason(result: Promise<unknown>, reason: RegExp): Promise<void> {
+        const error = (await result.catch((caught: unknown) => caught)) as Error;
+        expect(error.message, "Git's reason is shown").toMatch(reason);
+        expect(error.message, "the probe's name is not shown").not.toContain("probe");
+    }
+
     /** What a refused checkout must leave: the user still on main with nothing of other's staged. */
     function expectUntouched(stagedByUser: string[] = []): void {
         expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
@@ -134,6 +148,10 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched();
+        await expectGitReason(
+            result,
+            /cannot set up tracking information; starting point 'refs\/remotes\/origin\/other' is not a branch/,
+        );
     });
 
     it("keeps the user's own staged change, and only it, when it refuses", async () => {
@@ -165,7 +183,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
     });
 
-    it("removes the branch it made when the checkout after it fails, and shows Git's reason", async () => {
+    it("shows Git's checkout error when an untracked file is in the way, and leaves nothing behind", async () => {
         git(parent, "clone", origin, local);
         writeFileSync(path.join(local, "other.txt"), "mine, not tracked\n");
         const result = checkout();
@@ -194,6 +212,10 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched();
+        await expectGitReason(
+            result,
+            /not tracking: ambiguous information for ref 'refs\/remotes\/origin\/other'/,
+        );
     });
 
     it("refuses a branch a negative refspec excludes even when another refspec maps a second source to it", async () => {
@@ -222,7 +244,24 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             expect(git(local, "rev-parse", "--abbrev-ref", "other@{upstream}")).toBe(
                 "origin/other",
             );
+            expectNoProbe();
         }
+
+        function expectNoProbe(): void {
+            expect(probeLeftovers(), "no probe branch or settings are left").toEqual([]);
+        }
+
+        it("checks out as main does when HEAD is an unborn branch of the same name", async () => {
+            git(parent, "init", "--initial-branch=main", local);
+            git(local, "remote", "add", "origin", origin);
+            git(local, "fetch", "origin");
+            const row = { ...otherRow, name: "origin/main" };
+            await expect(checkout(row)).resolves.toEqual({ kind: "checkedOut", branch: "main" });
+            expect(git(local, "rev-parse", "--abbrev-ref", "main@{upstream}")).toBe("origin/main");
+            expect(git(local, "status", "--porcelain"), "nothing staged or deleted").toBe("");
+            expect(git(local, "ls-files"), "main's files are checked out").toBe("base.txt");
+            expectNoProbe();
+        });
 
         it("checks out with tracking from a remote whose name IntelliGit would not pass to Git as an argument", async () => {
             // Git allows a slash in a remote name; checkout passes only the full ref, never the name.
@@ -236,6 +275,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             expect(git(local, "rev-parse", "--abbrev-ref", "sub/other@{upstream}")).toBe(
                 "team/sub/other",
             );
+            expectNoProbe();
         });
 
         it("checks out with tracking a branch that only a pull-request refspec maps", async () => {
@@ -255,6 +295,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             expect(git(local, "branch", "--show-current")).toBe("pr/1");
             expect(git(local, "rev-parse", "--abbrev-ref", "pr/1@{upstream}")).toBe("prs/pr/1");
             expect(git(local, "config", "branch.pr/1.merge")).toBe("refs/pull/1/head");
+            expectNoProbe();
         });
 
         it("checks out with tracking, as Git does, a branch that a pull-request refspec and the default refspec of one remote both map", async () => {
@@ -273,6 +314,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             await expect(checkout(row)).resolves.toEqual({ kind: "checkedOut", branch: "pr/1" });
             expect(git(local, "branch", "--show-current")).toBe("pr/1");
             expect(git(local, "rev-parse", "--abbrev-ref", "pr/1@{upstream}")).toBe("origin/pr/1");
+            expectNoProbe();
         });
 
         it("checks out with tracking in a normal clone", async () => {

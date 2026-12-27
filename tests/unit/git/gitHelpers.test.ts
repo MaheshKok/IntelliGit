@@ -250,13 +250,10 @@ describe("checkoutBranch", () => {
         expect(executor.run).not.toHaveBeenCalled();
     });
 
-    it("reports Git's checkout error, not the error of removing the branch it made", async () => {
-        let branchMade = false;
+    it("reports Git's refusal to track, not the error of removing the probe branch", async () => {
         const run = vi.fn(async (args: string[]) => {
-            if (args[0] === "rev-parse") return branchMade ? "abc1234\n" : "";
-            if (args[0] === "branch") branchMade = true;
-            if (args[0] === "checkout") throw new Error("checkout failed");
-            if (args[0] === "symbolic-ref") return "refs/heads/main\n";
+            if (args[0] === "branch") throw new Error("not tracking: ambiguous information");
+            if (args[0] === "rev-parse") return "abc1234\n";
             if (args[0] === "update-ref") throw new Error("cleanup failed");
             return "";
         });
@@ -269,12 +266,20 @@ describe("checkoutBranch", () => {
 
         await expect(
             checkoutBranch(makeBranch({ name: "origin/other", isRemote: true }), [], executor),
-        ).rejects.toThrow("checkout failed");
+        ).rejects.toThrow("not tracking: ambiguous information");
 
-        expect(run).toHaveBeenCalledWith(["update-ref", "-d", "refs/heads/other", "abc1234"]);
+        expect(run).toHaveBeenCalledWith([
+            "update-ref",
+            "-d",
+            expect.stringMatching(/^refs\/heads\/intelligit-track-probe-/),
+            "abc1234",
+        ]);
         expect(logged).toHaveBeenCalledWith(
             expect.stringContaining("[IntelliGit]"),
             expect.objectContaining({ message: "cleanup failed" }),
+        );
+        expect(run, "no checkout after a refusal").not.toHaveBeenCalledWith(
+            expect.arrayContaining(["checkout"]),
         );
         logged.mockRestore();
     });
