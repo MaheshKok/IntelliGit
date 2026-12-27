@@ -3,6 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { resolveGitCommonDir, resolveGitDir } from "../git/gitDirectory";
 import { logGitOpsWarning } from "../git/operationSupport";
+import { realSpelling } from "../utils/repositoryRoot";
 
 /** Sources whose existing watcher pathways can invalidate a repository diff snapshot. */
 export type RepositoryWorkingTreeChangeSource =
@@ -270,9 +271,12 @@ class RootWorkingTreeWatcher implements vscode.Disposable {
         }
     }
 
-    /** Filters workspace events to this root and retains the path for focused diff subscribers. */
+    /**
+     * Filters workspace events to this root and retains the path for focused diff subscribers.
+     * A document opened through a workspace folder that is a link is matched by its real spelling.
+     */
     private fireWorkspaceUri(uri: vscode.Uri, unsaved = false): void {
-        const changedPath = relativeWorkspacePath(this.repoRoot, uri.fsPath);
+        const changedPath = relativeWorkspacePath(this.repoRoot, realSpelling(uri.fsPath));
         if (changedPath === undefined) return;
         this.fire({
             repoRoot: this.repoRoot,

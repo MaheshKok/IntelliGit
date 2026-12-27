@@ -18,6 +18,7 @@ import type { SideSpec } from "../services/diffService";
 import { openEditableDiff } from "../diff/editableDiffOpener";
 import type { NativeDiffDelegate } from "../diff/unifiedDiffTypes";
 import { mapWithConcurrency } from "../utils/concurrency";
+import { editorUriFor, findOpenTextDocument } from "../utils/openTextDocuments";
 
 type StashChange = [vscode.Uri, vscode.Uri, vscode.Uri];
 
@@ -172,10 +173,11 @@ export async function showDiffFromPanel(
             right: { kind: "worktree" },
             languageId: "",
             title: vscode.l10n.t("{path} (HEAD ↔ Working Tree)", { path: filePath }),
-            fileUri: uri,
+            fileUri: editorUriFor(uri),
         },
         async (cancellationToken) => {
             if (cancellationToken.isCancellationRequested) return;
+            // VS Code's Git extension finds its change by the real address Git reports.
             await vscode.commands.executeCommand("git.openChange", uri);
         },
         beginEditableDiffSession,
@@ -216,9 +218,7 @@ async function prepareStashLocalDiffSnapshot(
     contents: StashFileContents,
 ): Promise<StashDiffSnapshot> {
     const localFile = vscode.Uri.joinPath(workspaceRoot, filePath);
-    const openDocument = vscode.workspace.textDocuments.find(
-        (document) => document.uri.toString() === localFile.toString(),
-    );
+    const openDocument = findOpenTextDocument(localFile);
     let localContent: string;
     let localRef = vscode.l10n.t("Local File");
     if (openDocument !== undefined) {
@@ -354,7 +354,7 @@ async function openStashFileDiff(
     // "left" here and a read-only branch would be unreachable. The shelf path keeps its conditional
     // because rows 5a and binary changes genuinely have no working-tree side.
     await openEditableDiff(
-        { ...request, fileUri: vscode.Uri.joinPath(workspaceRoot, filePath) },
+        { ...request, fileUri: editorUriFor(vscode.Uri.joinPath(workspaceRoot, filePath)) },
         nativeDelegate,
         beginEditableDiffSession,
     );

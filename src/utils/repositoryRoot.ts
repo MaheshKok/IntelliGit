@@ -66,3 +66,22 @@ export function realSpelling(filePath: string): string {
     const rules = isWindowsRepositoryRoot(folder) ? path.win32 : path;
     return rules.join(realPath, rules.relative(folder, filePath));
 }
+
+/**
+ * The reverse of {@link realSpelling}: spells a real path through the opened folder that leads
+ * to it, as VS Code names that folder's documents; any other path comes back unchanged. When two
+ * opened folders lead to one place, the first one opened wins. Reads no disk.
+ */
+export function openedSpelling(filePath: string): string {
+    let match: readonly [string, string] | undefined;
+    for (const entry of realPathByOpenedFolder)
+        if (
+            (match === undefined || entry[1].length > match[1].length) &&
+            isInsideRepositoryRoot(entry[1], filePath)
+        )
+            match = entry;
+    if (match === undefined) return filePath;
+    const [folder, realPath] = match;
+    const rules = isWindowsRepositoryRoot(realPath) ? path.win32 : path;
+    return rules.join(folder, rules.relative(realPath, filePath));
+}

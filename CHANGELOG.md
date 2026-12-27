@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The branch tree has a **Tags** section: local tags newest first, grouped by prefix and filtered by the branch search, read only while the section is open and shown 200 at a time. Clicking a tag shows its history; its menu checks it out, creates a branch from it, shows its diff with the working tree, merges it, pushes it, and deletes it locally or on the server. After a local delete, **Restore** brings back exactly the deleted tag.
 
+## [0.44.19] - 2026-12-27
+
+### Fixed
+
+- When you open a project through a linked folder, such as a symlink to the real folder, diffs now show what you are typing instead of the last saved version of the file. This covers the working-tree diff, comparing with a stash or a shelf, and a file you deleted on disk but still have open. Open diffs also update while you type, not only when you save, and an editable diff now changes the same file you have open instead of a second copy of it.
+
 ## [0.44.18] - 2026-12-27
 
 ### Fixed
