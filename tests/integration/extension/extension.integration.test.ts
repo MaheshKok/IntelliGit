@@ -1741,6 +1741,11 @@ describe("extension integration", () => {
             if (args[0] === "worktree" && args[1] === "list") return worktreeListOutput;
             return defaultExecutorRunImpl(args);
         });
+        await reportBranches(
+            { name: "feature-worktree" },
+            { name: "feature-unmerged" },
+            { name: "feature-force" },
+        );
 
         await activate(context);
 
@@ -1951,6 +1956,50 @@ describe("extension integration", () => {
         await activate(context);
     }
 
+    /**
+     * Puts rows into the branch list Git reports, replacing any of the same name and kind. A branch
+     * click reads that list when its turn comes, and acts on a branch only if Git lists it (#548).
+     */
+    async function reportBranches(
+        ...rows: Array<Record<string, unknown> & { name: string }>
+    ): Promise<void> {
+        const added = rows.map((row) => ({
+            hash: "a1b2c3d4",
+            isRemote: false,
+            isCurrent: false,
+            ahead: 0,
+            behind: 0,
+            ...row,
+        }));
+        const reported = ((await gitOpsState.getBranches.getMockImplementation()?.()) ??
+            []) as Array<{ name: string; isRemote: boolean }>;
+        gitOpsState.getBranches.mockResolvedValue([
+            ...reported.filter(
+                (row) =>
+                    !added.some((add) => add.name === row.name && add.isRemote === row.isRemote),
+            ),
+            ...added,
+        ] as never);
+    }
+
+    /** Has Git list `branch` as checked out in a second worktree, at `/repo-feature`. */
+    function checkOutInAnotherWorktree(branch: string): void {
+        const worktreeListOutput = [
+            "worktree /repo",
+            "HEAD feed1234",
+            "branch refs/heads/main",
+            "",
+            "worktree /repo-feature",
+            "HEAD a1b2c3d4",
+            `branch refs/heads/${branch}`,
+            "",
+        ].join("\0");
+        executorRun.mockImplementation(async (args: string[]) => {
+            if (args[0] === "worktree" && args[1] === "list") return worktreeListOutput;
+            return defaultExecutorRunImpl(args);
+        });
+    }
+
     /** Fetches a registered command for focused command tests. */
     function requireCommand(id: string): CommandHandler {
         const command = registeredCommands.get(id);
@@ -1977,6 +2026,8 @@ describe("extension integration", () => {
 
     it("bulk branch delete rejects branches checked out in another worktree before mutating any branch", async () => {
         await activateExtensionForCommandTests();
+        await reportBranches({ name: "feature-worktree" });
+        checkOutInAnotherWorktree("feature-worktree");
         executorRun.mockClear();
 
         await requireCommand("intelligit.deleteBranches")({
@@ -2001,6 +2052,8 @@ describe("extension integration", () => {
 
     it("rename warns instead of prompting for a branch checked out in another worktree", async () => {
         await activateExtensionForCommandTests();
+        await reportBranches({ name: "feature-worktree" });
+        checkOutInAnotherWorktree("feature-worktree");
         executorRun.mockClear();
         showInputBox.mockClear();
         showWarningMessage.mockClear();
@@ -2723,6 +2776,7 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext;
         await activate(context);
+        await reportBranches({ name: "feature-remote", remote: "origin" });
 
         await registeredCommands.get("intelligit.updateBranch")?.({
             branch: {
@@ -2968,6 +3022,7 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext;
         await activate(context);
+        await reportBranches({ name: "feature-remote", remote: "origin" });
 
         await registeredCommands.get("intelligit.updateBranch")?.({
             branch: {
@@ -3036,6 +3091,8 @@ describe("extension integration", () => {
         async function updateABehindCheckoutB(options: {
             updateRoot?: string;
             activateBeforeTurn?: string;
+            /** Checkout and Rebase B instead, whose rebase a pre-rebase hook refuses. */
+            rebaseRefused?: boolean;
         }): Promise<void> {
             gitOpsState.getBranches.mockResolvedValue(onBranch("a"));
             await activateExtensionForCommandTests();
@@ -3049,10 +3106,14 @@ describe("extension integration", () => {
                     checkoutRequested = true;
                     await checkoutHeld;
                 }
+                if (args[0] === "rebase" && options.rebaseRefused)
+                    throw new Error("The pre-rebase hook refused to rebase.");
                 return defaultExecutorRunImpl(args);
             });
             try {
-                const checkoutB = requireCommand("intelligit.checkout")({
+                const checkoutB = requireCommand(
+                    options.rebaseRefused ? "intelligit.checkoutAndRebase" : "intelligit.checkout",
+                )({
                     branch: local("b", "a"),
                 });
                 await vi.waitFor(() =>
@@ -3103,6 +3164,102 @@ describe("extension integration", () => {
         it("control: fetches A when the click names its repository", async () => {
             await updateABehindCheckoutB({ updateRoot: "/repo" });
             expectFetchOfA();
+        });
+
+        // A failed handler leaves the views' branch list as it was, B still not current.
+        it("fetches A behind a Checkout and Rebase of B whose rebase is refused", async () => {
+            await updateABehindCheckoutB({ rebaseRefused: true });
+            expect(showErrorMessage, "control: the rebase was refused").toHaveBeenCalledWith(
+                "Checkout and rebase failed: The pre-rebase hook refused to rebase.",
+            );
+            expectFetchOfA();
+        });
+    });
+
+    describe("Rename clicked behind a Create Worktree of the same branch (#548)", () => {
+        const local = (name: string) => ({
+            name,
+            hash: FULL_HASH,
+            isRemote: false,
+            isCurrent: name === "main",
+            ahead: 0,
+            behind: 0,
+        });
+
+        async function renameBBehindCreateWorktreeB(renameRoot?: string): Promise<void> {
+            gitOpsState.getBranches.mockResolvedValue([local("main"), local("b")]);
+            await activateExtensionForCommandTests();
+            const parent = await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-worktree-"));
+            const worktreePath = path.join(parent, "b-tree");
+            let created = false;
+            executorRun.mockImplementation(async (args: string[]) => {
+                if (args[0] === "worktree" && args[1] === "add") created = true;
+                if (args[0] === "worktree" && args[1] === "list")
+                    return [
+                        "worktree /repo",
+                        "HEAD feed1234",
+                        "branch refs/heads/main",
+                        "",
+                        ...(created
+                            ? [
+                                  `worktree ${worktreePath}`,
+                                  "HEAD feed1234",
+                                  "branch refs/heads/b",
+                                  "",
+                              ]
+                            : []),
+                    ].join("\0");
+                return defaultExecutorRunImpl(args);
+            });
+            showOpenDialog.mockResolvedValueOnce([{ fsPath: parent, path: parent }]);
+            showInputBox.mockReset();
+            showInputBox
+                .mockResolvedValueOnce("b-tree")
+                .mockResolvedValueOnce("b")
+                .mockResolvedValue("renamed-b");
+            showWarningMessage.mockClear();
+            try {
+                // Both clicks come from one rendering of the branch list, B in no worktree.
+                const createWorktreeB = requireCommand("intelligit.createWorktreeFromBranch")({
+                    branch: local("b"),
+                });
+                const renameB = requireCommand("intelligit.renameBranch")({
+                    branch: local("b"),
+                    ...(renameRoot ? { repositoryRoot: renameRoot } : {}),
+                });
+                await createWorktreeB;
+                await renameB;
+                expect(executorRun, "control: the worktree was created").toHaveBeenCalledWith([
+                    "worktree",
+                    "add",
+                    worktreePath,
+                    "b",
+                ]);
+            } finally {
+                await removeScratchDirectories(parent);
+            }
+        }
+
+        const expectRenameRefused = () => {
+            expect(showWarningMessage).toHaveBeenCalledWith(
+                expect.stringContaining("'b'"),
+                { modal: true },
+                "OK",
+            );
+            expect(
+                executorRun.mock.calls.filter(([args]) => args[0] === "branch" && args[1] === "-m"),
+                "B is checked out in the new worktree, so it is not renamed",
+            ).toEqual([]);
+        };
+
+        it("refuses when the click names no repository", async () => {
+            await renameBBehindCreateWorktreeB();
+            expectRenameRefused();
+        });
+
+        it("control: refuses when the click names its repository", async () => {
+            await renameBBehindCreateWorktreeB("/repo");
+            expectRenameRefused();
         });
     });
 
@@ -3155,6 +3312,11 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext;
         await activate(context);
+        await reportBranches({
+            name: "feature-local",
+            upstream: "origin/feature-local",
+            remote: "origin",
+        });
 
         showInformationMessage.mockImplementation(async (message?: string) => {
             if (typeof message === "string" && message.startsWith("Deleted: feature-local")) {
@@ -3188,6 +3350,16 @@ describe("extension integration", () => {
 
     it("supports delete tracked branch action after deleting local branch", async () => {
         gitOpsState.getBranches.mockResolvedValue([
+            {
+                name: "feature-local",
+                hash: FULL_HASH,
+                isRemote: false,
+                isCurrent: false,
+                upstream: "origin/feature-local",
+                remote: "origin",
+                ahead: 0,
+                behind: 0,
+            },
             {
                 name: "origin/feature-local",
                 hash: FULL_HASH,
@@ -3254,6 +3426,7 @@ describe("extension integration", () => {
             subscriptions: [],
         } as unknown as MockExtensionContext;
         await activate(context);
+        await reportBranches({ name: "origin/feature-fallback", isRemote: true });
 
         await registeredCommands.get("intelligit.deleteBranch")?.({
             branch: {
@@ -5166,6 +5339,18 @@ describe("extension integration", () => {
             }
             return defaultExecutorRunImpl(args);
         });
+        await reportBranches(
+            { name: "origin/feature-local", isRemote: true, remote: "origin" },
+            { name: "origin/topic/new", isRemote: true, remote: "origin" },
+            ...[
+                "broken-branch",
+                "fail-rebase",
+                "fail-merge",
+                "topic",
+                "fail-rename",
+                "feature-force-fail",
+            ].map((name) => ({ name })),
+        );
 
         await registeredCommands.get("intelligit.checkout")?.({
             branch: { name: "origin/feature-local", isRemote: true },
@@ -5177,10 +5362,13 @@ describe("extension integration", () => {
             branch: { name: "broken-branch", isRemote: false },
         });
 
-        gitOpsState.getBranches.mockResolvedValueOnce([
+        const noCurrentBranch = [
             { name: "topic", hash: "a1", isRemote: false, isCurrent: false, ahead: 0, behind: 0 },
-        ]);
+        ];
+        gitOpsState.getBranches.mockResolvedValueOnce(noCurrentBranch);
         await registeredCommands.get("intelligit.refresh")?.();
+        // The click reads the branch list again when its turn comes.
+        gitOpsState.getBranches.mockResolvedValueOnce(noCurrentBranch);
         await registeredCommands.get("intelligit.checkoutAndRebase")?.({
             branch: { name: "topic", isRemote: false },
         });
@@ -5240,6 +5428,27 @@ describe("extension integration", () => {
         await registeredCommands.get("intelligit.pushBranch")?.({
             branch: { name: "topic", isRemote: false, isCurrent: false },
         });
+        // Git lists force-fail as the current branch for this one click.
+        gitOpsState.getBranches.mockResolvedValueOnce([
+            {
+                name: "force-fail",
+                hash: "abc123",
+                isRemote: false,
+                isCurrent: true,
+                remote: "origin",
+                ahead: 0,
+                behind: 0,
+            },
+            {
+                name: "origin/force-fail",
+                hash: "abc123",
+                isRemote: true,
+                isCurrent: false,
+                remote: "origin",
+                ahead: 0,
+                behind: 0,
+            },
+        ]);
         await registeredCommands.get("intelligit.pushBranch")?.({
             branch: { name: "force-fail", isRemote: false, isCurrent: true, remote: "origin" },
         });

@@ -27,7 +27,12 @@ vi.mock("vscode", () => ({
                 : message,
     },
     window: {
-        showErrorMessage: mocks.showErrorMessage,
+        // A vi.fn handles every promise it returns, to record how it settled, so a toast call
+        // nothing catches could never reject unhandled here. Hand out a copy, as VS Code would.
+        showErrorMessage: (...args: unknown[]) => {
+            const shown: unknown = mocks.showErrorMessage(...args);
+            return shown instanceof Promise ? shown.then((choice) => choice) : shown;
+        },
         showWarningMessage: mocks.showWarningMessage,
         showInformationMessage: vi.fn(),
     },
@@ -456,6 +461,32 @@ describe("runCheckoutAndUpdate", () => {
         );
         expect(executor.run).not.toHaveBeenCalled();
         consoleError.mockRestore();
+    });
+
+    it("leaves no rejection unhandled when an accepted Checkout Only's refusal toast fails", async () => {
+        const { executor, gitOps, deps } = makeDeps({ fetchError: new Error("offline") });
+        gitOps.getActiveOperation.mockResolvedValue("rebase" as never);
+        mocks.showErrorMessage
+            .mockResolvedValueOnce("Checkout Only")
+            .mockRejectedValueOnce(new Error("toast broke"));
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const unhandled: unknown[] = [];
+        const record = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", record);
+        try {
+            await runCheckoutAndUpdate(deps, FEATURE);
+            await vi.waitFor(() =>
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                    "A rebase is in progress — continue or abort it first.",
+                ),
+            );
+            await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        } finally {
+            process.off("unhandledRejection", record);
+            consoleError.mockRestore();
+        }
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+        expect(executor.run, "nothing is checked out during a rebase").not.toHaveBeenCalled();
     });
 
     it("refuses a symbolic branch with its own message", async () => {

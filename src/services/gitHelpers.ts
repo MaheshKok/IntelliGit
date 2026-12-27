@@ -346,15 +346,23 @@ export function isRebaseablePushRejection(error: unknown): boolean {
  *
  * The workflow mutates repository state by running `pull --rebase` and then the
  * caller-provided push retry inside a progress notification. Rebase and retry
- * failures are shown to the user and return `false` instead of propagating. `inTurn` runs the
- * accepted rebase and push; the branch panel's Push passes one that takes the repository's
- * branch-click queue turn first (#548).
+ * failures are shown to the user and return `false` instead of propagating. The branch panel's
+ * Push passes `inTurn`, which takes the repository's branch-click queue turn first, and `rebase`,
+ * which checks the branch under the same lock as the rebase (#548).
  */
 export async function promptRebaseAfterPushRejection(
     error: unknown,
     gitOps: GitOps,
     retryPush: () => Promise<void>,
-    inTurn: (rebaseAndPush: () => Promise<void>) => Promise<void> = (run) => run(),
+    {
+        inTurn = (run) => run(),
+        rebase = async () => {
+            await gitOps.pullRebase();
+        },
+    }: {
+        inTurn?: (rebaseAndPush: () => Promise<void>) => Promise<void>;
+        rebase?: () => Promise<void>;
+    } = {},
 ): Promise<boolean> {
     if (!isRebaseablePushRejection(error)) return false;
 
@@ -373,7 +381,7 @@ export async function promptRebaseAfterPushRejection(
             runWithNotificationProgress(
                 vscode.l10n.t("Rebasing and pushing current branch..."),
                 async () => {
-                    await gitOps.pullRebase();
+                    await rebase();
                     await retryPush();
                 },
             ),

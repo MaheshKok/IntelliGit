@@ -155,6 +155,24 @@ describe("intelligit.updateBranch", () => {
         ).toEqual([]);
     });
 
+    // #548: Pull reads the branch again under its lock and refuses another one (the refusal itself
+    // is pinned in updateWithLocalChanges.test.ts), but only for a Pull bound to its branch.
+    it("binds Update on the current branch to that branch", async () => {
+        const { gitOps, deps } = makeDeps();
+
+        await updateHandler(deps)({ branch: CURRENT });
+
+        const source = { kind: "upstream", branch: CURRENT.name };
+        expect(
+            gitOps.preparePullWithLocalChanges,
+            "Pull must be prepared for the branch the click saw as current",
+        ).toHaveBeenCalledWith(source);
+        expect(
+            gitOps.pullPreservingLocalChanges,
+            "Pull must check that branch again under its lock",
+        ).toHaveBeenCalledWith(expect.objectContaining({ source }));
+    });
+
     it("current Update saves local changes only after explicit consent", async () => {
         const { executor, gitOps, deps } = makeDeps({ hasUncommittedChanges: true });
         mocks.showWarningMessage.mockResolvedValueOnce("Save Changes and Pull");

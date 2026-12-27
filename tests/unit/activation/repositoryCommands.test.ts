@@ -833,6 +833,9 @@ describe("registerRepositoryCommands", () => {
         let active = "/repo";
         deps.getRepoRoot = () => active;
         vi.mocked(gitOps.deriveFor).mockReturnValue(scoped);
+        vi.mocked(scoped.getBranches).mockResolvedValue([
+            { name: "main", isCurrent: true },
+        ] as never);
         scoped.getActiveOperation = vi.fn(async () => {
             active = "/other";
             return "none";
@@ -1375,6 +1378,7 @@ describe("registerRepositoryCommands", () => {
             registerRepositoryCommands(makeDeps(gitOps));
 
             const item = { branch: { name: "feature/available" } };
+            vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
             await mocks.commands.get(commandId)?.(item);
 
             expect(mocks.branchHandlers.get(commandId)).toHaveBeenCalledWith(item);
@@ -1388,6 +1392,7 @@ describe("registerRepositoryCommands", () => {
         registerRepositoryCommands(makeDeps(gitOps));
 
         const item = { branch: { name: "feature/clear" } };
+        vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get(commandId)?.(item);
 
         expect(mocks.branchHandlers.get(commandId)).toHaveBeenCalledWith(item);
@@ -1414,6 +1419,7 @@ describe("registerRepositoryCommands", () => {
         registerRepositoryCommands(makeDeps(gitOps));
 
         const item = { branch: { name: "feature/payload" } };
+        vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get("intelligit.checkout")?.(item);
 
         expect(mocks.branchHandlers.get("intelligit.checkout")).toHaveBeenCalledWith(item);
@@ -1447,24 +1453,13 @@ describe("registerRepositoryCommands", () => {
             lookups?: Waits;
             fences?: Waits;
             handlers?: Waits;
-            /** The active repository's current branch, as the views show it. */
+            /** The repository's current branch, as Git reports it when a click's turn comes. */
             activeBranch?: () => string;
         }) => {
             const gitOps = makeGitOps();
             const deps = makeDeps(gitOps);
             deps.isKnownRepositoryRoot = () => true;
             const { activeBranch } = options;
-            if (activeBranch) {
-                deps.getCurrentBranchName = activeBranch;
-                deps.getCurrentBranches = () =>
-                    branches.map((branch) => ({
-                        ...branch,
-                        hash: "abc1234",
-                        ahead: 0,
-                        behind: 0,
-                        isCurrent: branch.name === activeBranch(),
-                    }));
-            }
             const scopedByRoot = new Map<string, GitOps>();
             vi.mocked(gitOps.deriveFor).mockImplementation((root: string) => {
                 const known = scopedByRoot.get(root);
@@ -1478,7 +1473,12 @@ describe("registerRepositoryCommands", () => {
                 });
                 scoped.getBranches = vi.fn(async () => {
                     await options.lookups?.[root]?.[lookup++]?.();
-                    return branches;
+                    return activeBranch
+                        ? branches.map((branch) => ({
+                              ...branch,
+                              isCurrent: branch.name === activeBranch(),
+                          }))
+                        : branches;
                 }) as never;
                 scopedByRoot.set(root, scoped);
                 return scoped;

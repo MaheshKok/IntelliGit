@@ -674,14 +674,11 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
     // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
     // must not await a non-modal notification: one left in the notification center holds the queue.
     const clickOrder = new RepositoryMutationCoordinator();
-    /** Queues work for `root`, both clicks and the follow-ups they offer; `onTurn` runs first. */
+    /** Queues work for `root`, both clicks and the follow-ups they offer. */
     const queueFor =
-        (root: string, onTurn: () => void = () => undefined) =>
+        (root: string) =>
         (run: () => Promise<void>): Promise<void> =>
-            clickOrder.run(path.resolve(root), async () => {
-                onTurn();
-                await run();
-            });
+            clickOrder.run(path.resolve(root), run);
     // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
     const isUnordered = (commandId: string) => commandId === "intelligit.pushBranch";
 
@@ -707,107 +704,21 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         ),
                     );
                 }
-                if (hasExplicitRoot) {
-                    const inClickOrder = queueFor(explicitRoot as string);
-                    const runScoped = () =>
-                        runScopedBranchCommand(
-                            deps,
-                            cmd.id,
-                            explicitRoot as string,
-                            item,
-                            inClickOrder,
-                        );
-                    return isUnordered(cmd.id) ? runScoped() : inClickOrder(runScoped);
-                }
-                const repoRoot = captureRepositoryRoot(deps);
-                const executor = deps.executor.deriveFor(repoRoot);
-                const operationGitOps = deps.gitOps.deriveFor(repoRoot);
-                // Read again when this click's turn comes: an earlier click may have changed them.
-                // Once another repository is active, these getters describe that one, so they
-                // are not read then.
-                let currentBranch = deps.getCurrentBranchName();
-                let branches = deps.getCurrentBranches();
-                const inClickOrder = queueFor(repoRoot, () => {
-                    if (!areSameRepositoryRoot(repoRoot, deps.getRepoRoot())) return;
-                    currentBranch = deps.getCurrentBranchName();
-                    branches = deps.getCurrentBranches();
-                });
-                const worktrees = new WorktreeService(executor, () => repoRoot);
-                const run = async (): Promise<void> => {
-                    try {
-                        // Another repository became active before this click's turn, so the
-                        // cached branch state describes that one: read this one from Git, as a
-                        // click that names its repository does.
-                        if (!areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                            return await runScopedBranchCommand(
-                                deps,
-                                cmd.id,
-                                repoRoot,
-                                item ?? {},
-                                inClickOrder,
-                            );
-                        const captured = createBranchCommands({
-                            executor,
-                            gitOps: operationGitOps,
-                            getCurrentBranchName: () => currentBranch,
-                            getCurrentBranches: () => branches,
-                            createWorktree: (opts) =>
-                                worktrees.createWorktree(opts).then(() => undefined),
-                            openConflictSession: (labels = {}) =>
-                                deps.openConflictSessionForRepository(
-                                    operationGitOps,
-                                    repoRoot,
-                                    labels,
-                                ),
-                            refreshConflictUi: async () => {
-                                if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                    await deps.refreshService().refreshConflictUi();
-                            },
-                            refreshRepository: async () => {
-                                if (deps.refreshRepository) await deps.refreshRepository(repoRoot);
-                                else if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                    await deps.refreshActiveRepository();
-                                else await deps.refreshService().refreshCommitPanels();
-                            },
-                            publishBranch: () => publishRepository(deps, repoRoot),
-                            showDiffWithWorkingTree: (branch) =>
-                                openBranchWorkingTreeDiff(
-                                    deps.context.extensionUri,
-                                    repoRoot,
-                                    branch,
-                                ),
-                            changelists: ChangelistStore.forStorage(deps.context.workspaceState),
-                            inClickOrder,
-                        }).find((entry) => entry.id === cmd.id);
-                        if (
-                            BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
-                            (await rejectWhenOperationInProgress(operationGitOps))
-                        )
-                            return;
-                        if (!captured)
-                            throw new Error(`Missing captured branch command: ${cmd.id}`);
-                        const validated =
-                            item &&
-                            typeof item === "object" &&
-                            ("branch" in item || "branches" in item || "branchNames" in item)
-                                ? {
-                                      ...(item as {
-                                          branch?: Branch;
-                                          branches?: Branch[];
-                                          branchNames?: string[];
-                                      }),
-                                      ...matchPayloadBranches(
-                                          item as { branch?: Branch; branches?: Branch[] },
-                                          currentBranch,
-                                      ),
-                                      ...readSeenCurrentBranch(item),
-                                  }
-                                : { branch: undefined };
-                        return await captured.handler(validated);
-                    } finally {
-                        worktrees.dispose();
-                    }
-                };
+                // A click that names no repository takes the active one, captured now. When its
+                // turn comes, both read that repository from Git: the cached branch state may
+                // be from before an earlier click changed it (#548).
+                const repositoryRoot = hasExplicitRoot
+                    ? (explicitRoot as string)
+                    : captureRepositoryRoot(deps);
+                const inClickOrder = queueFor(repositoryRoot);
+                const run = () =>
+                    runScopedBranchCommand(
+                        deps,
+                        cmd.id,
+                        repositoryRoot,
+                        item && typeof item === "object" ? item : {},
+                        inClickOrder,
+                    );
                 return isUnordered(cmd.id) ? run() : inClickOrder(run);
             }),
         );
@@ -829,33 +740,6 @@ export function findPayloadBranch(
     return branches.find(
         (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
     );
-}
-
-/**
- * Reads `isCurrent` of a click's payload branches again when its turn starts, so a branch an
- * earlier click checked out, or left, is seen as it is now (#548); Update pulls or fetches by it.
- * A payload that does not say leaves it to the handler, and names stay as they are.
- */
-function matchPayloadBranches(
-    item: { branch?: Branch; branches?: Array<Branch | string> },
-    currentBranch: string | undefined,
-): { branch?: Branch; branches?: Array<Branch | string> } {
-    const match = (value: Branch): Branch => {
-        const isCurrent = !value.isRemote && value.name === currentBranch;
-        return value.isCurrent === undefined || value.isCurrent === isCurrent
-            ? value
-            : { ...value, isCurrent };
-    };
-    return {
-        ...(item.branch ? { branch: match(item.branch) } : {}),
-        ...(item.branches
-            ? {
-                  branches: item.branches.map((value) =>
-                      typeof value === "string" ? value : match(value),
-                  ),
-              }
-            : {}),
-    };
 }
 
 /**

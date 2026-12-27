@@ -189,7 +189,11 @@ function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknow
             .then(async (choice) => {
                 if (choice !== checkoutOnly) return;
                 await inClickOrder(async () => {
-                    if (await rejectWhenOperationInProgress(deps.gitOps)) return;
+                    // A failed refusal toast would otherwise reject with nothing handling it.
+                    const refused = await rejectWhenOperationInProgress(deps.gitOps, (message) =>
+                        detach(vscode.window.showErrorMessage(message)),
+                    );
+                    if (refused) return;
                     const result = await checkoutBranch(
                         selected,
                         deps.getCurrentBranches(),

@@ -36,7 +36,7 @@ import {
     unclearTrackingRefusal,
 } from "../services/gitHelpers";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
-import { runGitOperationFromPanel } from "../views/commitPanelActions";
+import { pullFromPanel } from "../views/commitPanelActions";
 import type { ChangelistStore } from "../changes/changelistStore";
 import { rejectWhenChangelistOperationUnfinished } from "./operationFence";
 
@@ -1004,7 +1004,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         if (await changelistOperationUnfinished()) return;
                         // Registration captures this repository before the operation fence;
                         // consent, restoration and conflict UI use that same captured scope.
-                        await runGitOperationFromPanel(
+                        // Bound to the branch, so Pull refuses under its lock if another one was
+                        // checked out since the branch list was read (#548).
+                        await pullFromPanel(
                             {
                                 gitOps,
                                 refreshData: deps.refreshRepository ?? refreshRepository,
@@ -1017,7 +1019,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                                 },
                                 fireWorkingTreeChanged: () => undefined,
                             },
-                            "pull",
+                            { source: { kind: "upstream", branch: name } },
                         );
                         return;
                     }
@@ -1130,27 +1132,26 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     if (err instanceof UpstreamPushDeclinedError) return;
                     if (
                         branch.isCurrent &&
-                        (await promptRebaseAfterPushRejection(err, gitOps, pushBranch, (rebase) =>
-                            // Push is not in the click queue, so a click made meanwhile may have
-                            // checked out another branch; that one must not be rebased (#548).
-                            inClickOrder(async () => {
-                                const head = (
-                                    await executor
-                                        .run(["symbolic-ref", "--quiet", "HEAD"])
-                                        .catch(() => "HEAD")
-                                )
-                                    .trim()
-                                    .replace(/^refs\/heads\//, "");
-                                if (head !== branch.name)
-                                    throw new Error(
-                                        vscode.l10n.t(
-                                            "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
-                                            { current: head, seen: branch.name },
-                                        ),
-                                    );
-                                await rebase();
-                            }),
-                        ))
+                        (await promptRebaseAfterPushRejection(err, gitOps, pushBranch, {
+                            inTurn: inClickOrder,
+                            // Push is not in the click queue, so something done meanwhile may
+                            // have checked out another branch. The check and the rebase share
+                            // one lock turn, so nothing can check one out between them (#548).
+                            rebase: async () => {
+                                const refusal = await executor.runWithinMutationGate(
+                                    async (run) => {
+                                        const refused = await currentBranchRefusal(
+                                            run,
+                                            branch.name,
+                                        );
+                                        if (refused) return refused;
+                                        await run(["pull", "--rebase"]);
+                                        return undefined;
+                                    },
+                                );
+                                if (refusal) throw new Error(refusal);
+                            },
+                        }))
                     ) {
                         await refreshRepository();
                         return;
