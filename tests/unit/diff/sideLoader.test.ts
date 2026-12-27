@@ -1,7 +1,13 @@
 import * as path from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unlink } from "node:fs/promises";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SideSpec } from "../../../src/services/diffService";
+import {
+    createLinkedWorkspaceFolder,
+    type LinkedWorkspaceFolder,
+} from "../../helpers/linkedWorkspaceFolder";
 
 const mocks = vi.hoisted(() => {
     const fileUri = (fsPath: string) => ({
@@ -12,7 +18,11 @@ const mocks = vi.hoisted(() => {
     return {
         stat: vi.fn(),
         readFile: vi.fn(),
-        textDocuments: [] as Array<{ uri: { toString(): string }; getText(): string }>,
+        textDocuments: [] as Array<{
+            uri: { toString(): string };
+            getText(): string;
+            isDirty?: boolean;
+        }>,
         fileUri,
         joinUri: (root: { fsPath: string }, filePath: string) =>
             fileUri(`${root.fsPath}/${filePath}`),
@@ -334,5 +344,118 @@ describe("loadDiffSide", () => {
         await expect(loadDiffSide(options(refSide(), binaryExecutor))).rejects.toThrow(
             "repository is corrupt",
         );
+    });
+});
+
+// Repository discovery reports the realpath, while VS Code names a document by the path it was
+// opened through. The working-tree side must still find that document's unsaved text.
+describe("loadDiffSide with a workspace folder opened through a link", () => {
+    let folder: LinkedWorkspaceFolder;
+
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        mocks.textDocuments.length = 0;
+        mocks.stat.mockResolvedValue({ type: 1, size: 5 });
+        mocks.readFile.mockResolvedValue(Buffer.from("disk\n"));
+        folder = await createLinkedWorkspaceFolder({ "file.txt": "disk\n" });
+    });
+
+    afterEach(() => folder.dispose());
+
+    const worktreeSide = () =>
+        loadDiffSide({
+            ...options({ kind: "worktree" }, executor()),
+            repoRoot: folder.realRoot,
+        });
+
+    it("uses the unsaved text of a document opened through the link", async () => {
+        mocks.textDocuments.push({
+            uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+            getText: () => "unsaved through link\n",
+        });
+
+        expect(
+            await worktreeSide(),
+            "the document opened through the link was missed, so the saved file was shown",
+        ).toMatchObject({ status: "loaded", text: "unsaved through link\n" });
+    });
+
+    it("uses the unsaved text of a linked document whose file was deleted on disk", async () => {
+        await unlink(path.join(folder.realRoot, "file.txt"));
+        mocks.stat.mockRejectedValue({ code: "FileNotFound" });
+        mocks.textDocuments.push({
+            uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+            getText: () => "unsaved after delete\n",
+        });
+
+        expect(
+            await worktreeSide(),
+            "the deleted file's open document was missed through the link, so the side read as missing",
+        ).toMatchObject({ status: "loaded", text: "unsaved after delete\n" });
+    });
+
+    it("uses the unsaved text of a document opened through the real path", async () => {
+        mocks.textDocuments.push({
+            uri: mocks.fileUri(path.join(folder.realRoot, "file.txt")),
+            getText: () => "unsaved real\n",
+        });
+
+        expect(await worktreeSide()).toMatchObject({
+            status: "loaded",
+            text: "unsaved real\n",
+        });
+    });
+
+    // Everyone without a link keeps today's lookup: the exact address decides first, even
+    // when a document under another spelling of the same file is listed ahead of it.
+    it("prefers the document at the exact address over one opened through the link", async () => {
+        mocks.textDocuments.push(
+            {
+                uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                getText: () => "linked buffer\n",
+            },
+            {
+                // Built exactly as the loader builds its lookup address, on every platform.
+                uri: mocks.joinUri(mocks.fileUri(folder.realRoot), "file.txt"),
+                getText: () => "exact buffer\n",
+            },
+        );
+
+        expect(
+            await worktreeSide(),
+            "a document under another spelling was taken before the one at the exact address",
+        ).toMatchObject({ status: "loaded", text: "exact buffer\n" });
+    });
+
+    it("takes the linked document holding unsaved typing over a clean exact one", async () => {
+        mocks.textDocuments.push(
+            {
+                uri: mocks.joinUri(mocks.fileUri(folder.realRoot), "file.txt"),
+                getText: () => "exact saved\n",
+                isDirty: false,
+            },
+            {
+                uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                getText: () => "typed through link\n",
+                isDirty: true,
+            },
+        );
+
+        expect(
+            await worktreeSide(),
+            "the clean document was taken over the one holding unsaved typing",
+        ).toMatchObject({ status: "loaded", text: "typed through link\n" });
+    });
+
+    it("never takes the text of a document in a different folder with a similar path", async () => {
+        mocks.textDocuments.push({
+            uri: mocks.fileUri(path.join(folder.decoyRoot, "file.txt")),
+            getText: () => "decoy buffer\n",
+        });
+
+        expect(
+            await worktreeSide(),
+            "a document in <root>-copy was taken for the repository's file",
+        ).toMatchObject({ status: "loaded", text: "disk\n" });
     });
 });

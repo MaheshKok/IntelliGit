@@ -5,6 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { findOpenTextDocument } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
 import type { ProviderLoadResult, SideSpec } from "./unifiedDiffTypes";
@@ -189,15 +190,14 @@ async function readGitMode(
  * Returns the open editor buffer for a worktree path, or `undefined` when nothing has it open.
  *
  * The viewer renders what the editor shows, so an open document's text wins over the bytes on
- * disk whether or not those bytes still exist.
+ * disk whether or not those bytes still exist, including a document opened through a workspace
+ * folder that is a link.
  */
 function openDocumentSide(
     file: vscode.Uri,
     maxBytes: number,
 ): RawSide | { readonly status: "over-budget"; readonly size: number } | undefined {
-    const openDocument = vscode.workspace.textDocuments.find(
-        (document) => document.uri.toString() === file.toString(),
-    );
+    const openDocument = findOpenTextDocument(file);
     if (openDocument === undefined) return undefined;
     const text = openDocument.getText();
     const size = Buffer.byteLength(text, "utf8");

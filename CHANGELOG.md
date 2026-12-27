@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
 
+## [0.44.19] - 2026-12-27
+
+### Fixed
+
+- When you open a project through a linked folder, such as a symlink to the real folder, diffs now show what you are typing instead of the last saved version of the file. This covers the working-tree diff, comparing with a stash or a shelf, and a file you deleted on disk but still have open. Open diffs also update while you type, not only when you save, and an editable diff now changes the same file you have open instead of a second copy of it.
+
 ## [0.44.18] - 2026-12-27
 
 ### Fixed
