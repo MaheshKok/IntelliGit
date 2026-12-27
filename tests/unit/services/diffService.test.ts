@@ -3,7 +3,7 @@ import * as path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { interpolateL10n } from "../../helpers/l10nTestHelper";
-import { createLinkedWorkspaceFolder, LINKS_NEED_ADMIN } from "../../helpers/linkedWorkspaceFolder";
+import { createLinkedWorkspaceFolder } from "../../helpers/linkedWorkspaceFolder";
 
 const mocks = vi.hoisted(() => {
     class HoistedFakeUri {
@@ -499,42 +499,47 @@ describe("diffService", () => {
 
     // Repository discovery reports the realpath, while VS Code names a document by the path it
     // was opened through, so the buffer of a deleted file can sit under a linked folder's path.
-    it.skipIf(LINKS_NEED_ADMIN)(
-        "keeps an open buffer reached through a linked folder of a file deleted on disk",
-        async () => {
-            const folder = await createLinkedWorkspaceFolder({ "open.ts": "saved\n" });
-            try {
-                await unlink(path.join(folder.realRoot, "open.ts"));
-                mocks.stat.mockRejectedValueOnce(
-                    Object.assign(new Error("missing"), { code: "FileNotFound" }),
-                );
-                mocks.textDocuments.push({
-                    uri: mocks.FakeUri.file(path.join(folder.linkRoot, "open.ts")),
-                });
-                await openRevisionWorkingTreeFileDiff(
-                    {
-                        repoRoot: folder.realRoot,
-                        oid: "d".repeat(40),
-                        revisionLabel: "feature",
-                        path: "open.ts",
-                        swapped: false,
-                    },
-                    makeGitOps(),
-                );
-            } finally {
-                mocks.textDocuments.length = 0;
-                await folder.dispose();
-            }
+    it("keeps an open buffer reached through a linked folder of a file deleted on disk", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "open.ts": "saved\n" });
+        const linked = mocks.FakeUri.file(path.join(folder.linkRoot, "open.ts"));
+        try {
+            await unlink(path.join(folder.realRoot, "open.ts"));
+            mocks.stat.mockRejectedValueOnce(
+                Object.assign(new Error("missing"), { code: "FileNotFound" }),
+            );
+            mocks.textDocuments.push({ uri: linked });
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: folder.realRoot,
+                    oid: "d".repeat(40),
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
 
-            const [, , right] = mocks.executeCommand.mock.calls.find(
-                ([command]) => command === "vscode.diff",
-            )!;
-            expect(
-                right.scheme,
-                "the buffer opened through the link was missed, so the deleted file's working tree showed as empty",
-            ).toBe("file");
-        },
-    );
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.scheme,
+            "the buffer opened through the link was missed, so the deleted file's working tree showed as empty",
+        ).toBe("file");
+        // Both editors edit the document they open; the real path would be a second one.
+        expect(
+            right.toString(),
+            "the native diff opened the real path, a second document beside the user's",
+        ).toBe(linked.toString());
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the real path, a second document beside the user's",
+        ).toBe(linked.toString());
+    });
 
     it("refuses a branch ↔ working-tree file outside the repository or at a short revision", async () => {
         await expect(

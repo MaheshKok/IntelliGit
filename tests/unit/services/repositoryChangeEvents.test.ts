@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     createLinkedWorkspaceFolder,
-    LINKS_NEED_ADMIN,
     type LinkedWorkspaceFolder,
 } from "../../helpers/linkedWorkspaceFolder";
 
@@ -557,103 +556,98 @@ describe("repository working-tree changes", () => {
 // Repository discovery reports the realpath, while VS Code names a document by the path it was
 // opened through. Typing in that document must still refresh an open diff; a save also reaches
 // the disk watcher, but unsaved typing has no other route.
-describe.skipIf(LINKS_NEED_ADMIN)(
-    "repository working-tree changes with a workspace folder opened through a link",
-    () => {
-        let folder: LinkedWorkspaceFolder;
+describe("repository working-tree changes with a workspace folder opened through a link", () => {
+    let folder: LinkedWorkspaceFolder;
 
-        beforeEach(async () => {
-            folder = await createLinkedWorkspaceFolder({ "src/example.ts": "saved\n" });
-        });
+    beforeEach(async () => {
+        folder = await createLinkedWorkspaceFolder({ "src/example.ts": "saved\n" });
+    });
 
-        afterEach(() => folder.dispose());
+    afterEach(() => folder.dispose());
 
-        /** Subscribes to the real root, then reports one unsaved edit per document root. */
-        function editDocumentsUnder(
-            listener: ReturnType<typeof vi.fn>,
-            ...documentRoots: string[]
-        ): { dispose(): void } {
-            const subscription = subscribeToRepositoryWorkingTreeChanges(folder.realRoot, listener);
-            const onDidChangeTextDocument = mocks.documentChangeHandlers[0];
-            if (!onDidChangeTextDocument) throw new Error("Expected the document route");
-            for (const root of documentRoots) {
-                onDidChangeTextDocument({
-                    document: {
-                        uri: { scheme: "file", fsPath: path.join(root, "src", "example.ts") },
-                        isDirty: true,
-                    },
-                });
-            }
-            return subscription;
+    /** Subscribes to the real root, then reports one unsaved edit per document root. */
+    function editDocumentsUnder(
+        listener: ReturnType<typeof vi.fn>,
+        ...documentRoots: string[]
+    ): { dispose(): void } {
+        const subscription = subscribeToRepositoryWorkingTreeChanges(folder.realRoot, listener);
+        const onDidChangeTextDocument = mocks.documentChangeHandlers[0];
+        if (!onDidChangeTextDocument) throw new Error("Expected the document route");
+        for (const root of documentRoots) {
+            onDidChangeTextDocument({
+                document: {
+                    uri: { scheme: "file", fsPath: path.join(root, "src", "example.ts") },
+                    isDirty: true,
+                },
+            });
         }
+        return subscription;
+    }
 
-        const linkedEdit = () => ({
-            repoRoot: folder.realRoot,
-            path: "src/example.ts",
-            source: "workspace-file",
-            unsaved: true,
-        });
+    const linkedEdit = () => ({
+        repoRoot: fixtureRoot(folder.realRoot),
+        path: "src/example.ts",
+        source: "workspace-file",
+        unsaved: true,
+    });
 
-        it("publishes an unsaved edit to a document opened through the link", async () => {
-            const listener = vi.fn();
-            const subscription = editDocumentsUnder(listener, folder.linkRoot);
-            try {
-                await vi.waitFor(() =>
-                    expect(
-                        listener,
-                        "an edit to the document opened through the link was dropped, so an open diff kept the old text",
-                    ).toHaveBeenCalledWith(linkedEdit()),
-                );
-            } finally {
-                subscription.dispose();
-            }
-        });
+    // Synchronous by design: the opened-folder map reads no disk, so an edit is published in
+    // the same call that reported it, and nothing can arrive later or out of order.
+    it("publishes an unsaved edit to a document opened through the link", () => {
+        const listener = vi.fn();
+        const subscription = editDocumentsUnder(listener, folder.linkRoot);
+        try {
+            expect(
+                listener,
+                "an edit to the document opened through the link was dropped, so an open diff kept the old text",
+            ).toHaveBeenCalledWith(linkedEdit());
+        } finally {
+            subscription.dispose();
+        }
+    });
 
-        it("never publishes an edit to a document in a different folder with a similar path", async () => {
-            const listener = vi.fn();
-            // The decoy goes first, so on any route that resolves both alike it settles first.
-            const subscription = editDocumentsUnder(listener, folder.decoyRoot, folder.realRoot);
-            try {
-                await vi.waitFor(() => expect(listener).toHaveBeenCalledWith(linkedEdit()));
-                expect(
-                    listener,
-                    "an edit in <root>-copy was published as the repository's file",
-                ).toHaveBeenCalledOnce();
-            } finally {
-                subscription.dispose();
-            }
-        });
+    it("never publishes an edit to a document in a different folder with a similar path", async () => {
+        const listener = vi.fn();
+        const subscription = editDocumentsUnder(listener, folder.decoyRoot, folder.linkRoot);
+        try {
+            const decoyRejected = "an edit in <root>-copy was published as the repository's file";
+            expect(listener.mock.calls, decoyRejected).toEqual([[linkedEdit()]]);
+            // Timing is controlled, not waited on: one full turn of the event loop lets any
+            // deferred publish land, and the route has no disk read that could take longer.
+            await new Promise((resolve) => setImmediate(resolve));
+            expect(listener.mock.calls, decoyRejected).toEqual([[linkedEdit()]]);
+        } finally {
+            subscription.dispose();
+        }
+    });
 
-        // Events carry a path, not text: a consumer re-reads the document when one arrives. What
-        // decides which text it ends on is the order, so a later save of the same file must not
-        // overtake an earlier edit made through the link.
-        it("keeps an edit made through the link ahead of a later save of the same file", async () => {
-            const listener = vi.fn();
-            const subscription = editDocumentsUnder(listener, folder.linkRoot);
-            try {
-                const onDidSaveTextDocument = mocks.documentSaveHandlers[0];
-                if (!onDidSaveTextDocument) throw new Error("Expected the save route");
-                onDidSaveTextDocument({
-                    uri: {
-                        scheme: "file",
-                        fsPath: path.join(folder.realRoot, "src", "example.ts"),
-                    },
-                    isDirty: false,
-                });
-                await vi.waitFor(() =>
-                    expect(
-                        listener,
-                        "the edit made through the link was dropped, so only the save arrived",
-                    ).toHaveBeenCalledTimes(2),
-                );
-                const { unsaved: _unsaved, ...saved } = linkedEdit();
-                expect(
-                    listener.mock.calls.map(([event]) => event),
-                    "the save overtook the earlier edit, so consumers ended on the edit's state",
-                ).toEqual([linkedEdit(), saved]);
-            } finally {
-                subscription.dispose();
-            }
-        });
-    },
-);
+    // Events carry a path, not text: a consumer re-reads the document when one arrives. What
+    // decides which text it ends on is the order, so a later save of the same file must not
+    // overtake an earlier edit made through the link.
+    it("keeps an edit made through the link ahead of a later save of the same file", () => {
+        const listener = vi.fn();
+        const subscription = editDocumentsUnder(listener, folder.linkRoot);
+        try {
+            const onDidSaveTextDocument = mocks.documentSaveHandlers[0];
+            if (!onDidSaveTextDocument) throw new Error("Expected the save route");
+            onDidSaveTextDocument({
+                uri: {
+                    scheme: "file",
+                    fsPath: path.join(folder.realRoot, "src", "example.ts"),
+                },
+                isDirty: false,
+            });
+            expect(
+                listener,
+                "the edit made through the link was dropped, so only the save arrived",
+            ).toHaveBeenCalledTimes(2);
+            const { unsaved: _unsaved, ...saved } = linkedEdit();
+            expect(
+                listener.mock.calls.map(([event]) => event),
+                "the save overtook the earlier edit, so consumers ended on the edit's state",
+            ).toEqual([linkedEdit(), saved]);
+        } finally {
+            subscription.dispose();
+        }
+    });
+});

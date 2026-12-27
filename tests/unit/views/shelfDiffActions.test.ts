@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     createLinkedWorkspaceFolder,
-    LINKS_NEED_ADMIN,
     type LinkedWorkspaceFolder,
 } from "../../helpers/linkedWorkspaceFolder";
 
@@ -14,7 +13,8 @@ const vscodeMock = vi.hoisted(() => ({
             (root: { scheme?: string; path?: string; fsPath?: string }, path: string) => ({
                 root,
                 path,
-                // Only the linked-folder suite gives its root an `fsPath`; it skips on Windows.
+                // Only the linked-folder suite gives its root an `fsPath`. The `/` is a Windows
+                // separator too, so the path comparisons under test still apply there.
                 ...(root.fsPath === undefined
                     ? {}
                     : { scheme: root.scheme, fsPath: `${root.fsPath}/${path}` }),
@@ -402,57 +402,83 @@ describe("showShelfDiffFromPanel", () => {
 
 // Repository discovery reports the realpath, while VS Code names a document by the path it was
 // opened through. The shelf comparison's local side must still use that document's unsaved text.
-describe.skipIf(LINKS_NEED_ADMIN)(
-    "showShelfDiffFromPanel with a workspace folder opened through a link",
-    () => {
-        let folder: LinkedWorkspaceFolder;
+describe("showShelfDiffFromPanel with a workspace folder opened through a link", () => {
+    let folder: LinkedWorkspaceFolder;
 
-        beforeEach(async () => {
-            vi.clearAllMocks();
-            vscodeMock.workspace.textDocuments = [];
-            vi.mocked(vscodeMock.workspace.fs.stat).mockResolvedValue(undefined);
-            vi.mocked(vscodeMock.workspace.openTextDocument).mockResolvedValue({
-                getText: () => "local file contents",
-            });
-            folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+    beforeEach(async () => {
+        vi.clearAllMocks();
+        vscodeMock.workspace.textDocuments = [];
+        vi.mocked(vscodeMock.workspace.fs.stat).mockResolvedValue(undefined);
+        vi.mocked(vscodeMock.workspace.openTextDocument).mockResolvedValue({
+            getText: () => "local file contents",
         });
+        folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+    });
 
-        afterEach(() => folder.dispose());
+    afterEach(() => folder.dispose());
 
-        /** Opens the whole-shelf shelved-to-local overview with one dirty document. */
-        async function localSideWithDocumentUnder(documentRoot: string): Promise<unknown> {
-            const fsPath = path.join(documentRoot, "src", "a.ts");
-            vscodeMock.workspace.textDocuments = [
-                {
-                    isDirty: true,
-                    getText: () => "unsaved local content",
-                    uri: { scheme: "file", fsPath, toString: () => `file://${fsPath}` },
-                },
-            ] as never;
-            const root = { scheme: "file", path: folder.realRoot, fsPath: folder.realRoot };
+    /** Opens the whole-shelf shelved-to-local overview with one dirty document. */
+    async function localSideWithDocumentUnder(documentRoot: string): Promise<unknown> {
+        const fsPath = path.join(documentRoot, "src", "a.ts");
+        vscodeMock.workspace.textDocuments = [
+            {
+                isDirty: true,
+                getText: () => "unsaved local content",
+                uri: { scheme: "file", fsPath, toString: () => `file://${fsPath}` },
+            },
+        ] as never;
+        const root = { scheme: "file", path: folder.realRoot, fsPath: folder.realRoot };
 
-            await showShelfDiffFromPanel(
-                { shelfReader: reader(), getWorkspaceRoot: () => root as never },
-                "shelf-1",
-                undefined,
-                "shelvedToLocal",
-            );
+        await showShelfDiffFromPanel(
+            { shelfReader: reader(), getWorkspaceRoot: () => root as never },
+            "shelf-1",
+            undefined,
+            "shelvedToLocal",
+        );
 
-            return createReadonlyDiffUri.mock.calls.find(([, , ref]) => ref === "Local")?.[1];
-        }
+        return createReadonlyDiffUri.mock.calls.find(([, , ref]) => ref === "Local")?.[1];
+    }
 
-        it("uses the unsaved text of a document opened through the link", async () => {
-            expect(
-                await localSideWithDocumentUnder(folder.linkRoot),
-                "the document opened through the link was missed, so the saved file was shown",
-            ).toBe("unsaved local content");
-        });
+    it("uses the unsaved text of a document opened through the link", async () => {
+        expect(
+            await localSideWithDocumentUnder(folder.linkRoot),
+            "the document opened through the link was missed, so the saved file was shown",
+        ).toBe("unsaved local content");
+    });
 
-        it("never takes the text of a document in a different folder with a similar path", async () => {
-            expect(
-                await localSideWithDocumentUnder(folder.decoyRoot),
-                "a document in <root>-copy was taken for the repository's file",
-            ).toBe("local file contents");
-        });
-    },
-);
+    it("never takes the text of a document in a different folder with a similar path", async () => {
+        expect(
+            await localSideWithDocumentUnder(folder.decoyRoot),
+            "a document in <root>-copy was taken for the repository's file",
+        ).toBe("local file contents");
+    });
+
+    // The editable diff edits the document it opens; opened by the real path, it would edit
+    // a second document beside the one the user types in.
+    it("opens the shelved-to-local diff on the document the user opened through the link", async () => {
+        const fsPath = path.join(folder.linkRoot, "src", "a.ts");
+        vscodeMock.workspace.textDocuments = [
+            {
+                isDirty: true,
+                getText: () => "unsaved local content",
+                uri: { scheme: "file", fsPath, toString: () => `file://${fsPath}` },
+            },
+        ] as never;
+        const root = { scheme: "file", path: folder.realRoot, fsPath: folder.realRoot };
+
+        await showShelfDiffFromPanel(
+            { shelfReader: reader(), getWorkspaceRoot: () => root as never },
+            "shelf-1",
+            "change-1",
+            "shelvedToLocal",
+        );
+
+        expect(
+            String(
+                (openEditableDiffMock.mock.calls[0]?.[0] as { fileUri?: unknown } | undefined)
+                    ?.fileUri,
+            ),
+            "the shelf diff opened the real path, a second document beside the user's",
+        ).toBe(`file://${fsPath}`);
+    });
+});

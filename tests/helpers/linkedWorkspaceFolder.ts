@@ -2,29 +2,25 @@ import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { setOpenedFolders } from "../../src/utils/repositoryRoot";
 import { removeScratchDirectories } from "./scratchDirectories";
-
-/**
- * Creating a symlink on Windows needs administrator rights or Developer Mode, which CI runners
- * and most machines do not grant, so suites built on {@link createLinkedWorkspaceFolder} skip
- * there rather than fail for a reason unrelated to what they measure.
- */
-export const LINKS_NEED_ADMIN = process.platform === "win32";
 
 /**
  * One repository folder reached two ways, plus a different folder whose path starts the same.
  *
  * VS Code keeps the spelling a document was opened through, so a workspace folder reached through
- * a link gives its documents link paths, while repository discovery hands the extension the
- * realpath. The decoy is a real folder, not a link, so a lookup that matches it is wrong.
+ * a link gives its documents link paths, while repository discovery hands the extension the real
+ * path and records the opened folder (`setOpenedFolders`), as this helper does too. The decoy is a
+ * real folder, not a link, so a lookup that matches it is wrong.
  */
 export interface LinkedWorkspaceFolder {
-    /** The repository root as discovery reports it: the realpath. */
+    /** The repository root as discovery reports it: the real path. */
     readonly realRoot: string;
-    /** The same folder spelled through a symlink, as VS Code reports its open documents. */
+    /** The same folder spelled through the link, as VS Code reports its open documents. */
     readonly linkRoot: string;
     /** A different real folder named `<root>-copy` holding the same relative files. */
     readonly decoyRoot: string;
+    /** Forgets the opened folder and removes every file. */
     dispose(): Promise<void>;
 }
 
@@ -47,12 +43,18 @@ export async function createLinkedWorkspaceFolder(
             }
         }
         const linkRoot = path.join(base, "linked-repo");
-        await symlink(real, linkRoot, "dir");
+        // A directory junction needs no administrator rights on Windows, unlike a symlink.
+        await symlink(real, linkRoot, process.platform === "win32" ? "junction" : "dir");
+        const realRoot = await realpath(real);
+        setOpenedFolders([[linkRoot, realRoot]]);
         return {
-            realRoot: await realpath(real),
+            realRoot,
             linkRoot,
             decoyRoot: await realpath(decoy),
-            dispose: () => removeScratchDirectories(base),
+            dispose: () => {
+                setOpenedFolders([]);
+                return removeScratchDirectories(base);
+            },
         };
     } catch (error) {
         await removeScratchDirectories(base).catch(() => undefined);
