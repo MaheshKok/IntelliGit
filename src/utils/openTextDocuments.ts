@@ -4,26 +4,28 @@ import { openedSpelling, realSpelling } from "./repositoryRoot";
 
 /**
  * Finds the open document for a file, including one VS Code opened through a workspace folder
- * that is a link. The exact address wins first.
+ * that is a link. One file can be open under several spellings; the one holding unsaved typing is
+ * the one the user works in, so it wins, and with none or both dirty the exact address wins.
  */
 export function findOpenTextDocument(target: vscode.Uri): vscode.TextDocument | undefined {
-    return (
-        vscode.workspace.textDocuments.find(
-            (document) => document.uri.toString() === target.toString(),
-        ) ?? findAliasedOpenTextDocument(target)
+    const exact = vscode.workspace.textDocuments.find(
+        (document) => document.uri.toString() === target.toString(),
     );
+    if (exact?.isDirty) return exact;
+    const aliased = aliasedOpenTextDocuments(target).filter((document) => document !== exact);
+    return aliased.find((document) => document.isDirty) ?? exact ?? aliased[0];
 }
 
 /**
- * Finds an open document whose file is `target` spelled through an opened workspace folder that
- * leads somewhere else: VS Code names a document by the path it was opened through, while
- * repository roots are real paths. Reads no disk, so a file deleted on disk still matches. A file
- * opened through a link that is not a workspace folder is not recognised.
+ * Open documents whose file is `target` spelled through an opened workspace folder that leads
+ * somewhere else: VS Code names a document by the path it was opened through, while repository
+ * roots are real paths. Reads no disk, so a file deleted on disk still matches. A file opened
+ * through a link that is not a workspace folder is not recognised.
  */
-export function findAliasedOpenTextDocument(target: vscode.Uri): vscode.TextDocument | undefined {
-    if (target.scheme !== "file") return undefined;
+function aliasedOpenTextDocuments(target: vscode.Uri): vscode.TextDocument[] {
+    if (target.scheme !== "file") return [];
     const real = fileKey(realSpelling(target.fsPath));
-    return vscode.workspace.textDocuments.find(
+    return vscode.workspace.textDocuments.filter(
         (document) =>
             document.uri.scheme === "file" && fileKey(realSpelling(document.uri.fsPath)) === real,
     );

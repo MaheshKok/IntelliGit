@@ -5,7 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
-import { findAliasedOpenTextDocument } from "../utils/openTextDocuments";
+import { findOpenTextDocument } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
 import type { ProviderLoadResult, SideSpec } from "./unifiedDiffTypes";
@@ -197,10 +197,7 @@ function openDocumentSide(
     file: vscode.Uri,
     maxBytes: number,
 ): RawSide | { readonly status: "over-budget"; readonly size: number } | undefined {
-    const openDocument =
-        vscode.workspace.textDocuments.find(
-            (document) => document.uri.toString() === file.toString(),
-        ) ?? findAliasedOpenTextDocument(file);
+    const openDocument = findOpenTextDocument(file);
     if (openDocument === undefined) return undefined;
     const text = openDocument.getText();
     const size = Buffer.byteLength(text, "utf8");

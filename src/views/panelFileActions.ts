@@ -163,7 +163,7 @@ export async function showDiffFromPanel(
 ): Promise<void> {
     const filePath = assertRepoRelativePath(assertString(pathValue, "path"));
     const workspaceRoot = deps.getWorkspaceRoot();
-    const uri = editorUriFor(vscode.Uri.joinPath(workspaceRoot, filePath));
+    const uri = vscode.Uri.joinPath(workspaceRoot, filePath);
 
     await openEditableDiff(
         {
@@ -173,10 +173,11 @@ export async function showDiffFromPanel(
             right: { kind: "worktree" },
             languageId: "",
             title: vscode.l10n.t("{path} (HEAD ↔ Working Tree)", { path: filePath }),
-            fileUri: uri,
+            fileUri: editorUriFor(uri),
         },
         async (cancellationToken) => {
             if (cancellationToken.isCancellationRequested) return;
+            // VS Code's Git extension finds its change by the real address Git reports.
             await vscode.commands.executeCommand("git.openChange", uri);
         },
         beginEditableDiffSession,
