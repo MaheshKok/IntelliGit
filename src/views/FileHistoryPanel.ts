@@ -85,6 +85,16 @@ function hasFile(entry: HistoryListEntry): entry is FileHistoryEntry {
 }
 
 /** The text of whole lines, as both sides of a range diff are compared. */
+/** One side of a range preview, in the form the shared diff budgets measure. */
+function rangeSide(lines: readonly string[]): {
+    bytes: Uint8Array;
+    lineCount: number;
+    text: string;
+} {
+    const text = joinLines(lines);
+    return { bytes: Buffer.from(text, "utf8"), lineCount: lines.length, text };
+}
+
 function joinLines(lines: readonly string[]): string {
     return lines.length ? `${lines.join("\n")}\n` : "";
 }
@@ -133,6 +143,8 @@ export class FileHistoryPanel {
     private folderComparison: FolderComparison | undefined;
     private loadController: AbortController | undefined;
     private ref = "HEAD";
+    /** The ref of the rows on screen, which a cancelled branch change goes back to. */
+    private shownRef = "HEAD";
     private snapshotRef = "HEAD";
     private limit = HISTORY_PAGE_SIZE;
     private shownLimit = HISTORY_PAGE_SIZE;
@@ -322,7 +334,10 @@ export class FileHistoryPanel {
                           .split("\n")
                           .filter(Boolean);
             if (generation !== this.generation || this.closed) return;
+            // A Cancel during the reads that take no signal still wins over their page.
+            controller.signal.throwIfAborted();
             this.snapshotRef = snapshot;
+            this.shownRef = this.ref;
             this.entries = result.entries;
             this.patches = result.patches ?? new Map<string, string>();
             this.folderComparison = undefined;
@@ -352,8 +367,9 @@ export class FileHistoryPanel {
         } catch (error) {
             if (generation !== this.generation) return;
             if (controller.signal.aborted) {
-                // A cancelled "Load more" keeps the rows already shown and can be retried.
+                // A cancelled "Load more" or branch change keeps the rows shown and can be retried.
                 this.limit = this.shownLimit;
+                this.ref = this.shownRef;
                 await this.post({
                     type: "historyError",
                     message: vscode.l10n.t("History search cancelled."),
@@ -401,11 +417,21 @@ export class FileHistoryPanel {
         const files = selected.filter(hasFile);
         if (files.length !== selected.length) return;
         if (this.options.kind === "selection" && !message.local) {
-            const data = this.rangePreview(
-                message,
-                files[0],
-                files.length > 1 ? files[files.length - 1] : undefined,
-            );
+            let data: DiffViewerData | undefined;
+            try {
+                data = this.rangePreview(
+                    message,
+                    files[0],
+                    files.length > 1 ? files[files.length - 1] : undefined,
+                );
+            } catch (error) {
+                await this.post({
+                    type: "historyDiff",
+                    requestId: message.requestId,
+                    error: getErrorMessage(error),
+                });
+                return;
+            }
             if (data) {
                 ++this.previewGeneration;
                 await this.post({ type: "historyDiff", requestId: message.requestId, data });
@@ -439,6 +465,10 @@ export class FileHistoryPanel {
             leftLines = olderChange.after;
             leftLabel = rangeLabel(older.hash, older.pathAtRevision, olderChange.newRange);
         }
+        const left = rangeSide(leftLines);
+        const right = rangeSide(newerChange.after);
+        if (exceedsDiffBudget(left, right))
+            throw new Error(vscode.l10n.t("This file exceeds the diff viewer size limit."));
         const ignoreWhitespace = message.ignoreWhitespace === true;
         return {
             path: newer.pathAtRevision,
@@ -451,9 +481,7 @@ export class FileHistoryPanel {
             ]),
             leftLabel,
             rightLabel: rangeLabel(newer.hash, newer.pathAtRevision, newerChange.newRange),
-            ...computeDiffSegments(joinLines(leftLines), joinLines(newerChange.after), {
-                ignoreWhitespace,
-            }),
+            ...computeDiffSegments(left.text, right.text, { ignoreWhitespace }),
             ignoreWhitespace,
         };
     }
@@ -545,7 +573,10 @@ export class FileHistoryPanel {
             selected.length > 1 ? selected[selected.length - 1].hash : null,
             message.local === true,
         ]);
-        const cached = this.folderComparison?.selection === key ? this.folderComparison : undefined;
+        // A new comparison with the working tree reads it again; switching files reuses the list.
+        const reuse = message.file !== undefined || message.local !== true;
+        const cached =
+            reuse && this.folderComparison?.selection === key ? this.folderComparison : undefined;
         if (!cached && message.file !== undefined) return;
         let comparison: FolderComparison | undefined;
         try {

@@ -200,6 +200,32 @@ describe("standalone file history", () => {
         });
     });
 
+    it("goes back to the shown branch when a branch change is cancelled", async () => {
+        mocks.history.mockResolvedValue({ entries: [entry], hasMore: true });
+        const panel = await openLoaded(options);
+        let finish!: () => void;
+        mocks.history.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = () => resolve({ entries: [entry], hasMore: false });
+                }),
+        );
+        const change = panel.receive({ type: "historyRefresh", ref: "topic" });
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        await panel.receive({ type: "historyCancel" });
+        finish();
+        await change;
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyError",
+            message: "History search cancelled.",
+        });
+        await panel.receive({ type: "historyMore" });
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyState",
+            state: { ref: "HEAD" },
+        });
+    });
+
     it("never sends a preview that finished after the panel closed", async () => {
         let resolveSide!: (value: unknown) => void;
         mocks.history.mockResolvedValue({ entries: [entry], hasMore: false });
@@ -382,6 +408,53 @@ describe("selection history window", () => {
         expect(panel.messages.at(-1)).toMatchObject({ type: "historyDiff", requestId: 2 });
     });
 
+    it("refuses a range preview over the diff viewer's size limit", async () => {
+        const added = Array.from({ length: 6000 }, (_, index) => `+${index}`).join("\n");
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map([[entry.hash, `@@ -0,0 +1,6000 @@\n${added}\n`]]),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 3 });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyDiff",
+            requestId: 3,
+            error: "This file exceeds the diff viewer size limit.",
+        });
+        expect(mocks.load).not.toHaveBeenCalled();
+    });
+
+    it("drops a page whose reads finished after Cancel", async () => {
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: true,
+            patches: new Map(),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        let finish!: () => void;
+        mocks.lineHistory.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    // Ref decoration takes no signal, so the read completes anyway.
+                    finish = () =>
+                        resolve({ entries: [entry, entry], hasMore: false, patches: new Map() });
+                }),
+        );
+        const more = panel.receive({ type: "historyMore" });
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        await panel.receive({ type: "historyCancel" });
+        finish();
+        await more;
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyError",
+            message: "History search cancelled.",
+        });
+        expect(panel.messages.filter((m: any) => m.type === "historyState")).toHaveLength(1);
+    });
+
     it("cancels a slow page, keeps the rows shown, and retries from the shown limit", async () => {
         mocks.lineHistory.mockResolvedValue({
             entries: [entry],
@@ -528,6 +601,15 @@ describe("folder history window", () => {
             base: entry.hash,
             target: undefined,
         });
+
+        // Asking again compares with the working tree as it is now, not the list read before.
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 5,
+            local: true,
+        });
+        expect(mocks.folderChanges).toHaveBeenCalledTimes(3);
     });
 
     it("reports a comparison without files under the folder", async () => {
