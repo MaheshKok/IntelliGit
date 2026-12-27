@@ -549,21 +549,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                             this.postPendingChecksTab();
                         }
                         break;
-                    case "selectCommit": {
-                        // A click on rows another repository is replacing: nothing to tell (#605).
-                        if (msg.repositoryRoot !== this.rowsRepoKey()) break;
-                        const { hash, selection } = readSelectCommitRequest(msg);
-                        if (selection) {
-                            this._onCommitChangesRequested.fire({
-                                kind: "selection",
-                                hash,
-                                hashes: selection,
-                            });
-                        } else {
-                            this._onCommitSelected.fire(hash);
-                        }
+                    case "selectCommit":
+                        this.handleSelectCommit(msg);
                         break;
-                    }
                     case "compareVersions":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         this._onCommitChangesRequested.fire(readCompareVersionsRequest(msg));
@@ -1416,6 +1404,17 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             throw new Error("Unsupported commit check URL.");
         }
         await vscode.env.openExternal(uri);
+    }
+
+    /** Answers a commit click; one on rows another repository is replacing tells nothing (#605). */
+    private handleSelectCommit(msg: Record<string, unknown>): void {
+        if (msg.repositoryRoot !== this.rowsRepoKey()) return;
+        const { hash, selection } = readSelectCommitRequest(msg);
+        if (selection) {
+            this._onCommitChangesRequested.fire({ kind: "selection", hash, hashes: selection });
+        } else {
+            this._onCommitSelected.fire(hash);
+        }
     }
 
     /**
