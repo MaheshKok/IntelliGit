@@ -301,6 +301,10 @@ export function readOpenCommitFileDiffRequest(
     };
 }
 
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Validates a line-count request: the two listed sides and a bounded batch of listed files. */
 export function readCommitFileStatsRequest(msg: Readonly<Record<string, unknown>>): {
     from: string;
