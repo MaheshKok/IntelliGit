@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
 
+## [0.44.18] - 2026-12-27
+
+### Fixed
+
+- When "Complete Without Commit" or "Discard Targeted Changes" has done its work, IntelliGit now says so, even if a lock file could not be removed afterwards, for example because another program holds it on Windows. Before, it said that the operation "requires review", and you looked for a problem that was not there. If the work itself fails, you still see the real reason, not the lock file. The next step tries to remove the lock file again.
+
 ## [0.44.17] - 2026-12-27
 
 ### Fixed
