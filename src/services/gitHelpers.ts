@@ -481,11 +481,22 @@ export async function checkoutBranch(
 
     // `checkout --track` stages the branch's files before Git finds that it cannot track the ref,
     // and leaves them staged. `branch --track` gives Git's verdict without touching HEAD, the
-    // index or the files, so it runs first on a branch name only this call uses.
+    // index or the files, so it runs first on a branch name only this call uses. Submodules are
+    // left out: `--no-recurse-submodules` still makes the branch in them, these settings do not.
     await executor.runWithinMutationGate(async (run) => {
         const probe = `intelligit-track-probe-${randomUUID()}`;
         try {
-            await run(["branch", "--track", "--", probe, branchRevision(branch)]);
+            await run([
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "submodule.propagateBranches=false",
+                "branch",
+                "--track",
+                "--",
+                probe,
+                branchRevision(branch),
+            ]);
         } finally {
             await removeTrackingProbe(run, probe);
         }

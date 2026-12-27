@@ -252,7 +252,7 @@ describe("checkoutBranch", () => {
 
     it("reports Git's refusal to track, not the error of removing the probe branch", async () => {
         const run = vi.fn(async (args: string[]) => {
-            if (args[0] === "branch") throw new Error("not tracking: ambiguous information");
+            if (args.includes("branch")) throw new Error("not tracking: ambiguous information");
             if (args[0] === "rev-parse") return "abc1234\n";
             if (args[0] === "update-ref") throw new Error("cleanup failed");
             return "";
