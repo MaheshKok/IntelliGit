@@ -9,6 +9,11 @@ import {
 const vscodeMock = vi.hoisted(() => ({
     commands: { executeCommand: vi.fn(async () => undefined) },
     Uri: {
+        file: vi.fn((fsPath: string) => ({
+            scheme: "file",
+            fsPath,
+            toString: () => `file://${fsPath}`,
+        })),
         joinPath: vi.fn(
             (root: { scheme?: string; path?: string; fsPath?: string }, path: string) => ({
                 root,

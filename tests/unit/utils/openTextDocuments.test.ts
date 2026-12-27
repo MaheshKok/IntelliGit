@@ -71,7 +71,10 @@ describe("one file open under two spellings", () => {
         const exact = open("C:\\Repo\\a.ts", "file", true);
         open("d:\\Linked\\a.ts", "file", true);
 
-        expect(findOpenTextDocument(target("C:\\Repo\\a.ts"))).toBe(exact);
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\a.ts")),
+            "the exact address lost to another spelling though both hold unsaved typing",
+        ).toBe(exact);
     });
 });
 
