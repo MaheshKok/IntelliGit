@@ -395,13 +395,37 @@ describe("diffService", () => {
             maxOutputBytes: 64,
             env: { LC_ALL: "C" },
         });
-        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(1, "src/old.ts", from);
+        // The rename's source is a name Git listed, read as one.
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(1, "src/old.ts", from, {
+            listedName: true,
+        });
         expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(2, "src/new.ts", to);
         expect(mocks.executeCommand).toHaveBeenCalledWith(
             "vscode.diff",
             expect.any(mocks.FakeUri),
             expect.any(mocks.FakeUri),
             "src/new.ts (11111111 ↔ 22222222)",
+        );
+    });
+
+    it("opens a rename whose source name holds a line break, as Git listed it", async () => {
+        const gitOps = makeGitOps();
+        const from = "1".repeat(64);
+        const to = "2".repeat(64);
+
+        await openCommitFileDiff(to, "new.txt", "/repo", gitOps, makeExecutor(), {
+            fromHash: from,
+            oldPath: "old\nname.txt",
+        });
+
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(1, "old\nname.txt", from, {
+            listedName: true,
+        });
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "new.txt (11111111 ↔ 22222222)",
         );
     });
 

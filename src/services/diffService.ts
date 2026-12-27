@@ -1018,7 +1018,9 @@ export async function openCommitFileDiff(
         throw new Error("Invalid commit hash received for file diff action.");
     }
     const safePath = assertRepoRelativePath(filePath);
-    const oldPath = sides.oldPath === undefined ? undefined : assertRepoRelativePath(sides.oldPath);
+    // A rename's source is a name Git listed, which may hold any byte but NUL.
+    const oldPath =
+        sides.oldPath === undefined ? undefined : assertListedRepoRelativePath(sides.oldPath);
     const parent = await resolveCommitFileDiffParent(validatedHash, sides, executor);
     if (!parent) return;
     const { ref: parentRef, displayHash: parentDisplayHash } = parent;
@@ -1044,7 +1046,12 @@ export async function openCommitFileDiff(
         async (cancellationToken) => {
             let leftContent: string;
             try {
-                leftContent = await gitOps.getFileContentAtRef(leftPath, parentRef);
+                leftContent =
+                    oldPath === undefined
+                        ? await gitOps.getFileContentAtRef(leftPath, parentRef)
+                        : await gitOps.getFileContentAtRef(oldPath, parentRef, {
+                              listedName: true,
+                          });
             } catch {
                 leftContent = "";
             }

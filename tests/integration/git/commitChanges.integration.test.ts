@@ -134,6 +134,18 @@ describe("a merge commit's changes", () => {
             repo.ops.getCommitChanges({ kind: "parent", hash: hash("merge topic"), parent: 3 }),
         ).rejects.toThrow("has no parent 3");
     });
+
+    it("stops the first parent's read too once its signal is stopped", async () => {
+        const stopped = new AbortController();
+        stopped.abort();
+        await expect(
+            repo.ops.getCommitChanges(
+                { kind: "parent", hash: hash("merge topic"), parent: 1 },
+                undefined,
+                stopped.signal,
+            ),
+        ).rejects.toThrow();
+    });
 });
 
 describe("Compare Versions", () => {

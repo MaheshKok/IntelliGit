@@ -208,9 +208,6 @@ export function assertShelfName(value: unknown, field: string): string {
     return name;
 }
 
-/** The highest parent number a merge-parent request may name; Git's octopus merges stay far below. */
-const MAX_PARENT_NUMBER = 64;
-
 /** Validates a commit a webview names: a full SHA-1 or SHA-256 ID, or an abbreviation of 7+ digits. */
 function assertCommitId(value: unknown, field: string): string {
     const id = assertString(value, field).trim();
@@ -218,14 +215,9 @@ function assertCommitId(value: unknown, field: string): string {
     return id;
 }
 
-/** Validates a 1-based parent number of a merge commit. */
+/** Validates a 1-based parent number of a merge commit; Git checks that the parent exists. */
 function assertParentNumber(value: unknown, field: string): number {
-    if (
-        typeof value !== "number" ||
-        !Number.isSafeInteger(value) ||
-        value < 1 ||
-        value > MAX_PARENT_NUMBER
-    ) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
         throw new Error(`Invalid parent number for '${field}'.`);
     }
     return value;
@@ -292,7 +284,7 @@ export function readOpenCommitFileDiffRequest(
         commitHash,
         filePath,
         ...(msg.oldPath !== undefined && {
-            oldPath: assertRepoRelativePath(assertString(msg.oldPath, "oldPath")),
+            oldPath: assertListedRepoRelativePath(assertString(msg.oldPath, "oldPath")),
         }),
         ...(msg.parentNumber !== undefined && {
             parentNumber: assertParentNumber(msg.parentNumber, "parentNumber"),

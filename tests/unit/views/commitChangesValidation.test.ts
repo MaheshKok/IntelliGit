@@ -46,7 +46,11 @@ describe("merge parent requests", () => {
             hash: SHA1,
             parent: 2,
         });
-        for (const parent of [0, -1, 1.5, "2", 65, Number.NaN]) {
+        // An octopus merge can have more parents than any fixed cap; Git checks that one exists.
+        expect(readSelectCommitParentRequest({ hash: SHA1, parent: 65 })).toMatchObject({
+            parent: 65,
+        });
+        for (const parent of [0, -1, 1.5, "2", Number.NaN]) {
             expect(() => readSelectCommitParentRequest({ hash: SHA1, parent })).toThrow(
                 "Invalid parent number",
             );
