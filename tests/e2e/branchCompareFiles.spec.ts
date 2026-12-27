@@ -88,6 +88,10 @@ test("Compare with Current lists the changed files, swaps them and opens a file'
         await page.waitForLoadState("domcontentloaded");
         await dismissFirstRunDialogs(page);
         await waitForE2eChannelReady(fixtureWorkspace.channelDir);
+        // The window CI runs in, where the side bars leave the IntelliGit tab little width.
+        const hostWindow = await app.browserWindow(page);
+        await hostWindow.evaluate((browserWindow) => browserWindow.setContentSize(1280, 900));
+        await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280);
         const workbench = new Workbench(page);
         await workbench.runCommand("IntelliGit: Show Git Log");
         const view = new IntelliGitView(page);
@@ -126,10 +130,16 @@ test("Compare with Current lists the changed files, swaps them and opens a file'
             graph.getByTestId("commit-list-viewport").getByText("Feature changes"),
         ).toBeVisible();
 
-        // The IntelliGit tab has its own comparison with the same Files view.
+        // The IntelliGit tab has its own comparison with the same Files view. It drops its branch
+        // column below about 668 px, so the side bars (Explorer, Chat) give the editor the width.
+        for (const name of [/^Toggle Primary Side Bar/, /^Toggle Secondary Side Bar/]) {
+            const toggle = page.getByRole("button", { name });
+            if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
+        }
         await workbench.runCommand("IntelliGit: Undock...");
         await page.getByRole("option", { name: /^Undock in Editor Tab/ }).click();
         const undocked = await view.revealUndocked();
+        await expect(undocked.getByTestId("undocked-branch-section")).toBeVisible();
         await compareWithMain(undocked);
         await expectFeatureFiles(undocked);
     } finally {
