@@ -1,3 +1,4 @@
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../src/services/updateStrategy", () => ({
@@ -1416,6 +1417,187 @@ describe("registerRepositoryCommands", () => {
         await mocks.commands.get("intelligit.checkout")?.(item);
 
         expect(mocks.branchHandlers.get("intelligit.checkout")).toHaveBeenCalledWith(item);
+    });
+
+    // #548: a branch command looks Git up before its mutation queues, so a slow look-up for the
+    // first click let the second click's checkout run first and the first one run last.
+    describe("click order per repository (#548)", () => {
+        const repoA = path.resolve("repo-a");
+        const repoB = path.resolve("repo-b");
+        const branches = [
+            { name: "main", isCurrent: true, isRemote: false },
+            { name: "a", isCurrent: false, isRemote: false },
+            { name: "b", isCurrent: false, isRemote: false },
+        ];
+        type Wait = () => Promise<void>;
+        type Waits = Record<string, Wait[]>;
+        const gate = () => {
+            let open!: () => void;
+            const promise = new Promise<void>((resolve) => {
+                open = resolve;
+            });
+            return { wait: () => promise, open };
+        };
+        // Every chain a fast click runs is microtasks only, so one timer turn lets it finish.
+        const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+        /** The n-th branch look-up or operation probe of each root waits on that root's n-th wait. */
+        const setUp = (options: { lookups?: Waits; fences?: Waits; handlers?: Waits }) => {
+            const gitOps = makeGitOps();
+            const deps = makeDeps(gitOps);
+            deps.isKnownRepositoryRoot = () => true;
+            const scopedByRoot = new Map<string, GitOps>();
+            vi.mocked(gitOps.deriveFor).mockImplementation((root: string) => {
+                const known = scopedByRoot.get(root);
+                if (known) return known;
+                const scoped = makeGitOps();
+                let lookup = 0;
+                let fence = 0;
+                scoped.getActiveOperation = vi.fn(async () => {
+                    await options.fences?.[root]?.[fence++]?.();
+                    return "none" as const;
+                });
+                scoped.getBranches = vi.fn(async () => {
+                    await options.lookups?.[root]?.[lookup++]?.();
+                    return branches;
+                }) as never;
+                scopedByRoot.set(root, scoped);
+                return scoped;
+            });
+            const started: string[] = [];
+            const finished: string[] = [];
+            mocks.createBranchCommands.mockImplementation(() =>
+                BRANCH_COMMAND_IDS.map((id) => ({
+                    id,
+                    handler: vi.fn(async (item: { branch?: Branch & { seenHash?: string } }) => {
+                        const label = [item.branch?.name, item.branch?.seenHash]
+                            .filter(Boolean)
+                            .join("#");
+                        started.push(label);
+                        await options.handlers?.[label]?.[0]?.();
+                        finished.push(label);
+                    }),
+                })),
+            );
+            registerRepositoryCommands(deps);
+            const checkout = (
+                branch: string,
+                scope: { repositoryRoot?: string },
+                seenHash?: string,
+            ) =>
+                mocks.commands.get("intelligit.checkout")?.({
+                    ...scope,
+                    branch: { name: branch, ...(seenHash ? { seenHash } : {}) },
+                }) as Promise<void>;
+            return { checkout, started, finished };
+        };
+
+        it.each([
+            ["after", ["b", "a"] as const],
+            ["before", ["a", "b"] as const],
+        ])("ends on B when A's branch look-up resolves %s B's", async (_when, openOrder) => {
+            const lookupA = gate();
+            const lookupB = gate();
+            const opens = { a: lookupA.open, b: lookupB.open };
+            const { checkout, started } = setUp({
+                lookups: { [repoA]: [lookupA.wait, lookupB.wait] },
+            });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            opens[openOrder[0]]();
+            await settle();
+            opens[openOrder[1]]();
+            await Promise.all([clickA, clickB]);
+
+            expect(started, "checkouts must run in click order").toEqual(["a", "b"]);
+        });
+
+        it("starts B's checkout only after A's checkout has finished", async () => {
+            const handlerA = gate();
+            const { checkout, started, finished } = setUp({ handlers: { a: [handlerA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must wait while A's checkout is still running").toEqual(["a"]);
+            handlerA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(finished).toEqual(["a", "b"]);
+        });
+
+        it("runs a double click on one branch twice, in click order", async () => {
+            const first = gate();
+            const second = gate();
+            const { checkout, started } = setUp({
+                lookups: { [repoA]: [first.wait, second.wait] },
+            });
+
+            const clickOne = checkout("a", { repositoryRoot: repoA }, "click-1");
+            const clickTwo = checkout("a", { repositoryRoot: repoA }, "click-2");
+            second.open();
+            await settle();
+            first.open();
+            await Promise.all([clickOne, clickTwo]);
+
+            expect(started, "neither click may be swallowed or reordered").toEqual([
+                "a#click-1",
+                "a#click-2",
+            ]);
+        });
+
+        it("keeps click order for a checkout that names no repository", async () => {
+            const fenceA = gate();
+            const fenceB = gate();
+            // makeDeps' active repository, passed to deriveFor exactly as getRepoRoot returns it.
+            const activeRoot = makeDeps(makeGitOps()).getRepoRoot();
+            const { checkout, started } = setUp({
+                fences: { [activeRoot]: [fenceA.wait, fenceB.wait] },
+            });
+
+            const clickA = checkout("a", {});
+            const clickB = checkout("b", {});
+            fenceB.open();
+            await settle();
+            fenceA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started, "checkouts must run in click order").toEqual(["a", "b"]);
+        });
+
+        it("does not hold one repository's checkout behind another repository's slow look-up", async () => {
+            const lookupA = gate();
+            const { checkout, started } = setUp({ lookups: { [repoA]: [lookupA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoB });
+            await settle();
+            expect(started, "repository B must not wait for repository A").toEqual(["b"]);
+            lookupA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started).toEqual(["b", "a"]);
+        });
+
+        it("still runs B and reports A's error when A's look-up fails", async () => {
+            const lookupA = gate();
+            const failingLookupA = () =>
+                lookupA.wait().then(() => {
+                    throw new Error("A look-up failed");
+                });
+            const { checkout, started } = setUp({ lookups: { [repoA]: [failingLookupA] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const rejectedA = expect(clickA).rejects.toThrow("A look-up failed");
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            lookupA.open();
+            await rejectedA;
+            await clickB;
+
+            expect(started, "A's failure must not swallow B").toEqual(["b"]);
+        });
     });
 
     it("publishes the current branch even when the working tree is dirty", async () => {
