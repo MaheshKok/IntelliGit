@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
     isInsideRepositoryRoot,
+    openedSpelling,
     realSpelling,
     setOpenedFolders,
 } from "../../../src/utils/repositoryRoot";
@@ -78,5 +79,39 @@ describe("realSpelling", () => {
         expect(realSpelling(file)).toBe(path.resolve("/swap/new/a.ts"));
         setOpenedFolders([[path.resolve("/swap/other"), path.resolve("/swap/new")]]);
         expect(realSpelling(file)).toBe(file);
+    });
+});
+
+describe("openedSpelling", () => {
+    it.each([
+        ["Windows, other case", "s:\\two", "D:\\Work", "d:\\work\\src\\A.ts", "s:\\two\\src\\A.ts"],
+        [
+            "Windows, a mapped share",
+            "y:\\",
+            "\\\\server\\share",
+            "\\\\Server\\share\\a.ts",
+            "y:\\a.ts",
+        ],
+    ])("%s", (_name, folder, realPath, file, expected) => {
+        setOpenedFolders([[folder, realPath]]);
+        expect(openedSpelling(file)).toBe(expected);
+    });
+
+    it("leaves a real path no opened folder leads to", () => {
+        setOpenedFolders([[path.resolve("/w/opened"), path.resolve("/far/real")]]);
+        const sibling = path.resolve("/far/real-2/a.ts");
+        expect(openedSpelling(sibling)).toBe(sibling);
+    });
+
+    it("takes the opened folder leading deepest, and the first one opened on a tie", () => {
+        setOpenedFolders([
+            [path.resolve("/open/top"), path.resolve("/real")],
+            [path.resolve("/open/first"), path.resolve("/real/inner")],
+            [path.resolve("/open/second"), path.resolve("/real/inner")],
+        ]);
+        expect(openedSpelling(path.resolve("/real/inner/a.ts"))).toBe(
+            path.resolve("/open/first/a.ts"),
+        );
+        expect(openedSpelling(path.resolve("/real/b.ts"))).toBe(path.resolve("/open/top/b.ts"));
     });
 });
