@@ -282,15 +282,18 @@ export async function readRevisionFileStats(
         read(renamed, "-M"),
         read(plain, "--no-renames"),
     ]);
-    const counts = new Map(
-        [...renameCounts, ...plainCounts].map((record) => [record.path, record]),
-    );
-    return files.map((file) => ({
-        path: file.path,
-        additions: counts.get(file.path)?.additions ?? 0,
-        deletions: counts.get(file.path)?.deletions ?? 0,
-        statsState: "ready",
-    }));
+    // Apart, so a deleted file that became a folder cannot take a renamed file's counts there.
+    const byRename = new Map(renameCounts.map((record) => [record.path, record]));
+    const byPath = new Map(plainCounts.map((record) => [record.path, record]));
+    return files.map((file) => {
+        const counts = (file.oldPath === undefined ? byPath : byRename).get(file.path);
+        return {
+            path: file.path,
+            additions: counts?.additions ?? 0,
+            deletions: counts?.deletions ?? 0,
+            statsState: "ready",
+        };
+    });
 }
 
 function assertCommitId(value: string): void {

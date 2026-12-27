@@ -135,6 +135,24 @@ describe("readRevisionFileStats", () => {
         expect(plain.slice(-2)).toEqual(["--", "mode-only.sh"]);
     });
 
+    it("keeps a renamed file's counts when a deleted path became its folder", async () => {
+        const git = executor((args) => ({
+            stdout: args.includes("-M")
+                ? "1\t0\t\0old.ts\0a/b.ts\0"
+                : // The plain read of "a" also lists what is under the folder "a" now.
+                  "0\t3\ta\0" + "5\t0\ta/b.ts\0",
+        }));
+        await expect(
+            readRevisionFileStats(git, A, B, [
+                { path: "a/b.ts", oldPath: "old.ts" },
+                { path: "a" },
+            ]),
+        ).resolves.toEqual([
+            { path: "a/b.ts", additions: 1, deletions: 0, statsState: "ready" },
+            { path: "a", additions: 0, deletions: 3, statsState: "ready" },
+        ]);
+    });
+
     it("refuses an oversized batch or path budget before running Git", async () => {
         const git = executor(() => ({ stdout: "" }));
         const files = Array.from({ length: MAX_FILE_STATS_PATHS + 1 }, (_, i) => ({
