@@ -16,7 +16,11 @@ import { CompareBanner } from "./commit-list/CompareBanner";
 import type { CommitCompareView } from "../protocol/commitCompare";
 import type { CommitLogFilters } from "../protocol/logFilters";
 import { LogFilterBar } from "./commit-list/LogFilterBar";
-import { graphStubParents, listIsFiltered } from "./commit-list/logFilterModel";
+import {
+    graphStubParents,
+    isAppliedSearchText,
+    listIsFiltered,
+} from "./commit-list/logFilterModel";
 import type { CommitSelectionModifiers } from "./commit-list/CommitRow";
 import {
     ColumnResizeHandle,
@@ -45,6 +49,7 @@ import {
     FILTER_INPUT_CLASS_CSS,
     FILTER_INPUT_STYLE,
     FILTER_INPUT_WRAP_STYLE,
+    LOG_FILTER_SEARCH_WRAP_STYLE,
     headerRowStyle,
     LOG_FILTER_LABELS_MIN_LIST_WIDTH,
     LIST_BODY_STYLE,
@@ -81,6 +86,19 @@ function canCherryPickListedRows(
 ): boolean {
     if (compare) return compare.direction === "selected";
     return canCherryPickFromBranchScope(selectedBranch, currentBranchName);
+}
+
+/**
+ * The search text the rows follow. A draft too short to search is not sent to the host, which
+ * keeps listing the rows for the text applied before it.
+ */
+function useAppliedSearchText(filterText: string): string {
+    const [applied, setApplied] = useState(filterText);
+    const appliesNow = isAppliedSearchText(filterText);
+    useEffect(() => {
+        if (appliesNow) setApplied(filterText);
+    }, [appliesNow, filterText]);
+    return appliesNow ? filterText : applied;
 }
 
 /**
@@ -137,6 +155,17 @@ function LogFilters({
             onPickPaths={onPickPaths}
         />
     );
+}
+
+/** The search field's box, which yields further where the filter buttons stand beside it. */
+function searchWrapStyle(
+    filters: CommitLogFilters | undefined,
+    onChange: ((filters: CommitLogFilters) => void) | undefined,
+    onPickPaths: (() => void) | undefined,
+): React.CSSProperties {
+    return filters && onChange && onPickPaths
+        ? LOG_FILTER_SEARCH_WRAP_STYLE
+        : FILTER_INPUT_WRAP_STYLE;
 }
 
 /**
@@ -348,9 +377,10 @@ export function CommitList({
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
+    const appliedSearchText = useAppliedSearchText(filterText);
     const stubParents = useGraphStubParents(
         commits,
-        listIsFiltered(filterText, logFilters),
+        listIsFiltered(appliedSearchText, logFilters),
         compare,
     );
     const graphRows = useMemo(
@@ -797,7 +827,7 @@ export function CommitList({
                 <div style={FILTER_BAR_STYLE}>
                     <style>{FILTER_INPUT_CLASS_CSS}</style>
                     <SearchIcon size={16} style={FILTER_ICON_STYLE} />
-                    <div style={FILTER_INPUT_WRAP_STYLE}>
+                    <div style={searchWrapStyle(logFilters, onLogFiltersChange, onPickLogPaths)}>
                         <input
                             type="text"
                             className={FILTER_INPUT_CLASS}

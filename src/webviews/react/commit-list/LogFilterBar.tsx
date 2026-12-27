@@ -33,7 +33,7 @@ import {
     LOG_FILTER_CHIP_CLASS,
     LOG_FILTER_CLEAR_STYLE,
     LOG_FILTER_CSS,
-    LOG_FILTER_GROUP_STYLE,
+    logFilterGroupStyle,
     LOG_FILTER_LABEL_STYLE,
     logFilterChipStyle,
 } from "./styles";
@@ -149,15 +149,13 @@ function LogFilterChip({
 
 function authorItems(state: LogAuthorsState, filters: CommitLogFilters): MenuItem[] {
     const listed = state.status === "loaded" ? state.authors : [];
-    // Names typed by hand that the recent authors do not cover stay in view, ticked.
-    const typed = filters.authors.filter(
-        (value) => !listed.some((author) => namesAuthor(value, author)),
+    // Names typed by hand that the recent authors do not cover stay in view, ticked. Each keeps
+    // its index in the filter, which is what choosing it reads back.
+    const items: MenuItem[] = filters.authors.flatMap((value, index) =>
+        listed.some((author) => namesAuthor(value, author))
+            ? []
+            : [{ label: value, action: `typed:${index}`, icon: CHECK }],
     );
-    const items: MenuItem[] = typed.map((value, index) => ({
-        label: value,
-        action: `typed:${index}`,
-        icon: CHECK,
-    }));
     items.push(
         ...listed.map((author: LogAuthor, index) => ({
             label: authorFilterValue(author),
@@ -378,7 +376,13 @@ export function LogFilterBar({
     );
 
     return (
-        <div role="group" aria-label={t("commit.filter.group")} style={LOG_FILTER_GROUP_STYLE}>
+        <div
+            role="group"
+            aria-label={t("commit.filter.group")}
+            style={logFilterGroupStyle(
+                FILTER_KINDS.map((kind) => chipValue(kind, filters) !== null),
+            )}
+        >
             <style>{LOG_FILTER_CSS}</style>
             {FILTER_KINDS.map((kind) => (
                 <LogFilterChip

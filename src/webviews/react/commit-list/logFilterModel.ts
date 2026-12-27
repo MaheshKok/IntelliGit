@@ -44,20 +44,49 @@ export function userFilterValues(filters: CommitLogFilters): string[] {
     return [...(filters.me ? [t("commit.filter.user.me")] : []), ...filters.authors];
 }
 
+/** A name with a comma or a quote is quoted, CSV style, so that reading it back keeps it whole. */
+function quoteUserEntry(value: string): string {
+    return /[",]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
 /** The User filter as its text field holds it: names or emails separated by commas. */
 export function formatUserFilterInput(filters: CommitLogFilters): string {
-    return userFilterValues(filters).join(", ");
+    return userFilterValues(filters).map(quoteUserEntry).join(", ");
+}
+
+/** Splits the User filter's text at the commas outside double quotes, unquoting the entries. */
+function splitUserEntries(text: string): string[] {
+    const entries: string[] = [];
+    let entry = "";
+    let quoted = false;
+    for (let index = 0; index < text.length; index++) {
+        const char = text[index];
+        if (char === '"' && quoted && text[index + 1] === '"') {
+            entry += '"';
+            index++;
+        } else if (char === '"') {
+            quoted = !quoted;
+        } else if (char === "," && !quoted) {
+            entries.push(entry);
+            entry = "";
+        } else {
+            entry += char;
+        }
+    }
+    entries.push(entry);
+    return entries;
 }
 
 /**
  * Reads the User filter's text field: comma-separated names or emails, where "me" (or this
- * locale's word for it) stands for the user. Blank entries and repeats are dropped.
+ * locale's word for it) stands for the user and a name with a comma is in double quotes. Blank
+ * entries and repeats are dropped.
  */
 export function parseUserFilterInput(text: string): { authors: string[]; me: boolean } {
     const authors: string[] = [];
     let me = false;
     const seen = new Set<string>();
-    for (const entry of text.split(",")) {
+    for (const entry of splitUserEntries(text)) {
         const value = entry.trim();
         if (!value) continue;
         if (isMeEntry(value)) {

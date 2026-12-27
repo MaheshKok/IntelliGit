@@ -33,6 +33,7 @@ function Harness({
     selectedHash,
     ciRepoKey,
     onShowRebaseDialog,
+    pagination,
 }: {
     dispatch: React.Dispatch<CommitGraphPanelAction>;
     postMessage: (message: unknown) => void;
@@ -44,8 +45,10 @@ function Harness({
         branch: string;
         hasPushed: boolean;
     }) => void;
+    pagination?: React.MutableRefObject<boolean>;
 }): React.ReactElement | null {
-    const loadingMore = useRef(false);
+    const ownLoadingMore = useRef(false);
+    const loadingMore = pagination ?? ownLoadingMore;
     // Stable across re-renders: `vscode` is an effect dependency, so a fresh object literal here
     // would tear down and re-subscribe the message listener on every render and mask whether the
     // hook itself keeps a fixed subscription lifetime.
@@ -137,6 +140,37 @@ describe("useCommitGraphMessages", () => {
             });
             post({ type: "logFilters", filters });
             expect(dispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("treats a failed read after new filters as a first page, not as more of the old list", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        const pagination = { current: true };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness
+                        dispatch={dispatch}
+                        postMessage={vi.fn()}
+                        selectedHash={null}
+                        pagination={pagination}
+                    />,
+                );
+            });
+            post({
+                type: "logFilters",
+                filters: { authors: [], me: false, date: null, paths: ["src"] },
+            });
+            post({ type: "loadError", message: "boom" });
+            expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: true });
         } finally {
             await act(async () => {
                 root.unmount();

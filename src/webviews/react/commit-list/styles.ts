@@ -240,16 +240,39 @@ export const BRANCH_SCOPE_STYLE: CSSProperties = {
     minWidth: 0,
 };
 
-/** The User, Date and Paths filter buttons, kept together after the search field. */
-export const LOG_FILTER_GROUP_STYLE: CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    gap: 2,
-    // Shrinks with the branch-scope label once the search field is at its floor; each button's
-    // text yields to its own ellipsis, and no button shrinks past its icon.
-    flex: "0 1 auto",
-    minWidth: 0,
+/**
+ * With the filter buttons beside it, the search field yields down to this, so that the buttons
+ * keep their icons in the narrowest pane instead of running over the branch-scope label.
+ */
+export const LOG_FILTER_SEARCH_WRAP_STYLE: CSSProperties = {
+    ...FILTER_INPUT_WRAP_STYLE,
+    minWidth: 64,
 };
+
+const LOG_FILTER_GAP = 2;
+/** A filter button shrinks to its icon, and a set one keeps its clear button too. */
+const LOG_FILTER_CHIP_MIN_WIDTH = 24;
+const LOG_FILTER_ACTIVE_CHIP_MIN_WIDTH = 42;
+
+/**
+ * The User, Date and Paths filter buttons, kept together after the search field. They shrink with
+ * the branch-scope label once the search field is at its floor; each button's text yields to its
+ * own ellipsis, and the group never gets narrower than the buttons' icons.
+ */
+export function logFilterGroupStyle(active: readonly boolean[]): CSSProperties {
+    const icons = active.reduce(
+        (width, set) =>
+            width + (set ? LOG_FILTER_ACTIVE_CHIP_MIN_WIDTH : LOG_FILTER_CHIP_MIN_WIDTH),
+        0,
+    );
+    return {
+        display: "flex",
+        alignItems: "center",
+        gap: LOG_FILTER_GAP,
+        flex: "0 1 auto",
+        minWidth: icons + LOG_FILTER_GAP * Math.max(active.length - 1, 0),
+    };
+}
 
 /**
  * Narrower than this, a commit list shows its filter buttons as icons, which the search field and
@@ -268,7 +291,7 @@ export function logFilterChipStyle(active: boolean): CSSProperties {
         height: 22,
         maxWidth: 220,
         // The icon, and the clear button of a set filter, always stay whole.
-        minWidth: active ? 42 : 24,
+        minWidth: active ? LOG_FILTER_ACTIVE_CHIP_MIN_WIDTH : LOG_FILTER_CHIP_MIN_WIDTH,
         flex: "0 1 auto",
         overflow: "hidden",
         borderRadius: JETBRAINS_UI.size.radius,

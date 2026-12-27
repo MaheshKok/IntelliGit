@@ -14,6 +14,7 @@ import { CommitList } from "../../../src/webviews/react/CommitList";
 import {
     dateFilterValue,
     formatLocalDay,
+    formatUserFilterInput,
     graphStubParents,
     listIsFiltered,
     localDayEnd,
@@ -263,6 +264,37 @@ describe("User filter", () => {
         unmount(root, container);
     });
 
+    it("chooses the typed name that was clicked when a listed author hides another", () => {
+        const { container, root, onChange } = renderList(filters({ authors: ["Bob", "Old"] }));
+        openMenu(container, "user");
+        const { requestId } = vscode.postMessage.mock.calls[0]?.[0] as { requestId: number };
+        answerAuthors({ requestId, authors: [{ name: "Bob", email: "" }], me: null });
+        click(menuItem("Old"));
+        expect(onChange).toHaveBeenLastCalledWith(filters({ authors: ["Old"] }));
+        unmount(root, container);
+    });
+
+    it("keeps a name with a comma whole when its form is applied unchanged", () => {
+        const { container, root, onChange } = renderList(filters({ authors: ["Doe, Jane"] }));
+        openMenu(container, "user");
+        click(menuItem("Select…"));
+        const form = document.body.querySelector('[data-testid="commit-filter-user-form"]');
+        expect(form?.querySelector<HTMLInputElement>("input")?.value).toBe('"Doe, Jane"');
+        act(() => {
+            form?.querySelector("form")?.requestSubmit();
+        });
+        expect(onChange).toHaveBeenLastCalledWith(filters({ authors: ["Doe, Jane"] }));
+        unmount(root, container);
+    });
+
+    it("never gets narrower than the buttons' icons, so it cannot run over the label", () => {
+        const { container, root } = renderList(filters({ paths: ["src"] }));
+        const group = container.querySelector<HTMLElement>('[role="group"]');
+        // Two unset buttons at their icons, a set one with its clear button, and the gaps.
+        expect(group?.style.minWidth).toBe(`${24 + 24 + 42 + 2 * 2}px`);
+        unmount(root, container);
+    });
+
     it("closes the menu when its own button is pressed again", () => {
         const { container, root } = renderList();
         openMenu(container, "user");
@@ -367,6 +399,15 @@ describe("log filter model", () => {
             authors: ["Bob", "Alice"],
         });
         expect(parseUserFilterInput("")).toEqual({ me: false, authors: [] });
+        const authors = ["Doe, Jane", 'say "hi"', "Bob"];
+        expect(parseUserFilterInput(' "Doe, Jane" , "say ""hi""", Bob')).toEqual({
+            me: false,
+            authors,
+        });
+        expect(parseUserFilterInput(formatUserFilterInput(filters({ authors })))).toEqual({
+            me: false,
+            authors,
+        });
     });
 
     it("converts calendar days to and from instants in this time zone", () => {

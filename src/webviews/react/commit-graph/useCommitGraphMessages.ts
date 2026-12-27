@@ -162,6 +162,8 @@ export function useCommitGraphMessages(params: {
                     dispatch({ type: "setFilterText", text: data.text });
                     break;
                 case "logFilters":
+                    // New filters start a first page, which replaces a page still loading.
+                    loadingMore.current = false;
                     dispatch({ type: "setLogFilters", filters: data.filters });
                     break;
                 case "setCompare":
