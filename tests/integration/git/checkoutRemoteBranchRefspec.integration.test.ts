@@ -297,12 +297,19 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
 
         /**
          * Clones with a server branch `feature/other` and installs a reference-transaction hook
-         * that writes each ref it is asked to change to a log, then applies `rule` to it.
+         * that writes each ref it is asked to change to a log, then applies `rule` to it. The
+         * hook is a script in the hooks directory, or a hook set in config (Git 2.54 and later).
          */
-        function cloneWithRefHook(rule: string): () => string[] {
+        function cloneWithRefHook(
+            rule: string,
+            where: "hooks directory" | "config" = "hooks directory",
+        ): () => string[] {
             serverBranch("feature/other", "feature-other.txt");
             git(parent, "clone", origin, local);
-            const hook = path.join(local, ".git", "hooks", "reference-transaction");
+            const hook =
+                where === "config"
+                    ? path.join(parent, "policy-hook.sh")
+                    : path.join(local, ".git", "hooks", "reference-transaction");
             writeFileSync(
                 hook,
                 [
@@ -317,6 +324,12 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
                 ].join("\n"),
             );
             chmodSync(hook, 0o755);
+            if (where === "config") {
+                // A dot in the name, as Git allows; the command runs in a shell on every platform.
+                const command = `sh "${hook.split(path.sep).join("/")}"`;
+                git(local, "config", "hook.team.policy.command", command);
+                git(local, "config", "hook.team.policy.event", "reference-transaction");
+            }
             // An empty log exists from the start, so a hook that never ran reads as no refs.
             const log = path.join(local, ".git", "ref-log");
             writeFileSync(log, "");
@@ -342,6 +355,29 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
                 branch: "feature/other",
             });
             expectFeatureCheckout();
+        });
+
+        it("checks out with tracking when a reference-transaction hook set in config allows only main and feature branches", async (context) => {
+            const refLog = cloneWithRefHook(
+                '  case "$ref" in refs/heads/main|refs/heads/feature/*) ;; refs/heads/*) exit 1 ;; esac',
+                "config",
+            );
+            // Hooks set in config came with Git 2.54; an older Git never runs this one.
+            let listed = "";
+            try {
+                listed = git(local, "hook", "list", "reference-transaction");
+            } catch {
+                // An older Git has no `git hook list`.
+            }
+            if (!listed.split("\n").includes("team.policy")) context.skip();
+            await expect(checkout(featureRow)).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "feature/other",
+            });
+            expectFeatureCheckout();
+            expect(refLog(), "the hook set in config still sees the real checkout").toContain(
+                "refs/heads/feature/other",
+            );
         });
 
         it("leaves no probe branch when a reference-transaction hook refuses every branch deletion", async () => {

@@ -291,7 +291,9 @@ describe("checkoutBranch", () => {
             if (args.includes("branch")) throw new Error("not tracking: ambiguous information");
             if (args[0] === "rev-parse") return "abc1234\n";
             if (args.includes("update-ref")) throw new Error("branch removal failed");
-            if (args.includes("--get-regexp")) return "branch.probe.remote origin\n";
+            if (args.some((arg) => arg.startsWith(String.raw`^branch\.`))) {
+                return "branch.probe.remote origin\n";
+            }
             if (args.includes("--remove-section")) throw new Error("settings removal failed");
             return "";
         });
