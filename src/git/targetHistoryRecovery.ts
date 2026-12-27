@@ -327,7 +327,14 @@ export async function continueReviewedTargetHistoryOperation(
     } catch (error) {
         result = refusedTargetHistory(review.id, error);
     }
-    await lease?.release().catch(logLeftoverLock);
+    try {
+        await lease?.release();
+    } catch (error) {
+        logLeftoverLock(error);
+        // A review without a cause is asked about at once, and that needs this lock again.
+        if (result.outcome === "appliedNeedsReview" && !result.reason)
+            return { ...result, reason: String(error) };
+    }
     return result;
 }
 

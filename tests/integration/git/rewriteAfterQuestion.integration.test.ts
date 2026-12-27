@@ -1904,6 +1904,49 @@ describe("an operation that nobody can finish any more", () => {
     describe.skipIf(!POSIX_PERMISSIONS_ENFORCED || process.getuid?.() === 0)(
         "when the folder of the lists' lock is read-only at the end (#612)",
         () => {
+            it("a Complete that ends in a review names the lock, and the operation stays", async () => {
+                write("windows.txt", "text\n");
+                git("add", "windows.txt");
+                git("commit", "-qm", "windows");
+                git("config", "core.autocrlf", "true");
+                rmSync(path.join(repo, "windows.txt"));
+                git("checkout", "--", "windows.txt");
+                closedAt("publishTargetOwnership");
+                await run(revertToChangelist, "HEAD");
+                await reopen();
+                // Git now reads the file that the Revert removed as another one than before.
+                git("config", "core.autocrlf", "false");
+                vi.spyOn(console, "error").mockImplementation(() => undefined);
+                const folder = path.dirname(path.join(repo, ".git/intelligit", LOCKS[0]));
+                const publish = ChangelistStore.prototype.publishTargetOwnership;
+                vi.spyOn(store, "publishTargetOwnership").mockImplementationOnce(
+                    async (...args) => {
+                        const published = await publish.apply(store, args);
+                        chmodSync(folder, 0o500);
+                        return published;
+                    },
+                );
+                Object.assign(reply, { question: "Close the", button: undefined });
+                try {
+                    await control("continue");
+                    expect(pending()?.phase, "control: it did not end in a review").toBe(
+                        "reviewRequired",
+                    );
+                    const shown = [...messages, ...questions].join("\n");
+                    expect(shown, "the lock is not named").toMatch(/EACCES/);
+                    expect(shown, "it says that Git was not changed").not.toContain(
+                        "Git was not changed",
+                    );
+                } finally {
+                    chmodSync(folder, 0o700);
+                }
+                Object.assign(reply, { question: "", button: undefined });
+                await control("continue");
+                expect(messages, "it cannot go on once the lock is gone").toEqual([
+                    "Targeted history changes discarded.",
+                ]);
+            });
+
             it.each(ENDS)(
                 "%s names the lock that reading it left behind, and offers no Close",
                 async (_, action, done) => {
