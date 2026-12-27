@@ -149,9 +149,8 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         cloneSingleBranch();
         git(local, "config", "branch.other.description", "stale");
         await expect(checkout()).rejects.toThrow();
-        expect(git(local, "config", "branch.other.description"), "the old setting stays").toBe(
-            "stale",
-        );
+        const description = git(local, "config", "--default", "", "branch.other.description");
+        expect(description, "the old setting stays").toBe("stale");
         expect(localBranches(), "no local branch was left").toEqual(["main"]);
     });
 
