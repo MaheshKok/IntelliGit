@@ -1,5 +1,9 @@
+import { unlink } from "node:fs/promises";
+import * as path from "node:path";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { interpolateL10n } from "../../helpers/l10nTestHelper";
+import { createLinkedWorkspaceFolder } from "../../helpers/linkedWorkspaceFolder";
 
 const mocks = vi.hoisted(() => {
     class HoistedFakeUri {
@@ -25,6 +29,15 @@ const mocks = vi.hoisted(() => {
 
         static file(fsPath: string): HoistedFakeUri {
             return new HoistedFakeUri(fsPath, "file");
+        }
+
+        with(change: { query?: string }): HoistedFakeUri {
+            return new HoistedFakeUri(
+                this.fsPath,
+                this.scheme,
+                this.path,
+                change.query ?? this.query,
+            );
         }
 
         static parse(value: string): HoistedFakeUri {
@@ -70,7 +83,7 @@ const mocks = vi.hoisted(() => {
         openEditableDiff: vi.fn(),
         subscribeToRepositoryWorkingTreeChanges: vi.fn(),
         stat: vi.fn(),
-        textDocuments: [] as Array<{ uri: { toString(): string } }>,
+        textDocuments: [] as Array<{ uri: { toString(): string }; isDirty?: boolean }>,
     };
 });
 
@@ -494,6 +507,92 @@ describe("diffService", () => {
         expect(mocks.stat).not.toHaveBeenCalled();
     });
 
+    // Repository discovery reports the realpath, while VS Code names a document by the path it
+    // was opened through, so the buffer of a deleted file can sit under a linked folder's path.
+    it("keeps an open buffer reached through a linked folder of a file deleted on disk", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "open.ts": "saved\n" });
+        const linked = mocks.FakeUri.file(path.join(folder.linkRoot, "open.ts"));
+        try {
+            await unlink(path.join(folder.realRoot, "open.ts"));
+            mocks.stat.mockRejectedValueOnce(
+                Object.assign(new Error("missing"), { code: "FileNotFound" }),
+            );
+            mocks.textDocuments.push({ uri: linked });
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: folder.realRoot,
+                    oid: "d".repeat(40),
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
+
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.scheme,
+            "the buffer opened through the link was missed, so the deleted file's working tree showed as empty",
+        ).toBe("file");
+        // Both editors edit the document they open; the real path would be a second one.
+        expect(
+            right.toString(),
+            "the native diff opened the real path, a second document beside the user's",
+        ).toBe(linked.toString());
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the real path, a second document beside the user's",
+        ).toBe(linked.toString());
+    });
+
+    // One file can be open twice, under two links. The second link is never the opened-folder
+    // spelling, so only open-document selection can reach the document holding unsaved typing.
+    it("opens the linked document holding unsaved typing when the file is open twice", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "open.ts": "saved\n" });
+        const typed = mocks.FakeUri.file(path.join(folder.secondLinkRoot, "open.ts"));
+        try {
+            await unlink(path.join(folder.realRoot, "open.ts"));
+            mocks.stat.mockRejectedValueOnce(
+                Object.assign(new Error("missing"), { code: "FileNotFound" }),
+            );
+            mocks.textDocuments.push(
+                { uri: mocks.FakeUri.file(path.join(folder.linkRoot, "open.ts")), isDirty: false },
+                { uri: typed, isDirty: true },
+            );
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: folder.realRoot,
+                    oid: "d".repeat(40),
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
+
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the native diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+    });
+
     it("refuses a branch ↔ working-tree file outside the repository or at a short revision", async () => {
         await expect(
             openRevisionWorkingTreeFileDiff(
@@ -661,6 +760,70 @@ describe("diffService", () => {
             expect.any(Function),
             expect.any(Function),
         );
+    });
+
+    // The commit-info view names the file by the repository's real path. Opened that way under a
+    // workspace folder that is a link, VS Code would hold a second document for the file.
+    it("opens a commit-info file nobody has open through the workspace folder the user opened", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+        const opened = mocks.FakeUri.file(path.join(folder.linkRoot, "src", "a.ts")).toString();
+        try {
+            await compareCommitInfoFileWithLocal(
+                { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+                folder.realRoot,
+                makeGitOps(),
+            );
+        } finally {
+            await folder.dispose();
+        }
+
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the real path, not the folder the user opened",
+        ).toBe(opened);
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the native diff opened the real path, not the folder the user opened",
+        ).toBe(opened);
+    });
+
+    // The second link is never the opened-folder spelling, so only open-document selection can
+    // reach the document holding unsaved typing.
+    it("opens a commit-info file on the linked document holding unsaved typing", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+        const typed = mocks.FakeUri.file(path.join(folder.secondLinkRoot, "src", "a.ts"));
+        try {
+            mocks.textDocuments.push(
+                {
+                    uri: mocks.FakeUri.file(path.join(folder.linkRoot, "src", "a.ts")),
+                    isDirty: false,
+                },
+                { uri: typed, isDirty: true },
+            );
+            await compareCommitInfoFileWithLocal(
+                { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+                folder.realRoot,
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
+
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the commit-info editable diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the commit-info native diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
     });
 
     it.each([
