@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { showTimedInformationMessage, showTimedWarningMessage } from "../utils/notifications";
 
@@ -70,8 +71,10 @@ export async function runMergeCommand(
         }
         // Not awaited, here and below: Merge into Current runs in the repository's branch-click
         // queue, and a toast left in the notification center would hold it (#548).
-        void vscode.window.showErrorMessage(
-            vscode.l10n.t("Merge failed: {message}", { message: getErrorMessage(error) }),
+        detach(
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Merge failed: {message}", { message: getErrorMessage(error) }),
+            ),
         );
         return;
     }
@@ -83,10 +86,12 @@ export async function runMergeCommand(
     try {
         await options.refresh();
     } catch (error) {
-        void vscode.window.showErrorMessage(
-            vscode.l10n.t("Merge succeeded, but refresh failed: {message}", {
-                message: getErrorMessage(error),
-            }),
+        detach(
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Merge succeeded, but refresh failed: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            ),
         );
     }
 }

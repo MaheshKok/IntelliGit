@@ -674,9 +674,16 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
     // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
     // must not await a non-modal notification: one left in the notification center holds the queue.
     const clickOrder = new RepositoryMutationCoordinator();
+    /** Queues work for `root`, both clicks and the follow-ups they offer; `onTurn` runs first. */
+    const queueFor =
+        (root: string, onTurn: () => void = () => undefined) =>
+        (run: () => Promise<void>): Promise<void> =>
+            clickOrder.run(path.resolve(root), async () => {
+                onTurn();
+                await run();
+            });
     // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
-    const inClickOrder = (commandId: string, root: string, run: () => Promise<void>) =>
-        commandId === "intelligit.pushBranch" ? run() : clickOrder.run(path.resolve(root), run);
+    const isUnordered = (commandId: string) => commandId === "intelligit.pushBranch";
 
     for (const cmd of branchCommands) {
         deps.context.subscriptions.push(
@@ -700,17 +707,33 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         ),
                     );
                 }
-                if (hasExplicitRoot)
-                    return inClickOrder(cmd.id, explicitRoot as string, () =>
-                        runScopedBranchCommand(deps, cmd.id, explicitRoot as string, item),
-                    );
+                if (hasExplicitRoot) {
+                    const inClickOrder = queueFor(explicitRoot as string);
+                    const runScoped = () =>
+                        runScopedBranchCommand(
+                            deps,
+                            cmd.id,
+                            explicitRoot as string,
+                            item,
+                            inClickOrder,
+                        );
+                    return isUnordered(cmd.id) ? runScoped() : inClickOrder(runScoped);
+                }
                 const repoRoot = captureRepositoryRoot(deps);
                 const executor = deps.executor.deriveFor(repoRoot);
                 const operationGitOps = deps.gitOps.deriveFor(repoRoot);
-                const currentBranch = deps.getCurrentBranchName();
-                const branches = deps.getCurrentBranches();
+                // Read again when this click's turn comes: an earlier click may have changed them.
+                // Once another repository is active, these getters describe that one, so the
+                // click-time copy stays.
+                let currentBranch = deps.getCurrentBranchName();
+                let branches = deps.getCurrentBranches();
+                const inClickOrder = queueFor(repoRoot, () => {
+                    if (!areSameRepositoryRoot(repoRoot, deps.getRepoRoot())) return;
+                    currentBranch = deps.getCurrentBranchName();
+                    branches = deps.getCurrentBranches();
+                });
                 const worktrees = new WorktreeService(executor, () => repoRoot);
-                return inClickOrder(cmd.id, repoRoot, async () => {
+                const run = async (): Promise<void> => {
                     try {
                         const captured = createBranchCommands({
                             executor,
@@ -743,6 +766,7 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                                     branch,
                                 ),
                             changelists: ChangelistStore.forStorage(deps.context.workspaceState),
+                            inClickOrder,
                         }).find((entry) => entry.id === cmd.id);
                         if (
                             BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
@@ -768,7 +792,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                     } finally {
                         worktrees.dispose();
                     }
-                });
+                };
+                return isUnordered(cmd.id) ? run() : inClickOrder(run);
             }),
         );
     }
@@ -806,6 +831,7 @@ async function runScopedBranchCommand(
     commandId: string,
     repositoryRoot: string,
     item: object,
+    inClickOrder: (run: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
     const executor = deps.executor.deriveFor(repositoryRoot);
     const gitOps = deps.gitOps.deriveFor(repositoryRoot);
@@ -878,6 +904,7 @@ async function runScopedBranchCommand(
             showDiffWithWorkingTree: (branch) =>
                 openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
             changelists: ChangelistStore.forStorage(deps.context.workspaceState),
+            inClickOrder,
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {

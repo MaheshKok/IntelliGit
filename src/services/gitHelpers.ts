@@ -694,6 +694,7 @@ export async function showDeletedBranchActions(
     currentBranches: Branch[],
     executor: GitExecutor,
     config: BranchMappingConfig,
+    inClickOrder: (run: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<void> {
     const restoreLabel = vscode.l10n.t("Restore");
     const deleteTrackedLabel = vscode.l10n.t("Delete Tracked Branch");
@@ -703,93 +704,99 @@ export async function showDeletedBranchActions(
         vscode.l10n.t("Deleted: {branch}", { branch: branch.name }),
         ...buttons,
     );
+    if (action !== restoreLabel && action !== deleteTrackedLabel) return;
 
-    if (action === restoreLabel) {
-        if (!isValidBranchNameValue(branch.name)) {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Cannot restore '{branch}': invalid branch name.", {
-                    branch: branch.name,
-                }),
-            );
+    // Both choices change the repository, so they take their turn in its branch-click queue when
+    // the user picks them (#548).
+    await inClickOrder(async () => {
+        if (action === restoreLabel) {
+            if (!isValidBranchNameValue(branch.name)) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Cannot restore '{branch}': invalid branch name.", {
+                        branch: branch.name,
+                    }),
+                );
+                return;
+            }
+            if (!FULL_HASH.test(branch.hash)) {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Cannot restore '{branch}': missing or invalid commit hash.", {
+                        branch: branch.name,
+                    }),
+                );
+                return;
+            }
+            try {
+                // For a bare hash, `git branch` would take a tag of that name.
+                await executor.run(["branch", branch.name, `${branch.hash}^{commit}`]);
+                showTimedInformationMessage(
+                    vscode.l10n.t("Restored {branch}", { branch: branch.name }),
+                );
+                await vscode.commands.executeCommand("intelligit.refresh");
+            } catch (error) {
+                const msg = getErrorMessage(error);
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Restore failed: {message}", { message: msg }),
+                );
+            }
             return;
         }
-        if (!FULL_HASH.test(branch.hash)) {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Cannot restore '{branch}': missing or invalid commit hash.", {
-                    branch: branch.name,
-                }),
-            );
-            return;
-        }
-        try {
-            // For a bare hash, `git branch` would take a tag of that name.
-            await executor.run(["branch", branch.name, `${branch.hash}^{commit}`]);
-            showTimedInformationMessage(
-                vscode.l10n.t("Restored {branch}", { branch: branch.name }),
-            );
-            await vscode.commands.executeCommand("intelligit.refresh");
-        } catch (error) {
-            const msg = getErrorMessage(error);
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Restore failed: {message}", { message: msg }),
-            );
-        }
-        return;
-    }
 
-    if (action === deleteTrackedLabel && tracked) {
-        const trackingName = `${tracked.remote}/${tracked.remoteBranch}`;
-        const server = resolveTrackedServerBranch(branch.name, trackingName, config);
-        if (server.kind === "refused") {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Delete tracked branch failed: {message}", {
-                    message: server.message,
-                }),
-            );
-            return;
-        }
-        assertValidRemoteName(server.remote);
-        assertValidBranchName(server.remoteBranch, "remote branch name");
-        const confirm = await vscode.window.showWarningMessage(
-            vscode.l10n.t("Delete tracked branch '{remote}/{remoteBranch}'?", {
-                remote: server.remote,
-                remoteBranch: server.remoteBranch,
-            }),
-            { modal: true },
-            deleteTrackedLabel,
-        );
-        if (confirm !== deleteTrackedLabel) return;
-
-        try {
-            await runWithNotificationProgress(
-                vscode.l10n.t("Deleting tracked branch {remote}/{remoteBranch}...", {
+        if (action === deleteTrackedLabel && tracked) {
+            const trackingName = `${tracked.remote}/${tracked.remoteBranch}`;
+            const server = resolveTrackedServerBranch(branch.name, trackingName, config);
+            if (server.kind === "refused") {
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Delete tracked branch failed: {message}", {
+                        message: server.message,
+                    }),
+                );
+                return;
+            }
+            assertValidRemoteName(server.remote);
+            assertValidBranchName(server.remoteBranch, "remote branch name");
+            const confirm = await vscode.window.showWarningMessage(
+                vscode.l10n.t("Delete tracked branch '{remote}/{remoteBranch}'?", {
                     remote: server.remote,
                     remoteBranch: server.remoteBranch,
                 }),
-                async () => {
-                    const known = currentBranches.find(
-                        (item) => item.isRemote && item.name === trackingName,
-                    )?.hash;
-                    // Not `branch.hash`: the deleted branch can have had commits the user never saw.
-                    const seen = requireSeenHash(branch.seenHash);
-                    const unseen =
-                        known && (await executor.run(["rev-list", "-n", "1", known, `^${seen}`]));
-                    if (unseen?.trim()) throw unseenCommitsError();
-                    await deleteOnServer(executor, server, known);
-                },
+                { modal: true },
+                deleteTrackedLabel,
             );
-            showTimedInformationMessage(
-                vscode.l10n.t("Deleted tracked branch {remote}/{remoteBranch}", {
-                    remote: server.remote,
-                    remoteBranch: server.remoteBranch,
-                }),
-            );
-            await vscode.commands.executeCommand("intelligit.refresh");
-        } catch (error) {
-            const msg = getErrorMessage(error);
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Delete tracked branch failed: {message}", { message: msg }),
-            );
+            if (confirm !== deleteTrackedLabel) return;
+
+            try {
+                await runWithNotificationProgress(
+                    vscode.l10n.t("Deleting tracked branch {remote}/{remoteBranch}...", {
+                        remote: server.remote,
+                        remoteBranch: server.remoteBranch,
+                    }),
+                    async () => {
+                        const known = currentBranches.find(
+                            (item) => item.isRemote && item.name === trackingName,
+                        )?.hash;
+                        // Not `branch.hash`: the deleted branch can have had commits the user never saw.
+                        const seen = requireSeenHash(branch.seenHash);
+                        const unseen =
+                            known &&
+                            (await executor.run(["rev-list", "-n", "1", known, `^${seen}`]));
+                        if (unseen?.trim()) throw unseenCommitsError();
+                        await deleteOnServer(executor, server, known);
+                    },
+                );
+                showTimedInformationMessage(
+                    vscode.l10n.t("Deleted tracked branch {remote}/{remoteBranch}", {
+                        remote: server.remote,
+                        remoteBranch: server.remoteBranch,
+                    }),
+                );
+                await vscode.commands.executeCommand("intelligit.refresh");
+            } catch (error) {
+                const msg = getErrorMessage(error);
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Delete tracked branch failed: {message}", { message: msg }),
+                );
+            }
         }
-    }
+    });
 }

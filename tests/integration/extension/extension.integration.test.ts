@@ -2216,13 +2216,16 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith([
-            "push",
-            `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
-            "origin",
-            "--delete",
-            "refs/heads/feature-local",
-        ]);
+        // The tracked-branch delete takes its own turn in the click queue once Delete returns (#548).
+        await vi.waitFor(() =>
+            expect(executorRun).toHaveBeenCalledWith([
+                "push",
+                `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
+                "origin",
+                "--delete",
+                "refs/heads/feature-local",
+            ]),
+        );
         expect(showInformationMessage).toHaveBeenCalledWith(
             "Deleted: feature-local",
             "Restore",
@@ -3110,13 +3113,16 @@ describe("extension integration", () => {
         });
 
         expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "feature-local"]);
-        expect(executorRun).toHaveBeenCalledWith([
-            "push",
-            `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
-            "origin",
-            "--delete",
-            "refs/heads/feature-local",
-        ]);
+        // The tracked-branch delete takes its own turn in the click queue once Delete returns (#548).
+        await vi.waitFor(() =>
+            expect(executorRun).toHaveBeenCalledWith([
+                "push",
+                `--force-with-lease=refs/heads/feature-local:${FULL_HASH}`,
+                "origin",
+                "--delete",
+                "refs/heads/feature-local",
+            ]),
+        );
         expect(withProgress).toHaveBeenCalledWith(
             expect.objectContaining({
                 location: 15,

@@ -1443,10 +1443,28 @@ describe("registerRepositoryCommands", () => {
         const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
         /** The n-th branch look-up or operation probe of each root waits on that root's n-th wait. */
-        const setUp = (options: { lookups?: Waits; fences?: Waits; handlers?: Waits }) => {
+        const setUp = (options: {
+            lookups?: Waits;
+            fences?: Waits;
+            handlers?: Waits;
+            /** The active repository's current branch, as the views show it. */
+            activeBranch?: () => string;
+        }) => {
             const gitOps = makeGitOps();
             const deps = makeDeps(gitOps);
             deps.isKnownRepositoryRoot = () => true;
+            const { activeBranch } = options;
+            if (activeBranch) {
+                deps.getCurrentBranchName = activeBranch;
+                deps.getCurrentBranches = () =>
+                    branches.map((branch) => ({
+                        ...branch,
+                        hash: "abc1234",
+                        ahead: 0,
+                        behind: 0,
+                        isCurrent: branch.name === activeBranch(),
+                    }));
+            }
             const scopedByRoot = new Map<string, GitOps>();
             vi.mocked(gitOps.deriveFor).mockImplementation((root: string) => {
                 const known = scopedByRoot.get(root);
@@ -1467,7 +1485,9 @@ describe("registerRepositoryCommands", () => {
             });
             const started: string[] = [];
             const finished: string[] = [];
-            mocks.createBranchCommands.mockImplementation(() =>
+            /** The current branch each handler was given when it started, by `id:label`. */
+            const seenCurrent: Record<string, string | undefined> = {};
+            mocks.createBranchCommands.mockImplementation((factoryDeps: unknown) =>
                 BRANCH_COMMAND_IDS.map((id) => ({
                     id,
                     handler: vi.fn(
@@ -1480,6 +1500,9 @@ describe("registerRepositoryCommands", () => {
                                 .filter(Boolean)
                                 .join("#");
                             started.push(label);
+                            seenCurrent[`${id}:${label}`] = (
+                                factoryDeps as { getCurrentBranchName: () => string | undefined }
+                            ).getCurrentBranchName();
                             await options.handlers?.[label]?.[0]?.();
                             finished.push(label);
                         },
@@ -1508,8 +1531,49 @@ describe("registerRepositoryCommands", () => {
                         ? { branches: [{ name: branch }] }
                         : { branch: { name: branch } }),
                 }) as Promise<void>;
-            return { checkout, push, click, started, finished };
+            return { checkout, push, click, started, finished, seenCurrent };
         };
+        // makeDeps' active repository, passed to deriveFor exactly as getRepoRoot returns it.
+        const activeRoot = makeDeps(makeGitOps()).getRepoRoot();
+
+        it("gives a click that names no repository the current branch of when its turn comes", async () => {
+            let current = "a";
+            const fenceB = gate();
+            // Checkout B's handler stands for the checkout and the refresh that follows it.
+            const checkOutB = async () => {
+                current = "b";
+            };
+            const { checkout, click, seenCurrent } = setUp({
+                fences: { [activeRoot]: [fenceB.wait] },
+                activeBranch: () => current,
+                handlers: { b: [checkOutB] },
+            });
+
+            const clickB = checkout("b", {});
+            const updateA = click("intelligit.updateBranch", "a", {});
+            await settle();
+            fenceB.open();
+            await Promise.all([clickB, updateA]);
+
+            expect(
+                seenCurrent["intelligit.updateBranch:a"],
+                "Update A must see B checked out, so it updates A instead of pulling into B",
+            ).toBe("b");
+        });
+
+        it("lines up a click that names its repository with one that names none", async () => {
+            const lookupA = gate();
+            const { checkout, started } = setUp({ lookups: { [activeRoot]: [lookupA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: activeRoot });
+            const clickB = checkout("b", {});
+            await settle();
+            expect(started, "both clicks are in the same repository's queue").toEqual([]);
+            lookupA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started).toEqual(["a", "b"]);
+        });
 
         it.each(BRANCH_COMMAND_IDS.filter((id) => id !== "intelligit.pushBranch"))(
             "keeps a later Checkout behind an earlier %s whose look-up is slow",
@@ -1587,8 +1651,6 @@ describe("registerRepositoryCommands", () => {
         it("keeps click order for a checkout that names no repository", async () => {
             const fenceA = gate();
             const fenceB = gate();
-            // makeDeps' active repository, passed to deriveFor exactly as getRepoRoot returns it.
-            const activeRoot = makeDeps(makeGitOps()).getRepoRoot();
             const { checkout, started } = setUp({
                 fences: { [activeRoot]: [fenceA.wait, fenceB.wait] },
             });

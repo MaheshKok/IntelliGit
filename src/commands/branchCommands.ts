@@ -13,6 +13,7 @@ import { branchRevision } from "../git/branchRefs";
 import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { Branch } from "../types";
 import type { CreateWorktreeOptions } from "../services/worktreeService";
+import { detach } from "../utils/detach";
 import { getErrorMessage, isBranchNotFullyMergedError } from "../utils/errors";
 import {
     runWithNotificationProgress,
@@ -64,7 +65,14 @@ export interface BranchCommandDeps {
     showDiffWithWorkingTree: (branch: Branch) => Promise<void>;
     /** Commands that move the current branch wait while an operation into a list is unfinished. */
     changelists: ChangelistStore;
+    /**
+     * Runs a follow-up that changes the repository, such as one a notice offers, in the repository's
+     * branch-click queue when the user picks it. Absent, it runs at once.
+     */
+    inClickOrder?: (run: () => Promise<void>) => Promise<void>;
 }
+
+type InClickOrder = NonNullable<BranchCommandDeps["inClickOrder"]>;
 
 /**
  * VS Code command contribution paired with the branch tree item payload it expects.
@@ -560,6 +568,7 @@ async function deleteLocalBranch(
     getCurrentBranches: () => Branch[],
     forceDelete: boolean,
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     // Git deletes a branch's tracking settings with it, and Delete Tracked Branch needs them, so they
     // are read first. Delete must complete before refresh/actions observe the new branch state.
@@ -567,20 +576,36 @@ async function deleteLocalBranch(
     // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
     const hash = await deleteLocalRef(executor, branch.name, forceDelete);
     await refresh();
-    // Not awaited: the offer can wait in the notification center forever, and this runs inside the
-    // repository's branch-click queue, which it would hold (#548).
-    void showDeletedBranchActions(
+    offerDeletedBranchActions(
         { ...branch, hash },
         getCurrentBranches(),
         executor,
         config,
-    ).catch((error: unknown) => {
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Delete tracked branch failed: {message}", {
-                message: getErrorMessage(error),
-            }),
-        );
-    });
+        inClickOrder,
+    );
+}
+
+/**
+ * Shows the "Deleted" offer without waiting for it: it can stay in the notification center forever,
+ * and the delete runs in the repository's branch-click queue, which it would hold (#548). What the
+ * user picks from it takes its own turn in that queue.
+ */
+function offerDeletedBranchActions(
+    branch: Branch,
+    currentBranches: Branch[],
+    executor: GitExecutor,
+    config: BranchMappingConfig,
+    inClickOrder: InClickOrder,
+): void {
+    detach(
+        showDeletedBranchActions(branch, currentBranches, executor, config, inClickOrder),
+        (error) =>
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Delete tracked branch failed: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            ),
+    );
 }
 
 /** Offers the force-delete fallback only for Git's unmerged-branch failure and handles its final error. */
@@ -590,6 +615,7 @@ async function handleUnmergedBranchDelete(
     getCurrentBranches: () => Branch[],
     deleteAnywayLabel: string,
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     const forceConfirm = await vscode.window.showWarningMessage(
         vscode.l10n.t(
@@ -602,7 +628,7 @@ async function handleUnmergedBranchDelete(
     if (forceConfirm !== deleteAnywayLabel) return;
 
     try {
-        await deleteLocalBranch(branch, executor, getCurrentBranches, true, refresh);
+        await deleteLocalBranch(branch, executor, getCurrentBranches, true, refresh, inClickOrder);
     } catch (forceErr) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(forceErr) }),
@@ -616,6 +642,7 @@ async function deleteSingleBranch(
     executor: GitExecutor,
     getCurrentBranches: () => Branch[],
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     if (!branch.name) return;
     const target = branch.isRemote ? await readDeleteTarget(branch, executor) : undefined;
@@ -639,6 +666,7 @@ async function deleteSingleBranch(
             getCurrentBranches,
             confirmation.forceDelete,
             refresh,
+            inClickOrder,
         );
     } catch (err) {
         if (!confirmation.isRemote && isBranchNotFullyMergedError(err)) {
@@ -648,6 +676,7 @@ async function deleteSingleBranch(
                 getCurrentBranches,
                 confirmation.deleteAnywayLabel,
                 refresh,
+                inClickOrder,
             );
             return;
         }
@@ -691,8 +720,10 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
     };
     const changelistOperationUnfinished = (): Promise<boolean> =>
         rejectWhenChangelistOperationUnfinished(gitOps, deps.changelists);
+    const inClickOrder: InClickOrder = deps.inClickOrder ?? ((run) => run());
 
     const syncDeps: BranchSyncDeps = {
+        inClickOrder,
         executor,
         gitOps,
         getCurrentBranchName,
@@ -1165,7 +1196,13 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
-                await deleteSingleBranch(branch, executor, getCurrentBranches, refreshRepository);
+                await deleteSingleBranch(
+                    branch,
+                    executor,
+                    getCurrentBranches,
+                    refreshRepository,
+                    inClickOrder,
+                );
             },
         },
         {
@@ -1256,11 +1293,12 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             );
                             deleted.push(branch.name);
                             if (!branch.isRemote) {
-                                void showDeletedBranchActions(
+                                offerDeletedBranchActions(
                                     { ...branch, hash },
                                     getCurrentBranches(),
                                     executor,
                                     config,
+                                    inClickOrder,
                                 );
                             }
                         } catch (err) {
