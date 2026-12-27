@@ -33,7 +33,7 @@ const REPO_B = fixtureRoot("/repo-b");
 type FakeFsWatcher = EventEmitter & { close: ReturnType<typeof vi.fn>; target: string };
 
 /** The two `TextDocument` members the workspace route reads. */
-type FakeDocument = { uri: { fsPath: string }; isDirty: boolean };
+type FakeDocument = { uri: { fsPath: string; scheme?: string }; isDirty: boolean };
 
 const mocks = vi.hoisted(() => ({
     disposables: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
@@ -577,7 +577,7 @@ describe.skipIf(LINKS_NEED_ADMIN)(
             for (const root of documentRoots) {
                 onDidChangeTextDocument({
                     document: {
-                        uri: { fsPath: path.join(root, "src", "example.ts") },
+                        uri: { scheme: "file", fsPath: path.join(root, "src", "example.ts") },
                         isDirty: true,
                     },
                 });
@@ -617,6 +617,38 @@ describe.skipIf(LINKS_NEED_ADMIN)(
                     listener,
                     "an edit in <root>-copy was published as the repository's file",
                 ).toHaveBeenCalledOnce();
+            } finally {
+                subscription.dispose();
+            }
+        });
+
+        // Events carry a path, not text: a consumer re-reads the document when one arrives. What
+        // decides which text it ends on is the order, so a later save of the same file must not
+        // overtake an earlier edit made through the link.
+        it("keeps an edit made through the link ahead of a later save of the same file", async () => {
+            const listener = vi.fn();
+            const subscription = editDocumentsUnder(listener, folder.linkRoot);
+            try {
+                const onDidSaveTextDocument = mocks.documentSaveHandlers[0];
+                if (!onDidSaveTextDocument) throw new Error("Expected the save route");
+                onDidSaveTextDocument({
+                    uri: {
+                        scheme: "file",
+                        fsPath: path.join(folder.realRoot, "src", "example.ts"),
+                    },
+                    isDirty: false,
+                });
+                await vi.waitFor(() =>
+                    expect(
+                        listener,
+                        "the edit made through the link was dropped, so only the save arrived",
+                    ).toHaveBeenCalledTimes(2),
+                );
+                const { unsaved: _unsaved, ...saved } = linkedEdit();
+                expect(
+                    listener.mock.calls.map(([event]) => event),
+                    "the save overtook the earlier edit, so consumers ended on the edit's state",
+                ).toEqual([linkedEdit(), saved]);
             } finally {
                 subscription.dispose();
             }

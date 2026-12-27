@@ -26,7 +26,9 @@ const vscodeMock = vi.hoisted(() => {
                     root,
                     path,
                     // Only the linked-folder suite gives its root an `fsPath`; it skips on Windows.
-                    ...(root.fsPath === undefined ? {} : { fsPath: `${root.fsPath}/${path}` }),
+                    ...(root.fsPath === undefined
+                        ? {}
+                        : { scheme: root.scheme, fsPath: `${root.fsPath}/${path}` }),
                     toString: () => `${root.scheme ?? "file"}://${root.path ?? ""}/${path}`,
                 }),
             ),
