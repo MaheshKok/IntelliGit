@@ -9,6 +9,7 @@ import {
     gitignorePattern,
 } from "../../../src/git/ignoreRules";
 import { GitOps } from "../../../src/git/operations";
+import { FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 // Add to .gitignore and the Ignored Files listing against real Git: an escaped rule ignores
@@ -16,7 +17,6 @@ import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 // ignored folder to one row while capping long lists.
 
 const roots: string[] = [];
-const posix = process.platform !== "win32";
 
 afterEach(async () => {
     await removeScratchDirectories(...roots.splice(0));
@@ -51,15 +51,21 @@ async function untracked(git: GitExecutor): Promise<string[]> {
 describe("Add to .gitignore rules", () => {
     it("ignores exactly the escaped names and leaves look-alikes untracked", async () => {
         const { root, git, ops } = await repository();
-        const special = ["#hash.txt", "!bang.txt", "star*.log", "what?.md", "[draft].md"];
-        if (posix) special.push("back\\slash", "trailing  ");
+        const portable = ["#hash.txt", "!bang.txt", "[draft].md"];
+        // Windows cannot create these (`*`, `?` and `\` are reserved there and a trailing space is
+        // dropped), so only POSIX creates them; every platform still writes their rules and proves
+        // the look-alikes stay untracked.
+        const reserved = ["star*.log", "what?.md", "back\\slash", "trailing  "];
+        const special = FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS
+            ? [...portable, ...reserved]
+            : portable;
         const lookAlikes = ["starX.log", "whatX.md", "d.md", "hash.txt", "bang.txt", "trailing"];
         await touch(root, ...special, ...lookAlikes);
 
         const gitignore = path.join(root, ".gitignore");
         await appendIgnorePatterns(
             gitignore,
-            special.map((name) => gitignorePattern(name, false)),
+            [...portable, ...reserved].map((name) => gitignorePattern(name, false)),
         );
 
         expect(await untracked(git)).toEqual([".gitignore", ...lookAlikes].sort());
@@ -118,7 +124,9 @@ describe("Add to .gitignore rules", () => {
 
     it("finds tracked content under a selected folder and ignored paths through ignored parents", async () => {
         const { root, git, ops } = await repository();
-        await touch(root, "src/kept.ts", "src/new.ts", "fresh/x.ts", "cache/y.bin", ":colon");
+        // A leading colon would be pathspec magic; Windows cannot create the name at all.
+        const colon = FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS ? [":colon"] : [];
+        await touch(root, "src/kept.ts", "src/new.ts", "fresh/x.ts", "cache/y.bin", ...colon);
         await git.run(["add", "src/kept.ts"]);
         await writeFile(path.join(root, ".gitignore"), "/cache/\n/:colon\n");
 
@@ -126,10 +134,10 @@ describe("Add to .gitignore rules", () => {
             "src",
             "README.md",
         ]);
-        expect(await ops.findIgnoredPaths(["cache", "cache/y.bin", ":colon", "fresh"])).toEqual([
+        expect(await ops.findIgnoredPaths(["cache", "cache/y.bin", ...colon, "fresh"])).toEqual([
             "cache",
             "cache/y.bin",
-            ":colon",
+            ...colon,
         ]);
     });
 });
