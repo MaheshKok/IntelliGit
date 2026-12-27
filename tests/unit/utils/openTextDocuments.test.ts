@@ -29,8 +29,9 @@ vi.mock("vscode", () => ({
 import { editorUriFor, findOpenTextDocument } from "../../../src/utils/openTextDocuments";
 import { setOpenedFolders } from "../../../src/utils/repositoryRoot";
 
+// VS Code's URIs always carry a query and a fragment, empty when unused.
 function uri(fsPath: string, scheme = "file") {
-    return { scheme, fsPath, toString: () => `${scheme}:${fsPath}` };
+    return { scheme, fsPath, query: "", fragment: "", toString: () => `${scheme}:${fsPath}` };
 }
 
 function open(fsPath: string, scheme = "file", isDirty = false) {
