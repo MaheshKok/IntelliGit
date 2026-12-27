@@ -1093,7 +1093,7 @@
     "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.",
     "This file has unsaved changes. History uses the saved file.": "This file has unsaved changes. History uses the saved file.",
     "This file is not committed yet, so it has no history.": "This file is not committed yet, so it has no history.",
-    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+    "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.",
     "Select a local folder to show Git history.": "Select a local folder to show Git history.",
     "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository."
 }

@@ -1093,7 +1093,7 @@
     "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git no cuenta un CR suelto como salto de línea, así que no puede mostrar el historial de estas líneas.",
     "This file has unsaved changes. History uses the saved file.": "Este archivo tiene cambios sin guardar. El historial usa el archivo guardado.",
     "This file is not committed yet, so it has no history.": "Este archivo aún no está confirmado, por lo que no tiene historial.",
-    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Los cambios locales movieron las líneas seleccionadas. El historial sigue las líneas {start}–{end} del último commit.",
+    "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Los cambios locales afectan a las líneas seleccionadas. El historial sigue las líneas {start}–{end} del último commit.",
     "Select a local folder to show Git history.": "Seleccione una carpeta local para mostrar su historial de Git.",
     "The selected folder is outside its Git repository.": "La carpeta seleccionada está fuera de su repositorio de Git."
 }

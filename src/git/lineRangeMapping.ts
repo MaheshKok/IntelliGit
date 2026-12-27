@@ -129,7 +129,8 @@ export function mapLineRangeToOlder(
               : start.afterLine + 1;
     const endLine =
         end.kind === "same" ? end.line : end.kind === "changed" ? end.endLine : end.afterLine;
-    // A deletion between selected lines always moves the end; an equal-sized edit moves nothing.
+    // A deletion between selected lines always moves the end. An equal-sized edit inside the range
+    // keeps its bounds but still changed the selected lines, so it counts too.
     const changed =
         startLine !== range.startLine ||
         endLine !== range.endLine ||

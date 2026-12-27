@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
     readFile: vi.fn(),
     stat: vi.fn(async () => ({ isDirectory: () => true })),
     committed: vi.fn(),
+    decode: vi.fn(async (bytes: Uint8Array, options: { encoding: string }) =>
+        Buffer.from(bytes).toString(options.encoding === "latin1" ? "latin1" : "utf8"),
+    ),
     active: { uri: { scheme: "file", fsPath: "/active/other.txt" } } as Record<string, unknown>,
     selection: undefined as unknown,
 }));
@@ -23,7 +26,13 @@ vi.mock("vscode", () => ({
         },
         showErrorMessage: mocks.error,
     },
-    l10n: { t: (value: string) => value },
+    workspace: { decode: mocks.decode },
+    l10n: {
+        t: (value: string, args?: Record<string, unknown>) =>
+            value.replace(/\{(\w+)\}/g, (match, key: string) =>
+                args && key in args ? String(args[key]) : match,
+            ),
+    },
 }));
 vi.mock("../../../src/git/executor", () => ({
     GitExecutor: class {
@@ -97,7 +106,7 @@ function editor(
     end: [number, number] = start,
     isDirty = false,
 ): void {
-    mocks.active = { uri: fileUri, isDirty, getText: () => text };
+    mocks.active = { uri: fileUri, isDirty, encoding: "utf8", getText: () => text };
     mocks.selection = {
         start: { line: start[0], character: start[1] },
         end: { line: end[0], character: end[1] },
@@ -119,13 +128,13 @@ describe("selection history command", () => {
         expect(
             mocks.committed,
             "a selection ending at column 0 excludes that line",
-        ).toHaveBeenCalledWith(expect.anything(), "src/file.ts", { startLine: 2, endLine: 3 }, [
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-        ]);
+        ).toHaveBeenCalledWith(
+            expect.anything(),
+            "src/file.ts",
+            { startLine: 2, endLine: 3 },
+            ["1", "2", "3", "4", "5"],
+            expect.any(Function),
+        );
         expect(mocks.open).toHaveBeenCalledWith({
             kind: "selection",
             extensionUri: {},
@@ -151,12 +160,13 @@ describe("selection history command", () => {
             "src/file.ts",
             { startLine: 2, endLine: 2 },
             ["a", "b"],
+            expect.any(Function),
         );
     });
 
     it("maps unsaved edits through the saved file and says what the history leaves out", async () => {
         editor("unsaved\na\nb\nc\n", [2, 0], [3, 1], true);
-        mocks.readFile.mockResolvedValue("a\nb\nc\n");
+        mocks.readFile.mockResolvedValue(Buffer.from("a\nb\nc\n"));
         mocks.run.mockResolvedValue("/repo\n");
         mocks.committed.mockResolvedValue({
             status: "found",
@@ -165,7 +175,8 @@ describe("selection history command", () => {
             moved: false,
         });
         await showSelectionHistory({} as never, fileUri as never);
-        expect(mocks.readFile).toHaveBeenCalledWith("/repo/src/file.ts", "utf8");
+        expect(mocks.readFile).toHaveBeenCalledWith("/repo/src/file.ts");
+        expect(mocks.decode).toHaveBeenCalledWith(expect.any(Uint8Array), { encoding: "utf8" });
         // The one read of the saved file is what the last commit is mapped from as well.
         expect(mocks.readFile).toHaveBeenCalledTimes(1);
         expect(mocks.committed).toHaveBeenCalledWith(
@@ -173,10 +184,11 @@ describe("selection history command", () => {
             "src/file.ts",
             { startLine: 2, endLine: 3 },
             ["a", "b", "c"],
+            expect.any(Function),
         );
         expect(mocks.open.mock.calls[0][0].selection.notices).toEqual([
             "This file has unsaved changes. History uses the saved file.",
-            "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+            "Local changes affected the selected lines. History follows lines 2–3 of the last commit.",
         ]);
     });
 
@@ -185,9 +197,11 @@ describe("selection history command", () => {
         mocks.run.mockResolvedValue("/repo\n");
         mocks.committed.mockResolvedValue({ status: "uncommitted-file" });
         await showSelectionHistory({} as never);
-        expect(mocks.error).toHaveBeenLastCalledWith("Unable to show Git history: {message}");
+        expect(mocks.error).toHaveBeenLastCalledWith(
+            "Unable to show Git history: This file is not committed yet, so it has no history.",
+        );
         editor("only unsaved\na\n", [0, 0], [0, 4], true);
-        mocks.readFile.mockResolvedValue("a\n");
+        mocks.readFile.mockResolvedValue(Buffer.from("a\n"));
         mocks.committed.mockClear();
         await showSelectionHistory({} as never);
         expect(

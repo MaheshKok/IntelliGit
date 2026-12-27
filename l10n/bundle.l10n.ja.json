@@ -1093,7 +1093,7 @@
     "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git は単独の CR を改行として数えないため、これらの行の履歴を表示できません。",
     "This file has unsaved changes. History uses the saved file.": "このファイルには未保存の変更があります。履歴には保存済みのファイルを使用します。",
     "This file is not committed yet, so it has no history.": "このファイルはまだコミットされていないため、履歴がありません。",
-    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "ローカルの変更により選択した行の位置が変わりました。履歴は最新コミットの {start}～{end} 行を追跡します。",
+    "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "ローカルの変更が選択した行に影響しています。履歴は最新コミットの {start}～{end} 行を追跡します。",
     "Select a local folder to show Git history.": "Git 履歴を表示するローカルフォルダーを選択してください。",
     "The selected folder is outside its Git repository.": "選択したフォルダーは Git リポジトリの外にあります。"
 }

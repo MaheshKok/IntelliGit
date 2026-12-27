@@ -1093,7 +1093,7 @@
     "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git 不把单独的 CR 当作换行，因此无法显示这些行的历史记录。",
     "This file has unsaved changes. History uses the saved file.": "此文件有未保存的更改。历史记录使用已保存的文件。",
     "This file is not committed yet, so it has no history.": "此文件尚未提交，因此没有历史记录。",
-    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "本地更改移动了所选行。历史记录跟踪最近一次提交中的第 {start}–{end} 行。",
+    "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "本地更改影响了所选行。历史记录跟踪最近一次提交中的第 {start}–{end} 行。",
     "Select a local folder to show Git history.": "选择本地文件夹以显示 Git 历史记录。",
     "The selected folder is outside its Git repository.": "所选文件夹位于其 Git 仓库之外。"
 }
