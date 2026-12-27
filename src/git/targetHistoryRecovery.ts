@@ -100,6 +100,14 @@ export async function findTargetHistoryBlocker(
     return result.changed && { reason: "changed" };
 }
 
+/**
+ * For a lock file that could not be removed after a step: what the step did still stands, and
+ * the next step that takes the lock tries to remove it again.
+ */
+function logLeftoverLock(error: unknown): void {
+    console.error("[IntelliGit] The lock of an operation could not be removed:", error);
+}
+
 /** A refused step, with its cause for the user. */
 export function refusedTargetHistory(id: string, error: unknown): TargetHistoryResult {
     return {
@@ -322,7 +330,10 @@ export async function continueReviewedTargetHistoryOperation(
     try {
         await lease?.release();
     } catch (error) {
-        return { id: review.id, outcome: "appliedNeedsReview", reason: String(error) };
+        logLeftoverLock(error);
+        // A review without a cause is asked about at once, and that needs this lock again.
+        if (result.outcome === "appliedNeedsReview" && !result.reason)
+            return { ...result, reason: String(error) };
     }
     return result;
 }
@@ -379,11 +390,7 @@ export async function abortReviewedTargetHistoryOperation(
     } catch (error) {
         result = refusedTargetHistory(review.id, error);
     }
-    try {
-        await lease?.release();
-    } catch (error) {
-        return { id: review.id, outcome: "appliedNeedsReview", reason: String(error) };
-    }
+    await lease?.release().catch(logLeftoverLock);
     return result;
 }
 
