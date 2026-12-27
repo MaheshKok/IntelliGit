@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 // messageValidation reaches gitHelpers, which imports the extension-host API at load time.
 vi.mock("vscode", () => ({ l10n: { t: (message: string) => message } }));
 
-import { assertBoolean, readBranchActionRequest } from "../../../src/views/messageValidation";
+import {
+    assertBoolean,
+    readBranchActionRequest,
     readTagActionRequest,
     readTagListRequest,
+} from "../../../src/views/messageValidation";
 
 describe("readBranchActionRequest", () => {
     it("returns the action, branch name and branch kind", () => {
