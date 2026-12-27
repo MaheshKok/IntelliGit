@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // opened-folder map reads no disk, so the folders below need not exist.
 const mocks = vi.hoisted(() => ({
     textDocuments: [] as Array<{
-        uri: { scheme: string; fsPath: string; toString(): string };
+        uri: {
+            scheme: string;
+            fsPath: string;
+            query?: string;
+            fragment?: string;
+            toString(): string;
+        };
         isDirty: boolean;
     }>,
 }));
@@ -34,6 +40,35 @@ function open(fsPath: string, scheme = "file", isDirty = false) {
 }
 
 const target = (fsPath: string, scheme = "file") => uri(fsPath, scheme) as never;
+
+// Some extensions open a file URI with a query or a fragment. VS Code keeps that as a separate
+// document, so it is never the file's own document, however unsaved it is.
+describe("a file URI with a query or a fragment", () => {
+    beforeEach(() => {
+        mocks.textDocuments.length = 0;
+        setOpenedFolders([]);
+    });
+
+    it.each([
+        ["a query", { query: "variant", fragment: "" }, "?variant"],
+        ["a different fragment", { query: "", fragment: "L10" }, "#L10"],
+    ])("never takes a dirty document with %s over the clean exact one", (_kind, parts, suffix) => {
+        const exact = open("C:\\Repo\\a.ts");
+        mocks.textDocuments.push({
+            uri: {
+                ...uri("C:\\Repo\\a.ts"),
+                ...parts,
+                toString: () => `file:C:\\Repo\\a.ts${suffix}`,
+            },
+            isDirty: true,
+        });
+
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\a.ts")),
+            "a document opened with another query or fragment was taken for the file's own",
+        ).toBe(exact);
+    });
+});
 
 // One file can be open twice, under two spellings. The one holding unsaved typing is the one
 // the user is working in, so it wins; with nothing unsaved, the exact address still wins.

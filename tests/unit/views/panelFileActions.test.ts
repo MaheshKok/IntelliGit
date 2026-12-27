@@ -775,6 +775,22 @@ describe("panel diffs with a workspace folder opened through a link", () => {
         ).toBe(address);
     });
 
+    it("opens the single-file stash diff on the linked document holding unsaved typing", async () => {
+        const typed = openCleanAndTypedDocuments();
+
+        await showStashDiffFromPanel(
+            { gitOps: makeGitOps(), getWorkspaceRoot: () => root() },
+            2,
+            "src/a.ts",
+            false,
+        );
+
+        expect(
+            editableAddress(),
+            "the stash diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed);
+    });
+
     it("uses the unsaved text of a document opened through the link", async () => {
         expect(
             await localSideWithDocumentUnder(folder.linkRoot),

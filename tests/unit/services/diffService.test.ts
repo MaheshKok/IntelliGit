@@ -780,6 +780,42 @@ describe("diffService", () => {
         ).toBe(opened);
     });
 
+    // The second link is never the opened-folder spelling, so only open-document selection can
+    // reach the document holding unsaved typing.
+    it("opens a commit-info file on the linked document holding unsaved typing", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+        const typed = mocks.FakeUri.file(path.join(folder.secondLinkRoot, "src", "a.ts"));
+        try {
+            mocks.textDocuments.push(
+                {
+                    uri: mocks.FakeUri.file(path.join(folder.linkRoot, "src", "a.ts")),
+                    isDirty: false,
+                },
+                { uri: typed, isDirty: true },
+            );
+            await compareCommitInfoFileWithLocal(
+                { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+                folder.realRoot,
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
+
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the commit-info editable diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the commit-info native diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+    });
+
     it.each([
         ["still on disk", "exists on disk, but not in"],
         ["deleted from disk too", "does not exist in"],
