@@ -3,6 +3,8 @@
 
 import type { PushTagMode } from "../../git/pushTypes";
 
+export type { PushTagMode };
+
 /** One commit the push would send. */
 export interface PushDialogCommit {
     hash: string;
