@@ -129,12 +129,17 @@ describe.each([
     it("sends every selected row, top to bottom, with each change of the selection", () => {
         const { root, container, vscode } = renderLog();
         click(container, "feat: head");
-        expect(vscode.postMessage).toHaveBeenLastCalledWith({ type: "selectCommit", hash: H("a") });
+        expect(vscode.postMessage).toHaveBeenLastCalledWith({
+            type: "selectCommit",
+            hash: H("a"),
+            repositoryRoot: "/repo",
+        });
 
         click(container, "feat: oldest", { shiftKey: true });
         expect(vscode.postMessage).toHaveBeenLastCalledWith({
             type: "selectCommit",
             hash: H("c"),
+            repositoryRoot: "/repo",
             selection: [H("a"), H("b"), H("c")],
         });
 
@@ -143,11 +148,16 @@ describe.each([
         expect(vscode.postMessage).toHaveBeenLastCalledWith({
             type: "selectCommit",
             hash: H("c"),
+            repositoryRoot: "/repo",
             selection: [H("a"), H("c")],
         });
 
         click(container, "feat: middle");
-        expect(vscode.postMessage).toHaveBeenLastCalledWith({ type: "selectCommit", hash: H("b") });
+        expect(vscode.postMessage).toHaveBeenLastCalledWith({
+            type: "selectCommit",
+            hash: H("b"),
+            repositoryRoot: "/repo",
+        });
         unmount(root, container);
     });
 });
