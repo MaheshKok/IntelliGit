@@ -53,12 +53,13 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
     let parent: string;
     let origin: string;
     let local: string;
+    let seed: string;
 
     beforeEach(() => {
         parent = mkdtempSync(path.join(tmpdir(), "intelligit-checkout-refspec-"));
         origin = path.join(parent, "origin.git");
         local = path.join(parent, "local");
-        const seed = path.join(parent, "seed");
+        seed = path.join(parent, "seed");
         git(parent, "init", "--initial-branch=main", seed);
         git(seed, "config", "user.name", "Fixture");
         git(seed, "config", "user.email", "fixture@example.test");
@@ -76,6 +77,16 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
     afterEach(() => {
         removeScratchDirectoriesSync(parent);
     });
+
+    /** Pushes a new branch from main with one file of its own to the server. */
+    function serverBranch(name: string, file: string): void {
+        git(seed, "checkout", "-b", name, "main");
+        writeFileSync(path.join(seed, file), `${name}\n`);
+        git(seed, "add", "--", file);
+        git(seed, "commit", "-m", name);
+        git(seed, "checkout", "main");
+        git(seed, "push", origin, `refs/heads/${name}`);
+    }
 
     /** A `--single-branch` clone that then fetched `other` by hand, as the issue describes. */
     function cloneSingleBranch(): void {
@@ -153,6 +164,26 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         await expect(result).rejects.toThrow(MAPPED_TWICE);
     });
 
+    it("refuses a branch a negative refspec excludes even when another refspec maps a second source to it", async () => {
+        // Git refuses to track a ref when any source that maps to it is excluded, even if another
+        // source that maps to it is not.
+        serverBranch("topic", "topic.txt");
+        serverBranch("team/topic", "team-topic.txt");
+        git(parent, "clone", origin, local);
+        git(
+            local,
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/team/*:refs/remotes/origin/*",
+        );
+        git(local, "config", "--add", "remote.origin.fetch", "^refs/heads/topic");
+        git(local, "fetch", "origin");
+        const result = checkout({ ...otherRow, name: "origin/topic" });
+        await expect(result).rejects.toThrow();
+        expectUntouched();
+    });
+
     describe("controls: a covered branch is still checked out with tracking", () => {
         function expectTrackingCheckout(): void {
             expect(git(local, "branch", "--show-current")).toBe("other");
@@ -173,6 +204,43 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             expect(git(local, "rev-parse", "--abbrev-ref", "sub/other@{upstream}")).toBe(
                 "team/sub/other",
             );
+        });
+
+        it("checks out with tracking a branch that only a pull-request refspec maps", async () => {
+            git(seed, "push", origin, "refs/heads/other:refs/pull/1/head");
+            git(parent, "clone", origin, local);
+            git(local, "remote", "add", "prs", origin);
+            git(
+                local,
+                "config",
+                "--replace-all",
+                "remote.prs.fetch",
+                "+refs/pull/*/head:refs/remotes/prs/pr/*",
+            );
+            git(local, "fetch", "prs");
+            const row = { ...otherRow, name: "prs/pr/1" };
+            await expect(checkout(row)).resolves.toEqual({ kind: "checkedOut", branch: "pr/1" });
+            expect(git(local, "branch", "--show-current")).toBe("pr/1");
+            expect(git(local, "rev-parse", "--abbrev-ref", "pr/1@{upstream}")).toBe("prs/pr/1");
+            expect(git(local, "config", "branch.pr/1.merge")).toBe("refs/pull/1/head");
+        });
+
+        it("checks out with tracking, as Git does, a branch that a pull-request refspec and the default refspec of one remote both map", async () => {
+            // Within one remote Git takes the first refspec that maps the ref.
+            git(seed, "push", origin, "refs/heads/other:refs/pull/1/head");
+            git(parent, "clone", origin, local);
+            git(
+                local,
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/pull/*/head:refs/remotes/origin/pr/*",
+            );
+            git(local, "fetch", "origin");
+            const row = { ...otherRow, name: "origin/pr/1" };
+            await expect(checkout(row)).resolves.toEqual({ kind: "checkedOut", branch: "pr/1" });
+            expect(git(local, "branch", "--show-current")).toBe("pr/1");
+            expect(git(local, "rev-parse", "--abbrev-ref", "pr/1@{upstream}")).toBe("origin/pr/1");
         });
 
         it("checks out with tracking in a normal clone", async () => {
