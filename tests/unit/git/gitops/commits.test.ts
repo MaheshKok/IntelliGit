@@ -252,7 +252,6 @@ describe("GitOps", () => {
                 "--fixed-strings",
                 "--since=2026-01-01 00:00:00 +0000",
                 "--until=2026-01-01 23:59:59 +0000",
-                "--parents",
                 "--all",
                 "--",
                 ":(top,literal)src/a*b",
