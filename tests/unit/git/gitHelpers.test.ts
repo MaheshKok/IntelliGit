@@ -254,7 +254,7 @@ describe("checkoutBranch", () => {
         const run = vi.fn(async (args: string[]) => {
             if (args.includes("branch")) throw new Error("not tracking: ambiguous information");
             if (args[0] === "rev-parse") return "abc1234\n";
-            if (args[0] === "update-ref") throw new Error("cleanup failed");
+            if (args.includes("update-ref")) throw new Error("cleanup failed");
             return "";
         });
         const executor = {
@@ -268,18 +268,56 @@ describe("checkoutBranch", () => {
             checkoutBranch(makeBranch({ name: "origin/other", isRemote: true }), [], executor),
         ).rejects.toThrow("not tracking: ambiguous information");
 
-        expect(run).toHaveBeenCalledWith([
-            "update-ref",
-            "-d",
-            expect.stringMatching(/^refs\/heads\/intelligit-track-probe-/),
-            "abc1234",
-        ]);
+        expect(run).toHaveBeenCalledWith(
+            expect.arrayContaining([
+                "update-ref",
+                "-d",
+                expect.stringMatching(/^refs\/heads\/intelligit-track-probe-/),
+                "abc1234",
+            ]),
+        );
         expect(logged).toHaveBeenCalledWith(
             expect.stringContaining("[IntelliGit]"),
             expect.objectContaining({ message: "cleanup failed" }),
         );
         expect(run, "no checkout after a refusal").not.toHaveBeenCalledWith(
             expect.arrayContaining(["checkout"]),
+        );
+        logged.mockRestore();
+    });
+
+    it("still removes the probe's settings when removing its branch fails, and logs both failures", async () => {
+        const run = vi.fn(async (args: string[]) => {
+            if (args.includes("branch")) throw new Error("not tracking: ambiguous information");
+            if (args[0] === "rev-parse") return "abc1234\n";
+            if (args.includes("update-ref")) throw new Error("branch removal failed");
+            if (args.includes("--get-regexp")) return "branch.probe.remote origin\n";
+            if (args.includes("--remove-section")) throw new Error("settings removal failed");
+            return "";
+        });
+        const executor = {
+            runWithinMutationGate: vi.fn(async (operation: (runGit: typeof run) => unknown) =>
+                operation(run),
+            ),
+        } as unknown as GitExecutor;
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        await expect(
+            checkoutBranch(makeBranch({ name: "origin/other", isRemote: true }), [], executor),
+        ).rejects.toThrow("not tracking: ambiguous information");
+
+        expect(run, "the settings are still removed").toHaveBeenCalledWith([
+            "config",
+            "--remove-section",
+            expect.stringMatching(/^branch\.intelligit-track-probe-/),
+        ]);
+        expect(logged, "the branch removal failure is logged").toHaveBeenCalledWith(
+            expect.stringContaining("[IntelliGit]"),
+            expect.objectContaining({ message: "branch removal failed" }),
+        );
+        expect(logged, "the settings removal failure is logged").toHaveBeenCalledWith(
+            expect.stringContaining("[IntelliGit]"),
+            expect.objectContaining({ message: "settings removal failed" }),
         );
         logged.mockRestore();
     });

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -274,7 +274,14 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             );
             git(local, "config", "submodule.recurse", "true");
             git(local, "config", "submodule.propagateBranches", "true");
-            await checkout({ ...otherRow, name: "origin/with-sub" }).catch(() => undefined);
+            await expect(checkout({ ...otherRow, name: "origin/with-sub" })).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "with-sub",
+            });
+            expect(git(local, "branch", "--show-current")).toBe("with-sub");
+            expect(git(local, "rev-parse", "--abbrev-ref", "with-sub@{upstream}")).toBe(
+                "origin/with-sub",
+            );
             const inSub = git(
                 path.join(local, "sub"),
                 "for-each-ref",
@@ -286,6 +293,82 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
                 "no probe branch is left in the submodule",
             ).toEqual([]);
             expectNoProbe();
+        });
+
+        /**
+         * Clones with a server branch `feature/other` and installs a reference-transaction hook
+         * that writes each ref it is asked to change to a log, then applies `rule` to it.
+         */
+        function cloneWithRefHook(rule: string): () => string[] {
+            serverBranch("feature/other", "feature-other.txt");
+            git(parent, "clone", origin, local);
+            const hook = path.join(local, ".git", "hooks", "reference-transaction");
+            writeFileSync(
+                hook,
+                [
+                    "#!/bin/sh",
+                    '[ "$1" = prepared ] || exit 0',
+                    "while read old new ref; do",
+                    '  echo "$ref" >> "$(git rev-parse --git-dir)/ref-log"',
+                    rule,
+                    "done",
+                    "exit 0",
+                    "",
+                ].join("\n"),
+            );
+            chmodSync(hook, 0o755);
+            return () =>
+                readFileSync(path.join(local, ".git", "ref-log"), "utf8")
+                    .split("\n")
+                    .filter(Boolean);
+        }
+
+        const featureRow = { ...otherRow, name: "origin/feature/other" };
+
+        function expectFeatureCheckout(): void {
+            expect(git(local, "branch", "--show-current")).toBe("feature/other");
+            expect(git(local, "rev-parse", "--abbrev-ref", "feature/other@{upstream}")).toBe(
+                "origin/feature/other",
+            );
+            expectNoProbe();
+        }
+
+        it("checks out with tracking when a reference-transaction hook allows only main and feature branches", async () => {
+            cloneWithRefHook(
+                '  case "$ref" in refs/heads/main|refs/heads/feature/*) ;; refs/heads/*) exit 1 ;; esac',
+            );
+            await expect(checkout(featureRow)).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "feature/other",
+            });
+            expectFeatureCheckout();
+        });
+
+        it("leaves no probe branch when a reference-transaction hook refuses every branch deletion", async () => {
+            cloneWithRefHook(
+                '  case "$ref" in refs/heads/*) case "$new" in *[!0]*) ;; *) exit 1 ;; esac ;; esac',
+            );
+            await expect(checkout(featureRow)).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "feature/other",
+            });
+            expectFeatureCheckout();
+        });
+
+        it("runs the user's reference-transaction hook for the real checkout only", async () => {
+            const refLog = cloneWithRefHook("  :");
+            await expect(checkout(featureRow)).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "feature/other",
+            });
+            expectFeatureCheckout();
+            expect(refLog(), "the user's hook still sees the real checkout").toContain(
+                "refs/heads/feature/other",
+            );
+            expect(
+                refLog().filter((ref) => ref.includes("intelligit-track-probe-")),
+                "the user's hook never sees the probe",
+            ).toEqual([]);
         });
 
         it("checks out as main does when HEAD is an unborn branch of the same name", async () => {
