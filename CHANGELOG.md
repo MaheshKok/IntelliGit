@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-27
+
+### Added
+
+- **Compare with Current** has **Log** and **Files** tabs. Files lists the files the compared branch changed since it diverged from the current branch, with renames, as a tree or flat list with line counts, and opens the merge-base version against the branch tip. It reads nothing until it is opened.
+
 ## [0.44.17] - 2026-12-27
 
 ### Fixed
