@@ -16,11 +16,22 @@ const C = "c".repeat(40);
 
 type RunBinary = GitExecutor["runBinary"];
 
+/** What `hash-object -t tree --stdin` names for the empty tree in a SHA-1 repository. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 function executor(
     respond: (args: string[], input?: string) => { stdout: string; truncated?: boolean },
 ): { runBinary: ReturnType<typeof vi.fn<RunBinary>> } {
     return {
         runBinary: vi.fn<RunBinary>(async (args, options) => {
+            if (args[0] === "hash-object") {
+                return {
+                    stdout: Buffer.from(`${EMPTY_TREE}\n`),
+                    stderr: Buffer.alloc(0),
+                    exitCode: 0,
+                    truncated: false,
+                };
+            }
             const { stdout, truncated = false } = respond(args, options?.input?.toString("utf8"));
             return { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), exitCode: 0, truncated };
         }),
@@ -100,8 +111,10 @@ describe("readRevisionChanges", () => {
 });
 
 describe("readRevisionFileStats", () => {
-    it("reads the listed paths and a rename's source as literal pathspecs", async () => {
-        const git = executor(() => ({ stdout: "1\t0\t\0old.ts\0new.ts\0-\t-\0" }));
+    it("reads renames with their sources and every other path without rename detection", async () => {
+        const git = executor((args) => ({
+            stdout: args.includes("-M") ? "1\t0\t\0old.ts\0new.ts\0" : "-\t-\tmode-only.sh\0",
+        }));
         await expect(
             readRevisionFileStats(git, A, B, [
                 { path: "new.ts", oldPath: "old.ts" },
@@ -111,9 +124,15 @@ describe("readRevisionFileStats", () => {
             { path: "new.ts", additions: 1, deletions: 0, statsState: "ready" },
             { path: "mode-only.sh", additions: 0, deletions: 0, statsState: "ready" },
         ]);
-        const [args] = git.runBinary.mock.calls[0];
-        expect(args.slice(0, 2)).toEqual(["--literal-pathspecs", "diff-tree"]);
-        expect(args.slice(-4)).toEqual(["--", "new.ts", "old.ts", "mode-only.sh"]);
+        const calls = git.runBinary.mock.calls.map(([args]) => args);
+        expect(calls).toHaveLength(2);
+        for (const args of calls) {
+            expect(args.slice(0, 2)).toEqual(["--literal-pathspecs", "diff-tree"]);
+        }
+        const renames = calls.find((args) => args.includes("-M"))!;
+        const plain = calls.find((args) => args.includes("--no-renames"))!;
+        expect(renames.slice(-3)).toEqual(["--", "new.ts", "old.ts"]);
+        expect(plain.slice(-2)).toEqual(["--", "mode-only.sh"]);
     });
 
     it("refuses an oversized batch or path budget before running Git", async () => {
@@ -142,12 +161,19 @@ describe("readFirstParentChain", () => {
             stdout: logRow(B, "middle", [A]) + logRow(C, "newest", [B]) + logRow(A, "root", []),
         }));
         const chain = await readFirstParentChain(git, [B, C, A]);
+        // The root commit is compared with the empty tree Git names for this repository's format.
+        expect(git.runBinary.mock.calls.at(-1)?.[0]).toEqual([
+            "hash-object",
+            "-t",
+            "tree",
+            "--stdin",
+        ]);
         expect(chain?.commits.map((commit) => commit.message)).toEqual([
             "newest",
             "middle",
             "root",
         ]);
-        expect(chain?.from).toBe("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+        expect(chain?.from).toBe(EMPTY_TREE);
         expect(git.runBinary.mock.calls[0][0]).toContain("--stdin");
         expect(git.runBinary.mock.calls[0][1]?.input?.toString("utf8")).toBe(`${B}\n${C}\n${A}\n`);
     });

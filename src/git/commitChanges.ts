@@ -13,7 +13,7 @@ import {
     parseCommitNumstat,
 } from "./parsers";
 import { isFullObjectId } from "./commitRange";
-import { EMPTY_TREE_HASH } from "../utils/constants";
+import { readEmptyTreeOid } from "./emptyTree";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import type {
     CommitFileStatsReplyFile as CommitFileStats,
@@ -184,7 +184,10 @@ export async function readFirstParentChain(
     }
     if (line.length !== byHash.size) return undefined;
     const oldest = line[line.length - 1];
-    return { commits: line.map(summary), from: oldest.parentHashes[0] ?? EMPTY_TREE_HASH };
+    return {
+        commits: line.map(summary),
+        from: oldest.parentHashes[0] ?? (await readEmptyTreeOid(executor)),
+    };
 }
 
 /**
@@ -218,9 +221,10 @@ export async function readRevisionChanges(
 }
 
 /**
- * Line counts of listed files from `from` to `to`, read for these paths only. A rename's source
- * path is read with it, so Git pairs the two as it did for the list. A file Git reports no counts
- * for (a mode change) reads as 0/0.
+ * Line counts of listed files from `from` to `to`, read for these paths only. Renames are read
+ * with their source paths and rename detection; every other file is read without it, because
+ * detection over a few paths can pair files the whole list kept apart (`diff.renameLimit`). A
+ * file Git reports no counts for (a mode change) reads as 0/0.
  */
 export async function readRevisionFileStats(
     executor: Executor,
@@ -235,38 +239,51 @@ export async function readRevisionFileStats(
         throw new Error("Too many paths in a line-count request.");
     }
     if (files.length === 0) return [];
-    const literals = new Set<string>();
+    const renamed = new Set<string>();
+    const plain = new Set<string>();
     for (const file of files) {
-        literals.add(assertListedRepoRelativePath(file.path));
-        if (file.oldPath !== undefined) literals.add(assertListedRepoRelativePath(file.oldPath));
+        const path = assertListedRepoRelativePath(file.path);
+        if (file.oldPath === undefined) plain.add(path);
+        else renamed.add(path).add(assertListedRepoRelativePath(file.oldPath));
     }
-    const pathBytes = [...literals].reduce((sum, file) => sum + Buffer.byteLength(file) + 1, 0);
+    const pathBytes = [...renamed, ...plain].reduce(
+        (sum, file) => sum + Buffer.byteLength(file) + 1,
+        0,
+    );
     if (pathBytes > MAX_FILE_STATS_PATH_BYTES) {
         throw new Error("A line-count request exceeds the path byte budget.");
     }
     const deadline = AbortSignal.timeout(FILE_STATS_TIMEOUT_MS);
-    const result = await executor.runBinary(
-        [
-            "--literal-pathspecs",
-            "diff-tree",
-            "-r",
-            "--numstat",
-            "-M",
-            "-z",
-            "--end-of-options",
-            from,
-            to,
-            "--",
-            ...literals,
-        ],
-        {
-            maxOutputBytes: FILE_STATS_MAX_BYTES,
-            signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-        },
-    );
-    if (result.truncated) throw new Error("Line counts exceeded the output budget.");
+    const read = async (paths: ReadonlySet<string>, renames: "-M" | "--no-renames") => {
+        if (paths.size === 0) return [];
+        const result = await executor.runBinary(
+            [
+                "--literal-pathspecs",
+                "diff-tree",
+                "-r",
+                "--numstat",
+                renames,
+                "-z",
+                "--end-of-options",
+                from,
+                to,
+                "--",
+                ...paths,
+            ],
+            {
+                maxOutputBytes: FILE_STATS_MAX_BYTES,
+                signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+            },
+        );
+        if (result.truncated) throw new Error("Line counts exceeded the output budget.");
+        return parseCommitNumstat(result.stdout.toString("utf8"));
+    };
+    const [renameCounts, plainCounts] = await Promise.all([
+        read(renamed, "-M"),
+        read(plain, "--no-renames"),
+    ]);
     const counts = new Map(
-        parseCommitNumstat(result.stdout.toString("utf8")).map((record) => [record.path, record]),
+        [...renameCounts, ...plainCounts].map((record) => [record.path, record]),
     );
     return files.map((file) => ({
         path: file.path,
