@@ -149,6 +149,13 @@ export async function showSelectionHistory(
             throw new Error(vscode.l10n.t("This file is not committed yet, so it has no history."));
         }
         if (committed.status === "uncommitted-lines") throw new Error(notCommitted);
+        if (committed.status === "lone-cr") {
+            throw new Error(
+                vscode.l10n.t(
+                    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.",
+                ),
+            );
+        }
         if (moved || committed.moved) {
             notices.push(
                 vscode.l10n.t(

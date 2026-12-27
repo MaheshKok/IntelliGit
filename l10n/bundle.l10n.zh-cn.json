@@ -1090,6 +1090,7 @@
     "No changes in this folder.": "此文件夹中没有更改。",
     "Select lines in a local file to show their Git history.": "在本地文件中选择行以显示其 Git 历史记录。",
     "The selected lines are not committed yet, so they have no history.": "所选行尚未提交，因此没有历史记录。",
+    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git 不把单独的 CR 当作换行，因此无法显示这些行的历史记录。",
     "This file has unsaved changes. History uses the saved file.": "此文件有未保存的更改。历史记录使用已保存的文件。",
     "This file is not committed yet, so it has no history.": "此文件尚未提交，因此没有历史记录。",
     "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "本地更改移动了所选行。历史记录跟踪最近一次提交中的第 {start}–{end} 行。",

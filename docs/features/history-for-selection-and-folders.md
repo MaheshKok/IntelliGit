@@ -28,7 +28,8 @@ Git only knows the saved file and the last commit, so:
   the window says which lines of the last commit it follows.
 - Lines that exist only locally have no history: if every selected line is new,
   IntelliGit says so instead of showing other lines. An untracked or newly added
-  file has no history either.
+  file has no history either, nor has a file whose lines end with a lone CR,
+  which Git does not count as a line break.
 
 ## Show Folder History
 

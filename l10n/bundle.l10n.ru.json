@@ -1090,6 +1090,7 @@
     "No changes in this folder.": "В этой папке нет изменений.",
     "Select lines in a local file to show their Git history.": "Выделите строки в локальном файле, чтобы просмотреть их историю Git.",
     "The selected lines are not committed yet, so they have no history.": "Выделенные строки ещё не зафиксированы, поэтому у них нет истории.",
+    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git не считает одиночный CR переводом строки, поэтому не может показать историю этих строк.",
     "This file has unsaved changes. History uses the saved file.": "В этом файле есть несохранённые изменения. История использует сохранённый файл.",
     "This file is not committed yet, so it has no history.": "Этот файл ещё не зафиксирован, поэтому у него нет истории.",
     "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Локальные изменения сместили выделенные строки. История отслеживает строки {start}–{end} последнего коммита.",

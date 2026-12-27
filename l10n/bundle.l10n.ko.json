@@ -1090,6 +1090,7 @@
     "No changes in this folder.": "이 폴더에 변경 사항이 없습니다.",
     "Select lines in a local file to show their Git history.": "Git 기록을 표시할 로컬 파일의 줄을 선택하세요.",
     "The selected lines are not committed yet, so they have no history.": "선택한 줄은 아직 커밋되지 않아 기록이 없습니다.",
+    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git은 단독 CR을 줄바꿈으로 세지 않으므로 이 줄들의 기록을 표시할 수 없습니다.",
     "This file has unsaved changes. History uses the saved file.": "이 파일에 저장되지 않은 변경 사항이 있습니다. 기록은 저장된 파일을 사용합니다.",
     "This file is not committed yet, so it has no history.": "이 파일은 아직 커밋되지 않아 기록이 없습니다.",
     "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "로컬 변경으로 선택한 줄의 위치가 바뀌었습니다. 기록은 마지막 커밋의 {start}–{end}줄을 따릅니다.",

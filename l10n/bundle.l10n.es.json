@@ -1090,6 +1090,7 @@
     "No changes in this folder.": "No hay cambios en esta carpeta.",
     "Select lines in a local file to show their Git history.": "Seleccione líneas de un archivo local para mostrar su historial de Git.",
     "The selected lines are not committed yet, so they have no history.": "Las líneas seleccionadas aún no están confirmadas, por lo que no tienen historial.",
+    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git no cuenta un CR suelto como salto de línea, así que no puede mostrar el historial de estas líneas.",
     "This file has unsaved changes. History uses the saved file.": "Este archivo tiene cambios sin guardar. El historial usa el archivo guardado.",
     "This file is not committed yet, so it has no history.": "Este archivo aún no está confirmado, por lo que no tiene historial.",
     "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Los cambios locales movieron las líneas seleccionadas. El historial sigue las líneas {start}–{end} del último commit.",

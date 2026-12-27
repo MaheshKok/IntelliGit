@@ -232,36 +232,27 @@ describe("line history with real Git", () => {
         ).resolves.toEqual({ status: "uncommitted-lines" });
     });
 
-    it("answers in Git's line numbers where a lone CR ends an editor line", async () => {
-        await write("mac.txt", "one\rtwo\nthree\rfour\n");
-        const head = await commit("create");
-        // Editor lines 3-4 ("three", "four") are both on Git's line 2.
+    it("refuses a file whose lines end with a lone CR, which Git does not count", async () => {
+        await write("mac.txt", "one\rtwo\rthree\r");
+        await commit("create");
         await expect(
             resolveCommittedLineRange(
                 git,
                 "mac.txt",
-                { startLine: 3, endLine: 4 },
+                { startLine: 1, endLine: 1 },
                 await saved("mac.txt"),
             ),
-        ).resolves.toEqual({
-            status: "found",
-            ref: head,
-            range: { startLine: 2, endLine: 2 },
-            moved: false,
-        });
+        ).resolves.toEqual({ status: "lone-cr" });
+        await write("dos.txt", "one\r\ntwo\r\n");
+        await commit("crlf");
         await expect(
             resolveCommittedLineRange(
                 git,
-                "mac.txt",
-                { startLine: 2, endLine: 3 },
-                await saved("mac.txt"),
+                "dos.txt",
+                { startLine: 2, endLine: 2 },
+                await saved("dos.txt"),
             ),
-        ).resolves.toEqual({
-            status: "found",
-            ref: head,
-            range: { startLine: 1, endLine: 2 },
-            moved: false,
-        });
+        ).resolves.toMatchObject({ status: "found", range: { startLine: 2, endLine: 2 } });
     });
 
     it("treats untracked files and unborn repositories as having no history", async () => {

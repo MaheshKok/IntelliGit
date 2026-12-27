@@ -1090,6 +1090,7 @@
     "No changes in this folder.": "Brak zmian w tym folderze.",
     "Select lines in a local file to show their Git history.": "Zaznacz wiersze w pliku lokalnym, aby wyświetlić ich historię Git.",
     "The selected lines are not committed yet, so they have no history.": "Zaznaczone wiersze nie zostały jeszcze zatwierdzone, więc nie mają historii.",
+    "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.": "Git nie traktuje pojedynczego znaku CR jako końca wiersza, więc nie może pokazać historii tych wierszy.",
     "This file has unsaved changes. History uses the saved file.": "Ten plik ma niezapisane zmiany. Historia korzysta z zapisanego pliku.",
     "This file is not committed yet, so it has no history.": "Ten plik nie został jeszcze zatwierdzony, więc nie ma historii.",
     "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.": "Zmiany lokalne przesunęły zaznaczone wiersze. Historia śledzi wiersze {start}–{end} z ostatniego commita.",

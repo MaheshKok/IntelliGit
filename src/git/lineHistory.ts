@@ -49,7 +49,8 @@ export interface LineRangeChange {
 export type CommittedLineRange =
     | { status: "found"; ref: string; range: LineRange; moved: boolean }
     | { status: "uncommitted-file" }
-    | { status: "uncommitted-lines" };
+    | { status: "uncommitted-lines" }
+    | { status: "lone-cr" };
 
 /**
  * Finds the lines of the last commit that a range of the saved file came from.
@@ -58,7 +59,8 @@ export type CommittedLineRange =
  * the range are mapped by diffing `savedLines` (the caller's one snapshot of the saved file)
  * against the committed file in memory. Neither Git's diff settings nor diff attributes, nor a
  * save in the meantime, can change that answer. Lines that exist only locally are dropped; a
- * range made entirely of them has no history. The result is in Git's own line numbers.
+ * range made entirely of them has no history. Editors also end a line at a lone CR, which Git
+ * does not, so such a committed file has no line history Git could answer for.
  */
 export async function resolveCommittedLineRange(
     executor: Pick<GitExecutor, "run" | "runBinary">,
@@ -92,32 +94,10 @@ export async function resolveCommittedLineRange(
     const committed = (await executor.runBinary(["cat-file", "blob", objectId])).stdout.toString(
         "utf8",
     );
+    if (/\r(?!\n)/.test(committed)) return { status: "lone-cr" };
     const mapped = mapLineRangeToOlder(diffLineHunks(splitTextLines(committed), savedLines), range);
     if (!mapped.range) return { status: "uncommitted-lines" };
-    return {
-        status: "found",
-        ref,
-        range: gitLineRange(committed, mapped.range),
-        moved: mapped.changed,
-    };
-}
-
-/**
- * Editors also end a line at a lone CR, but Git counts only LF. Translates an editor range of
- * `text` into Git's numbering, which differs only where a lone CR ends a line.
- */
-function gitLineRange(text: string, range: LineRange): LineRange {
-    if (!/\r(?!\n)/.test(text)) return range;
-    const breaks = /\r\n|\r|\n/g;
-    let gitLine = 1;
-    let startLine = 1;
-    // An editor line never spans a Git line break, so the Git line it starts on holds all of it.
-    for (let editorLine = 1; ; editorLine++) {
-        if (editorLine === range.startLine) startLine = gitLine;
-        const match = editorLine === range.endLine ? null : breaks.exec(text);
-        if (!match) return { startLine, endLine: gitLine };
-        if (match[0] !== "\r") gitLine++;
-    }
+    return { status: "found", ref, range: mapped.range, moved: mapped.changed };
 }
 
 /**

@@ -198,6 +198,15 @@ describe("selection history command", () => {
         expect(mocks.error).toHaveBeenCalledTimes(2);
     });
 
+    it("says why a file whose lines end with a lone CR has no line history", async () => {
+        editor("a\rb\r", [0, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({ status: "lone-cr" });
+        await showSelectionHistory({} as never);
+        expect(mocks.open).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledTimes(1);
+    });
+
     it("rejects a resource that is not the active editor's document", async () => {
         editor("a\n", [0, 0]);
         await showSelectionHistory(
