@@ -2,7 +2,7 @@
 // "Changes to Parents" for a merge commit, Compare Versions of two commits, or consecutive selected
 // commits together. The bar names the comparison above the files; the details list its commits.
 
-import React, { useId, useState } from "react";
+import React, { useId } from "react";
 import { Box, Flex } from "@chakra-ui/react";
 import { SYSTEM_FONT_STACK } from "../../../utils/constants";
 import type { CommitChangesScope, CommitDetail, CommitFile, CommitSummary } from "../../../types";
@@ -118,13 +118,10 @@ function ParentPicker({ detail }: { detail: CommitDetail }): React.ReactElement 
     const id = useId();
     const shown = detail.scope?.kind === "parent" ? detail.scope.parent : 1;
     // The picker names the parent the files are compared with, so a request that fails leaves it
-    // matching them and can be made again; it is busy until the host's detail arrives.
-    const [pending, setPending] = useState<{ detail: CommitDetail; parent: number } | null>(null);
-    const loading = pending?.detail === detail ? pending.parent : undefined;
+    // matching them and can be made again.
     const truncated = detail.scope?.kind === "parent" && detail.scope.truncated;
     const choose = (parent: number): void => {
-        if (parent === shown && loading === undefined) return;
-        setPending(parent === shown ? null : { detail, parent });
+        if (parent === shown) return;
         getVsCodeApi<CommitChangesPaneOutbound>().postMessage({
             type: "selectCommitParent",
             hash: detail.hash,
@@ -138,7 +135,6 @@ function ParentPicker({ detail }: { detail: CommitDetail }): React.ReactElement 
                 id={id}
                 data-testid="commit-parent-select"
                 value={shown}
-                aria-busy={loading !== undefined}
                 onChange={(event) => choose(Number(event.currentTarget.value))}
                 style={SELECT_STYLE}
             >

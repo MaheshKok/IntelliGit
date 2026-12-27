@@ -144,7 +144,6 @@ describe("Changes to Parents", () => {
         // The picker keeps naming the parent the files show until the host's detail arrives, so a
         // request that failed can be made again.
         expect(select.value).toBe("1");
-        expect(select.getAttribute("aria-busy")).toBe("true");
         act(() => {
             select.value = "2";
             select.dispatchEvent(new Event("change", { bubbles: true }));
