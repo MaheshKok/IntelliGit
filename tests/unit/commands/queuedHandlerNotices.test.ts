@@ -8,21 +8,33 @@ const mocks = vi.hoisted(() => ({
     executeCommand: vi.fn(),
 }));
 
-vi.mock("vscode", () => ({
-    l10n: {
-        t: (message: string, args?: Record<string, unknown>) =>
-            args
-                ? message.replace(/\{(\w+)\}/g, (_match, key: string) => String(args[key] ?? ""))
-                : message,
-    },
-    window: {
-        showErrorMessage: mocks.showErrorMessage,
-        showWarningMessage: mocks.showWarningMessage,
-        showInformationMessage: mocks.showInformationMessage,
-    },
-    commands: { executeCommand: mocks.executeCommand },
-    ProgressLocation: { Notification: 15 },
-}));
+vi.mock("vscode", () => {
+    // A vi.fn handles every promise it returns, to record how it settled, so a toast call nothing
+    // catches could never reject unhandled here. Hand out a copy, as VS Code's own Thenable would be.
+    const untracked =
+        (show: (...args: unknown[]) => unknown) =>
+        (...args: unknown[]) => {
+            const shown = show(...args);
+            return shown instanceof Promise ? shown.then((choice) => choice) : shown;
+        };
+    return {
+        l10n: {
+            t: (message: string, args?: Record<string, unknown>) =>
+                args
+                    ? message.replace(/\{(\w+)\}/g, (_match, key: string) =>
+                          String(args[key] ?? ""),
+                      )
+                    : message,
+        },
+        window: {
+            showErrorMessage: untracked(mocks.showErrorMessage),
+            showWarningMessage: untracked(mocks.showWarningMessage),
+            showInformationMessage: untracked(mocks.showInformationMessage),
+        },
+        commands: { executeCommand: mocks.executeCommand },
+        ProgressLocation: { Notification: 15 },
+    };
+});
 
 vi.mock("../../../src/utils/notifications", () => ({
     runWithNotificationProgress: async (_label: string, task: () => Promise<void>) => task(),
@@ -57,6 +69,8 @@ function startHandler(
         refresh?: () => Promise<void>;
         payload?: unknown;
         inClickOrder?: (run: () => Promise<void>) => Promise<void>;
+        gitOps?: Record<string, unknown>;
+        branches?: Branch[];
     } = {},
 ): {
     done: () => boolean;
@@ -66,7 +80,11 @@ function startHandler(
     const run = vi.fn(options.git ?? git);
     const executor = {
         run,
-        runBinary: vi.fn(async () => ({ stdout: Buffer.from(""), exitCode: 1 })),
+        // Git's own default fetch setting, so origin/topic names the server's topic.
+        runBinary: vi.fn(async () => ({
+            stdout: Buffer.from("remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"),
+            exitCode: 0,
+        })),
         runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) => task(run),
     };
     const entry = createBranchCommands({
@@ -74,10 +92,11 @@ function startHandler(
         gitOps: {
             getConflictFilesDetailed: vi.fn(async () => []),
             getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+            ...options.gitOps,
         },
         changelists: { connect: async () => undefined, get: () => ({}) },
         getCurrentBranchName: () => "main",
-        getCurrentBranches: () => [TOPIC],
+        getCurrentBranches: () => options.branches ?? [TOPIC],
         createWorktree: vi.fn(async () => undefined),
         openConflictSession: vi.fn(async () => undefined),
         refreshConflictUi: vi.fn(async () => undefined),
@@ -160,6 +179,24 @@ describe("Delete Branch's Deleted offer", () => {
         },
     );
 
+    it("leaves no rejection unhandled when Restore fails and its toast fails too", async () => {
+        mocks.showInformationMessage.mockResolvedValue("Restore");
+        mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+        const restoreGit = async (args: string[]) => {
+            if (args[0] === "branch" && args[1] === "topic") throw new Error("ref locked");
+            return git(args);
+        };
+
+        const unhandled = await unhandledRejectionsDuring(async () => {
+            await startHandler("intelligit.deleteBranch", { git: restoreGit }).settled;
+            await vi.waitFor(() =>
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith("Restore failed: ref locked"),
+            );
+        });
+
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+    });
+
     it.each(Object.entries(DELETE_PAYLOADS))(
         "%s's Restore waits for its turn in the repository's click queue",
         async (id, payload) => {
@@ -195,6 +232,123 @@ describe("Delete Branch's Deleted offer", () => {
             );
         },
     );
+
+    it.each(Object.keys(DELETE_PAYLOADS))(
+        "%s's Delete Tracked Branch waits for its turn, confirmation included",
+        async (id) => {
+            const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+            const payload =
+                id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+            const queue = new RepositoryMutationCoordinator();
+            const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
+            let pick!: (choice: string) => void;
+            mocks.showInformationMessage.mockReturnValue(
+                new Promise((resolve) => {
+                    pick = resolve;
+                }),
+            );
+            const branches = [TOPIC, { ...TOPIC, name: "origin/topic", isRemote: true }];
+            const { settled, run } = startHandler(id, { payload, inClickOrder, branches });
+            await settled;
+            const confirmation = () =>
+                mocks.showWarningMessage.mock.calls.filter(([message]) =>
+                    String(message).startsWith("Delete tracked branch 'origin/topic'?"),
+                );
+            const serverDeletes = () =>
+                run.mock.calls.filter(([args]) => args[0] === "push" && args.includes("--delete"));
+            let releaseLaterClick!: () => void;
+            const laterClick = queue.run(
+                "repo",
+                () =>
+                    new Promise<void>((resolve) => {
+                        releaseLaterClick = resolve;
+                    }),
+            );
+
+            pick("Delete Tracked Branch");
+            await nextTimerTurn();
+            expect(confirmation(), "the confirmation must wait for the click ahead").toEqual([]);
+            expect(serverDeletes(), "the server delete must wait for the click ahead").toEqual([]);
+            releaseLaterClick();
+            await laterClick;
+
+            await vi.waitFor(() => expect(serverDeletes()).toHaveLength(1));
+            expect(confirmation()).toHaveLength(1);
+        },
+    );
+});
+
+// Push stays out of the click queue (#548), but the Rebase and Push it offers after a rejected push
+// changes the repository, so it takes a turn, and refuses once another branch is checked out.
+describe("Push's Rebase and Push", () => {
+    const current = { ...TOPIC, isCurrent: true, upstream: "origin/topic" };
+    const rejection = new Error(
+        "failed to push some refs. Updates were rejected because the remote contains work (fetch first).",
+    );
+    function startPush(head: string, inClickOrder?: (run: () => Promise<void>) => Promise<void>) {
+        const pullRebase = vi.fn(async () => undefined);
+        let pushes = 0;
+        const handler = startHandler("intelligit.pushBranch", {
+            payload: { branch: current },
+            inClickOrder,
+            gitOps: { pullRebase },
+            git: async (args) => {
+                if (args[0] === "push" && pushes++ === 0) throw rejection;
+                if (args[0] === "symbolic-ref") return `${head}\n`;
+                return git(args);
+            },
+        });
+        return { ...handler, pullRebase, pushes: () => pushes };
+    }
+
+    it("rebases and pushes only when its turn in the click queue comes", async () => {
+        const queue = new RepositoryMutationCoordinator();
+        const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
+        let releaseEarlierClick!: () => void;
+        const earlierClick = queue.run(
+            "repo",
+            () =>
+                new Promise<void>((resolve) => {
+                    releaseEarlierClick = resolve;
+                }),
+        );
+        const { settled, pullRebase, pushes } = startPush("refs/heads/topic", inClickOrder);
+
+        await vi.waitFor(() =>
+            expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+                expect.stringContaining("Push rejected"),
+                { modal: true },
+                "Rebase and Push",
+            ),
+        );
+        await nextTimerTurn();
+        expect(pullRebase, "Rebase and Push must wait for the click ahead").not.toHaveBeenCalled();
+        releaseEarlierClick();
+        await earlierClick;
+        await settled;
+
+        expect(pullRebase).toHaveBeenCalledOnce();
+        expect(pushes(), "the push is retried after the rebase").toBe(2);
+    });
+
+    it("leaves no rejection unhandled when its refusal toast fails", async () => {
+        mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+        const unhandled = await unhandledRejectionsDuring(async () => {
+            await startPush("refs/heads/main").settled;
+        });
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+    });
+
+    it("refuses and changes nothing once another branch is checked out", async () => {
+        const { settled, pullRebase, pushes } = startPush("refs/heads/main");
+        await settled;
+
+        expect(pullRebase, "another branch must not be rebased").not.toHaveBeenCalled();
+        expect(pushes(), "nothing is pushed again").toBe(1);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            "Rebase and push failed: 'main' is checked out now, not 'topic' as the menu showed, so nothing was changed.",
+        );
+    });
 });
 
 // The same holds for Merge into Current's error toasts: a toast the user never dismisses stays

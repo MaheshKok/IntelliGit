@@ -723,8 +723,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                 const executor = deps.executor.deriveFor(repoRoot);
                 const operationGitOps = deps.gitOps.deriveFor(repoRoot);
                 // Read again when this click's turn comes: an earlier click may have changed them.
-                // Once another repository is active, these getters describe that one, so the
-                // click-time copy stays.
+                // Once another repository is active, these getters describe that one, so they
+                // are not read then.
                 let currentBranch = deps.getCurrentBranchName();
                 let branches = deps.getCurrentBranches();
                 const inClickOrder = queueFor(repoRoot, () => {
@@ -735,6 +735,17 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                 const worktrees = new WorktreeService(executor, () => repoRoot);
                 const run = async (): Promise<void> => {
                     try {
+                        // Another repository became active before this click's turn, so the
+                        // cached branch state describes that one: read this one from Git, as a
+                        // click that names its repository does.
+                        if (!areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
+                            return await runScopedBranchCommand(
+                                deps,
+                                cmd.id,
+                                repoRoot,
+                                item ?? {},
+                                inClickOrder,
+                            );
                         const captured = createBranchCommands({
                             executor,
                             gitOps: operationGitOps,
@@ -785,6 +796,10 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                                           branches?: Branch[];
                                           branchNames?: string[];
                                       }),
+                                      ...matchPayloadBranches(
+                                          item as { branch?: Branch; branches?: Branch[] },
+                                          currentBranch,
+                                      ),
                                       ...readSeenCurrentBranch(item),
                                   }
                                 : { branch: undefined };
@@ -814,6 +829,33 @@ export function findPayloadBranch(
     return branches.find(
         (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
     );
+}
+
+/**
+ * Reads `isCurrent` of a click's payload branches again when its turn starts, so a branch an
+ * earlier click checked out, or left, is seen as it is now (#548); Update pulls or fetches by it.
+ * A payload that does not say leaves it to the handler, and names stay as they are.
+ */
+function matchPayloadBranches(
+    item: { branch?: Branch; branches?: Array<Branch | string> },
+    currentBranch: string | undefined,
+): { branch?: Branch; branches?: Array<Branch | string> } {
+    const match = (value: Branch): Branch => {
+        const isCurrent = !value.isRemote && value.name === currentBranch;
+        return value.isCurrent === undefined || value.isCurrent === isCurrent
+            ? value
+            : { ...value, isCurrent };
+    };
+    return {
+        ...(item.branch ? { branch: match(item.branch) } : {}),
+        ...(item.branches
+            ? {
+                  branches: item.branches.map((value) =>
+                      typeof value === "string" ? value : match(value),
+                  ),
+              }
+            : {}),
+    };
 }
 
 /**

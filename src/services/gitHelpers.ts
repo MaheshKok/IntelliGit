@@ -16,6 +16,7 @@ import {
     type ServerBranchMatch,
 } from "../git/serverBranchMapping";
 import type { Branch } from "../types";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { EMPTY_TREE_HASH } from "../utils/constants";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
@@ -345,12 +346,15 @@ export function isRebaseablePushRejection(error: unknown): boolean {
  *
  * The workflow mutates repository state by running `pull --rebase` and then the
  * caller-provided push retry inside a progress notification. Rebase and retry
- * failures are shown to the user and return `false` instead of propagating.
+ * failures are shown to the user and return `false` instead of propagating. `inTurn` runs the
+ * accepted rebase and push; the branch panel's Push passes one that takes the repository's
+ * branch-click queue turn first (#548).
  */
 export async function promptRebaseAfterPushRejection(
     error: unknown,
     gitOps: GitOps,
     retryPush: () => Promise<void>,
+    inTurn: (rebaseAndPush: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<boolean> {
     if (!isRebaseablePushRejection(error)) return false;
 
@@ -365,18 +369,22 @@ export async function promptRebaseAfterPushRejection(
     if (selection !== rebaseLabel) return false;
 
     try {
-        await runWithNotificationProgress(
-            vscode.l10n.t("Rebasing and pushing current branch..."),
-            async () => {
-                await gitOps.pullRebase();
-                await retryPush();
-            },
+        await inTurn(() =>
+            runWithNotificationProgress(
+                vscode.l10n.t("Rebasing and pushing current branch..."),
+                async () => {
+                    await gitOps.pullRebase();
+                    await retryPush();
+                },
+            ),
         );
         showTimedInformationMessage(vscode.l10n.t("Rebased and pushed current branch."));
     } catch (rebaseError) {
         const message = getErrorMessage(rebaseError);
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Rebase and push failed: {message}", { message }),
+        detach(
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Rebase and push failed: {message}", { message }),
+            ),
         );
         return false;
     }
@@ -711,18 +719,25 @@ export async function showDeletedBranchActions(
     await inClickOrder(async () => {
         if (action === restoreLabel) {
             if (!isValidBranchNameValue(branch.name)) {
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t("Cannot restore '{branch}': invalid branch name.", {
-                        branch: branch.name,
-                    }),
+                detach(
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t("Cannot restore '{branch}': invalid branch name.", {
+                            branch: branch.name,
+                        }),
+                    ),
                 );
                 return;
             }
             if (!FULL_HASH.test(branch.hash)) {
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t("Cannot restore '{branch}': missing or invalid commit hash.", {
-                        branch: branch.name,
-                    }),
+                detach(
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t(
+                            "Cannot restore '{branch}': missing or invalid commit hash.",
+                            {
+                                branch: branch.name,
+                            },
+                        ),
+                    ),
                 );
                 return;
             }
@@ -735,8 +750,10 @@ export async function showDeletedBranchActions(
                 await vscode.commands.executeCommand("intelligit.refresh");
             } catch (error) {
                 const msg = getErrorMessage(error);
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t("Restore failed: {message}", { message: msg }),
+                detach(
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t("Restore failed: {message}", { message: msg }),
+                    ),
                 );
             }
             return;
@@ -746,10 +763,12 @@ export async function showDeletedBranchActions(
             const trackingName = `${tracked.remote}/${tracked.remoteBranch}`;
             const server = resolveTrackedServerBranch(branch.name, trackingName, config);
             if (server.kind === "refused") {
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t("Delete tracked branch failed: {message}", {
-                        message: server.message,
-                    }),
+                detach(
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t("Delete tracked branch failed: {message}", {
+                            message: server.message,
+                        }),
+                    ),
                 );
                 return;
             }
@@ -793,8 +812,10 @@ export async function showDeletedBranchActions(
                 await vscode.commands.executeCommand("intelligit.refresh");
             } catch (error) {
                 const msg = getErrorMessage(error);
-                vscode.window.showErrorMessage(
-                    vscode.l10n.t("Delete tracked branch failed: {message}", { message: msg }),
+                detach(
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t("Delete tracked branch failed: {message}", { message: msg }),
+                    ),
                 );
             }
         }

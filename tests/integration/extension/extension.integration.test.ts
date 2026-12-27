@@ -2996,6 +2996,116 @@ describe("extension integration", () => {
         );
     });
 
+    // Update A is clicked while A is checked out, and waits behind a Checkout B clicked first. When
+    // its turn comes A is no longer current, so it must fetch A instead of pulling into B (#548).
+    describe("Update clicked behind a Checkout of another branch (#548)", () => {
+        const local = (name: string, current: string) => ({
+            name,
+            hash: FULL_HASH,
+            isRemote: false,
+            isCurrent: name === current,
+            upstream: `origin/${name}`,
+            remote: "origin",
+            ahead: 0,
+            behind: 0,
+        });
+        const remote = (name: string) => ({
+            name: `origin/${name}`,
+            hash: FULL_HASH,
+            isRemote: true,
+            isCurrent: false,
+            remote: "origin",
+            ahead: 0,
+            behind: 0,
+        });
+        const onBranch = (current: string) => [
+            local("a", current),
+            local("b", current),
+            remote("a"),
+            remote("b"),
+        ];
+        const selectRoot = async (root: string) => {
+            showQuickPick.mockResolvedValueOnce({
+                label: root,
+                description: root,
+                repository: { root, label: root, kind: "repository" as const },
+            });
+            await requireCommand("intelligit.selectRepository")();
+        };
+
+        async function updateABehindCheckoutB(options: {
+            updateRoot?: string;
+            activateBeforeTurn?: string;
+        }): Promise<void> {
+            gitOpsState.getBranches.mockResolvedValue(onBranch("a"));
+            await activateExtensionForCommandTests();
+            let releaseCheckout!: () => void;
+            const checkoutHeld = new Promise<void>((resolve) => {
+                releaseCheckout = resolve;
+            });
+            let checkoutRequested = false;
+            executorRun.mockImplementation(async (args: string[]) => {
+                if (args[0] === "checkout" && args[1] === "b") {
+                    checkoutRequested = true;
+                    await checkoutHeld;
+                }
+                return defaultExecutorRunImpl(args);
+            });
+            try {
+                const checkoutB = requireCommand("intelligit.checkout")({
+                    branch: local("b", "a"),
+                });
+                await vi.waitFor(() =>
+                    expect(checkoutRequested, "control: Checkout B reached Git").toBe(true),
+                );
+                const updateA = requireCommand("intelligit.updateBranch")({
+                    branch: local("a", "a"),
+                    ...(options.updateRoot ? { repositoryRoot: options.updateRoot } : {}),
+                });
+                if (options.activateBeforeTurn) await selectRoot(options.activateBeforeTurn);
+                gitOpsState.getBranches.mockResolvedValue(onBranch("b"));
+                releaseCheckout();
+                await checkoutB;
+                await updateA;
+            } finally {
+                releaseCheckout();
+            }
+        }
+
+        const expectFetchOfA = () => {
+            expect(
+                gitOpsState.pullPreservingLocalChanges,
+                "Update A must not pull into B",
+            ).not.toHaveBeenCalled();
+            expect(
+                executorRun,
+                "Update A fetches A, which is no longer checked out",
+            ).toHaveBeenCalledWith([
+                "fetch",
+                "origin",
+                "refs/heads/a:refs/heads/a",
+                "--recurse-submodules=no",
+                "--progress",
+                "--prune",
+            ]);
+        };
+
+        it("fetches A when the click names no repository", async () => {
+            await updateABehindCheckoutB({});
+            expectFetchOfA();
+        });
+
+        it("fetches A when another repository became active before its turn", async () => {
+            await updateABehindCheckoutB({ activateBeforeTurn: "/repo-other" });
+            expectFetchOfA();
+        });
+
+        it("control: fetches A when the click names its repository", async () => {
+            await updateABehindCheckoutB({ updateRoot: "/repo" });
+            expectFetchOfA();
+        });
+    });
+
     it("opens conflict session when merge fails with unresolved conflicts", async () => {
         const { activate } = await import("../../../src/extension");
         const context = {

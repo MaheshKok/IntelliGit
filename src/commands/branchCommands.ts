@@ -1130,14 +1130,36 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     if (err instanceof UpstreamPushDeclinedError) return;
                     if (
                         branch.isCurrent &&
-                        (await promptRebaseAfterPushRejection(err, gitOps, pushBranch))
+                        (await promptRebaseAfterPushRejection(err, gitOps, pushBranch, (rebase) =>
+                            // Push is not in the click queue, so a click made meanwhile may have
+                            // checked out another branch; that one must not be rebased (#548).
+                            inClickOrder(async () => {
+                                const head = (
+                                    await executor
+                                        .run(["symbolic-ref", "--quiet", "HEAD"])
+                                        .catch(() => "HEAD")
+                                )
+                                    .trim()
+                                    .replace(/^refs\/heads\//, "");
+                                if (head !== branch.name)
+                                    throw new Error(
+                                        vscode.l10n.t(
+                                            "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.",
+                                            { current: head, seen: branch.name },
+                                        ),
+                                    );
+                                await rebase();
+                            }),
+                        ))
                     ) {
                         await refreshRepository();
                         return;
                     }
                     const msg = getErrorMessage(err);
-                    vscode.window.showErrorMessage(
-                        vscode.l10n.t("Push failed: {message}", { message: msg }),
+                    detach(
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t("Push failed: {message}", { message: msg }),
+                        ),
                     );
                 }
             },
