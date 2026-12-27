@@ -320,7 +320,9 @@ async function resolveRequest(
     };
     if (typeof row.repositoryRoot !== "string" || !deps.isKnownRepositoryRoot(row.repositoryRoot)) {
         throw new Error(
-            vscode.l10n.t("The requested repository is no longer available. Select it again and retry."),
+            vscode.l10n.t(
+                "The requested repository is no longer available. Select it again and retry.",
+            ),
         );
     }
     const single = typeof row.folderPath === "string" ? row.folderPath : row.filePath;

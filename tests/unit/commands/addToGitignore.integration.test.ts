@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
+import { areSameRepositoryRoot } from "../../../src/utils/repositoryRoot";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 const mocks = vi.hoisted(() => {
@@ -140,7 +141,9 @@ describe("Add to .gitignore", () => {
         expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(
             "Added /notes/todo.txt to .gitignore.",
         );
-        expect(refresh).toHaveBeenCalledWith(root);
+        // The root comes from `git rev-parse --show-toplevel`, which spells it with `/` on Windows.
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(areSameRepositoryRoot(refresh.mock.calls[0]?.[0] ?? "", root)).toBe(true);
         expect(mocks.showErrorMessage).not.toHaveBeenCalled();
     });
 
