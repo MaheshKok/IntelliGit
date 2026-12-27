@@ -317,10 +317,10 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
                 ].join("\n"),
             );
             chmodSync(hook, 0o755);
-            return () =>
-                readFileSync(path.join(local, ".git", "ref-log"), "utf8")
-                    .split("\n")
-                    .filter(Boolean);
+            // An empty log exists from the start, so a hook that never ran reads as no refs.
+            const log = path.join(local, ".git", "ref-log");
+            writeFileSync(log, "");
+            return () => readFileSync(log, "utf8").split("\n").filter(Boolean);
         }
 
         const featureRow = { ...otherRow, name: "origin/feature/other" };
