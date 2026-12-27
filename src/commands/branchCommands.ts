@@ -849,7 +849,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
-                const onto = getCurrentBranchName();
+                const seen = item.seenCurrentBranch;
+                // The menu named the branch to rebase onto; after the checkout, HEAD no longer says it.
+                const onto = seen ?? getCurrentBranchName();
                 if (!onto) {
                     vscode.window.showErrorMessage(vscode.l10n.t("No current branch found."));
                     return;
@@ -857,6 +859,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 if (!validateBranchArg(onto, "current branch name")) return;
                 if (await changelistOperationUnfinished()) return;
                 try {
+                    // Read under the repository lock, after any change still holding it. The gate is
+                    // not re-entrant, so the checkout, which takes it itself, follows the turn.
+                    const refusal = await executor.runWithinMutationGate((run) =>
+                        currentBranchRefusal(run, seen),
+                    );
+                    if (refusal) {
+                        showTimedWarningMessage(refusal);
+                        return;
+                    }
                     const result = await checkoutBranch(branch, getCurrentBranches(), executor);
                     if (result.kind === "openWorktree") {
                         await promptAndOpenWorktree(result.branch, result.path);

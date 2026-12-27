@@ -2164,8 +2164,18 @@ describe("extension integration", () => {
         await requireCommand("intelligit.deleteBranches")({
             // Rows a view sends carry the commit they showed, which Delete Tracked Branch leases on.
             branches: [
-                { name: "feature-local", isRemote: false, isCurrent: false, seenHash: "a1b2c3d4" },
-                { name: "feature-two", isRemote: false, isCurrent: false, seenHash: "b2c3d4e5" },
+                {
+                    name: "feature-local",
+                    isRemote: false,
+                    isCurrent: false,
+                    seenHash: "a1b2c3d4".repeat(5),
+                },
+                {
+                    name: "feature-two",
+                    isRemote: false,
+                    isCurrent: false,
+                    seenHash: "b2c3d4e5".repeat(5),
+                },
             ],
         });
 
@@ -3155,6 +3165,90 @@ describe("extension integration", () => {
         it("fetches A when the click names no repository", async () => {
             await updateABehindCheckoutB({});
             expectFetchOfA();
+        });
+
+        /**
+         * Clicks Checkout and Rebase of C from a menu that named A as the current branch. With
+         * `behindCheckoutB` it waits behind a Checkout B clicked first; `listedCurrent` is the
+         * current branch the list read at its turn shows, whatever Git has checked out.
+         */
+        async function rebaseCOntoA(options: {
+            behindCheckoutB?: boolean;
+            listedCurrent?: string;
+        }): Promise<void> {
+            const listed = (current: string) => [...onBranch(current), local("c", current)];
+            gitOpsState.getBranches.mockResolvedValue(listed(options.listedCurrent ?? "a"));
+            await activateExtensionForCommandTests();
+            let head = "a";
+            let releaseCheckout!: () => void;
+            const checkoutHeld = new Promise<void>((resolve) => {
+                releaseCheckout = resolve;
+            });
+            let checkoutRequested = false;
+            executorRun.mockImplementation(async (args: string[]) => {
+                if (args[0] === "branch" && args[1] === "--show-current") return `${head}\n`;
+                if (args[0] === "checkout" && args[1] === "b") {
+                    checkoutRequested = true;
+                    await checkoutHeld;
+                    head = "b";
+                }
+                if (args[0] === "checkout" && args[1] === "c") head = "c";
+                return defaultExecutorRunImpl(args);
+            });
+            try {
+                const checkoutB = options.behindCheckoutB
+                    ? requireCommand("intelligit.checkout")({ branch: local("b", "a") })
+                    : undefined;
+                if (checkoutB)
+                    await vi.waitFor(() =>
+                        expect(checkoutRequested, "control: Checkout B reached Git").toBe(true),
+                    );
+                const rebaseC = requireCommand("intelligit.checkoutAndRebase")({
+                    branch: local("c", "a"),
+                    seenCurrentBranch: "a",
+                });
+                if (checkoutB) {
+                    gitOpsState.getBranches.mockResolvedValue(listed("b"));
+                    releaseCheckout();
+                    await checkoutB;
+                }
+                await rebaseC;
+            } finally {
+                releaseCheckout();
+            }
+        }
+        const rebases = () =>
+            executorRun.mock.calls.map(([args]) => args).filter((args) => args[0] === "rebase");
+
+        it("refuses a Checkout and Rebase onto A once a Checkout B clicked first has run", async () => {
+            await rebaseCOntoA({ behindCheckoutB: true });
+
+            expect(showWarningMessage).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    "'b' is checked out now, not 'a' as the menu showed, so nothing was changed.",
+                ),
+            );
+            expect(executorRun, "C must not be checked out").not.toHaveBeenCalledWith([
+                "checkout",
+                "c",
+                "--",
+            ]);
+            expect(rebases(), "nothing may be rebased").toEqual([]);
+        });
+
+        it("checks out C and rebases it onto A when nothing intervenes", async () => {
+            await rebaseCOntoA({});
+
+            expect(executorRun).toHaveBeenCalledWith(["checkout", "c", "--"]);
+            expect(rebases()).toEqual([["rebase", "a"]]);
+        });
+
+        it("rebases onto A, the branch the menu named, though the list read at its turn shows B", async () => {
+            await rebaseCOntoA({ listedCurrent: "b" });
+
+            expect(rebases(), "the rebase must go onto the branch the menu named").toEqual([
+                ["rebase", "a"],
+            ]);
         });
 
         it("fetches A when another repository became active before its turn", async () => {
