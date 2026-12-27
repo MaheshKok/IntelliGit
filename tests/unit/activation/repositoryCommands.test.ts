@@ -1428,6 +1428,7 @@ describe("registerRepositoryCommands", () => {
             { name: "main", isCurrent: true, isRemote: false },
             { name: "a", isCurrent: false, isRemote: false },
             { name: "b", isCurrent: false, isRemote: false },
+            { name: "p", isCurrent: false, isRemote: false },
         ];
         type Wait = () => Promise<void>;
         type Waits = Record<string, Wait[]>;
@@ -1469,14 +1470,20 @@ describe("registerRepositoryCommands", () => {
             mocks.createBranchCommands.mockImplementation(() =>
                 BRANCH_COMMAND_IDS.map((id) => ({
                     id,
-                    handler: vi.fn(async (item: { branch?: Branch & { seenHash?: string } }) => {
-                        const label = [item.branch?.name, item.branch?.seenHash]
-                            .filter(Boolean)
-                            .join("#");
-                        started.push(label);
-                        await options.handlers?.[label]?.[0]?.();
-                        finished.push(label);
-                    }),
+                    handler: vi.fn(
+                        async (item: {
+                            branch?: Branch & { seenHash?: string };
+                            branches?: Branch[];
+                        }) => {
+                            const branch = item.branch ?? item.branches?.[0];
+                            const label = [branch?.name, item.branch?.seenHash]
+                                .filter(Boolean)
+                                .join("#");
+                            started.push(label);
+                            await options.handlers?.[label]?.[0]?.();
+                            finished.push(label);
+                        },
+                    ),
                 })),
             );
             registerRepositoryCommands(deps);
@@ -1489,8 +1496,38 @@ describe("registerRepositoryCommands", () => {
                     ...scope,
                     branch: { name: branch, ...(seenHash ? { seenHash } : {}) },
                 }) as Promise<void>;
-            return { checkout, started, finished };
+            const push = (branch: string, scope: { repositoryRoot?: string }) =>
+                mocks.commands.get("intelligit.pushBranch")?.({
+                    ...scope,
+                    branch: { name: branch },
+                }) as Promise<void>;
+            const click = (id: string, branch: string, scope: { repositoryRoot?: string }) =>
+                mocks.commands.get(id)?.({
+                    ...scope,
+                    ...(id === "intelligit.deleteBranches"
+                        ? { branches: [{ name: branch }] }
+                        : { branch: { name: branch } }),
+                }) as Promise<void>;
+            return { checkout, push, click, started, finished };
         };
+
+        it.each(BRANCH_COMMAND_IDS.filter((id) => id !== "intelligit.pushBranch"))(
+            "keeps a later Checkout behind an earlier %s whose look-up is slow",
+            async (id) => {
+                const lookupFirst = gate();
+                const { checkout, click, started } = setUp({
+                    lookups: { [repoA]: [lookupFirst.wait] },
+                });
+
+                const first = click(id, "a", { repositoryRoot: repoA });
+                const second = checkout("b", { repositoryRoot: repoA });
+                await settle();
+                lookupFirst.open();
+                await Promise.all([first, second]);
+
+                expect(started, `${id} must keep its place in the click order`).toEqual(["a", "b"]);
+            },
+        );
 
         it.each([
             ["after", ["b", "a"] as const],
@@ -1580,6 +1617,42 @@ describe("registerRepositoryCommands", () => {
             expect(started).toEqual(["b", "a"]);
         });
 
+        it("lets the next click run once A's question is cancelled", async () => {
+            const askA = async () => {
+                expect(await mocks.showInputBox(), "control: the question was cancelled").toBe(
+                    undefined,
+                );
+            };
+            const { checkout, finished } = setUp({ handlers: { a: [askA] } });
+
+            await Promise.all([
+                checkout("a", { repositoryRoot: repoA }),
+                checkout("b", { repositoryRoot: repoA }),
+            ]);
+
+            expect(mocks.showInputBox).toHaveBeenCalledTimes(1);
+            expect(finished, "a cancelled question must release the next click").toEqual([
+                "a",
+                "b",
+            ]);
+        });
+
+        it("does not hold a checkout behind a push that waits on a question", async () => {
+            const question = gate();
+            const { checkout, push, started, finished } = setUp({
+                handlers: { p: [question.wait] },
+            });
+
+            const pushing = push("p", { repositoryRoot: repoA });
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            await settle();
+            expect(finished, "Push is not ordered with branch clicks").toEqual(["a"]);
+            question.open();
+            await Promise.all([pushing, clickA]);
+
+            expect(started).toEqual(["p", "a"]);
+        });
+
         it("still runs B and reports A's error when A's look-up fails", async () => {
             const lookupA = gate();
             const failingLookupA = () =>
@@ -1594,9 +1667,10 @@ describe("registerRepositoryCommands", () => {
             await settle();
             lookupA.open();
             await rejectedA;
-            await clickB;
+            await settle();
 
             expect(started, "A's failure must not swallow B").toEqual(["b"]);
+            await clickB;
         });
     });
 

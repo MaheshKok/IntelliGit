@@ -567,7 +567,20 @@ async function deleteLocalBranch(
     // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
     const hash = await deleteLocalRef(executor, branch.name, forceDelete);
     await refresh();
-    await showDeletedBranchActions({ ...branch, hash }, getCurrentBranches(), executor, config);
+    // Not awaited: the offer can wait in the notification center forever, and this runs inside the
+    // repository's branch-click queue, which it would hold (#548).
+    void showDeletedBranchActions(
+        { ...branch, hash },
+        getCurrentBranches(),
+        executor,
+        config,
+    ).catch((error: unknown) => {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Delete tracked branch failed: {message}", {
+                message: getErrorMessage(error),
+            }),
+        );
+    });
 }
 
 /** Offers the force-delete fallback only for Git's unmerged-branch failure and handles its final error. */

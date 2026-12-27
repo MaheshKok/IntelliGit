@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.21] - 2026-12-27
+
+### Fixed
+
+- When you click Checkout on one branch and then quickly on another, you now always end up on the branch you clicked last. Branch actions in the same repository now run one at a time, in the order you clicked them, and no click is skipped. Other repositories are not held up. While an action is waiting for your answer in a dialog, a list or an input box, your later branch clicks in that repository wait for it too. Push is not held in this line, and neither the "Deleted" notice with its Restore button nor a Merge error message holds anything up.
+
 ## [0.44.20] - 2026-12-27
 
 ### Fixed

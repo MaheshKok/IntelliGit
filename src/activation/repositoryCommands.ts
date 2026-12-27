@@ -31,6 +31,7 @@ import {
     showCurrentRevision,
     showFileDiff,
 } from "../commands/fileContextCommands";
+import { RepositoryMutationCoordinator } from "../git/mutationCoordinator";
 import { GitOps } from "../git/operations";
 import { remoteUrlToWebUrl } from "../git/remoteWebUrl";
 import { runPublishBranchFlow } from "../services/publishService";
@@ -669,6 +670,13 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
             openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
         changelists: ChangelistStore.forStorage(deps.context.workspaceState),
     });
+    // Branch clicks run one at a time per repository, in click order, look-ups included (#548). Its
+    // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
+    // must not await a non-modal notification: one left in the notification center holds the queue.
+    const clickOrder = new RepositoryMutationCoordinator();
+    // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
+    const inClickOrder = (commandId: string, root: string, run: () => Promise<void>) =>
+        commandId === "intelligit.pushBranch" ? run() : clickOrder.run(path.resolve(root), run);
 
     for (const cmd of branchCommands) {
         deps.context.subscriptions.push(
@@ -693,65 +701,74 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                     );
                 }
                 if (hasExplicitRoot)
-                    return runScopedBranchCommand(deps, cmd.id, explicitRoot as string, item);
+                    return inClickOrder(cmd.id, explicitRoot as string, () =>
+                        runScopedBranchCommand(deps, cmd.id, explicitRoot as string, item),
+                    );
                 const repoRoot = captureRepositoryRoot(deps);
                 const executor = deps.executor.deriveFor(repoRoot);
                 const operationGitOps = deps.gitOps.deriveFor(repoRoot);
                 const currentBranch = deps.getCurrentBranchName();
                 const branches = deps.getCurrentBranches();
                 const worktrees = new WorktreeService(executor, () => repoRoot);
-                try {
-                    const captured = createBranchCommands({
-                        executor,
-                        gitOps: operationGitOps,
-                        getCurrentBranchName: () => currentBranch,
-                        getCurrentBranches: () => branches,
-                        createWorktree: (opts) =>
-                            worktrees.createWorktree(opts).then(() => undefined),
-                        openConflictSession: (labels = {}) =>
-                            deps.openConflictSessionForRepository(
-                                operationGitOps,
-                                repoRoot,
-                                labels,
-                            ),
-                        refreshConflictUi: async () => {
-                            if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                await deps.refreshService().refreshConflictUi();
-                        },
-                        refreshRepository: async () => {
-                            if (deps.refreshRepository) await deps.refreshRepository(repoRoot);
-                            else if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                await deps.refreshActiveRepository();
-                            else await deps.refreshService().refreshCommitPanels();
-                        },
-                        publishBranch: () => publishRepository(deps, repoRoot),
-                        showDiffWithWorkingTree: (branch) =>
-                            openBranchWorkingTreeDiff(deps.context.extensionUri, repoRoot, branch),
-                        changelists: ChangelistStore.forStorage(deps.context.workspaceState),
-                    }).find((entry) => entry.id === cmd.id);
-                    if (
-                        BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
-                        (await rejectWhenOperationInProgress(operationGitOps))
-                    )
-                        return;
-                    if (!captured) throw new Error(`Missing captured branch command: ${cmd.id}`);
-                    const validated =
-                        item &&
-                        typeof item === "object" &&
-                        ("branch" in item || "branches" in item || "branchNames" in item)
-                            ? {
-                                  ...(item as {
-                                      branch?: Branch;
-                                      branches?: Branch[];
-                                      branchNames?: string[];
-                                  }),
-                                  ...readSeenCurrentBranch(item),
-                              }
-                            : { branch: undefined };
-                    return await captured.handler(validated);
-                } finally {
-                    worktrees.dispose();
-                }
+                return inClickOrder(cmd.id, repoRoot, async () => {
+                    try {
+                        const captured = createBranchCommands({
+                            executor,
+                            gitOps: operationGitOps,
+                            getCurrentBranchName: () => currentBranch,
+                            getCurrentBranches: () => branches,
+                            createWorktree: (opts) =>
+                                worktrees.createWorktree(opts).then(() => undefined),
+                            openConflictSession: (labels = {}) =>
+                                deps.openConflictSessionForRepository(
+                                    operationGitOps,
+                                    repoRoot,
+                                    labels,
+                                ),
+                            refreshConflictUi: async () => {
+                                if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
+                                    await deps.refreshService().refreshConflictUi();
+                            },
+                            refreshRepository: async () => {
+                                if (deps.refreshRepository) await deps.refreshRepository(repoRoot);
+                                else if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
+                                    await deps.refreshActiveRepository();
+                                else await deps.refreshService().refreshCommitPanels();
+                            },
+                            publishBranch: () => publishRepository(deps, repoRoot),
+                            showDiffWithWorkingTree: (branch) =>
+                                openBranchWorkingTreeDiff(
+                                    deps.context.extensionUri,
+                                    repoRoot,
+                                    branch,
+                                ),
+                            changelists: ChangelistStore.forStorage(deps.context.workspaceState),
+                        }).find((entry) => entry.id === cmd.id);
+                        if (
+                            BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
+                            (await rejectWhenOperationInProgress(operationGitOps))
+                        )
+                            return;
+                        if (!captured)
+                            throw new Error(`Missing captured branch command: ${cmd.id}`);
+                        const validated =
+                            item &&
+                            typeof item === "object" &&
+                            ("branch" in item || "branches" in item || "branchNames" in item)
+                                ? {
+                                      ...(item as {
+                                          branch?: Branch;
+                                          branches?: Branch[];
+                                          branchNames?: string[];
+                                      }),
+                                      ...readSeenCurrentBranch(item),
+                                  }
+                                : { branch: undefined };
+                        return await captured.handler(validated);
+                    } finally {
+                        worktrees.dispose();
+                    }
+                });
             }),
         );
     }
