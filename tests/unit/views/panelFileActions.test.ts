@@ -20,11 +20,16 @@ const vscodeMock = vi.hoisted(() => {
         commands: { executeCommand: vi.fn(async () => undefined) },
         FileSystemError,
         Uri: {
-            file: vi.fn((fsPath: string) => ({
-                scheme: "file",
-                fsPath,
-                toString: () => `file://${fsPath}`,
-            })),
+            file: vi.fn((fsPath: string) => {
+                const uri = {
+                    scheme: "file",
+                    fsPath,
+                    toString: () => `file://${fsPath}`,
+                    // Only empty queries and fragments reach this fake.
+                    with: () => uri,
+                };
+                return uri;
+            }),
             joinPath: vi.fn(
                 (root: { scheme?: string; path?: string; fsPath?: string }, path: string) => ({
                     root,

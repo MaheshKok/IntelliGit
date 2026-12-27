@@ -31,6 +31,15 @@ const mocks = vi.hoisted(() => {
             return new HoistedFakeUri(fsPath, "file");
         }
 
+        with(change: { query?: string }): HoistedFakeUri {
+            return new HoistedFakeUri(
+                this.fsPath,
+                this.scheme,
+                this.path,
+                change.query ?? this.query,
+            );
+        }
+
         static parse(value: string): HoistedFakeUri {
             const separator = value.indexOf(":");
             if (separator === -1) return new HoistedFakeUri(value, "file");

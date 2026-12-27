@@ -60,5 +60,7 @@ export function editorUriFor(fileUri: vscode.Uri): vscode.Uri {
     if (open !== undefined) return open.uri;
     if (fileUri.scheme !== "file") return fileUri;
     const opened = openedSpelling(fileUri.fsPath);
-    return opened === fileUri.fsPath ? fileUri : vscode.Uri.file(opened);
+    return opened === fileUri.fsPath
+        ? fileUri
+        : vscode.Uri.file(opened).with({ query: fileUri.query, fragment: fileUri.fragment });
 }
