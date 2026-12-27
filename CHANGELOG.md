@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Right-click selected lines and choose **IntelliGit → Show History for Selection** to see only the commits that changed them, following the lines through edits above them and through renames, with each commit's change to just those lines. Right-click a folder or the repository root in the Explorer and choose **Show Folder History** to list the commits that touched it, with their changed files. Long histories load page by page and **Cancel** stops the search.
 
+## [0.44.19] - 2026-12-27
+
+### Fixed
+
+- When you open a project through a linked folder, such as a symlink to the real folder, diffs now show what you are typing instead of the last saved version of the file. This covers the working-tree diff, comparing with a stash or a shelf, and a file you deleted on disk but still have open. Open diffs also update while you type, not only when you save, and an editable diff now changes the same file you have open instead of a second copy of it.
+
 ## [0.44.18] - 2026-12-27
 
 ### Fixed
