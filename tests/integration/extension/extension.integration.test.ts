@@ -689,6 +689,10 @@ class MockUndockedViewProvider {
     emitFileCount(count: number): void {
         this.fileCountEmitter.fire(count);
     }
+    /** Emits a commit click from the mocked undocked provider. */
+    emitCommitSelected(hash: string): void {
+        this.commitSelectedEmitter.fire(hash);
+    }
     /** Emits a request to dock the mocked undocked provider. */
     requestDock(): void {
         this.dockRequestedEmitter.fire(undefined);
@@ -1642,6 +1646,32 @@ describe("extension integration", () => {
         latestUndockedProvider!.emitFileCount(3);
         latestUndockedProvider!.dispose();
         expect(badgeView!.badge, "closing the tab leaves the docked count").toEqual(dockedBadge);
+    });
+
+    it("drops a commit detail the closed IntelliGit tab asked for, also once the tab is reopened", async () => {
+        showQuickPick.mockResolvedValue({ label: "Undock in Editor Tab", target: "editorTab" });
+        const { activate } = await import("../../../src/extension");
+        const context = {
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext;
+        await activate(context);
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        const closed = latestUndockedProvider!;
+        let answer!: (detail: unknown) => void;
+        gitOpsState.getCommitDetail.mockImplementationOnce(
+            () => new Promise((resolve) => (answer = resolve)),
+        );
+        closed.emitCommitSelected("a1b2c3d4");
+        await waitForAsync();
+        closed.dispose();
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        const reopened = latestUndockedProvider!;
+        expect(reopened).not.toBe(closed);
+        answer({ hash: "a1b2c3d4", files: [] });
+        await waitForAsync();
+        expect(reopened.setCommitDetail).not.toHaveBeenCalled();
+        expect(closed.setCommitDetail).not.toHaveBeenCalled();
     });
 
     it("still moves the activity bar badge with the docked count while the IntelliGit tab is open", async () => {

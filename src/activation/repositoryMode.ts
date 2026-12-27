@@ -1148,7 +1148,12 @@ export async function activateRepositoryMode(
             ) => Promise<CommitDetail>,
         ): Promise<void> => {
             const requestId = ++undockedCommitDetailRequestSeq;
-            const isCurrent = (): boolean => requestId === undockedCommitDetailRequestSeq;
+            // A tab closed (or closed and reopened) meanwhile is not the one that asked.
+            const requestPanel = undocked;
+            const isCurrent = (): boolean =>
+                requestPanel !== undefined &&
+                requestId === undockedCommitDetailRequestSeq &&
+                undocked === requestPanel;
             undockedDetailReads.abort();
             const controller = new AbortController();
             undockedDetailReads = controller;
