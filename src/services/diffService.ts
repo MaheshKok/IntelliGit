@@ -17,6 +17,7 @@ import {
     isValidGitHash,
 } from "./gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { findOpenTextDocument } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { EMPTY_TREE_HASH } from "../utils/constants";
 import type { CiRangeDiffFile } from "../types";
@@ -898,7 +899,7 @@ export async function openRevisionWorkingTreeFileDiff(
             // An open editor keeps a file's text even after it is deleted on disk, and that text
             // is what the next save writes, so the native diff shows it the way the viewer does.
             const worktreeUri =
-                hasOpenDocument(fileUri) || (await fileExists(fileUri))
+                (await findOpenTextDocument(fileUri)) !== undefined || (await fileExists(fileUri))
                     ? fileUri
                     : createReadonlyDiffUri(filePath, "", vscode.l10n.t("Working tree"));
             if (cancellationToken.isCancellationRequested) return;
@@ -910,12 +911,6 @@ export async function openRevisionWorkingTreeFileDiff(
             );
         },
         beginEditableDiffSession,
-    );
-}
-
-function hasOpenDocument(uri: vscode.Uri): boolean {
-    return vscode.workspace.textDocuments.some(
-        (document) => document.uri.toString() === uri.toString(),
     );
 }
 

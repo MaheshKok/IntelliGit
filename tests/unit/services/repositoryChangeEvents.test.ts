@@ -116,9 +116,11 @@ vi.mock("vscode", () => {
 // hand-rolled fake would decide the outcome the assertion is supposed to measure. Node also
 // attaches the listener passed to `fs.watch` to that emitter's `change` event, so a test
 // reports a write inside a watched directory by emitting `change` on its handle.
+// Everything else stays real: resolving a document opened through a link reads the disk.
 vi.mock("fs", async () => {
     const { EventEmitter: NodeEventEmitter } = await import("node:events");
     return {
+        ...(await vi.importActual<typeof import("fs")>("fs")),
         watch: vi.fn((target: string, ...rest: unknown[]) => {
             if (mocks.missingPaths.has(target))
                 throw Object.assign(new Error(`ENOENT: ${target}`), { code: "ENOENT" });

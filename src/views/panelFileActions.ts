@@ -18,6 +18,7 @@ import type { SideSpec } from "../services/diffService";
 import { openEditableDiff } from "../diff/editableDiffOpener";
 import type { NativeDiffDelegate } from "../diff/unifiedDiffTypes";
 import { mapWithConcurrency } from "../utils/concurrency";
+import { findOpenTextDocument } from "../utils/openTextDocuments";
 
 type StashChange = [vscode.Uri, vscode.Uri, vscode.Uri];
 
@@ -216,9 +217,7 @@ async function prepareStashLocalDiffSnapshot(
     contents: StashFileContents,
 ): Promise<StashDiffSnapshot> {
     const localFile = vscode.Uri.joinPath(workspaceRoot, filePath);
-    const openDocument = vscode.workspace.textDocuments.find(
-        (document) => document.uri.toString() === localFile.toString(),
-    );
+    const openDocument = await findOpenTextDocument(localFile);
     let localContent: string;
     let localRef = vscode.l10n.t("Local File");
     if (openDocument !== undefined) {

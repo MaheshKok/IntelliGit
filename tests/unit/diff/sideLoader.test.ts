@@ -405,6 +405,26 @@ describe.skipIf(LINKS_NEED_ADMIN)(
             });
         });
 
+        // Everyone without a link keeps today's lookup: the exact address decides first, even
+        // when a document under another spelling of the same file is listed ahead of it.
+        it("prefers the document at the exact address over one opened through the link", async () => {
+            mocks.textDocuments.push(
+                {
+                    uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                    getText: () => "linked buffer\n",
+                },
+                {
+                    uri: mocks.fileUri(path.join(folder.realRoot, "file.txt")),
+                    getText: () => "exact buffer\n",
+                },
+            );
+
+            expect(
+                await worktreeSide(),
+                "a document under another spelling was taken before the one at the exact address",
+            ).toMatchObject({ status: "loaded", text: "exact buffer\n" });
+        });
+
         it("never takes the text of a document in a different folder with a similar path", async () => {
             mocks.textDocuments.push({
                 uri: mocks.fileUri(path.join(folder.decoyRoot, "file.txt")),

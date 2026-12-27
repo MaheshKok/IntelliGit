@@ -9,6 +9,7 @@ import type { SideSpec } from "../services/diffService";
 import { openEditableDiff } from "../diff/editableDiffOpener";
 import { editablePaneForSides } from "../diff/editableDiffTypes";
 import type { NativeDiffDelegate } from "../diff/unifiedDiffTypes";
+import { findOpenTextDocument } from "../utils/openTextDocuments";
 
 /** The immutable shelf comparison selected by the webview. */
 export type ShelfDiffMode = "baseToShelved" | "shelvedToLocal";
@@ -254,9 +255,7 @@ function snapshotFor(
 
 async function readLocalSnapshot(workspaceRoot: vscode.Uri, filePath: string): Promise<string> {
     const file = vscode.Uri.joinPath(workspaceRoot, filePath);
-    const openDocument = vscode.workspace.textDocuments.find(
-        (document) => document.uri.toString() === file.toString(),
-    );
+    const openDocument = await findOpenTextDocument(file);
     if (openDocument) return openDocument.getText();
     try {
         await vscode.workspace.fs.stat(file);
