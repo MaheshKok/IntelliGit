@@ -947,7 +947,6 @@ export class GitOps {
         const result = await this.executor.run(args);
         return parseCommitLog(result);
     }
-    }
     /** Reads every local tag for the branch tree's Tags section, newest first. */
     listTagRefs(signal?: AbortSignal): Promise<GitTagRef[]> {
         return readTagRefs(this.executor, signal);
@@ -955,6 +954,7 @@ export class GitOps {
     /** Reads one local tag by its exact name, or `undefined` when there is no such tag. */
     readTagRef(name: string): Promise<GitTagRef | undefined> {
         return readTagRef(this.executor, name);
+    }
     /** Resolves a full ref name or `HEAD` to its commit, or `undefined` when the ref is gone. */
     resolveCommitObjectId(ref: string): Promise<string | undefined> {
         return resolveCommitObjectId(this.executor, ref);
