@@ -1690,7 +1690,7 @@ describe("extension integration", () => {
         expect(
             latestCommitPanelProvider!.refreshFileCountFor.mock.calls,
             "the tab's load asks the docked panel to recount the tab's repository",
-        ).toEqual([["/repo"]]);
+        ).toEqual([[path.resolve("/repo")]]);
     });
 
     it("disposes stale restored undocked panels instead of leaving an empty editor", async () => {
