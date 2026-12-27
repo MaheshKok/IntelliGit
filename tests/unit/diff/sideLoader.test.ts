@@ -1,7 +1,14 @@
 import * as path from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { unlink } from "node:fs/promises";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SideSpec } from "../../../src/services/diffService";
+import {
+    createLinkedWorkspaceFolder,
+    LINKS_NEED_ADMIN,
+    type LinkedWorkspaceFolder,
+} from "../../helpers/linkedWorkspaceFolder";
 
 const mocks = vi.hoisted(() => {
     const fileUri = (fsPath: string) => ({
@@ -336,3 +343,78 @@ describe("loadDiffSide", () => {
         );
     });
 });
+
+// Repository discovery reports the realpath, while VS Code names a document by the path it was
+// opened through. The working-tree side must still find that document's unsaved text.
+describe.skipIf(LINKS_NEED_ADMIN)(
+    "loadDiffSide with a workspace folder opened through a link",
+    () => {
+        let folder: LinkedWorkspaceFolder;
+
+        beforeEach(async () => {
+            vi.clearAllMocks();
+            mocks.textDocuments.length = 0;
+            mocks.stat.mockResolvedValue({ type: 1, size: 5 });
+            mocks.readFile.mockResolvedValue(Buffer.from("disk\n"));
+            folder = await createLinkedWorkspaceFolder({ "file.txt": "disk\n" });
+        });
+
+        afterEach(() => folder.dispose());
+
+        const worktreeSide = () =>
+            loadDiffSide({
+                ...options({ kind: "worktree" }, executor()),
+                repoRoot: folder.realRoot,
+            });
+
+        it("uses the unsaved text of a document opened through the link", async () => {
+            mocks.textDocuments.push({
+                uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                getText: () => "unsaved through link\n",
+            });
+
+            expect(
+                await worktreeSide(),
+                "the document opened through the link was missed, so the saved file was shown",
+            ).toMatchObject({ status: "loaded", text: "unsaved through link\n" });
+        });
+
+        it("uses the unsaved text of a linked document whose file was deleted on disk", async () => {
+            await unlink(path.join(folder.realRoot, "file.txt"));
+            mocks.stat.mockRejectedValue({ code: "FileNotFound" });
+            mocks.textDocuments.push({
+                uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                getText: () => "unsaved after delete\n",
+            });
+
+            expect(
+                await worktreeSide(),
+                "the deleted file's open document was missed through the link, so the side read as missing",
+            ).toMatchObject({ status: "loaded", text: "unsaved after delete\n" });
+        });
+
+        it("uses the unsaved text of a document opened through the real path", async () => {
+            mocks.textDocuments.push({
+                uri: mocks.fileUri(path.join(folder.realRoot, "file.txt")),
+                getText: () => "unsaved real\n",
+            });
+
+            expect(await worktreeSide()).toMatchObject({
+                status: "loaded",
+                text: "unsaved real\n",
+            });
+        });
+
+        it("never takes the text of a document in a different folder with a similar path", async () => {
+            mocks.textDocuments.push({
+                uri: mocks.fileUri(path.join(folder.decoyRoot, "file.txt")),
+                getText: () => "decoy buffer\n",
+            });
+
+            expect(
+                await worktreeSide(),
+                "a document in <root>-copy was taken for the repository's file",
+            ).toMatchObject({ status: "loaded", text: "disk\n" });
+        });
+    },
+);
