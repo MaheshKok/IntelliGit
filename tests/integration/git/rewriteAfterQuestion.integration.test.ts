@@ -1901,52 +1901,41 @@ describe("an operation that nobody can finish any more", () => {
         },
     );
 
-    /** The first lease, the one of the question, whose lock file then cannot be removed. */
-    function keepQuestionLock(): void {
-        const acquire = ChangelistPersistence.prototype.acquire;
-        vi.spyOn(ChangelistPersistence.prototype, "acquire").mockImplementationOnce(async function (
-            this: ChangelistPersistence,
-        ) {
-            const release = await acquire.call(this);
-            return async () => {
-                await release();
-                throw new Error("EPERM: unlink metadata.lock");
-            };
-        });
-    }
-
-    it.each(ENDS)(
-        "%s asks its question when the lock of reading it could not be removed (#612)",
-        async (name, action, done) => {
-            await readyFor(action);
-            const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-            keepQuestionLock();
-
-            await control(action);
-
-            expect(questions.join("\n"), "the question was not asked").toContain(name);
-            expect(messages).toEqual([done]);
-            expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
-        },
-    );
-
-    it("offers Close when the lock of reading the operation could not be removed (#612)", async () => {
-        await WAYS[1][1]();
-        await reopen();
-        Object.assign(reply, { question: "Close the", button: undefined });
-        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
-        keepQuestionLock();
-
-        await control("abort");
-
-        expect(closings(), "its own cause is not shown").toHaveLength(1);
-        expect(messages.join("\n"), "the lock is blamed").not.toContain("EPERM");
-        expect(String(logged.mock.calls), "nobody can see why").toContain("EPERM: unlink");
-    });
-
     describe.skipIf(!POSIX_PERMISSIONS_ENFORCED || process.getuid?.() === 0)(
         "when the folder of the lists' lock is read-only at the end (#612)",
         () => {
+            it.each(ENDS)(
+                "%s names the lock that reading it left behind, and offers no Close",
+                async (_, action, done) => {
+                    await readyFor(action);
+                    vi.spyOn(console, "error").mockImplementation(() => undefined);
+                    const folder = path.dirname(path.join(repo, ".git/intelligit", LOCKS[0]));
+                    const acquire = ChangelistPersistence.prototype.acquire;
+                    // The first lease is the one of reading it; its lock file stays from then on.
+                    vi.spyOn(ChangelistPersistence.prototype, "acquire").mockImplementationOnce(
+                        async function (this: ChangelistPersistence) {
+                            const release = await acquire.call(this);
+                            return async () => {
+                                chmodSync(folder, 0o500);
+                                await release();
+                            };
+                        },
+                    );
+                    const { phase } = pending()!;
+                    try {
+                        await control(action);
+                        expect(closings(), "Close is offered for what nothing touched").toEqual([]);
+                        expect(messages.join("\n"), "the lock is not named").toMatch(/EACCES/);
+                        expect(pending()?.phase, "control: something touched it").toBe(phase);
+                    } finally {
+                        chmodSync(folder, 0o700);
+                    }
+                    Object.assign(reply, { question: "", button: undefined });
+                    await control(action);
+                    expect(messages, "it is not done once the lock is gone").toEqual([done]);
+                },
+            );
+
             it.each(ENDS)(
                 "%s finished, and the next step takes the lock once it can be removed",
                 async (_, action, done, _step, last) => {
@@ -1965,15 +1954,19 @@ describe("an operation that nobody can finish any more", () => {
                         await control(action);
                         expect(existsSync(lock), "control: it was removed").toBe(true);
                         expect(messages).toEqual([done]);
+                        // The next change to the lists, here a new list, is what the user does next.
                         await expect(
-                            store.acquireTargetOperationLease(repo),
+                            store.create(repo, undefined, "later"),
                             "the next step does not say why it cannot go on",
-                        ).rejects.toThrow(/EACCES|EPERM/);
+                        ).rejects.toThrow(/EACCES/);
                     } finally {
                         chmodSync(path.dirname(lock), 0o700);
                     }
-                    const next = await store.acquireTargetOperationLease(repo);
-                    await next.release();
+                    await store.create(repo, undefined, "later");
+                    expect(
+                        store.get(repo).lists.map((list) => list.name),
+                        "the next step failed once the lock could be removed",
+                    ).toContain("later");
                     expect(existsSync(lock), "the lock stays").toBe(false);
                 },
             );

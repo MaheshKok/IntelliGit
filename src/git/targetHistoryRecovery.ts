@@ -170,7 +170,7 @@ export async function captureTargetHistoryReview(
             }
         });
     } finally {
-        await lease.release().catch(logLeftoverLock);
+        await lease.release();
     }
 }
 
