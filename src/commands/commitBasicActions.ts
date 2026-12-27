@@ -12,6 +12,7 @@ import {
     isValidTagName,
 } from "../services/gitHelpers";
 import type { CommitActionContext } from "./commitActionContext";
+import { rejectWhenChangelistOperationUnfinished } from "./operationFence";
 
 /**
  * Copies the commit graph action's validated revision to the VS Code clipboard.
@@ -135,7 +136,15 @@ export async function checkoutRevision(ctx: CommitActionContext): Promise<void> 
  * safely and refreshes views once after the Git attempt.
  */
 export async function resetCurrentToHere(ctx: CommitActionContext): Promise<void> {
-    await runResetWorkflow(ctx);
+    // Again after the questions: an operation may have begun while they were open.
+    await runResetWorkflow(
+        ctx,
+        async () =>
+            !(await rejectWhenChangelistOperationUnfinished(
+                ctx.gitOps.deriveFor(ctx.repoRoot),
+                ctx.changelists,
+            )),
+    );
 }
 
 /**

@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
 - A renamed file's diff in a commit now shows its old content on the left.
 
+## [0.44.16] - 2026-12-27
+
+### Fixed
+
+- While an Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet, Reset Current Branch to Here, Rebase Current onto Selected, Checkout and Rebase onto Current, Update and Pull into Current now wait and tell you how to finish it. Before, they moved the branch, and the unfinished action could then only be closed, not finished. Drop Commit and Interactive Rebase from Here wait too.
+
 ## [0.44.15] - 2026-12-26
 
 ### Fixed

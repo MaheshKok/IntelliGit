@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { ChangelistStore } from "../changes/changelistStore";
 import { createBranchCommands, type BranchCommandEntry } from "../commands/branchCommands";
 import {
     BRANCH_COMMAND_FENCE_DECISIONS,
@@ -698,6 +699,7 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
         refreshConflictUi: () => deps.refreshService().refreshConflictUi(),
         showDiffWithWorkingTree: (branch) =>
             openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
+        changelists: ChangelistStore.forStorage(deps.context.workspaceState),
     });
 
     for (const cmd of branchCommands) {
@@ -757,6 +759,7 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         publishBranch: () => publishRepository(deps, repoRoot),
                         showDiffWithWorkingTree: (branch) =>
                             openBranchWorkingTreeDiff(deps.context.extensionUri, repoRoot, branch),
+                        changelists: ChangelistStore.forStorage(deps.context.workspaceState),
                     }).find((entry) => entry.id === cmd.id);
                     if (
                         BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
@@ -889,6 +892,7 @@ async function runScopedBranchCommand(
             publishBranch: () => publishRepository(deps, repositoryRoot),
             showDiffWithWorkingTree: (branch) =>
                 openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
+            changelists: ChangelistStore.forStorage(deps.context.workspaceState),
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {

@@ -61,7 +61,11 @@ function handlers() {
     };
     const entries = createBranchCommands({
         executor,
-        gitOps: { getConflictFilesDetailed: vi.fn(async () => []) },
+        gitOps: {
+            getConflictFilesDetailed: vi.fn(async () => []),
+            getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+        },
+        changelists: { connect: async () => undefined, get: () => ({}) },
         getCurrentBranchName: () => "main",
         getCurrentBranches: () => [LOCAL, REMOTE],
         createWorktree: vi.fn(async () => undefined),

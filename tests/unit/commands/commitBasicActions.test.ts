@@ -134,8 +134,18 @@ function makeCtx(overrides: Partial<CommitActionContext> = {}): CommitActionCont
         validatedHash: HASH,
         short: SHORT,
         executor: { run: vi.fn().mockResolvedValue("") } as unknown as GitExecutor,
-        gitOps: { getBranches: vi.fn().mockResolvedValue([]) } as unknown as GitOps,
+        gitOps: {
+            getBranches: vi.fn().mockResolvedValue([]),
+            deriveFor() {
+                return this;
+            },
+            getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+        } as unknown as GitOps,
         repoRoot: fixturePath("/repo"),
+        changelists: {
+            connect: async () => undefined,
+            get: () => ({}),
+        } as unknown as CommitActionContext["changelists"],
         currentBranches: [],
         refreshAll: vi.fn().mockResolvedValue(undefined),
         ...overrides,
