@@ -154,6 +154,17 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         expect(localBranches(), "no local branch was left").toEqual(["main"]);
     });
 
+    it("never removes a local branch that was already there when the branch list was stale", async () => {
+        git(parent, "clone", origin, local);
+        git(local, "branch", "--no-track", "other", "main");
+        const mine = git(local, "rev-parse", "refs/heads/other");
+        // `checkout()` passes no branches, as a list read before `other` was made would.
+        await expect(checkout()).rejects.toThrow(/already exists/);
+        const now = git(local, "for-each-ref", "--format=%(objectname)", "refs/heads/other");
+        expect(now, "the user's branch stays").toBe(mine);
+        expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
+    });
+
     it("removes the branch it made when the checkout after it fails, and shows Git's reason", async () => {
         git(parent, "clone", origin, local);
         writeFileSync(path.join(local, "other.txt"), "mine, not tracked\n");
