@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-27
+
+### Added
+
+- **Add to .gitignore** on unversioned files and folders in the Changes panel and in the Explorer's IntelliGit menu asks for the root `.gitignore`, the folder's `.gitignore` or `.git/info/exclude`, writes an anchored, escaped rule only once, and explains instead of untracking when a file is already tracked.
+
+### Changed
+
+- The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
+
 ## [0.44.17] - 2026-12-27
 
 ### Fixed
