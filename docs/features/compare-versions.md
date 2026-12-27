@@ -29,9 +29,10 @@ two sides the list compares, in IntelliGit's diff viewer. A renamed file shows
 its old path on the left. A merge commit's diff uses the chosen parent instead
 of asking for one.
 
-A comparison is not one commit, so it has no Checks tab, and Compare with
-Local, Cherry-pick Selected Change and Revert Selected Change are not offered on
-its rows.
+A comparison is not one commit, so Compare with Local, Cherry-pick Selected
+Change and Revert Selected Change are not offered on its rows. The Checks tab
+stays with the commit you clicked last, and **Find where CI broke** over the
+selected commits shows its result there, as with any selection.
 
 ## How it stays fast
 
