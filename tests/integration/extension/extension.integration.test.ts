@@ -1597,7 +1597,46 @@ describe("extension integration", () => {
         expect(badgeView!.badge).toBeUndefined();
     });
 
-    it("updates and clears the activity bar changed-files badge from undocked refresh events", async () => {
+    it("keeps the activity bar badge on the docked count when the IntelliGit tab reports its own repository", async () => {
+        showQuickPick.mockResolvedValueOnce({
+            label: "Undock in Editor Tab",
+            target: "editorTab",
+        });
+        const { activate } = await import("../../../src/extension");
+        const context = {
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext;
+
+        await activate(context);
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        expect(latestUndockedProvider).toBeDefined();
+
+        const badgeView = createdTreeViews.get("intelligit.fileCountBadge");
+        expect(badgeView).toBeDefined();
+        const dockedBadge = { tooltip: "1 changed file", value: 1 };
+
+        latestCommitPanelProvider!.emitFileCount(1);
+        expect(badgeView!.badge, "the control: the docked panel's count reaches the badge").toEqual(
+            dockedBadge,
+        );
+
+        latestUndockedProvider!.emitFileCount(4);
+        expect(badgeView!.badge, "the tab selecting another repository leaves the badge").toEqual(
+            dockedBadge,
+        );
+
+        latestUndockedProvider!.emitFileCount(0);
+        expect(badgeView!.badge, "a clean repository in the tab does not clear it").toEqual(
+            dockedBadge,
+        );
+
+        latestUndockedProvider!.emitFileCount(3);
+        latestUndockedProvider!.dispose();
+        expect(badgeView!.badge, "closing the tab leaves the docked count").toEqual(dockedBadge);
+    });
+
+    it("still moves the activity bar badge with the docked count while the IntelliGit tab is open", async () => {
         showQuickPick.mockResolvedValueOnce({
             label: "Undock in Editor Tab",
             target: "editorTab",
@@ -1615,11 +1654,17 @@ describe("extension integration", () => {
         const badgeView = createdTreeViews.get("intelligit.fileCountBadge");
         expect(badgeView).toBeDefined();
 
+        latestCommitPanelProvider!.emitFileCount(1);
         latestUndockedProvider!.emitFileCount(4);
-        expect(badgeView!.badge).toEqual({ tooltip: "4 changed files", value: 4 });
+        latestCommitPanelProvider!.emitFileCount(2);
+        expect(badgeView!.badge, "a new docked count after the tab's count wins").toEqual({
+            tooltip: "2 changed files",
+            value: 2,
+        });
 
-        latestUndockedProvider!.emitFileCount(0);
-        expect(badgeView!.badge).toBeUndefined();
+        latestUndockedProvider!.emitFileCount(4);
+        latestCommitPanelProvider!.emitFileCount(0);
+        expect(badgeView!.badge, "a clean docked count clears it").toBeUndefined();
     });
 
     it("disposes stale restored undocked panels instead of leaving an empty editor", async () => {
