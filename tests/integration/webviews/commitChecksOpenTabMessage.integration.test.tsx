@@ -86,9 +86,11 @@ function UndockedHost(): null {
     return null;
 }
 
+// The docked graph names the repository of a selection (#605); the undocked window clears its rows
+// on every switch instead.
 const hosts = [
-    { name: "Git Log", Host: GitLogHost },
-    { name: "undocked window", Host: UndockedHost },
+    { name: "Git Log", Host: GitLogHost, named: "/repo" },
+    { name: "undocked window", Host: UndockedHost, named: undefined },
 ];
 
 function post(repoKey: string): void {
@@ -116,7 +118,7 @@ afterEach(() => {
 describe("openChecksTab host message", () => {
     it.each(hosts)(
         "$name selects the commit and switches to Checks for its repository",
-        ({ Host }) => {
+        ({ Host, named }) => {
             const { root, container } = mount(
                 <>
                     <Host />
@@ -137,7 +139,7 @@ describe("openChecksTab host message", () => {
             expect(
                 mockVscodeApi.postMessage,
                 "the host loads the commit's detail",
-            ).toHaveBeenCalledWith({ type: "selectCommit", hash: TARGET });
+            ).toHaveBeenCalledWith({ type: "selectCommit", hash: TARGET, repositoryRoot: named });
             unmount(root, container);
         },
     );

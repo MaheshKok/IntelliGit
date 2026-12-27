@@ -80,7 +80,11 @@ export function useCommitGraphMessages(params: {
                 if (hash !== selectedHashRef.current) {
                     selectedHashRef.current = hash;
                     dispatch({ type: "selectCommit", hash });
-                    vscode.postMessage({ type: "selectCommit", hash });
+                    vscode.postMessage({
+                        type: "selectCommit",
+                        hash,
+                        repositoryRoot: ciRepoKeyRef.current,
+                    });
                 }
                 openChecksTab();
             };
@@ -131,6 +135,7 @@ export function useCommitGraphMessages(params: {
                         vscode.postMessage({
                             type: "selectCommit",
                             hash: nextSelectedHash,
+                            repositoryRoot: data.repoKey,
                         });
                     }
                     break;

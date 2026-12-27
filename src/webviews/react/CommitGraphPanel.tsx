@@ -468,9 +468,14 @@ export function CommitGraphPanel({
     const handleSelectCommit = useCallback(
         (hash: string, selection?: string[]) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash, ...(selection && { selection }) });
+            vscode.postMessage({
+                type: "selectCommit",
+                hash,
+                repositoryRoot: pageRepoKey,
+                ...(selection && { selection }),
+            });
         },
-        [vscode],
+        [vscode, pageRepoKey],
     );
 
     const handleCompareVersions = useCallback(

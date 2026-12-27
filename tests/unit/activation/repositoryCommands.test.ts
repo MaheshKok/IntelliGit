@@ -251,7 +251,6 @@ const makeDeps = (gitOps: GitOps) => {
         commitGraphFilterByBranch: vi.fn(),
         getCurrentBranchName: () => currentBranch.name,
         setActiveRepository: vi.fn(),
-        clearSelection: vi.fn(),
         refreshActiveRepository: vi.fn(),
         refreshService: vi.fn(() => ({ refreshCommitPanels: vi.fn(async () => undefined) })),
         isKnownRepositoryRoot: (repositoryRoot: string) => repositoryRoot === "/repo",
@@ -328,7 +327,6 @@ describe("registerRepositoryCommands", () => {
                 "selected.ts",
             );
             expect(deps.setActiveRepository).not.toHaveBeenCalled();
-            expect(deps.clearSelection).not.toHaveBeenCalled();
         });
 
         it("passes absent context unchanged for active-file resolution", async () => {
@@ -1279,7 +1277,6 @@ describe("registerRepositoryCommands", () => {
             refreshData: () => Promise<void>;
         };
         expect(action.postCommitted()).toBeUndefined();
-        expect(deps.clearSelection).not.toHaveBeenCalled();
     });
 
     it.each(["/repo", "/other-repo"])(

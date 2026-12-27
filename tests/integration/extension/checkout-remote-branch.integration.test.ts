@@ -1417,6 +1417,65 @@ describe("A docked action after another repository became active (#544)", () => 
         ).toEqual([]);
     });
 
+    /** A click on a commit row, named after the page of commits the view was sent last. */
+    const selectRow = (view: ReturnType<typeof dock>, hash: string) =>
+        view.send({
+            type: "selectCommit",
+            hash,
+            repositoryRoot: newest(view, "loadCommits")?.repoKey,
+        });
+
+    /** The commits whose details each view was sent after its first `from` messages. */
+    const detailsSince = (views: ReturnType<typeof dock>[], from: number[]): unknown[][] =>
+        views.map((view, index) => [
+            // They are sent once more with the icons of the folders.
+            ...new Set(
+                view.rows
+                    .slice(from[index])
+                    .filter((row) => row.type === "setCommitDetail")
+                    .map((row) => (row.detail as { hash: string }).hash),
+            ),
+        ]);
+
+    it("drops a click on a commit of the rows still shown, and says nothing (#605)", async () => {
+        const ids = ["intelligit.commitGraph", "intelligit.sidebarGraph"];
+        const { mine, theirs, views } = await viewsOnMine(...ids);
+        const hash = ownCommit(mine);
+        const release = await focusWithoutRows(theirs);
+        const from = views.map((view) => view.rows.length);
+        for (const view of views) await selectRow(view, hash);
+        await settle();
+        release();
+
+        expect({
+            details: detailsSince(views, from),
+            notices: host.notices.filter((notice) => notice.includes("Failed to load commit")),
+        }).toEqual({ details: [[], []], notices: [] });
+
+        // Control: once the rows of the other repository are there, a click on them in either
+        // graph shows details.
+        for (const [index, view] of views.entries()) {
+            await vi.waitFor(
+                () =>
+                    expect(
+                        areSameRepositoryRoot(String(newest(view, "loadCommits")?.repoKey), theirs),
+                    ).toBe(true),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            const other = git(theirs, "rev-parse", `main~${index}`);
+            const later = views.map((shown) => shown.rows.length);
+            await selectRow(view, other);
+            await vi.waitFor(
+                () =>
+                    expect(
+                        detailsSince(views, later),
+                        `a click in the rows ${ids[index]} shows`,
+                    ).toEqual([[other], [other]]),
+                { timeout: LONGEST_WAIT_MS },
+            );
+        }
+    });
+
     // Its page draws no graph, so this message comes from no row and nobody waits for an answer.
     it("does not reach it from the commit panel", async () => {
         const { mine, theirs, views } = await viewsOnMine("intelligit.commitPanel");
@@ -3077,7 +3136,22 @@ describe("Commit details that load while the repository changes (#574)", () => {
             if (docked) await host.commands.get("intelligit.selectRepository")?.();
             else await goTo(mine);
         };
-        const select = (hash: string) => void pages[0].send?.({ type: "selectCommit", hash });
+        /** A click on a commit of `repo`, named as the docked rows of `repo` name it (#605). */
+        const select = (hash: string, repo = mine): void => {
+            if (!docked) return void pages[0].send?.({ type: "selectCommit", hash });
+            void vi
+                .waitFor(
+                    () => {
+                        const repositoryRoot = newest(views[0], "loadCommits")?.repoKey;
+                        expect(areSameRepositoryRoot(String(repositoryRoot), repo)).toBe(true);
+                        return repositoryRoot;
+                    },
+                    { timeout: LONGEST_WAIT_MS },
+                )
+                .then((repositoryRoot) =>
+                    views[0].send({ type: "selectCommit", hash, repositoryRoot }),
+                );
+        };
         return { mine, theirs, pages, goTo, selectAgain, select };
     }
 
@@ -3246,7 +3320,7 @@ describe("Commit details that load while the repository changes (#574)", () => {
             await held;
             await goTo(theirs);
             const other = git(theirs, "rev-parse", "main");
-            select(other);
+            select(other, theirs);
             await untilShownIn(pages, other);
 
             await expectDropped(pages, end);
@@ -3274,6 +3348,20 @@ describe("Commit details that load while the repository changes (#574)", () => {
             await end();
 
             expect(shownDetails(pages)).toEqual(pages.map(() => [`${hash} own.txt +2 -0`]));
+        },
+    );
+
+    it.each(COMMANDS)(
+        "docked views: stay cleared after Filter by Branch from the Command Palette during %s (#605)",
+        async (command) => {
+            const { mine, pages, select } = await open("docked views");
+            const hash = ownCommit(mine);
+            const { held, end } = holdDetails(hash, command);
+            select(hash);
+            await held;
+            await host.commands.get("intelligit.filterByBranch")?.("develop");
+
+            await expectDropped(pages, end);
         },
     );
 });

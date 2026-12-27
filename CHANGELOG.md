@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
 - A renamed file's diff in a commit now shows its old content on the left.
 
+## [0.44.15] - 2026-12-26
+
+### Fixed
+
+- With two repositories open, clicking a commit in the Git Log or the sidebar graph just after you switch repositories, while the old commits are still on screen, no longer shows "Failed to load commit: … bad object". That click is now ignored; click again once the new repository's commits appear.
+- After "Filter by Branch" from the Command Palette, details that were still loading for the previously selected commit no longer come back.
+
 ## [0.44.14] - 2026-12-26
 
 ### Fixed

@@ -513,7 +513,11 @@ describe("useCommitGraphMessages", () => {
                 post({ type: "clearCommitDetail" });
                 post({ type: "openChecksTab", repoKey: "/repo", hash: HEAD });
                 post({ type: "setCommitDetail", detail: { hash: FIRST }, ciRepoKey: "/repo" });
-                expect(postMessage).toHaveBeenCalledWith({ type: "selectCommit", hash: HEAD });
+                expect(postMessage).toHaveBeenCalledWith({
+                    type: "selectCommit",
+                    hash: HEAD,
+                    repositoryRoot: "/repo",
+                });
                 expect(
                     dispatch,
                     "the held request must select its commit in the list",
@@ -642,7 +646,11 @@ describe("useCommitGraphMessages", () => {
                     checksTab.open,
                     "a request for the repository the cleared detail names must open the Checks tab",
                 ).toHaveBeenCalledTimes(1);
-                expect(postMessage).toHaveBeenCalledWith({ type: "selectCommit", hash: HEAD });
+                expect(postMessage).toHaveBeenCalledWith({
+                    type: "selectCommit",
+                    hash: HEAD,
+                    repositoryRoot: "/repo-b",
+                });
             } finally {
                 await unmount();
             }
@@ -683,7 +691,11 @@ describe("useCommitGraphMessages", () => {
                 expect(
                     postMessage,
                     "HEAD must be selected so the host loads its detail",
-                ).toHaveBeenCalledWith({ type: "selectCommit", hash: HEAD });
+                ).toHaveBeenCalledWith({
+                    type: "selectCommit",
+                    hash: HEAD,
+                    repositoryRoot: "/repo",
+                });
             } finally {
                 await unmount();
             }
