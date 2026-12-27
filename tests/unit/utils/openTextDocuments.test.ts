@@ -1,21 +1,24 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Windows spellings, reproduced on any host: `node:path` behaves as `node:path/win32`, and
-// `realpath` answers from a table, as a Windows disk with a junction would.
+// Windows spellings, reproduced on any host: `node:path` behaves as `node:path/win32`. The
+// opened-folder map reads no disk, so the folders below need not exist.
 const mocks = vi.hoisted(() => ({
     textDocuments: [] as Array<{ uri: { scheme: string; fsPath: string; toString(): string } }>,
-    realpaths: new Map<string, string>(),
-    realpath: vi.fn(),
 }));
 
 vi.mock("node:path", async () => {
     const actual = await vi.importActual<typeof import("node:path")>("node:path");
     return { ...actual.win32, default: actual.win32 };
 });
-vi.mock("node:fs/promises", () => ({ realpath: mocks.realpath }));
-vi.mock("vscode", () => ({ workspace: { textDocuments: mocks.textDocuments } }));
+vi.mock("vscode", () => ({
+    Uri: {
+        file: (fsPath: string) => ({ scheme: "file", fsPath, toString: () => `file:${fsPath}` }),
+    },
+    workspace: { textDocuments: mocks.textDocuments },
+}));
 
-import { findOpenTextDocument } from "../../../src/utils/openTextDocuments";
+import { editorUriFor, findOpenTextDocument } from "../../../src/utils/openTextDocuments";
+import { setOpenedFolders } from "../../../src/utils/repositoryRoot";
 
 function uri(fsPath: string, scheme = "file") {
     return { scheme, fsPath, toString: () => `${scheme}:${fsPath}` };
@@ -27,89 +30,102 @@ function open(fsPath: string, scheme = "file") {
     return document;
 }
 
-const find = (fsPath: string, scheme = "file") =>
-    findOpenTextDocument(uri(fsPath, scheme) as never);
+const target = (fsPath: string, scheme = "file") => uri(fsPath, scheme) as never;
 
-describe("findOpenTextDocument with Windows spellings", () => {
+describe("open documents through Windows workspace folders that are links", () => {
     beforeEach(() => {
         mocks.textDocuments.length = 0;
-        mocks.realpaths.clear();
-        mocks.realpath.mockReset();
-        mocks.realpath.mockImplementation(async (target: string) => {
-            const resolved = mocks.realpaths.get(target);
-            if (resolved === undefined)
-                throw Object.assign(new Error(`ENOENT: ${target}`), { code: "ENOENT" });
-            return resolved;
-        });
+        // VS Code's lowercase drive letter on the opened junction; the real folder as Git says it.
+        setOpenedFolders([["d:\\Linked", "C:\\Repo"]]);
     });
 
-    /** Registers paths that exist on disk, each mapped to its canonical spelling. */
-    function onDisk(entries: Record<string, string>): void {
-        for (const [spelled, canonical] of Object.entries(entries))
-            mocks.realpaths.set(spelled, canonical);
-    }
+    afterEach(() => setOpenedFolders([]));
 
-    it("takes the exact address without reading the disk", async () => {
-        const document = open("C:\\Repo\\src\\a.ts");
-
-        await expect(find("C:\\Repo\\src\\a.ts")).resolves.toBe(document);
-        expect(mocks.realpath).not.toHaveBeenCalled();
-    });
-
-    it("matches VS Code's lowercase drive letter and another letter case", async () => {
-        onDisk({
-            "c:\\repo\\SRC\\A.ts": "c:\\repo\\SRC\\A.ts",
-            "C:\\Repo\\src\\a.ts": "C:\\Repo\\src\\a.ts",
-        });
-        const document = open("c:\\repo\\SRC\\A.ts");
+    it("takes the exact address first", () => {
+        open("d:\\Linked\\a.ts");
+        const exact = open("C:\\Repo\\a.ts");
 
         expect(
-            await find("C:\\Repo\\src\\a.ts"),
-            "two Windows spellings of one file were compared with their letter case",
+            findOpenTextDocument(target("C:\\Repo\\a.ts")),
+            "a document under another spelling was taken before the one at the exact address",
+        ).toBe(exact);
+    });
+
+    it("matches a document opened through the junction with another drive and folder case", () => {
+        const document = open("d:\\linked\\src\\a.ts");
+
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\src\\a.ts")),
+            "the drive letter or the opened folder was compared with its letter case",
         ).toBe(document);
     });
 
-    it("matches a document opened through a junction", async () => {
-        onDisk({ "D:\\Linked\\a.ts": "C:\\Repo\\a.ts", "C:\\Repo\\a.ts": "C:\\Repo\\a.ts" });
-        const document = open("D:\\Linked\\a.ts");
-
-        expect(await find("C:\\Repo\\a.ts")).toBe(document);
-    });
-
-    it("matches a deleted file's document through its parent folder", async () => {
-        onDisk({ "D:\\Linked": "C:\\Repo", "C:\\Repo": "C:\\Repo" });
-        const document = open("D:\\Linked\\gone.ts");
+    it("matches VS Code's lowercase drive letter on the real path", () => {
+        const document = open("c:\\Repo\\src\\a.ts");
 
         expect(
-            await find("C:\\Repo\\gone.ts"),
-            "a file deleted on disk lost its identity because its parent folder was not resolved",
+            findOpenTextDocument(target("C:\\Repo\\src\\a.ts")),
+            "the drive letter was compared with its letter case",
         ).toBe(document);
     });
 
-    it("never matches a different folder with a similar path", async () => {
-        onDisk({
-            "C:\\Repo-copy\\a.ts": "C:\\Repo-copy\\a.ts",
-            "C:\\Repo\\a.ts": "C:\\Repo\\a.ts",
-        });
-        open("C:\\Repo-copy\\a.ts");
-
-        await expect(find("C:\\Repo\\a.ts")).resolves.toBeUndefined();
-    });
-
-    it("never matches a document that is not a file", async () => {
-        onDisk({ "D:\\Linked\\a.ts": "C:\\Repo\\a.ts", "C:\\Repo\\a.ts": "C:\\Repo\\a.ts" });
-        open("D:\\Linked\\a.ts", "untitled");
+    // A case-sensitive Windows folder (made by WSL, or by `fsutil setCaseSensitiveInfo`) can hold
+    // both names; taking one's buffer for the other would show or edit the wrong file.
+    it.each([
+        ["at the real path", "C:\\Repo\\Makefile"],
+        ["through the junction", "d:\\Linked\\Makefile"],
+    ])("never takes Makefile's document for makefile %s", (_where, documentPath) => {
+        open(documentPath);
 
         expect(
-            await find("C:\\Repo\\a.ts"),
-            "a document that is not a file on disk was resolved as one",
+            findOpenTextDocument(target("C:\\Repo\\makefile")),
+            "a file name below the folder was compared without its letter case",
         ).toBeUndefined();
     });
 
-    it("never resolves a target that is not a file", async () => {
-        open("C:\\Repo\\a.ts");
+    it("never matches a different folder with a similar path", () => {
+        open("d:\\Linked-copy\\a.ts");
+        open("C:\\Repo-copy\\a.ts");
 
-        await expect(find("C:\\Repo\\a.ts", "git")).resolves.toBeUndefined();
-        expect(mocks.realpath).not.toHaveBeenCalled();
+        expect(findOpenTextDocument(target("C:\\Repo\\a.ts"))).toBeUndefined();
+    });
+
+    it("never matches a document that is not a file", () => {
+        open("d:\\Linked\\a.ts", "untitled");
+
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\a.ts")),
+            "a document that is not a file on disk was matched as one",
+        ).toBeUndefined();
+    });
+
+    it("never matches for a target that is not a file", () => {
+        open("d:\\Linked\\a.ts");
+
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\a.ts", "git")),
+            "a Git revision was matched to the working-tree document",
+        ).toBeUndefined();
+    });
+
+    it("opens a file at the open document's own address", () => {
+        const document = open("d:\\linked\\a.ts");
+
+        expect(editorUriFor(target("C:\\Repo\\a.ts"))).toBe(document.uri);
+    });
+
+    it("opens a file nobody has open through the folder the user opened", () => {
+        expect(
+            String(editorUriFor(target("C:\\Repo\\src\\a.ts"))),
+            "the file was opened by its real path, not through the folder the user opened",
+        ).toBe("file:d:\\Linked\\src\\a.ts");
+    });
+
+    it("keeps any other address as it is", () => {
+        const elsewhere = target("E:\\Other\\a.ts");
+        const revision = target("C:\\Repo\\a.ts", "git");
+
+        expect(editorUriFor(elsewhere)).toBe(elsewhere);
+        expect(editorUriFor(revision)).toBe(revision);
     });
 });

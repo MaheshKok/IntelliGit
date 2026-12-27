@@ -710,6 +710,34 @@ describe("diffService", () => {
         );
     });
 
+    // The commit-info view names the file by the repository's real path. Opened that way under a
+    // workspace folder that is a link, VS Code would hold a second document for the file.
+    it("opens a commit-info file nobody has open through the workspace folder the user opened", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "src/a.ts": "saved\n" });
+        const opened = mocks.FakeUri.file(path.join(folder.linkRoot, "src", "a.ts")).toString();
+        try {
+            await compareCommitInfoFileWithLocal(
+                { filePath: "src/a.ts", commitHash: "abcdef1234567890" },
+                folder.realRoot,
+                makeGitOps(),
+            );
+        } finally {
+            await folder.dispose();
+        }
+
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the real path, not the folder the user opened",
+        ).toBe(opened);
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the native diff opened the real path, not the folder the user opened",
+        ).toBe(opened);
+    });
+
     it.each([
         ["still on disk", "exists on disk, but not in"],
         ["deleted from disk too", "does not exist in"],

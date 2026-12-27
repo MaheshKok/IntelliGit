@@ -41,19 +41,6 @@ export async function realpathFollowingLinks(target: string): Promise<string> {
     }
 }
 
-/**
- * Resolves a file that may no longer exist: its own canonical path, else its parent's joined
- * with its name, so a file deleted on disk keeps the identity its open editor still has.
- * Rejects only when the parent cannot be resolved either.
- */
-export async function realpathOfFileOrParent(file: string): Promise<string> {
-    try {
-        return await realpathOrResolve(file);
-    } catch {
-        return path.join(await realpathOrResolve(path.dirname(file)), path.basename(file));
-    }
-}
-
 function isUnrecognizedVolume(error: unknown): boolean {
     return (
         typeof error === "object" &&

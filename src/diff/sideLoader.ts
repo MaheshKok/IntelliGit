@@ -5,7 +5,7 @@ import { GitExecutor } from "../git/executor";
 import { isMissingGitPathError, UNTRANSLATED_GIT_ENV } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
-import { findCanonicalOpenTextDocument } from "../utils/openTextDocuments";
+import { findAliasedOpenTextDocument } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { MAX_DIFF_BYTES } from "./diffBudgets";
 import type { ProviderLoadResult, SideSpec } from "./unifiedDiffTypes";
@@ -190,16 +190,17 @@ async function readGitMode(
  * Returns the open editor buffer for a worktree path, or `undefined` when nothing has it open.
  *
  * The viewer renders what the editor shows, so an open document's text wins over the bytes on
- * disk whether or not those bytes still exist, including a document opened through a link.
+ * disk whether or not those bytes still exist, including a document opened through a workspace
+ * folder that is a link.
  */
-async function openDocumentSide(
+function openDocumentSide(
     file: vscode.Uri,
     maxBytes: number,
-): Promise<RawSide | { readonly status: "over-budget"; readonly size: number } | undefined> {
+): RawSide | { readonly status: "over-budget"; readonly size: number } | undefined {
     const openDocument =
         vscode.workspace.textDocuments.find(
             (document) => document.uri.toString() === file.toString(),
-        ) ?? (await findCanonicalOpenTextDocument(file));
+        ) ?? findAliasedOpenTextDocument(file);
     if (openDocument === undefined) return undefined;
     const text = openDocument.getText();
     const size = Buffer.byteLength(text, "utf8");
@@ -227,7 +228,7 @@ async function loadWorktree(
         // next save will write. Reporting "missing" here would render the working-tree side as
         // deleted while the editor still shows its text -- the same disagreement the open-document
         // lookup below exists to prevent, just on the branch where `stat` never succeeds.
-        return (await openDocumentSide(file, maxBytes)) ?? { status: "missing" };
+        return openDocumentSide(file, maxBytes) ?? { status: "missing" };
     }
     if ((stat.type & vscode.FileType.SymbolicLink) !== 0) {
         return { status: "loaded", bytes: new Uint8Array(), mode: 0o120000 };
@@ -236,7 +237,7 @@ async function loadWorktree(
         return { status: "ineligible", reason: "submodule" };
     }
 
-    const fromOpenDocument = await openDocumentSide(file, maxBytes);
+    const fromOpenDocument = openDocumentSide(file, maxBytes);
     if (fromOpenDocument !== undefined) return fromOpenDocument;
 
     if (stat.size > maxBytes) return { status: "over-budget", size: stat.size };

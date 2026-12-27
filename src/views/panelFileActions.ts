@@ -18,7 +18,7 @@ import type { SideSpec } from "../services/diffService";
 import { openEditableDiff } from "../diff/editableDiffOpener";
 import type { NativeDiffDelegate } from "../diff/unifiedDiffTypes";
 import { mapWithConcurrency } from "../utils/concurrency";
-import { findOpenTextDocument } from "../utils/openTextDocuments";
+import { editorUriFor, findOpenTextDocument } from "../utils/openTextDocuments";
 
 type StashChange = [vscode.Uri, vscode.Uri, vscode.Uri];
 
@@ -163,7 +163,7 @@ export async function showDiffFromPanel(
 ): Promise<void> {
     const filePath = assertRepoRelativePath(assertString(pathValue, "path"));
     const workspaceRoot = deps.getWorkspaceRoot();
-    const uri = vscode.Uri.joinPath(workspaceRoot, filePath);
+    const uri = editorUriFor(vscode.Uri.joinPath(workspaceRoot, filePath));
 
     await openEditableDiff(
         {
@@ -217,7 +217,7 @@ async function prepareStashLocalDiffSnapshot(
     contents: StashFileContents,
 ): Promise<StashDiffSnapshot> {
     const localFile = vscode.Uri.joinPath(workspaceRoot, filePath);
-    const openDocument = await findOpenTextDocument(localFile);
+    const openDocument = findOpenTextDocument(localFile);
     let localContent: string;
     let localRef = vscode.l10n.t("Local File");
     if (openDocument !== undefined) {
@@ -353,7 +353,7 @@ async function openStashFileDiff(
     // "left" here and a read-only branch would be unreachable. The shelf path keeps its conditional
     // because rows 5a and binary changes genuinely have no working-tree side.
     await openEditableDiff(
-        { ...request, fileUri: vscode.Uri.joinPath(workspaceRoot, filePath) },
+        { ...request, fileUri: editorUriFor(vscode.Uri.joinPath(workspaceRoot, filePath)) },
         nativeDelegate,
         beginEditableDiffSession,
     );

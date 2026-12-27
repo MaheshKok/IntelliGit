@@ -3,7 +3,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { resolveGitCommonDir, resolveGitDir } from "../git/gitDirectory";
 import { logGitOpsWarning } from "../git/operationSupport";
-import { realpathOfFileOrParent } from "../utils/realpath";
+import { realSpelling } from "../utils/repositoryRoot";
 
 /** Sources whose existing watcher pathways can invalidate a repository diff snapshot. */
 export type RepositoryWorkingTreeChangeSource =
@@ -66,8 +66,6 @@ class RootWorkingTreeWatcher implements vscode.Disposable {
     private readonly fsWatchers: fs.FSWatcher[] = [];
     private worktreesWatcher?: fs.FSWatcher;
     private references = 0;
-    /** The last workspace event still resolving another spelling of its path. */
-    private resolving: Promise<void> | undefined;
 
     constructor(readonly repoRoot: string) {
         this.registerWorkspaceWatchers();
@@ -275,40 +273,11 @@ class RootWorkingTreeWatcher implements vscode.Disposable {
 
     /**
      * Filters workspace events to this root and retains the path for focused diff subscribers.
-     *
-     * The root is a realpath, while VS Code names a document by the path it was opened through,
-     * such as a symlinked workspace folder. A file URI outside the root is resolved once before it
-     * is dropped; while that is pending, later events queue behind it so none overtakes another.
+     * A document opened through a workspace folder that is a link is matched by its real spelling.
      */
     private fireWorkspaceUri(uri: vscode.Uri, unsaved = false): void {
-        const changedPath = relativeWorkspacePath(this.repoRoot, uri.fsPath);
-        if (changedPath !== undefined && this.resolving === undefined) {
-            this.fireWorkspacePath(changedPath, unsaved);
-            return;
-        }
-        if (changedPath === undefined && uri.scheme !== "file") return;
-        const tail: Promise<void> = (this.resolving ?? Promise.resolve())
-            .then(async () => {
-                const resolvedPath =
-                    changedPath ??
-                    relativeWorkspacePath(
-                        this.repoRoot,
-                        // An unresolvable path keeps its own spelling, which is outside the root.
-                        await realpathOfFileOrParent(uri.fsPath).catch(() => uri.fsPath),
-                    );
-                if (resolvedPath !== undefined) this.fireWorkspacePath(resolvedPath, unsaved);
-            })
-            // A failure must not stall the events queued behind it.
-            .catch((error: unknown) =>
-                logGitOpsWarning("repositoryChangeEvents.resolveWorkspaceUri", error),
-            )
-            .finally(() => {
-                if (this.resolving === tail) this.resolving = undefined;
-            });
-        this.resolving = tail;
-    }
-
-    private fireWorkspacePath(changedPath: string, unsaved: boolean): void {
+        const changedPath = relativeWorkspacePath(this.repoRoot, realSpelling(uri.fsPath));
+        if (changedPath === undefined) return;
         this.fire({
             repoRoot: this.repoRoot,
             path: changedPath,
