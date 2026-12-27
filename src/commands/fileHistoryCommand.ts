@@ -127,8 +127,10 @@ export async function showSelectionHistory(
         const notices: string[] = [];
         let range = { startLine, endLine };
         let moved = false;
+        // One snapshot of the saved file serves both mappings, so a save meanwhile cannot mix them.
+        let saved = lines;
         if (dirty) {
-            const saved = splitTextLines(await readFile(fsPath, "utf8"));
+            saved = splitTextLines(await readFile(fsPath, "utf8"));
             const mapped = mapLineRangeToOlder(diffLineHunks(saved, lines), range);
             if (!mapped.range) throw new Error(notCommitted);
             range = mapped.range;
@@ -141,6 +143,7 @@ export async function showSelectionHistory(
             new GitExecutor(located.repoRoot),
             located.relativePath,
             range,
+            saved,
         );
         if (committed.status === "uncommitted-file") {
             throw new Error(vscode.l10n.t("This file is not committed yet, so it has no history."));

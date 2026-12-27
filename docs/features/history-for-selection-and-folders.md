@@ -23,8 +23,9 @@ Git only knows the saved file and the last commit, so:
 
 - Unsaved edits are matched back to the saved file, and the window says that
   unsaved changes are not included.
-- Saved but uncommitted edits are matched back to the last commit. When that
-  moves the lines, the window says which lines of the last commit it follows.
+- Saved but uncommitted edits are matched back to the last commit, by comparing
+  the saved file with the committed one in memory. When that moves the lines,
+  the window says which lines of the last commit it follows.
 - Lines that exist only locally have no history: if every selected line is new,
   IntelliGit says so instead of showing other lines. An untracked or newly added
   file has no history either.
@@ -52,7 +53,8 @@ and multi-root workspaces each show their own history.
   of a commit is kept as text and read only when that commit is selected.
 - Folder history runs `git log -- <folder>` for the list and reads the changed
   files of a commit (`git diff-tree --name-status`) only when it is selected.
-  Switching files reuses that list.
+  Switching files reuses that list; **Compare with Local** reads the working tree
+  again each time.
 - Both show progress while Git works. **Cancel** stops the Git process, a newer
   request or closing the window stops the older one, and a cancelled
   **Load more** keeps the rows already shown.

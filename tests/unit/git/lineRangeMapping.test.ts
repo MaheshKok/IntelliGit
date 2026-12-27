@@ -2,27 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
     diffLineHunks,
     mapLineRangeToOlder,
-    parseZeroContextHunks,
     splitTextLines,
 } from "../../../src/git/lineRangeMapping";
 
 describe("line range mapping", () => {
-    it("reads zero-context hunk headers, including omitted counts", () => {
-        const diff = [
-            "diff --git a/f b/f",
-            "@@ -3 +3,2 @@ context",
-            "-old",
-            "+new",
-            "+@@ -9,9 +9,9 @@ added content is not a header",
-            "@@ -10,0 +12 @@",
-            "+x",
-        ].join("\n");
-        expect(parseZeroContextHunks(diff)).toEqual([
-            { oldStart: 3, oldCount: 1, newStart: 3, newCount: 2 },
-            { oldStart: 10, oldCount: 0, newStart: 12, newCount: 1 },
-        ]);
-    });
-
     it("shifts a range past insertions and deletions above it", () => {
         const inserted = [{ oldStart: 1, oldCount: 0, newStart: 2, newCount: 2 }];
         expect(mapLineRangeToOlder(inserted, { startLine: 5, endLine: 6 })).toEqual({

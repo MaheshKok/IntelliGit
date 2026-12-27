@@ -8,7 +8,7 @@ export interface LineRange {
 
 /**
  * One changed region in unified-diff numbering. A zero count means an empty region placed
- * after the given line, exactly as `git diff -U0` writes it.
+ * after the given line, as `git diff -U0` writes it.
  */
 export interface LineHunk {
     oldStart: number;
@@ -33,20 +33,6 @@ export function assertLineRange(range: LineRange): void {
     ) {
         throw new Error(`Invalid line range: ${range.startLine}-${range.endLine}`);
     }
-}
-
-/** Reads only the hunk headers of a zero-context unified diff; content lines are skipped. */
-export function parseZeroContextHunks(diff: string): LineHunk[] {
-    const hunks: LineHunk[] = [];
-    for (const match of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-        hunks.push({
-            oldStart: Number(match[1]),
-            oldCount: match[2] === undefined ? 1 : Number(match[2]),
-            newStart: Number(match[3]),
-            newCount: match[4] === undefined ? 1 : Number(match[4]),
-        });
-    }
-    return hunks;
 }
 
 /** Splits text the way editors number lines: CRLF, CR and LF all end a line. */

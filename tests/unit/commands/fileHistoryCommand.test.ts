@@ -119,7 +119,13 @@ describe("selection history command", () => {
         expect(
             mocks.committed,
             "a selection ending at column 0 excludes that line",
-        ).toHaveBeenCalledWith(expect.anything(), "src/file.ts", { startLine: 2, endLine: 3 });
+        ).toHaveBeenCalledWith(expect.anything(), "src/file.ts", { startLine: 2, endLine: 3 }, [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+        ]);
         expect(mocks.open).toHaveBeenCalledWith({
             kind: "selection",
             extensionUri: {},
@@ -140,10 +146,12 @@ describe("selection history command", () => {
             moved: false,
         });
         await showSelectionHistory({} as never);
-        expect(mocks.committed).toHaveBeenCalledWith(expect.anything(), "src/file.ts", {
-            startLine: 2,
-            endLine: 2,
-        });
+        expect(mocks.committed).toHaveBeenCalledWith(
+            expect.anything(),
+            "src/file.ts",
+            { startLine: 2, endLine: 2 },
+            ["a", "b"],
+        );
     });
 
     it("maps unsaved edits through the saved file and says what the history leaves out", async () => {
@@ -158,10 +166,14 @@ describe("selection history command", () => {
         });
         await showSelectionHistory({} as never, fileUri as never);
         expect(mocks.readFile).toHaveBeenCalledWith("/repo/src/file.ts", "utf8");
-        expect(mocks.committed).toHaveBeenCalledWith(expect.anything(), "src/file.ts", {
-            startLine: 2,
-            endLine: 3,
-        });
+        // The one read of the saved file is what the last commit is mapped from as well.
+        expect(mocks.readFile).toHaveBeenCalledTimes(1);
+        expect(mocks.committed).toHaveBeenCalledWith(
+            expect.anything(),
+            "src/file.ts",
+            { startLine: 2, endLine: 3 },
+            ["a", "b", "c"],
+        );
         expect(mocks.open.mock.calls[0][0].selection.notices).toEqual([
             "This file has unsaved changes. History uses the saved file.",
             "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",

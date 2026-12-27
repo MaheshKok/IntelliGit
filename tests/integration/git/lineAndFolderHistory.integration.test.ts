@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
     parseLineRangePatch,
     resolveCommittedLineRange,
 } from "../../../src/git/lineHistory";
+import { splitTextLines } from "../../../src/git/lineRangeMapping";
 import { FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
@@ -44,6 +45,11 @@ async function commit(subject: string): Promise<string> {
         env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
     });
     return (await git.run(["rev-parse", "HEAD"])).trim();
+}
+
+/** The saved file's lines as the editor numbers them. */
+async function saved(file: string): Promise<string[]> {
+    return splitTextLines(await readFile(path.join(root, file), "utf8"));
 }
 
 /** Numbered lines with an optional replacement per line number. */
@@ -172,9 +178,16 @@ describe("line history with real Git", () => {
         const head = await commit("create");
         // Two saved lines above and one inside the range; lines 3-5 are now 5-8.
         await write("mapped.txt", `new 1\nnew 2\n${lines(8, { 4: "line 4\nlocal only" })}`);
+        // Git's own diff settings play no part: this would merge nearby hunks into one.
+        await git.run(["config", "diff.interHunkContext", "3"]);
 
         await expect(
-            resolveCommittedLineRange(git, "mapped.txt", { startLine: 5, endLine: 8 }),
+            resolveCommittedLineRange(
+                git,
+                "mapped.txt",
+                { startLine: 5, endLine: 8 },
+                await saved("mapped.txt"),
+            ),
         ).resolves.toEqual({
             status: "found",
             ref: head,
@@ -182,10 +195,20 @@ describe("line history with real Git", () => {
             moved: true,
         });
         await expect(
-            resolveCommittedLineRange(git, "mapped.txt", { startLine: 1, endLine: 2 }),
+            resolveCommittedLineRange(
+                git,
+                "mapped.txt",
+                { startLine: 1, endLine: 2 },
+                await saved("mapped.txt"),
+            ),
         ).resolves.toEqual({ status: "uncommitted-lines" });
         await expect(
-            resolveCommittedLineRange(git, "mapped.txt", { startLine: 10, endLine: 10 }),
+            resolveCommittedLineRange(
+                git,
+                "mapped.txt",
+                { startLine: 10, endLine: 10 },
+                await saved("mapped.txt"),
+            ),
         ).resolves.toEqual({
             status: "found",
             ref: head,
@@ -194,20 +217,72 @@ describe("line history with real Git", () => {
         });
     });
 
+    it("maps a line inserted between two edits as local only", async () => {
+        await write("near.txt", "a\nb\nc\nd\ne\nf\n");
+        await commit("create");
+        await git.run(["config", "diff.interHunkContext", "3"]);
+        await write("near.txt", "a\nlocal\nb\nc\nD\ne\nf\n");
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "near.txt",
+                { startLine: 2, endLine: 2 },
+                await saved("near.txt"),
+            ),
+        ).resolves.toEqual({ status: "uncommitted-lines" });
+    });
+
+    it("answers in Git's line numbers where a lone CR ends an editor line", async () => {
+        await write("mac.txt", "one\rtwo\nthree\rfour\n");
+        const head = await commit("create");
+        // Editor lines 3-4 ("three", "four") are both on Git's line 2.
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "mac.txt",
+                { startLine: 3, endLine: 4 },
+                await saved("mac.txt"),
+            ),
+        ).resolves.toEqual({
+            status: "found",
+            ref: head,
+            range: { startLine: 2, endLine: 2 },
+            moved: false,
+        });
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "mac.txt",
+                { startLine: 2, endLine: 3 },
+                await saved("mac.txt"),
+            ),
+        ).resolves.toEqual({
+            status: "found",
+            ref: head,
+            range: { startLine: 1, endLine: 2 },
+            moved: false,
+        });
+    });
+
     it("treats untracked files and unborn repositories as having no history", async () => {
         await write("untracked.txt", lines(2));
         await expect(
-            resolveCommittedLineRange(git, "untracked.txt", { startLine: 1, endLine: 1 }),
+            resolveCommittedLineRange(git, "untracked.txt", { startLine: 1, endLine: 1 }, []),
         ).resolves.toEqual({ status: "uncommitted-file" });
         await write("tracked.txt", lines(2));
         await commit("tracked");
         await write("later.txt", lines(2));
         await git.run(["add", "later.txt"]);
         await expect(
-            resolveCommittedLineRange(git, "later.txt", { startLine: 1, endLine: 1 }),
+            resolveCommittedLineRange(git, "later.txt", { startLine: 1, endLine: 1 }, []),
         ).resolves.toEqual({ status: "uncommitted-file" });
         await expect(
-            resolveCommittedLineRange(git, "tracked.txt", { startLine: 1, endLine: 2 }),
+            resolveCommittedLineRange(
+                git,
+                "tracked.txt",
+                { startLine: 1, endLine: 2 },
+                await saved("tracked.txt"),
+            ),
         ).resolves.toMatchObject({ status: "found", moved: false });
     });
 });

@@ -11,8 +11,9 @@ import {
 import type { FileHistoryEntry } from "./fileHistoryTypes";
 import {
     assertLineRange,
+    diffLineHunks,
     mapLineRangeToOlder,
-    parseZeroContextHunks,
+    splitTextLines,
     type LineRange,
 } from "./lineRangeMapping";
 
@@ -51,16 +52,19 @@ export type CommittedLineRange =
     | { status: "uncommitted-lines" };
 
 /**
- * Finds the lines of the last commit that a range of the saved working-tree file came from.
+ * Finds the lines of the last commit that a range of the saved file came from.
  *
  * `git log -L` only accepts line numbers of its start revision, so local edits above or inside
- * the range are mapped through `git diff -U0 HEAD`, which reads only the saved file. Lines that
- * exist only locally are dropped; a range made entirely of them has no history.
+ * the range are mapped by diffing `savedLines` (the caller's one snapshot of the saved file)
+ * against the committed file in memory. Neither Git's diff settings nor diff attributes, nor a
+ * save in the meantime, can change that answer. Lines that exist only locally are dropped; a
+ * range made entirely of them has no history. The result is in Git's own line numbers.
  */
 export async function resolveCommittedLineRange(
     executor: Pick<GitExecutor, "run" | "runBinary">,
     filePath: string,
     range: LineRange,
+    savedLines: readonly string[],
 ): Promise<CommittedLineRange> {
     assertHistoryPath(filePath);
     assertLineRange(range);
@@ -79,25 +83,41 @@ export async function resolveCommittedLineRange(
         "--",
         filePath,
     ]);
-    const committed = tree.split("\0").some((record) => {
+    const blob = tree.split("\0").find((record) => {
         const tab = record.indexOf("\t");
         return tab > 0 && record.slice(tab + 1) === filePath && record.split(" ")[1] === "blob";
     });
-    if (!committed) return { status: "uncommitted-file" };
-    const diff = await executor.run([
-        "--literal-pathspecs",
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        ref,
-        "--",
-        filePath,
-    ]);
-    const mapped = mapLineRangeToOlder(parseZeroContextHunks(diff), range);
+    if (!blob) return { status: "uncommitted-file" };
+    const objectId = assertHistoryObjectId(blob.slice(0, blob.indexOf("\t")).split(" ")[2]);
+    const committed = (await executor.runBinary(["cat-file", "blob", objectId])).stdout.toString(
+        "utf8",
+    );
+    const mapped = mapLineRangeToOlder(diffLineHunks(splitTextLines(committed), savedLines), range);
     if (!mapped.range) return { status: "uncommitted-lines" };
-    return { status: "found", ref, range: mapped.range, moved: mapped.changed };
+    return {
+        status: "found",
+        ref,
+        range: gitLineRange(committed, mapped.range),
+        moved: mapped.changed,
+    };
+}
+
+/**
+ * Editors also end a line at a lone CR, but Git counts only LF. Translates an editor range of
+ * `text` into Git's numbering, which differs only where a lone CR ends a line.
+ */
+function gitLineRange(text: string, range: LineRange): LineRange {
+    if (!/\r(?!\n)/.test(text)) return range;
+    const breaks = /\r\n|\r|\n/g;
+    let gitLine = 1;
+    let startLine = 1;
+    // An editor line never spans a Git line break, so the Git line it starts on holds all of it.
+    for (let editorLine = 1; ; editorLine++) {
+        if (editorLine === range.startLine) startLine = gitLine;
+        const match = editorLine === range.endLine ? null : breaks.exec(text);
+        if (!match) return { startLine, endLine: gitLine };
+        if (match[0] !== "\r") gitLine++;
+    }
 }
 
 /**
@@ -132,6 +152,8 @@ export async function getLineHistory(
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
+            // A `-diff` attribute must not turn the range patches into "Binary files differ".
+            "--text",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--no-decorate",
@@ -255,9 +277,11 @@ function unquoteCStyle(quoted: string): string {
     const bytes: number[] = [];
     const body = quoted.endsWith('"') ? quoted.slice(1, -1) : quoted.slice(1);
     for (let index = 0; index < body.length; index++) {
-        const char = body[index];
+        // A whole code point, so an unescaped character outside the BMP keeps both halves.
+        const char = String.fromCodePoint(body.codePointAt(index) ?? 0);
         if (char !== "\\") {
             bytes.push(...Buffer.from(char, "utf8"));
+            index += char.length - 1;
             continue;
         }
         const next = body[index + 1] ?? "";

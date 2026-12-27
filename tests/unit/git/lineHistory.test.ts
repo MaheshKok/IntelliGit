@@ -94,6 +94,19 @@ describe("line history parsing", () => {
         expect(entries.map((entry) => entry.pathAtRevision)).toEqual(["täb\tx.txt", "sp ace.txt"]);
     });
 
+    it("keeps a character outside the BMP whole in a quoted name", () => {
+        // With core.quotePath=false, Git quotes the tab but leaves the emoji as it is.
+        const patch = [
+            '--- "a/emoji😀\\t.txt"',
+            '+++ "b/emoji😀\\t.txt"',
+            "@@ -1 +1 @@",
+            "-a",
+            "+b",
+        ];
+        const { entries } = parseLineHistory(record(A, B, "emoji", patch.join("\n")), "x");
+        expect(entries[0]?.pathAtRevision).toBe("emoji😀\t.txt");
+    });
+
     it("rejects malformed metadata instead of returning an empty history", () => {
         expect(() => parseLineHistory("\x1enot-a-hash\0x\n", "f.txt")).toThrow(/Malformed/);
     });
@@ -151,6 +164,7 @@ describe("line history Git arguments", () => {
                 "log",
                 "-L3,7:-dir/a:b.txt",
                 "--find-renames",
+                "--text",
                 "--max-count=2",
             ]),
         );
