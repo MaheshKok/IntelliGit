@@ -36,6 +36,8 @@ import {
 } from "../services/gitHelpers";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import { runGitOperationFromPanel } from "../views/commitPanelActions";
+import type { ChangelistStore } from "../changes/changelistStore";
+import { rejectWhenChangelistOperationUnfinished } from "./operationFence";
 
 /**
  * Runtime services captured by branch context-menu command handlers.
@@ -60,6 +62,8 @@ export interface BranchCommandDeps {
     publishBranch?: () => Promise<void>;
     /** Opens the branch ↔ working-tree comparison in the captured repository. */
     showDiffWithWorkingTree: (branch: Branch) => Promise<void>;
+    /** Commands that move the current branch wait while an operation into a list is unfinished. */
+    changelists: ChangelistStore;
 }
 
 /**
@@ -672,6 +676,8 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         if (deps.refreshRepository) await deps.refreshRepository();
         else await vscode.commands.executeCommand("intelligit.refresh");
     };
+    const changelistOperationUnfinished = (): Promise<boolean> =>
+        rejectWhenChangelistOperationUnfinished(gitOps, deps.changelists);
 
     const syncDeps: BranchSyncDeps = {
         executor,
@@ -802,6 +808,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     return;
                 }
                 if (!validateBranchArg(onto, "current branch name")) return;
+                if (await changelistOperationUnfinished()) return;
                 try {
                     const result = await checkoutBranch(branch, getCurrentBranches(), executor);
                     if (result.kind === "openWorktree") {
@@ -839,13 +846,17 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         },
         {
             id: "intelligit.pullIntoCurrentWithRebase",
-            handler: (item) =>
-                runPullIntoCurrent(syncDeps, item.branch, "rebase", item.seenCurrentBranch),
+            handler: async (item) => {
+                if (await changelistOperationUnfinished()) return;
+                await runPullIntoCurrent(syncDeps, item.branch, "rebase", item.seenCurrentBranch);
+            },
         },
         {
             id: "intelligit.pullIntoCurrentWithMerge",
-            handler: (item) =>
-                runPullIntoCurrent(syncDeps, item.branch, "merge", item.seenCurrentBranch),
+            handler: async (item) => {
+                if (await changelistOperationUnfinished()) return;
+                await runPullIntoCurrent(syncDeps, item.branch, "merge", item.seenCurrentBranch);
+            },
         },
         {
             id: "intelligit.rebaseCurrentOnto",
@@ -856,6 +867,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 if (!validateBranchArg(name)) return;
                 const seen = item.seenCurrentBranch;
                 if (await rejectWhenCurrentBranchChanged(executor, seen)) return;
+                if (await changelistOperationUnfinished()) return;
                 const rebaseLabel = vscode.l10n.t("Rebase");
                 const confirm = await vscode.window.showWarningMessage(
                     vscode.l10n.t("Rebase current branch onto {branch}?", { branch: name }),
@@ -863,6 +875,8 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     rebaseLabel,
                 );
                 if (confirm !== rebaseLabel) return;
+                // Again after the question: an operation may have begun while it was open.
+                if (await changelistOperationUnfinished()) return;
                 try {
                     const refusal = await executor.runWithinMutationGate(async (run) => {
                         const refused = await currentBranchRefusal(run, seen);
@@ -943,6 +957,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             );
                             return;
                         }
+                        if (await changelistOperationUnfinished()) return;
                         // Registration captures this repository before the operation fence;
                         // consent, restoration and conflict UI use that same captured scope.
                         await runGitOperationFromPanel(

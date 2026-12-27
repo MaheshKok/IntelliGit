@@ -12,7 +12,11 @@ import type { Branch } from "../types";
 import type { CommitActionContext } from "./commitActionContext";
 import type { PendingRebaseDialogRequests } from "../git/interactiveRebase/types";
 import type { CommitGraphInbound } from "../webviews/protocol/commitGraphTypes";
-import { rejectCommitActionWhenOperationInProgress } from "./operationFence";
+import {
+    COMMIT_ACTION_WAITS_FOR_CHANGELIST_OPERATION,
+    rejectCommitActionWhenOperationInProgress,
+    rejectWhenChangelistOperationUnfinished,
+} from "./operationFence";
 import type { ChangelistStore } from "../changes/changelistStore";
 import { cherryPickToChangelist, revertToChangelist } from "./targetHistoryActions";
 import {
@@ -114,6 +118,14 @@ async function dispatchCommitContextAction(
     ctx: CommitActionContext,
 ): Promise<void> {
     if (await rejectCommitActionWhenOperationInProgress(action, ctx.gitOps)) return;
+    if (
+        COMMIT_ACTION_WAITS_FOR_CHANGELIST_OPERATION[action] &&
+        (await rejectWhenChangelistOperationUnfinished(
+            ctx.gitOps.deriveFor(ctx.repoRoot),
+            ctx.changelists,
+        ))
+    )
+        return;
 
     switch (action) {
         case "copyRevision":

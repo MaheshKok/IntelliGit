@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
+import type { ChangelistStore } from "../changes/changelistStore";
 import type { GitOps } from "../git/operations";
+import { getErrorMessage } from "../utils/errors";
+import { unfinishedOperationMessage } from "../views/targetHistoryControl";
 import type { CommitAction } from "../webviews/protocol/commitGraphTypes";
 
 /**
@@ -21,6 +24,31 @@ export const COMMIT_ACTION_FENCE_DECISIONS = {
     undoCommit: true,
     editCommitMessage: true,
     squashCommits: true,
+    dropCommit: true,
+    interactiveRebaseFromHere: true,
+    newBranch: false,
+    newTag: false,
+} satisfies Record<CommitAction, boolean>;
+
+/**
+ * Whether each commit action waits while an operation into a changelist is unfinished, because it
+ * moves the current branch and the operation could then only be closed (#599). Undo Commit,
+ * Cherry-pick and Revert into a changelist, Edit Commit Message and Squash Commits check this
+ * themselves. Checkout Revision, Cherry-pick and Revert Commit are not decided yet.
+ */
+export const COMMIT_ACTION_WAITS_FOR_CHANGELIST_OPERATION = {
+    copyRevision: false,
+    createPatch: false,
+    cherryPick: false,
+    cherryPickToChangelist: false,
+    checkoutRevision: false,
+    resetCurrentToHere: true,
+    revertCommit: false,
+    revertToChangelist: false,
+    pushAllUpToHere: false,
+    undoCommit: false,
+    editCommitMessage: false,
+    squashCommits: false,
     dropCommit: true,
     interactiveRebaseFromHere: true,
     newBranch: false,
@@ -104,6 +132,31 @@ export async function rejectWhenOperationInProgress(
         );
         return true;
     }
+}
+
+/**
+ * Refuses a command that moves the current branch while an operation into a changelist is
+ * unfinished. Git keeps no marker for such an operation, so the check above cannot see it.
+ * Unreadable changelists do not block, as for Edit Commit Message and Squash Commits.
+ *
+ * @returns Whether the caller must stop dispatching the command.
+ */
+export async function rejectWhenChangelistOperationUnfinished(
+    gitOps: Pick<GitOps, "getGitDirectories">,
+    changelists: Pick<ChangelistStore, "connect" | "get">,
+): Promise<boolean> {
+    // Not under the command's lock, so not atomic with its Git run. Update and Pull into ask their
+    // question inside pullFromPanel, after this check.
+    const { root, gitDir } = await gitOps.getGitDirectories();
+    try {
+        await changelists.connect(root, gitDir);
+        if (!changelists.get(root).pendingTargetOperation) return false;
+    } catch (error) {
+        console.warn("[IntelliGit] Changelists could not be read:", getErrorMessage(error));
+        return false;
+    }
+    vscode.window.showErrorMessage(unfinishedOperationMessage());
+    return true;
 }
 
 /**

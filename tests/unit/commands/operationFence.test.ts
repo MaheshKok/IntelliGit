@@ -18,6 +18,7 @@ vi.mock("vscode", () => ({
 import {
     COMMIT_ACTION_FENCE_DECISIONS,
     rejectCommitActionWhenOperationInProgress,
+    rejectWhenChangelistOperationUnfinished,
     rejectWhenOperationInProgress,
 } from "../../../src/commands/operationFence";
 
@@ -130,5 +131,21 @@ describe("operation fence", () => {
         expect(mocks.showErrorMessage).toHaveBeenCalledWith(
             "xx:Unable to check whether a Git operation is in progress. Try again before changing history.",
         );
+    });
+
+    it("does not block when the changelists cannot be read after they connected (#599)", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const changelists = {
+            connect: async () => undefined,
+            get: () => {
+                throw new Error("unreadable");
+            },
+        };
+        const directories = { getGitDirectories: async () => ({ root: "/r", gitDir: "/r/.git" }) };
+
+        await expect(
+            rejectWhenChangelistOperationUnfinished(directories, changelists),
+        ).resolves.toBe(false);
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
     });
 });
