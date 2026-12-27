@@ -17,6 +17,7 @@ import {
     isValidGitHash,
 } from "./gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
+import { editorUriFor } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { EMPTY_TREE_HASH } from "../utils/constants";
 import { isCommitId } from "../git/commitChanges";
@@ -780,6 +781,7 @@ async function openDiffAgainstGitRef(
 ): Promise<void> {
     const trimmedRef = ref.trim();
     if (!trimmedRef) return;
+    const editorUri = editorUriFor(fileUri);
 
     const displayRef =
         sourceLabel === "branch"
@@ -797,7 +799,7 @@ async function openDiffAgainstGitRef(
             right: { kind: "worktree" },
             languageId: "",
             title,
-            fileUri,
+            fileUri: editorUri,
         },
         async (cancellationToken) => {
             // The guard below is a cancellation check, which can only become true DURING
@@ -807,7 +809,7 @@ async function openDiffAgainstGitRef(
             const refContent = await readFileAtRefOrEmpty(gitOps, repoRelativeFilePath, trimmedRef);
             if (cancellationToken.isCancellationRequested) return;
             const leftUri = createReadonlyDiffUri(repoRelativeFilePath, refContent, trimmedRef);
-            await vscode.commands.executeCommand("vscode.diff", leftUri, fileUri, title);
+            await vscode.commands.executeCommand("vscode.diff", leftUri, editorUri, title);
         },
         beginEditableDiffSession,
     );
@@ -861,7 +863,8 @@ export async function openRevisionWorkingTreeFileDiff(
     const filePath = assertListedRepoRelativePath(request.path);
     const revisionPath =
         request.oldPath === undefined ? filePath : assertListedRepoRelativePath(request.oldPath);
-    const fileUri = vscode.Uri.joinPath(vscode.Uri.file(request.repoRoot), filePath);
+    // Opened where the user opened it, so the diff and their typing edit one document.
+    const fileUri = editorUriFor(vscode.Uri.joinPath(vscode.Uri.file(request.repoRoot), filePath));
     const revision: SideSpec = {
         kind: "ref",
         ref: request.oid,
