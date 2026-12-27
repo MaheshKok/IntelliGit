@@ -18,7 +18,11 @@ const mocks = vi.hoisted(() => {
     return {
         stat: vi.fn(),
         readFile: vi.fn(),
-        textDocuments: [] as Array<{ uri: { toString(): string }; getText(): string }>,
+        textDocuments: [] as Array<{
+            uri: { toString(): string };
+            getText(): string;
+            isDirty?: boolean;
+        }>,
         fileUri,
         joinUri: (root: { fsPath: string }, filePath: string) =>
             fileUri(`${root.fsPath}/${filePath}`),
@@ -411,7 +415,8 @@ describe("loadDiffSide with a workspace folder opened through a link", () => {
                 getText: () => "linked buffer\n",
             },
             {
-                uri: mocks.fileUri(path.join(folder.realRoot, "file.txt")),
+                // Built exactly as the loader builds its lookup address, on every platform.
+                uri: mocks.joinUri(mocks.fileUri(folder.realRoot), "file.txt"),
                 getText: () => "exact buffer\n",
             },
         );
@@ -420,6 +425,26 @@ describe("loadDiffSide with a workspace folder opened through a link", () => {
             await worktreeSide(),
             "a document under another spelling was taken before the one at the exact address",
         ).toMatchObject({ status: "loaded", text: "exact buffer\n" });
+    });
+
+    it("takes the linked document holding unsaved typing over a clean exact one", async () => {
+        mocks.textDocuments.push(
+            {
+                uri: mocks.joinUri(mocks.fileUri(folder.realRoot), "file.txt"),
+                getText: () => "exact saved\n",
+                isDirty: false,
+            },
+            {
+                uri: mocks.fileUri(path.join(folder.linkRoot, "file.txt")),
+                getText: () => "typed through link\n",
+                isDirty: true,
+            },
+        );
+
+        expect(
+            await worktreeSide(),
+            "the clean document was taken over the one holding unsaved typing",
+        ).toMatchObject({ status: "loaded", text: "typed through link\n" });
     });
 
     it("never takes the text of a document in a different folder with a similar path", async () => {

@@ -481,4 +481,40 @@ describe("showShelfDiffFromPanel with a workspace folder opened through a link",
             "the shelf diff opened the real path, a second document beside the user's",
         ).toBe(`file://${fsPath}`);
     });
+
+    // One file can be open twice, under two links. The second link is never the opened-folder
+    // spelling, so only open-document selection can reach the document holding unsaved typing.
+    it("uses and opens the linked document holding unsaved typing", async () => {
+        const clean = path.join(folder.linkRoot, "src", "a.ts");
+        const typed = path.join(folder.secondLinkRoot, "src", "a.ts");
+        vscodeMock.workspace.textDocuments = [
+            {
+                isDirty: false,
+                getText: () => "clean editor text",
+                uri: { scheme: "file", fsPath: clean, toString: () => `file://${clean}` },
+            },
+            {
+                isDirty: true,
+                getText: () => "typed in the second link",
+                uri: { scheme: "file", fsPath: typed, toString: () => `file://${typed}` },
+            },
+        ] as never;
+        const root = { scheme: "file", path: folder.realRoot, fsPath: folder.realRoot };
+        const deps = { shelfReader: reader(), getWorkspaceRoot: () => root as never };
+
+        await showShelfDiffFromPanel(deps, "shelf-1", undefined, "shelvedToLocal");
+        await showShelfDiffFromPanel(deps, "shelf-1", "change-1", "shelvedToLocal");
+
+        expect(
+            createReadonlyDiffUri.mock.calls.find(([, , ref]) => ref === "Local")?.[1],
+            "the shelf comparison took the clean document, not the one holding unsaved typing",
+        ).toBe("typed in the second link");
+        expect(
+            String(
+                (openEditableDiffMock.mock.calls[0]?.[0] as { fileUri?: unknown } | undefined)
+                    ?.fileUri,
+            ),
+            "the shelf diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(`file://${typed}`);
+    });
 });

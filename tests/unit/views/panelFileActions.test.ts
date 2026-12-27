@@ -689,10 +689,62 @@ describe("panel diffs with a workspace folder opened through a link", () => {
             editableAddress(),
             "the editable diff opened the real path, a second document beside the user's",
         ).toBe(address);
+        // VS Code's Git extension finds its change by the exact address Git reports, the real
+        // path, so the built-in command must keep that address or it silently does nothing.
         expect(
             String(vi.mocked(vscodeMock.commands.executeCommand).mock.calls[0]?.[1]),
-            "the native fallback opened the real path, a second document beside the user's",
-        ).toBe(address);
+            "the native fallback was handed the link spelling, which VS Code's Git does not know",
+        ).toBe(String(vscodeMock.Uri.joinPath(root(), "src/a.ts")));
+    });
+
+    // One file can be open twice, under two links. The one holding unsaved typing is the one the
+    // user works in; the second link is never the opened-folder spelling, so only open-document
+    // selection can reach it.
+    function openCleanAndTypedDocuments(): string {
+        const clean = path.join(folder.linkRoot, "src", "a.ts");
+        const typed = path.join(folder.secondLinkRoot, "src", "a.ts");
+        vscodeMock.workspace.textDocuments = [
+            {
+                isDirty: false,
+                getText: () => "clean editor text",
+                uri: { scheme: "file", fsPath: clean, toString: () => `file://${clean}` },
+            },
+            {
+                isDirty: true,
+                getText: () => "typed in the second link",
+                uri: { scheme: "file", fsPath: typed, toString: () => `file://${typed}` },
+            },
+        ] as never;
+        return `file://${typed}`;
+    }
+
+    it("opens the changed-file diff on the linked document holding unsaved typing", async () => {
+        const typed = openCleanAndTypedDocuments();
+
+        await showDiffFromPanel(
+            { ...fileActionDeps(makeGitOps()), getWorkspaceRoot: () => root() },
+            "src/a.ts",
+        );
+
+        expect(
+            editableAddress(),
+            "the editable diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed);
+    });
+
+    it("uses the unsaved text of the linked document holding unsaved typing", async () => {
+        const gitOps = makeGitOps();
+        vi.mocked(gitOps.getStashFiles).mockResolvedValueOnce([
+            { path: "src/a.ts", status: "M", staged: false, additions: 1, deletions: 1 },
+        ]);
+        openCleanAndTypedDocuments();
+
+        await showStashDiffFromPanel({ gitOps, getWorkspaceRoot: () => root() }, 2, undefined);
+
+        expect(
+            createReadonlyDiffUri.mock.calls.find(([, , ref]) => ref === "Local File")?.[1],
+            "the stash comparison took the clean document, not the one holding unsaved typing",
+        ).toBe("typed in the second link");
     });
 
     it("opens a file nobody has open through the workspace folder the user opened", async () => {

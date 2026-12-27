@@ -18,6 +18,8 @@ export interface LinkedWorkspaceFolder {
     readonly realRoot: string;
     /** The same folder spelled through the link, as VS Code reports its open documents. */
     readonly linkRoot: string;
+    /** A second opened link to the same folder, opened after the first, so never its spelling. */
+    readonly secondLinkRoot: string;
     /** A different real folder named `<root>-copy` holding the same relative files. */
     readonly decoyRoot: string;
     /** Forgets the opened folder and removes every file. */
@@ -43,13 +45,20 @@ export async function createLinkedWorkspaceFolder(
             }
         }
         const linkRoot = path.join(base, "linked-repo");
+        const secondLinkRoot = path.join(base, "second-link");
         // A directory junction needs no administrator rights on Windows, unlike a symlink.
-        await symlink(real, linkRoot, process.platform === "win32" ? "junction" : "dir");
+        const type = process.platform === "win32" ? "junction" : "dir";
+        await symlink(real, linkRoot, type);
+        await symlink(real, secondLinkRoot, type);
         const realRoot = await realpath(real);
-        setOpenedFolders([[linkRoot, realRoot]]);
+        setOpenedFolders([
+            [linkRoot, realRoot],
+            [secondLinkRoot, realRoot],
+        ]);
         return {
             realRoot,
             linkRoot,
+            secondLinkRoot,
             decoyRoot: await realpath(decoy),
             dispose: () => {
                 setOpenedFolders([]);

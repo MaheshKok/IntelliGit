@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Windows spellings, reproduced on any host: `node:path` behaves as `node:path/win32`. The
 // opened-folder map reads no disk, so the folders below need not exist.
 const mocks = vi.hoisted(() => ({
-    textDocuments: [] as Array<{ uri: { scheme: string; fsPath: string; toString(): string } }>,
+    textDocuments: [] as Array<{
+        uri: { scheme: string; fsPath: string; toString(): string };
+        isDirty: boolean;
+    }>,
 }));
 
 vi.mock("node:path", async () => {
@@ -24,13 +27,53 @@ function uri(fsPath: string, scheme = "file") {
     return { scheme, fsPath, toString: () => `${scheme}:${fsPath}` };
 }
 
-function open(fsPath: string, scheme = "file") {
-    const document = { uri: uri(fsPath, scheme) };
+function open(fsPath: string, scheme = "file", isDirty = false) {
+    const document = { uri: uri(fsPath, scheme), isDirty };
     mocks.textDocuments.push(document);
     return document;
 }
 
 const target = (fsPath: string, scheme = "file") => uri(fsPath, scheme) as never;
+
+// One file can be open twice, under two spellings. The one holding unsaved typing is the one
+// the user is working in, so it wins; with nothing unsaved, the exact address still wins.
+describe("one file open under two spellings", () => {
+    beforeEach(() => {
+        mocks.textDocuments.length = 0;
+        setOpenedFolders([
+            ["d:\\Linked", "C:\\Repo"],
+            ["e:\\Second", "C:\\Repo"],
+        ]);
+    });
+
+    afterEach(() => setOpenedFolders([]));
+
+    it("takes the alias holding unsaved typing over a clean one", () => {
+        open("d:\\Linked\\a.ts");
+        const typedIn = open("e:\\Second\\a.ts", "file", true);
+
+        const unsaved = "the clean document was taken over the one holding unsaved typing";
+        expect(findOpenTextDocument(target("C:\\Repo\\a.ts")), unsaved).toBe(typedIn);
+        expect(editorUriFor(target("C:\\Repo\\a.ts")), unsaved).toBe(typedIn.uri);
+    });
+
+    it("takes an alias holding unsaved typing over a clean document at the exact address", () => {
+        open("C:\\Repo\\a.ts");
+        const typedIn = open("d:\\Linked\\a.ts", "file", true);
+
+        expect(
+            findOpenTextDocument(target("C:\\Repo\\a.ts")),
+            "the clean document at the exact address was taken over the one holding unsaved typing",
+        ).toBe(typedIn);
+    });
+
+    it("keeps the exact address when it holds unsaved typing too", () => {
+        const exact = open("C:\\Repo\\a.ts", "file", true);
+        open("d:\\Linked\\a.ts", "file", true);
+
+        expect(findOpenTextDocument(target("C:\\Repo\\a.ts"))).toBe(exact);
+    });
+});
 
 describe("open documents through Windows workspace folders that are links", () => {
     beforeEach(() => {

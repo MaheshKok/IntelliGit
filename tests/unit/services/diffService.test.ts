@@ -74,7 +74,7 @@ const mocks = vi.hoisted(() => {
         openEditableDiff: vi.fn(),
         subscribeToRepositoryWorkingTreeChanges: vi.fn(),
         stat: vi.fn(),
-        textDocuments: [] as Array<{ uri: { toString(): string } }>,
+        textDocuments: [] as Array<{ uri: { toString(): string }; isDirty?: boolean }>,
     };
 });
 
@@ -539,6 +539,48 @@ describe("diffService", () => {
             String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
             "the editable diff opened the real path, a second document beside the user's",
         ).toBe(linked.toString());
+    });
+
+    // One file can be open twice, under two links. The second link is never the opened-folder
+    // spelling, so only open-document selection can reach the document holding unsaved typing.
+    it("opens the linked document holding unsaved typing when the file is open twice", async () => {
+        const folder = await createLinkedWorkspaceFolder({ "open.ts": "saved\n" });
+        const typed = mocks.FakeUri.file(path.join(folder.secondLinkRoot, "open.ts"));
+        try {
+            await unlink(path.join(folder.realRoot, "open.ts"));
+            mocks.stat.mockRejectedValueOnce(
+                Object.assign(new Error("missing"), { code: "FileNotFound" }),
+            );
+            mocks.textDocuments.push(
+                { uri: mocks.FakeUri.file(path.join(folder.linkRoot, "open.ts")), isDirty: false },
+                { uri: typed, isDirty: true },
+            );
+            await openRevisionWorkingTreeFileDiff(
+                {
+                    repoRoot: folder.realRoot,
+                    oid: "d".repeat(40),
+                    revisionLabel: "feature",
+                    path: "open.ts",
+                    swapped: false,
+                },
+                makeGitOps(),
+            );
+        } finally {
+            mocks.textDocuments.length = 0;
+            await folder.dispose();
+        }
+
+        const [, , right] = mocks.executeCommand.mock.calls.find(
+            ([command]) => command === "vscode.diff",
+        )!;
+        expect(
+            right.toString(),
+            "the native diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
+        expect(
+            String(mocks.openEditableDiff.mock.calls[0]?.[0]?.fileUri),
+            "the editable diff opened the clean document, not the one holding unsaved typing",
+        ).toBe(typed.toString());
     });
 
     it("refuses a branch ↔ working-tree file outside the repository or at a short revision", async () => {
