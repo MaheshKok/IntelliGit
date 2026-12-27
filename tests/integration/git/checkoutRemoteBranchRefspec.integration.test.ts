@@ -1,0 +1,182 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GitExecutor } from "../../../src/git/executor";
+import { checkoutBranch } from "../../../src/services/gitHelpers";
+import type { Branch } from "../../../src/types";
+import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
+
+vi.mock("vscode", () => ({
+    l10n: {
+        t: (message: string, args: Record<string, string> = {}) =>
+            message.replace(/\{(\w+)\}/g, (_, key: string) => args[key] ?? `{${key}}`),
+    },
+}));
+
+const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+};
+
+function git(root: string, ...args: string[]): string {
+    return execFileSync("git", args, {
+        cwd: root,
+        env: gitEnv,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+    }).trimEnd();
+}
+
+const otherRow: Branch = {
+    name: "origin/other",
+    hash: "",
+    isRemote: true,
+    isCurrent: false,
+    ahead: 0,
+    behind: 0,
+};
+
+/** No remote's fetch setting maps refs/heads/other to origin/other, so Git cannot track it. */
+const NOT_FETCHED = "No remote's fetch setting maps a branch on the server to origin/other";
+const MAPPED_TWICE = "The fetch settings map more than one branch on the server to origin/other";
+
+// Issue #545: `git checkout --track` stages the other branch's files before it finds out that it
+// cannot set up tracking, and then leaves them staged on the branch the user is still on.
+describe("Checkout of a remote branch that the remote's fetch settings do not cover, using real Git", () => {
+    let parent: string;
+    let origin: string;
+    let local: string;
+
+    beforeEach(() => {
+        parent = mkdtempSync(path.join(tmpdir(), "intelligit-checkout-refspec-"));
+        origin = path.join(parent, "origin.git");
+        local = path.join(parent, "local");
+        const seed = path.join(parent, "seed");
+        git(parent, "init", "--initial-branch=main", seed);
+        git(seed, "config", "user.name", "Fixture");
+        git(seed, "config", "user.email", "fixture@example.test");
+        writeFileSync(path.join(seed, "base.txt"), "base\n");
+        git(seed, "add", "--", "base.txt");
+        git(seed, "commit", "-m", "base");
+        git(seed, "checkout", "-b", "other");
+        writeFileSync(path.join(seed, "other.txt"), "other\n");
+        git(seed, "add", "--", "other.txt");
+        git(seed, "commit", "-m", "other");
+        git(seed, "checkout", "main");
+        git(parent, "clone", "--bare", seed, origin);
+    });
+
+    afterEach(() => {
+        removeScratchDirectoriesSync(parent);
+    });
+
+    /** A `--single-branch` clone that then fetched `other` by hand, as the issue describes. */
+    function cloneSingleBranch(): void {
+        git(parent, "clone", "--single-branch", origin, local);
+        git(local, "fetch", "origin", "+refs/heads/other:refs/remotes/origin/other");
+    }
+
+    function checkout() {
+        return checkoutBranch(otherRow, [], new GitExecutor(local, undefined, gitEnv));
+    }
+
+    function staged(): string[] {
+        return git(local, "diff", "--cached", "--name-only").split("\n").filter(Boolean);
+    }
+
+    function localBranches(): string[] {
+        return git(local, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split("\n");
+    }
+
+    /** What a refused checkout must leave: the user still on main with nothing of other's staged. */
+    function expectUntouched(stagedByUser: string[] = []): void {
+        expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
+        expect(staged(), "nothing of other's is staged").toEqual(stagedByUser);
+        expect(localBranches(), "no local branch other was made").toEqual(["main"]);
+    }
+
+    it("refuses a branch a --single-branch clone does not fetch, before anything is staged", async () => {
+        cloneSingleBranch();
+        const result = checkout();
+        await expect(result).rejects.toThrow();
+        expectUntouched();
+        await expect(result).rejects.toThrow(NOT_FETCHED);
+    });
+
+    it("keeps the user's own staged change, and only it, when it refuses", async () => {
+        cloneSingleBranch();
+        writeFileSync(path.join(local, "mine.txt"), "mine\n");
+        git(local, "add", "--", "mine.txt");
+        const result = checkout();
+        await expect(result).rejects.toThrow();
+        expectUntouched(["mine.txt"]);
+        await expect(result).rejects.toThrow(NOT_FETCHED);
+    });
+
+    it("counts a branch that a negative refspec excludes as not fetched", async () => {
+        git(parent, "clone", origin, local);
+        git(local, "config", "--add", "remote.origin.fetch", "^refs/heads/other");
+        const result = checkout();
+        await expect(result).rejects.toThrow();
+        expectUntouched();
+        await expect(result).rejects.toThrow(NOT_FETCHED);
+    });
+
+    it("refuses a remote-tracking branch that two remotes' fetch settings both write", async () => {
+        git(parent, "clone", origin, local);
+        git(local, "remote", "add", "second", origin);
+        git(
+            local,
+            "config",
+            "--replace-all",
+            "remote.second.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        );
+        const result = checkout();
+        await expect(result).rejects.toThrow();
+        expectUntouched();
+        await expect(result).rejects.toThrow(MAPPED_TWICE);
+    });
+
+    describe("controls: a covered branch is still checked out with tracking", () => {
+        function expectTrackingCheckout(): void {
+            expect(git(local, "branch", "--show-current")).toBe("other");
+            expect(git(local, "rev-parse", "--abbrev-ref", "other@{upstream}")).toBe(
+                "origin/other",
+            );
+        }
+
+        it("checks out with tracking in a normal clone", async () => {
+            git(parent, "clone", origin, local);
+            await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
+            expectTrackingCheckout();
+            expect(staged()).toEqual([]);
+        });
+
+        it("checks out with tracking when a glob refspec other than the default covers the branch", async () => {
+            cloneSingleBranch();
+            git(
+                local,
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/heads/o*:refs/remotes/origin/o*",
+            );
+            await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
+            expectTrackingCheckout();
+        });
+
+        it("carries the user's own staged change onto the checked-out branch", async () => {
+            git(parent, "clone", origin, local);
+            writeFileSync(path.join(local, "mine.txt"), "mine\n");
+            git(local, "add", "--", "mine.txt");
+            await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
+            expectTrackingCheckout();
+            expect(staged()).toEqual(["mine.txt"]);
+        });
+    });
+});
