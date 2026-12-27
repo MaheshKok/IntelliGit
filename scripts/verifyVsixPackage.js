@@ -11,8 +11,9 @@ const DEFAULT_CWD = path.resolve(__dirname, "..");
 const MAX_COMPRESSED_BYTES = 3 * 1024 * 1024;
 // The complete 0.44.3 payload, including all static locales and the working-tree diff panel's
 // own webview bundle, measures 8.79 MiB (9,216,463 bytes). Checkout and Update and Compare with
-// Current add about 0.16 MiB more to the shared bundles.
-const MAX_UNCOMPRESSED_BYTES = 9.5 * 1024 * 1024;
+// Current add about 0.16 MiB more to the shared bundles. 0.45.0 measures 9.58 MiB (10,045,805
+// bytes) with the Push dialog's own bundle, the log filters, tags, history and comparison views.
+const MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024;
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
 const REQUIRED_PAYLOAD = new Set([
     "package.json",
