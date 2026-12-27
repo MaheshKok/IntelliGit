@@ -822,9 +822,9 @@ async function runScopedBranchCommand(
         };
         const validated = {
             ...(payload.branch ? { branch: resolveBranch(payload.branch) } : {}),
-            ...(payload.branches ? { branches: payload.branches.map(resolveBranch) } : {}),
-            ...(payload.branchNames
-                ? { branchNames: payload.branchNames.map((name) => resolveBranch(name).name) }
+            // Names resolve to the branches themselves, so the handler sees which are checked out.
+            ...(payload.branches || payload.branchNames
+                ? { branches: (payload.branches ?? payload.branchNames ?? []).map(resolveBranch) }
                 : {}),
             ...readSeenCurrentBranch(item),
         };

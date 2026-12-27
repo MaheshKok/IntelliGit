@@ -194,11 +194,20 @@ function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknow
                         detach(vscode.window.showErrorMessage(message)),
                     );
                     if (refused) return;
-                    const result = await checkoutBranch(
-                        selected,
-                        deps.getCurrentBranches(),
-                        deps.executor,
+                    // The branch as Git lists it now: a worktree may have been made for it since.
+                    const branches = deps.getCurrentBranches();
+                    const branch = branches.find(
+                        (candidate) =>
+                            candidate.name === selected.name &&
+                            candidate.isRemote === selected.isRemote,
                     );
+                    if (!branch)
+                        throw new Error(
+                            vscode.l10n.t(
+                                "The selected branch is no longer available. Refresh the repository and try again.",
+                            ),
+                        );
+                    const result = await checkoutBranch(branch, branches, deps.executor);
                     if (result.kind === "openWorktree") {
                         await deps.openWorktree(result.branch, result.path);
                         return;

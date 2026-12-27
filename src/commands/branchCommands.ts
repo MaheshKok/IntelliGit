@@ -150,7 +150,10 @@ async function promptCreateWorktreeOptions(
 }
 
 /** Prompts for the target VS Code window before opening an existing worktree folder. */
-async function promptAndOpenWorktree(branchName: string, worktreePath: string): Promise<void> {
+export async function promptAndOpenWorktree(
+    branchName: string,
+    worktreePath: string,
+): Promise<void> {
     const picked = await vscode.window.showQuickPick(
         [
             {

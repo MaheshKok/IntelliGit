@@ -724,7 +724,7 @@ export async function showDeletedBranchActions(
     if (action !== restoreLabel && action !== deleteTrackedLabel) return;
 
     // Both choices change the repository, so they take their turn in its branch-click queue when
-    // the user picks them (#548).
+    // the user picks them (#548). The turn reads the repository first, and that can fail.
     await inClickOrder(async () => {
         if (action === restoreLabel) {
             if (!isValidBranchNameValue(branch.name)) {
@@ -829,5 +829,14 @@ export async function showDeletedBranchActions(
                 );
             }
         }
+    }).then(undefined, (error: unknown) => {
+        const message = getErrorMessage(error);
+        detach(
+            vscode.window.showErrorMessage(
+                action === restoreLabel
+                    ? vscode.l10n.t("Restore failed: {message}", { message })
+                    : vscode.l10n.t("Delete tracked branch failed: {message}", { message }),
+            ),
+        );
     });
 }

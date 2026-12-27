@@ -3178,84 +3178,98 @@ describe("extension integration", () => {
 
     // #548: a follow-up the user accepts later takes its own turn, and must see the repository as
     // it is then, not as the click that offered it read it.
-    it("Checkout Only accepted after a Create Worktree of the branch offers to open that worktree", async () => {
-        const row = (name: string, isRemote: boolean) => ({
-            name,
-            hash: FULL_HASH,
-            isRemote,
-            isCurrent: name === "main",
-            ...(isRemote ? { remote: "origin" } : { upstream: `origin/${name}`, remote: "origin" }),
-            ahead: 0,
-            behind: 0,
-        });
-        gitOpsState.getBranches.mockResolvedValue([
-            row("main", false),
-            row("b", false),
-            row("origin/b", true),
-        ] as never);
-        await activateExtensionForCommandTests();
-        const parent = await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-worktree-"));
-        const worktreePath = path.join(parent, "b-tree");
-        let created = false;
-        executorRun.mockImplementation(async (args: string[]) => {
-            if (args[0] === "fetch") throw new Error("offline");
-            if (args[0] === "worktree" && args[1] === "add") created = true;
-            if (args[0] === "worktree" && args[1] === "list")
-                return [
-                    "worktree /repo",
-                    "HEAD feed1234",
-                    "branch refs/heads/main",
-                    "",
-                    ...(created
-                        ? [`worktree ${worktreePath}`, "HEAD feed1234", "branch refs/heads/b", ""]
-                        : []),
-                ].join("\0");
-            return defaultExecutorRunImpl(args);
-        });
-        let acceptCheckoutOnly!: () => void;
-        showErrorMessage.mockImplementation(async (message?: string) => {
-            if (typeof message === "string" && message.startsWith("Could not fetch"))
-                return new Promise((resolve) => {
-                    acceptCheckoutOnly = () => resolve("Checkout Only");
-                });
-            return undefined;
-        });
-        showOpenDialog.mockResolvedValueOnce([{ fsPath: parent, path: parent }]);
-        showInputBox.mockReset();
-        showInputBox.mockResolvedValueOnce("b-tree").mockResolvedValueOnce("b");
-        showQuickPick.mockClear();
-        try {
-            await requireCommand("intelligit.checkoutAndUpdate")({ branch: row("origin/b", true) });
-            await vi.waitFor(() =>
-                expect(acceptCheckoutOnly, "control: the fetch failed").toBeDefined(),
-            );
-            await requireCommand("intelligit.createWorktreeFromBranch")({
-                branch: row("b", false),
+    it.each([
+        ["remote", "origin/b", true],
+        ["local", "b", false],
+    ] as const)(
+        "Checkout Only on a %s branch accepted after a Create Worktree of the branch offers to open that worktree",
+        async (_kind, selected, isRemote) => {
+            const row = (name: string, isRemote: boolean) => ({
+                name,
+                hash: FULL_HASH,
+                isRemote,
+                isCurrent: name === "main",
+                ...(isRemote
+                    ? { remote: "origin" }
+                    : { upstream: `origin/${name}`, remote: "origin" }),
+                ahead: 0,
+                behind: 0,
             });
-            expect(created, "control: the worktree was created").toBe(true);
+            gitOpsState.getBranches.mockResolvedValue([
+                row("main", false),
+                row("b", false),
+                row("origin/b", true),
+            ] as never);
+            await activateExtensionForCommandTests();
+            const parent = await fs.mkdtemp(path.join(os.tmpdir(), "intelligit-worktree-"));
+            const worktreePath = path.join(parent, "b-tree");
+            let created = false;
+            executorRun.mockImplementation(async (args: string[]) => {
+                if (args[0] === "fetch") throw new Error("offline");
+                if (args[0] === "worktree" && args[1] === "add") created = true;
+                if (args[0] === "worktree" && args[1] === "list")
+                    return [
+                        "worktree /repo",
+                        "HEAD feed1234",
+                        "branch refs/heads/main",
+                        "",
+                        ...(created
+                            ? [
+                                  `worktree ${worktreePath}`,
+                                  "HEAD feed1234",
+                                  "branch refs/heads/b",
+                                  "",
+                              ]
+                            : []),
+                    ].join("\0");
+                return defaultExecutorRunImpl(args);
+            });
+            let acceptCheckoutOnly!: () => void;
+            showErrorMessage.mockImplementation(async (message?: string) => {
+                if (typeof message === "string" && message.startsWith("Could not fetch"))
+                    return new Promise((resolve) => {
+                        acceptCheckoutOnly = () => resolve("Checkout Only");
+                    });
+                return undefined;
+            });
+            showOpenDialog.mockResolvedValueOnce([{ fsPath: parent, path: parent }]);
+            showInputBox.mockReset();
+            showInputBox.mockResolvedValueOnce("b-tree").mockResolvedValueOnce("b");
+            showQuickPick.mockClear();
+            try {
+                await requireCommand("intelligit.checkoutAndUpdate")({
+                    branch: row(selected, isRemote),
+                });
+                await vi.waitFor(() =>
+                    expect(acceptCheckoutOnly, "control: the fetch failed").toBeDefined(),
+                );
+                await requireCommand("intelligit.createWorktreeFromBranch")({
+                    branch: row("b", false),
+                });
+                expect(created, "control: the worktree was created").toBe(true);
 
-            acceptCheckoutOnly();
+                acceptCheckoutOnly();
 
-            await vi.waitFor(() =>
+                await vi.waitFor(() =>
+                    expect(
+                        showQuickPick,
+                        "Checkout Only must offer to open B's worktree",
+                    ).toHaveBeenCalledWith(
+                        expect.arrayContaining([
+                            expect.objectContaining({ label: "Open in Current Window" }),
+                        ]),
+                        expect.anything(),
+                    ),
+                );
                 expect(
-                    showQuickPick,
-                    "Checkout Only must offer to open B's worktree",
-                ).toHaveBeenCalledWith(
-                    expect.arrayContaining([
-                        expect.objectContaining({ label: "Open in Current Window" }),
-                    ]),
-                    expect.anything(),
-                ),
-            );
-            expect(executorRun, "B is checked out in the new worktree").not.toHaveBeenCalledWith([
-                "checkout",
-                "b",
-                "--",
-            ]);
-        } finally {
-            await removeScratchDirectories(parent);
-        }
-    });
+                    executorRun,
+                    "B is checked out in the new worktree",
+                ).not.toHaveBeenCalledWith(["checkout", "b", "--"]);
+            } finally {
+                await removeScratchDirectories(parent);
+            }
+        },
+    );
 
     describe("Rename clicked behind a Create Worktree of the same branch (#548)", () => {
         const local = (name: string) => ({
@@ -3432,6 +3446,47 @@ describe("extension integration", () => {
         );
     });
 
+    // #548: Restore and Delete Tracked Branch read the repository again at their own turn.
+    it.each([
+        ["Restore", "Restore failed: git broke", "Delete tracked branch failed: git broke"],
+        [
+            "Delete Tracked Branch",
+            "Delete tracked branch failed: git broke",
+            "Restore failed: git broke",
+        ],
+    ])(
+        "reports a %s whose turn cannot read the repository in its own words",
+        async (choice, reported, other) => {
+            await activateExtensionForCommandTests();
+            await reportBranches(
+                { name: "feature-local", upstream: "origin/feature-local", remote: "origin" },
+                { name: "origin/feature-local", isRemote: true, remote: "origin" },
+            );
+            showInformationMessage.mockImplementation(async (message?: string) => {
+                if (typeof message === "string" && message.startsWith("Deleted: feature-local")) {
+                    gitOpsState.getBranches.mockRejectedValue(new Error("git broke"));
+                    return choice;
+                }
+                return undefined;
+            });
+
+            await requireCommand("intelligit.deleteBranch")({
+                branch: {
+                    name: "feature-local",
+                    hash: FULL_HASH,
+                    seenHash: FULL_HASH,
+                    isRemote: false,
+                    isCurrent: false,
+                    upstream: "origin/feature-local",
+                    remote: "origin",
+                },
+            });
+
+            await vi.waitFor(() => expect(showErrorMessage).toHaveBeenCalledWith(reported));
+            expect(showErrorMessage, "the other choice's words").not.toHaveBeenCalledWith(other);
+        },
+    );
+
     it("supports delete tracked branch action after deleting local branch", async () => {
         gitOpsState.getBranches.mockResolvedValue([
             {
@@ -3560,6 +3615,48 @@ describe("extension integration", () => {
 
                 expect(executorRun).toHaveBeenCalledWith(["branch", "-d", "origin/topic"]);
                 expect(pushDeletes(), "the server branch must not be deleted").toEqual([]);
+            },
+        );
+
+        it.each(["branches", "branchNames"])(
+            "refuses a bulk %s list, changing nothing, when one of its local branches is gone",
+            async (key) => {
+                await withBranches(
+                    { name: "feature-local" },
+                    { name: "origin/topic", isRemote: true },
+                );
+
+                await expect(
+                    requireCommand("intelligit.deleteBranches")({
+                        [key]: ["feature-local", "origin/topic"],
+                    }),
+                ).rejects.toThrow("The selected branch is no longer available.");
+
+                expect(pushDeletes(), "the server branch must not be deleted").toEqual([]);
+                expect(
+                    executorRun.mock.calls.filter(([args]) => args[0] === "branch"),
+                    "no branch is deleted",
+                ).toEqual([]);
+            },
+        );
+
+        it.each(["branches", "branchNames"])(
+            "does not delete a branch a bulk %s list names that another worktree has checked out",
+            async (key) => {
+                await withBranches({ name: "feature-local" });
+                checkOutInAnotherWorktree("feature-local");
+
+                await requireCommand("intelligit.deleteBranches")({
+                    [key]: ["feature-local"],
+                }).catch(() => undefined);
+
+                expect(
+                    executorRun.mock.calls.filter(
+                        ([args]) =>
+                            args[0] === "branch" && (args.includes("-d") || args.includes("-D")),
+                    ),
+                    "a branch checked out in another worktree must not be deleted",
+                ).toEqual([]);
             },
         );
     });

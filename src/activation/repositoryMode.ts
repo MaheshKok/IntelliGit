@@ -2,6 +2,7 @@ import { controlTargetHistoryWithConfirmation } from "../views/targetHistoryCont
 import * as path from "path";
 import * as vscode from "vscode";
 import { ChangelistStore } from "../changes/changelistStore";
+import { promptAndOpenWorktree } from "../commands/branchCommands";
 import { handleCommitContextAction } from "../commands/commitCommands";
 import { GitExecutor } from "../git/executor";
 import { RepositoryMutationCoordinator } from "../git/mutationCoordinator";
@@ -20,6 +21,7 @@ import { CommitMessageGenerationCoordinator } from "../ai/commitMessageGeneratio
 import { RepositoryLock } from "../git/repositoryLock";
 import { RepositoryMutationGate } from "../git/repositoryMutationGate";
 import type { Branch, GitWorktree } from "../types";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import {
@@ -1277,12 +1279,17 @@ export async function activateRepositoryMode(
                     return;
                 }
                 if (action === "open") {
-                    void vscode.commands.executeCommand("intelligit.openWorktree", {
-                        branch: {
-                            name: worktree.branch ?? worktree.path,
-                            worktreePath: worktree.path,
-                        },
-                    });
+                    // The panel's own repository vouched for this folder; a detached worktree has
+                    // no branch, so it never goes through the branch-command dispatcher.
+                    detach(
+                        promptAndOpenWorktree(worktree.branch ?? worktree.path, worktree.path),
+                        (error) =>
+                            vscode.window.showErrorMessage(
+                                vscode.l10n.t("Branch action failed: {message}", {
+                                    message: getErrorMessage(error),
+                                }),
+                            ),
+                    );
                     return;
                 }
                 void vscode.commands.executeCommand(`intelligit.worktree.${action}`, {
