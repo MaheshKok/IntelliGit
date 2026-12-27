@@ -105,6 +105,10 @@ export async function showSelectionHistory(
         const { selection } = editor;
         const fsPath = document.uri.fsPath;
         const dirty = document.isDirty;
+        // The saved and committed bytes are read in the editor's encoding, as its lines were.
+        const { encoding } = document;
+        const decode = async (bytes: Uint8Array): Promise<string> =>
+            await vscode.workspace.decode(bytes, { encoding });
         const lines = splitTextLines(document.getText());
         let endLine = selection.end.line + 1;
         // A selection ending at column 0 does not include that last line, as in the editor.
@@ -130,7 +134,7 @@ export async function showSelectionHistory(
         // One snapshot of the saved file serves both mappings, so a save meanwhile cannot mix them.
         let saved = lines;
         if (dirty) {
-            saved = splitTextLines(await readFile(fsPath, "utf8"));
+            saved = splitTextLines(await decode(await readFile(fsPath)));
             const mapped = mapLineRangeToOlder(diffLineHunks(saved, lines), range);
             if (!mapped.range) throw new Error(notCommitted);
             range = mapped.range;
@@ -144,6 +148,7 @@ export async function showSelectionHistory(
             located.relativePath,
             range,
             saved,
+            decode,
         );
         if (committed.status === "uncommitted-file") {
             throw new Error(vscode.l10n.t("This file is not committed yet, so it has no history."));
@@ -159,7 +164,7 @@ export async function showSelectionHistory(
         if (moved || committed.moved) {
             notices.push(
                 vscode.l10n.t(
-                    "Local changes moved the selected lines. History follows lines {start}–{end} of the last commit.",
+                    "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.",
                     { start: committed.range.startLine, end: committed.range.endLine },
                 ),
             );

@@ -47,6 +47,11 @@ async function commit(subject: string): Promise<string> {
     return (await git.run(["rev-parse", "HEAD"])).trim();
 }
 
+/** Reads committed bytes as UTF-8, as the editor does for these files. */
+async function utf8(bytes: Uint8Array): Promise<string> {
+    return Buffer.from(bytes).toString("utf8");
+}
+
 /** The saved file's lines as the editor numbers them. */
 async function saved(file: string): Promise<string[]> {
     return splitTextLines(await readFile(path.join(root, file), "utf8"));
@@ -187,6 +192,7 @@ describe("line history with real Git", () => {
                 "mapped.txt",
                 { startLine: 5, endLine: 8 },
                 await saved("mapped.txt"),
+                utf8,
             ),
         ).resolves.toEqual({
             status: "found",
@@ -200,6 +206,7 @@ describe("line history with real Git", () => {
                 "mapped.txt",
                 { startLine: 1, endLine: 2 },
                 await saved("mapped.txt"),
+                utf8,
             ),
         ).resolves.toEqual({ status: "uncommitted-lines" });
         await expect(
@@ -208,6 +215,7 @@ describe("line history with real Git", () => {
                 "mapped.txt",
                 { startLine: 10, endLine: 10 },
                 await saved("mapped.txt"),
+                utf8,
             ),
         ).resolves.toEqual({
             status: "found",
@@ -228,6 +236,7 @@ describe("line history with real Git", () => {
                 "near.txt",
                 { startLine: 2, endLine: 2 },
                 await saved("near.txt"),
+                utf8,
             ),
         ).resolves.toEqual({ status: "uncommitted-lines" });
     });
@@ -241,6 +250,7 @@ describe("line history with real Git", () => {
                 "mac.txt",
                 { startLine: 1, endLine: 1 },
                 await saved("mac.txt"),
+                utf8,
             ),
         ).resolves.toEqual({ status: "lone-cr" });
         await write("dos.txt", "one\r\ntwo\r\n");
@@ -251,21 +261,43 @@ describe("line history with real Git", () => {
                 "dos.txt",
                 { startLine: 2, endLine: 2 },
                 await saved("dos.txt"),
+                utf8,
             ),
         ).resolves.toMatchObject({ status: "found", range: { startLine: 2, endLine: 2 } });
     });
 
     it("treats untracked files and unborn repositories as having no history", async () => {
+        await writeFile(
+            path.join(root, "latin1.txt"),
+            Buffer.from("caf\xe9\nr\xe9vis\xe9\n", "latin1"),
+        );
+        await commit("latin1");
+        // An editor reading the file as Latin-1 numbers the same lines as Git.
+        const latin1 = async (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1");
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "latin1.txt",
+                { startLine: 1, endLine: 1 },
+                ["café", "révisé"],
+                latin1,
+            ),
+        ).resolves.toMatchObject({
+            status: "found",
+            range: { startLine: 1, endLine: 1 },
+            moved: false,
+        });
+
         await write("untracked.txt", lines(2));
         await expect(
-            resolveCommittedLineRange(git, "untracked.txt", { startLine: 1, endLine: 1 }, []),
+            resolveCommittedLineRange(git, "untracked.txt", { startLine: 1, endLine: 1 }, [], utf8),
         ).resolves.toEqual({ status: "uncommitted-file" });
         await write("tracked.txt", lines(2));
         await commit("tracked");
         await write("later.txt", lines(2));
         await git.run(["add", "later.txt"]);
         await expect(
-            resolveCommittedLineRange(git, "later.txt", { startLine: 1, endLine: 1 }, []),
+            resolveCommittedLineRange(git, "later.txt", { startLine: 1, endLine: 1 }, [], utf8),
         ).resolves.toEqual({ status: "uncommitted-file" });
         await expect(
             resolveCommittedLineRange(
@@ -273,6 +305,7 @@ describe("line history with real Git", () => {
                 "tracked.txt",
                 { startLine: 1, endLine: 2 },
                 await saved("tracked.txt"),
+                utf8,
             ),
         ).resolves.toMatchObject({ status: "found", moved: false });
     });

@@ -60,13 +60,15 @@ export type CommittedLineRange =
  * against the committed file in memory. Neither Git's diff settings nor diff attributes, nor a
  * save in the meantime, can change that answer. Lines that exist only locally are dropped; a
  * range made entirely of them has no history. Editors also end a line at a lone CR, which Git
- * does not, so such a committed file has no line history Git could answer for.
+ * does not, so such a committed file has no line history Git could answer for. `decode` reads
+ * the committed bytes in the encoding the saved lines were read with.
  */
 export async function resolveCommittedLineRange(
     executor: Pick<GitExecutor, "run" | "runBinary">,
     filePath: string,
     range: LineRange,
     savedLines: readonly string[],
+    decode: (bytes: Uint8Array) => Promise<string>,
 ): Promise<CommittedLineRange> {
     assertHistoryPath(filePath);
     assertLineRange(range);
@@ -91,8 +93,8 @@ export async function resolveCommittedLineRange(
     });
     if (!blob) return { status: "uncommitted-file" };
     const objectId = assertHistoryObjectId(blob.slice(0, blob.indexOf("\t")).split(" ")[2]);
-    const committed = (await executor.runBinary(["cat-file", "blob", objectId])).stdout.toString(
-        "utf8",
+    const committed = await decode(
+        (await executor.runBinary(["cat-file", "blob", objectId])).stdout,
     );
     if (/\r(?!\n)/.test(committed)) return { status: "lone-cr" };
     const mapped = mapLineRangeToOlder(diffLineHunks(splitTextLines(committed), savedLines), range);
