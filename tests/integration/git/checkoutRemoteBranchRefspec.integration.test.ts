@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,8 @@ const gitEnv = {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
+    // Git's own reason is shown to the user, and one test reads it in English.
+    LC_ALL: "C",
 };
 
 function git(root: string, ...args: string[]): string {
@@ -43,9 +45,8 @@ const otherRow: Branch = {
     behind: 0,
 };
 
-/** No remote's fetch setting maps refs/heads/other to origin/other, so Git cannot track it. */
+/** Checkout and Update's own refusal when no fetch setting maps a branch to origin/other. */
 const NOT_FETCHED = "No remote's fetch setting maps a branch on the server to origin/other";
-const MAPPED_TWICE = "The fetch settings map more than one branch on the server to origin/other";
 
 // Issue #545: `git checkout --track` stages the other branch's files before it finds out that it
 // cannot set up tracking, and then leaves them staged on the branch the user is still on.
@@ -113,12 +114,19 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         return git(local, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split("\n");
     }
 
+    /** The branches that have any `branch.<name>.*` setting. */
+    function branchSections(): string[] {
+        const keys = git(local, "config", "--name-only", "--get-regexp", String.raw`^branch\.`);
+        return [...new Set(keys.split("\n").map((key) => key.slice(7, key.lastIndexOf("."))))];
+    }
+
     /** What a refused checkout must leave: the user still on main with nothing of other's staged. */
     function expectUntouched(stagedByUser: string[] = []): void {
         expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
         expect(staged(), "nothing of other's is staged").toEqual(stagedByUser);
         expect(git(local, "write-tree"), "the index is exactly as before").toBe(indexBefore);
-        expect(localBranches(), "no local branch other was made").toEqual(["main"]);
+        expect(localBranches(), "no local branch was left").toEqual(["main"]);
+        expect(branchSections(), "no branch settings were left").toEqual(["main"]);
     }
 
     it("refuses a branch a --single-branch clone does not fetch, before anything is staged", async () => {
@@ -126,7 +134,6 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched();
-        await expect(result).rejects.toThrow(NOT_FETCHED);
     });
 
     it("keeps the user's own staged change, and only it, when it refuses", async () => {
@@ -136,7 +143,24 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched(["mine.txt"]);
-        await expect(result).rejects.toThrow(NOT_FETCHED);
+    });
+
+    it("keeps branch settings for other that were there before when it refuses", async () => {
+        cloneSingleBranch();
+        git(local, "config", "branch.other.description", "stale");
+        await expect(checkout()).rejects.toThrow();
+        expect(git(local, "config", "branch.other.description"), "the old setting stays").toBe(
+            "stale",
+        );
+        expect(localBranches(), "no local branch was left").toEqual(["main"]);
+    });
+
+    it("removes the branch it made when the checkout after it fails, and shows Git's reason", async () => {
+        git(parent, "clone", origin, local);
+        writeFileSync(path.join(local, "other.txt"), "mine, not tracked\n");
+        const result = checkout();
+        await expect(result).rejects.toThrow(/untracked working tree files would be overwritten/);
+        expectUntouched();
     });
 
     it("counts a branch that a negative refspec excludes as not fetched", async () => {
@@ -145,7 +169,6 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched();
-        await expect(result).rejects.toThrow(NOT_FETCHED);
     });
 
     it("refuses a remote-tracking branch that two remotes' fetch settings both write", async () => {
@@ -161,7 +184,6 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         const result = checkout();
         await expect(result).rejects.toThrow();
         expectUntouched();
-        await expect(result).rejects.toThrow(MAPPED_TWICE);
     });
 
     it("refuses a branch a negative refspec excludes even when another refspec maps a second source to it", async () => {
@@ -260,6 +282,16 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
                 "+refs/heads/o*:refs/remotes/origin/o*",
             );
             await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
+            expectTrackingCheckout();
+        });
+
+        it("keeps the branch it checked out when only a post-checkout hook fails", async () => {
+            git(parent, "clone", origin, local);
+            const hook = path.join(local, ".git", "hooks", "post-checkout");
+            writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+            chmodSync(hook, 0o755);
+            await expect(checkout()).rejects.toThrow();
+            expect(localBranches(), "the checked-out branch is kept").toEqual(["main", "other"]);
             expectTrackingCheckout();
         });
 

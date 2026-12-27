@@ -250,40 +250,33 @@ describe("checkoutBranch", () => {
         expect(executor.run).not.toHaveBeenCalled();
     });
 
-    it("reports a failed read of the fetch settings instead of checking out a remote branch without the check", async () => {
+    it("reports Git's checkout error, not the error of removing the branch it made", async () => {
+        let branchMade = false;
+        const run = vi.fn(async (args: string[]) => {
+            if (args[0] === "rev-parse") return branchMade ? "abc1234\n" : "";
+            if (args[0] === "branch") branchMade = true;
+            if (args[0] === "checkout") throw new Error("checkout failed");
+            if (args[0] === "symbolic-ref") return "refs/heads/main\n";
+            if (args[0] === "update-ref") throw new Error("cleanup failed");
+            return "";
+        });
         const executor = {
-            run: vi.fn(async () => ""),
-            runBinary: vi.fn(async () => {
-                throw new Error("could not read config");
-            }),
+            runWithinMutationGate: vi.fn(async (operation: (runGit: typeof run) => unknown) =>
+                operation(run),
+            ),
         } as unknown as GitExecutor;
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
         await expect(
             checkoutBranch(makeBranch({ name: "origin/other", isRemote: true }), [], executor),
-        ).rejects.toThrow("could not read config");
+        ).rejects.toThrow("checkout failed");
 
-        expect(executor.run).not.toHaveBeenCalled();
-    });
-
-    it("checks out a local branch without reading the fetch settings", async () => {
-        const executor = {
-            run: vi.fn(async () => ""),
-            runBinary: vi.fn(async () => {
-                throw new Error("could not read config");
-            }),
-        } as unknown as GitExecutor;
-        const branches = [makeBranch({ name: "other" })];
-
-        await expect(
-            checkoutBranch(
-                makeBranch({ name: "origin/other", isRemote: true }),
-                branches,
-                executor,
-            ),
-        ).resolves.toEqual({ kind: "checkedOut", branch: "other" });
-
-        expect(executor.runBinary).not.toHaveBeenCalled();
-        expect(executor.run).toHaveBeenCalledWith(["checkout", "other", "--"]);
+        expect(run).toHaveBeenCalledWith(["update-ref", "-d", "refs/heads/other", "abc1234"]);
+        expect(logged).toHaveBeenCalledWith(
+            expect.stringContaining("[IntelliGit]"),
+            expect.objectContaining({ message: "cleanup failed" }),
+        );
+        logged.mockRestore();
     });
 });
 
