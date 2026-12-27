@@ -9,6 +9,7 @@ import {
     parseLineRangePatch,
     resolveCommittedLineRange,
 } from "../../../src/git/lineHistory";
+import { FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS } from "../../helpers/platformCapabilities";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
 let root: string;
@@ -250,13 +251,29 @@ describe("folder history with real Git", () => {
         ]);
     });
 
-    it("treats a folder name literally", async () => {
-        await write("[ab]*/x.txt", lines(1));
-        await write("a/y.txt", lines(1));
+    /**
+     * Commits a glob-like folder next to `lookAlike`, a path its pattern would match as a glob,
+     * then changes only the look-alike: literal folder history must list the first commit alone.
+     */
+    async function readGlobLikeFolder(folder: string, lookAlike: string): Promise<void> {
+        await write(`${folder}/x.txt`, lines(1));
+        await write(lookAlike, lines(1));
         const head = await commit("glob-like folder");
-        await write("a/y.txt", lines(1, { 1: "only a" }));
-        const second = await commit("touch a");
-        const page = await getFolderHistory(git, "[ab]*", { ref: second, limit: 10 });
+        await write(lookAlike, lines(1, { 1: "look-alike only" }));
+        const second = await commit("touch the look-alike");
+        const page = await getFolderHistory(git, folder, { ref: second, limit: 10 });
         expect(page.entries.map((entry) => entry.hash)).toEqual([head]);
+    }
+
+    // As a glob, `[ab]` matches the file `a`; brackets are valid names on every platform.
+    it("treats a folder name literally", async () => {
+        await readGlobLikeFolder("[ab]", "a");
     });
+
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "treats wildcard characters in a folder name literally",
+        async () => {
+            await readGlobLikeFolder("[ab]*?", "a/y.txt");
+        },
+    );
 });
