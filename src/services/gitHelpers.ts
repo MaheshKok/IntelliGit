@@ -703,18 +703,19 @@ export async function deleteOnServer(
  * deleted branch did not have in the row the user clicked. All Git failures are
  * displayed to the user, and successful mutations request an IntelliGit refresh.
  * `config` must be read before the local branch was deleted, as Git deletes its tracking settings
- * with it.
+ * with it. `getCurrentBranches` is read when the offer is shown and again when a choice takes its
+ * turn.
  */
 export async function showDeletedBranchActions(
     branch: Branch,
-    currentBranches: Branch[],
+    getCurrentBranches: () => Branch[],
     executor: GitExecutor,
     config: BranchMappingConfig,
     inClickOrder: (run: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<void> {
     const restoreLabel = vscode.l10n.t("Restore");
     const deleteTrackedLabel = vscode.l10n.t("Delete Tracked Branch");
-    const tracked = resolveTrackedRemoteBranch(branch, currentBranches);
+    const tracked = resolveTrackedRemoteBranch(branch, getCurrentBranches());
     const buttons = tracked ? [restoreLabel, deleteTrackedLabel] : [restoreLabel];
     const action = await vscode.window.showInformationMessage(
         vscode.l10n.t("Deleted: {branch}", { branch: branch.name }),
@@ -799,7 +800,8 @@ export async function showDeletedBranchActions(
                         remoteBranch: server.remoteBranch,
                     }),
                     async () => {
-                        const known = currentBranches.find(
+                        // Read at this turn: the tracking branch can have moved since the offer.
+                        const known = getCurrentBranches().find(
                             (item) => item.isRemote && item.name === trackingName,
                         )?.hash;
                         // Not `branch.hash`: the deleted branch can have had commits the user never saw.

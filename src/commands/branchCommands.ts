@@ -578,7 +578,7 @@ async function deleteLocalBranch(
     await refresh();
     offerDeletedBranchActions(
         { ...branch, hash },
-        getCurrentBranches(),
+        getCurrentBranches,
         executor,
         config,
         inClickOrder,
@@ -592,13 +592,13 @@ async function deleteLocalBranch(
  */
 function offerDeletedBranchActions(
     branch: Branch,
-    currentBranches: Branch[],
+    getCurrentBranches: () => Branch[],
     executor: GitExecutor,
     config: BranchMappingConfig,
     inClickOrder: InClickOrder,
 ): void {
     detach(
-        showDeletedBranchActions(branch, currentBranches, executor, config, inClickOrder),
+        showDeletedBranchActions(branch, getCurrentBranches, executor, config, inClickOrder),
         (error) =>
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Delete tracked branch failed: {message}", {
@@ -1318,7 +1318,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             if (!branch.isRemote) {
                                 offerDeletedBranchActions(
                                     { ...branch, hash },
-                                    getCurrentBranches(),
+                                    getCurrentBranches,
                                     executor,
                                     config,
                                     inClickOrder,

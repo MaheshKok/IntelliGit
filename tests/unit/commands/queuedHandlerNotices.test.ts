@@ -70,7 +70,8 @@ function startHandler(
         payload?: unknown;
         inClickOrder?: (run: () => Promise<void>) => Promise<void>;
         gitOps?: Record<string, unknown>;
-        branches?: Branch[];
+        /** The branch list the handler reads; a function reads it again on each call. */
+        branches?: Branch[] | (() => Branch[]);
         /** The repository lock; by default the gated work runs at once. */
         gate?: RepositoryMutationCoordinator;
     } = {},
@@ -80,22 +81,23 @@ function startHandler(
     run: ReturnType<typeof vi.fn>;
 } {
     const run = vi.fn(options.git ?? git);
+    const { gate } = options;
     const executor = {
-        run,
+        // Outside a gated task, the changes these tests make wait for the lock, as in
+        // GitExecutor.run; reads such as `branch --show-current` do not.
+        run: gate
+            ? (args: string[]) =>
+                  ["push", "pull", "checkout"].includes(args[0])
+                      ? gate.run("gate", () => run(args))
+                      : run(args)
+            : run,
         // Git's own default fetch setting, so origin/topic names the server's topic.
         runBinary: vi.fn(async () => ({
             stdout: Buffer.from("remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"),
             exitCode: 0,
         })),
-        runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) => {
-            const gate = options.gate;
-            if (!gate) return task(run);
-            let result!: T;
-            await gate.run("gate", async () => {
-                result = await task(run);
-            });
-            return result;
-        },
+        runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) =>
+            gate ? gate.run("gate", () => task(run)) : task(run),
     };
     const entry = createBranchCommands({
         executor,
@@ -106,7 +108,10 @@ function startHandler(
         },
         changelists: { connect: async () => undefined, get: () => ({}) },
         getCurrentBranchName: () => "main",
-        getCurrentBranches: () => options.branches ?? [TOPIC],
+        getCurrentBranches: () =>
+            typeof options.branches === "function"
+                ? options.branches()
+                : (options.branches ?? [TOPIC]),
         createWorktree: vi.fn(async () => undefined),
         openConflictSession: vi.fn(async () => undefined),
         refreshConflictUi: vi.fn(async () => undefined),
@@ -286,6 +291,41 @@ describe("Delete Branch's Deleted offer", () => {
             expect(confirmation()).toHaveLength(1);
         },
     );
+
+    it.each(Object.keys(DELETE_PAYLOADS))(
+        "%s's Delete Tracked Branch reads the server branch's tip when its turn comes",
+        async (id) => {
+            const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+            const payload =
+                id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+            let pick!: (choice: string) => void;
+            mocks.showInformationMessage.mockReturnValue(
+                new Promise((resolve) => {
+                    pick = resolve;
+                }),
+            );
+            let serverTip = TOPIC.hash;
+            // Each read is a new list, as each read of Git is.
+            const branches = () => [
+                TOPIC,
+                { ...TOPIC, name: "origin/topic", isRemote: true, hash: serverTip },
+            ];
+            const { settled, run } = startHandler(id, { payload, branches });
+            await settled;
+            // The click that offered it read the list before a fetch moved origin/topic.
+            const fetchedTip = "b".repeat(40);
+            serverTip = fetchedTip;
+
+            pick("Delete Tracked Branch");
+
+            await vi.waitFor(() =>
+                expect(
+                    run.mock.calls.filter(([args]) => args[0] === "push"),
+                    "the server delete must be leased at the tip read at its turn",
+                ).toEqual([[expect.arrayContaining([expect.stringContaining(fetchedTip)])]]),
+            );
+        },
+    );
 });
 
 // Push stays out of the click queue (#548), but the Rebase and Push it offers after a rejected push
@@ -305,6 +345,8 @@ describe("Push's Rebase and Push", () => {
             inClickOrder?: (run: () => Promise<void>) => Promise<void>;
             gate?: RepositoryMutationCoordinator;
             branch?: Branch;
+            /** Runs each time the branch is read. */
+            onHeadRead?: () => void;
         } = {},
     ) {
         let pushes = 0;
@@ -315,7 +357,10 @@ describe("Push's Rebase and Push", () => {
             inClickOrder: options.inClickOrder,
             git: async (args) => {
                 if (args[0] === "push" && pushes++ === 0) throw rejection;
-                if (args[0] === "branch" && args[1] === "--show-current") return `${head()}\n`;
+                if (args[0] === "branch" && args[1] === "--show-current") {
+                    options.onHeadRead?.();
+                    return `${head()}\n`;
+                }
                 if (args[0] === "pull" && args[1] === "--rebase") rebased.push(head());
                 return git(args);
             },
@@ -358,26 +403,25 @@ describe("Push's Rebase and Push", () => {
         const gate = new RepositoryMutationCoordinator();
         let head = "topic";
         let finishCheckout!: () => void;
-        // A file's New Branch takes the lock, not a turn in the click queue.
-        const checkoutB = gate.run(
-            "gate",
-            () =>
-                new Promise<void>((resolve) => {
-                    finishCheckout = () => {
-                        head = "b";
-                        resolve();
-                    };
-                }),
-        );
+        let checkoutB: Promise<void> | undefined;
+        // While the user answers the rejected push, a file's New Branch starts checking out B. It
+        // takes the lock, not a turn in the click queue.
+        mocks.showWarningMessage.mockImplementationOnce(async () => {
+            checkoutB = gate.run(
+                "gate",
+                () =>
+                    new Promise<void>((resolve) => {
+                        finishCheckout = () => {
+                            head = "b";
+                            resolve();
+                        };
+                    }),
+            );
+            return "Rebase and Push";
+        });
         const { settled, rebased, pushes } = startPush(() => head, { gate });
 
-        await vi.waitFor(() =>
-            expect(mocks.showWarningMessage).toHaveBeenCalledWith(
-                expect.stringContaining("Push rejected"),
-                { modal: true },
-                "Rebase and Push",
-            ),
-        );
+        await vi.waitFor(() => expect(checkoutB, "control: B's checkout started").toBeDefined());
         await nextTimerTurn();
         finishCheckout();
         await checkoutB;
@@ -388,6 +432,27 @@ describe("Push's Rebase and Push", () => {
         expect(mocks.showErrorMessage).toHaveBeenCalledWith(
             "Rebase and push failed: 'b' is checked out now, not 'topic' as the menu showed, so nothing was changed.",
         );
+    });
+
+    it("rebases before a checkout that asks for the lock while it reads the branch", async () => {
+        const gate = new RepositoryMutationCoordinator();
+        let head = "topic";
+        let checkoutB: Promise<void> | undefined;
+        const { settled, rebased, pushes } = startPush(() => head, {
+            gate,
+            onHeadRead: () => {
+                checkoutB ??= gate.run("gate", async () => {
+                    head = "b";
+                });
+            },
+        });
+        await settled;
+        await checkoutB;
+
+        expect(rebased, "the rebase must run before the checkout that waited for it").toEqual([
+            "topic",
+        ]);
+        expect(pushes()).toBe(2);
     });
 
     it("rebases a branch whose name holds refs/heads/", async () => {

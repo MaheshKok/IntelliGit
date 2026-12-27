@@ -726,20 +726,17 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
 }
 
 /**
- * Finds a command payload's branch in a fresh branch list. A payload that names its kind is matched
- * on name and kind, so a local branch named like a remote branch (`origin/main`) is never taken for
- * it; a bare name keeps the name-only lookup.
+ * Finds a command payload's branch in a fresh branch list, by name and kind. A payload that does not
+ * say its kind, and a bare name, mean a local branch, as the delete handlers read them: a remote
+ * branch of the same name (`origin/main`) is never taken for it.
  */
 export function findPayloadBranch(
     branches: readonly Branch[],
-    branchesByName: ReadonlyMap<string, Branch>,
     value: (Pick<Branch, "name"> & Partial<Pick<Branch, "isRemote">>) | string,
 ): Branch | undefined {
-    if (typeof value === "string") return branchesByName.get(value);
-    if (typeof value?.isRemote !== "boolean") return branchesByName.get(value?.name);
-    return branches.find(
-        (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
-    );
+    const name = typeof value === "string" ? value : value?.name;
+    const isRemote = typeof value === "string" ? false : value?.isRemote === true;
+    return branches.find((candidate) => candidate.name === name && candidate.isRemote === isRemote);
 }
 
 /**
@@ -749,6 +746,34 @@ export function findPayloadBranch(
 function readSeenCurrentBranch(item: object): { seenCurrentBranch?: string } {
     const seen = "seenCurrentBranch" in item ? item.seenCurrentBranch : undefined;
     return seen === undefined ? {} : { seenCurrentBranch: assertString(seen, "seenCurrentBranch") };
+}
+
+/**
+ * Reads the repository's branches from Git, each marked with the worktree it is checked out in.
+ * Without `canUseUndecorated`, a failure to list the worktrees fails the read.
+ */
+async function readBranchesFromGit(
+    executor: GitExecutor,
+    gitOps: GitOps,
+    repositoryRoot: string,
+    canUseUndecorated: boolean,
+): Promise<Branch[]> {
+    const worktrees = new WorktreeService(executor, () => repositoryRoot);
+    try {
+        const [branches, hasWorktreeMetadata] = await Promise.all([
+            gitOps.getBranches(),
+            worktrees.listWorktrees().then(
+                () => true,
+                (error: unknown) => {
+                    if (!canUseUndecorated) throw error;
+                    return false;
+                },
+            ),
+        ]);
+        return hasWorktreeMetadata ? worktrees.decorateBranches(branches) : branches;
+    } finally {
+        worktrees.dispose();
+    }
 }
 
 /** Resolves the originating panel's trusted root before any prompt, gate or Git mutation. */
@@ -770,27 +795,23 @@ async function runScopedBranchCommand(
             return;
         const canUseUndecoratedBranches =
             commandId === "intelligit.mergeIntoCurrent" || commandId === "intelligit.updateBranch";
-        const [branches, hasWorktreeMetadata] = await Promise.all([
-            gitOps.getBranches(),
-            worktrees.listWorktrees().then(
-                () => true,
-                (error: unknown) => {
-                    if (!canUseUndecoratedBranches) throw error;
-                    return false;
-                },
-            ),
-        ]);
-        const currentBranches = hasWorktreeMetadata
-            ? worktrees.decorateBranches(branches)
-            : branches;
-        const branchesByName = new Map(currentBranches.map((branch) => [branch.name, branch]));
+        const readBranches = () =>
+            readBranchesFromGit(executor, gitOps, repositoryRoot, canUseUndecoratedBranches);
+        let currentBranches = await readBranches();
+        // A follow-up the user accepts later, such as Checkout Only or Restore, takes its own turn
+        // and reads the repository again then: an earlier click may have changed it (#548).
+        const inFreshTurn = (run: () => Promise<void>): Promise<void> =>
+            inClickOrder(async () => {
+                currentBranches = await readBranches();
+                await run();
+            });
         const payload = item as {
             branch?: Branch;
             branches?: Array<Branch | string>;
             branchNames?: string[];
         };
         const resolveBranch = (value: Branch | string): Branch => {
-            const branch = findPayloadBranch(currentBranches, branchesByName, value);
+            const branch = findPayloadBranch(currentBranches, value);
             if (!branch)
                 throw new Error(
                     vscode.l10n.t(
@@ -830,7 +851,7 @@ async function runScopedBranchCommand(
             showDiffWithWorkingTree: (branch) =>
                 openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
             changelists: ChangelistStore.forStorage(deps.context.workspaceState),
-            inClickOrder,
+            inClickOrder: inFreshTurn,
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {

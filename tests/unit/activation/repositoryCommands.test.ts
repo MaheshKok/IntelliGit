@@ -834,7 +834,7 @@ describe("registerRepositoryCommands", () => {
         deps.getRepoRoot = () => active;
         vi.mocked(gitOps.deriveFor).mockReturnValue(scoped);
         vi.mocked(scoped.getBranches).mockResolvedValue([
-            { name: "main", isCurrent: true },
+            { name: "main", isCurrent: true, isRemote: false },
         ] as never);
         scoped.getActiveOperation = vi.fn(async () => {
             active = "/other";
@@ -1377,7 +1377,7 @@ describe("registerRepositoryCommands", () => {
             gitOps.getActiveOperation = vi.fn(async () => "rebase");
             registerRepositoryCommands(makeDeps(gitOps));
 
-            const item = { branch: { name: "feature/available" } };
+            const item = { branch: { name: "feature/available", isRemote: false } };
             vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
             await mocks.commands.get(commandId)?.(item);
 
@@ -1391,7 +1391,7 @@ describe("registerRepositoryCommands", () => {
         gitOps.getActiveOperation = vi.fn(async () => "none");
         registerRepositoryCommands(makeDeps(gitOps));
 
-        const item = { branch: { name: "feature/clear" } };
+        const item = { branch: { name: "feature/clear", isRemote: false } };
         vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get(commandId)?.(item);
 
@@ -1418,7 +1418,7 @@ describe("registerRepositoryCommands", () => {
         gitOps.getActiveOperation = vi.fn(async () => "none");
         registerRepositoryCommands(makeDeps(gitOps));
 
-        const item = { branch: { name: "feature/payload" } };
+        const item = { branch: { name: "feature/payload", isRemote: false } };
         vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get("intelligit.checkout")?.(item);
 
@@ -2373,27 +2373,29 @@ describe("findPayloadBranch", () => {
     });
     const local = branch("origin/feature", false);
     const remote = branch("origin/feature", true);
-    const branches = [local, remote];
-    const byName = new Map(branches.map((entry) => [entry.name, entry]));
 
     it("matches name and kind when the payload names its kind", () => {
-        expect(
-            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: false }),
-        ).toBe(local);
-        expect(
-            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: true }),
-        ).toBe(remote);
-        expect(
-            findPayloadBranch(branches, byName, { name: "gone", isRemote: true }),
-        ).toBeUndefined();
+        const branches = [local, remote];
+        expect(findPayloadBranch(branches, { name: "origin/feature", isRemote: false })).toBe(
+            local,
+        );
+        expect(findPayloadBranch(branches, { name: "origin/feature", isRemote: true })).toBe(
+            remote,
+        );
+        expect(findPayloadBranch(branches, { name: "gone", isRemote: true })).toBeUndefined();
     });
 
-    it("keeps the name-only lookup for bare names", () => {
-        expect(findPayloadBranch(branches, byName, "origin/feature")).toBe(
-            byName.get("origin/feature"),
-        );
-        expect(findPayloadBranch(branches, byName, { name: "origin/feature" })).toBe(
-            byName.get("origin/feature"),
-        );
+    // #548: a name-only lookup took the last row of that name, so Delete removed the server branch.
+    it.each([
+        ["listed first", [local, remote]],
+        ["listed last", [remote, local]],
+    ])("takes a bare name for the local branch, the remote one %s", (_order, branches) => {
+        expect(findPayloadBranch(branches, "origin/feature")).toBe(local);
+        expect(findPayloadBranch(branches, { name: "origin/feature" })).toBe(local);
+    });
+
+    it("never takes a bare name for a remote branch when no local one matches", () => {
+        expect(findPayloadBranch([remote], "origin/feature")).toBeUndefined();
+        expect(findPayloadBranch([remote], { name: "origin/feature" })).toBeUndefined();
     });
 });
