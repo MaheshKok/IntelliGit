@@ -3643,13 +3643,15 @@ describe("extension integration", () => {
                     action: "resetCurrentToHere",
                     hash: "a1b2c3d4",
                 });
-                await waitForAsync();
+                // The reset first reads the changelists from disk, which fake timers do not wait for.
+                await vi.waitFor(() =>
+                    expect(showErrorMessage).toHaveBeenCalledWith(
+                        expect.stringContaining("Reset failed: reset failed"),
+                    ),
+                );
             } finally {
                 consoleErrorSpy.mockRestore();
             }
-            expect(showErrorMessage).toHaveBeenCalledWith(
-                expect.stringContaining("Reset failed: reset failed"),
-            );
 
             latestCommitGraphProvider!.emitBranchAction({
                 action: "checkout",
