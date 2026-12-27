@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.17] - 2026-12-27
+
+### Fixed
+
+- The number on the IntelliGit icon in the activity bar counts the changed files in all your open repositories. The IntelliGit tab no longer replaces it with the count of the one repository the tab shows, and the number now also updates when you change a repository there that is collapsed in the Commit panel.
+
 ## [0.44.16] - 2026-12-27
 
 ### Fixed

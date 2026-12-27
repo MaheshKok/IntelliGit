@@ -1525,7 +1525,10 @@ export async function activateRepositoryMode(
                     console.error("[IntelliGit] Docked commit graph refresh failed:", err);
                 });
             }),
-            undocked.onDidChangeFileCount(updateFileCountBadge),
+            // The badge stays the docked total; the tab's load only tells it which repository to recount.
+            undocked.onDidChangeFileCount(() => {
+                void commitPanel.refreshFileCountFor(getUndockedSelectedRepositoryRoot());
+            }),
         );
 
         return undocked;
