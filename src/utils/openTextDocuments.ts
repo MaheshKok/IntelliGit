@@ -20,14 +20,18 @@ export function findOpenTextDocument(target: vscode.Uri): vscode.TextDocument | 
  * Open documents whose file is `target` spelled through an opened workspace folder that leads
  * somewhere else: VS Code names a document by the path it was opened through, while repository
  * roots are real paths. Reads no disk, so a file deleted on disk still matches. A file opened
- * through a link that is not a workspace folder is not recognised.
+ * through a link that is not a workspace folder is not recognised. A query or fragment makes a
+ * separate document in VS Code, so those must equal the target's.
  */
 function aliasedOpenTextDocuments(target: vscode.Uri): vscode.TextDocument[] {
     if (target.scheme !== "file") return [];
     const real = fileKey(realSpelling(target.fsPath));
     return vscode.workspace.textDocuments.filter(
         (document) =>
-            document.uri.scheme === "file" && fileKey(realSpelling(document.uri.fsPath)) === real,
+            document.uri.scheme === "file" &&
+            document.uri.query === target.query &&
+            document.uri.fragment === target.fragment &&
+            fileKey(realSpelling(document.uri.fsPath)) === real,
     );
 }
 
