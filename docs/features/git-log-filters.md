@@ -25,10 +25,10 @@ Switching to another repository clears them. In a narrow list the three filters
 show as icons; their names and values stay in the tooltip.
 
 A filtered list holds only the matching commits, so parents that it leaves out
-are drawn as short stubs instead of lanes that run to the bottom of the list. A
-Paths filter lets Git join each listed commit to its nearest listed ancestor,
-which keeps the lanes connected across the commits that did not touch the
-paths.
+are drawn as short stubs instead of lanes that run to the bottom of the list.
+That holds for a Paths filter too: each commit keeps its real parents, so Find
+where CI broke and Changed since last green never treat two listed commits as
+adjacent when Git hid commits between them.
 
 ## How it stays fast
 
@@ -36,11 +36,13 @@ Git does the filtering, page by page, with the same 500-commit pages as the
 unfiltered log:
 
 - User: `--author=<text>` for each name, with `-i --fixed-strings` so the text
-  is never read as a regular expression. "Me" becomes `Name <` and
-  `<email>`, so a longer name that merely starts with yours is not listed.
+  is never read as a regular expression. "Me" becomes your whole name and
+  `<email>`: the name has to start the author, so a longer name that merely
+  contains yours is not listed. For that one anchor the patterns are escaped
+  into `--extended-regexp` instead, which still matches only their text.
 - Date: `--since` and `--until`. "Last 7 days" counts back from the moment the
   first page is read, and later pages reuse that moment, so paging never shifts.
-- Paths: `--parents -- :(top,literal)<path>…`. The pathspecs are literal, so
+- Paths: `-- :(top,literal)<path>…`. The pathspecs are literal, so
   `*`, `?` and `[` in a file name are not wildcards, and they follow
   `--end-of-options` and the branch.
 

@@ -7,6 +7,8 @@ import type { GitExecutor } from "./executor";
 export interface LogQuery {
     /** Fixed text an author's `Name <email>` contains, compared without case; any one matches. */
     readonly authors?: readonly string[];
+    /** Whole author names, compared without case; any one matches, as does any of `authors`. */
+    readonly authorNames?: readonly string[];
     /** Unix time in seconds; commits committed before it are left out. */
     readonly since?: number;
     /** Unix time in seconds; commits committed after it are left out. */
@@ -20,6 +22,7 @@ export function isEmptyLogQuery(query: LogQuery | undefined): boolean {
     return (
         !query ||
         (!query.authors?.length &&
+            !query.authorNames?.length &&
             query.since === undefined &&
             query.until === undefined &&
             !query.paths?.length)
@@ -34,23 +37,33 @@ function gitDate(seconds: number): string {
     return `${new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} +0000`;
 }
 
+/** Escapes text so that an extended regular expression matches exactly that text. */
+function escapeExtendedRegex(text: string): string {
+    return text.replace(/[.[\\()*+?{|^$]/g, "\\$&");
+}
+
 /**
  * Revision-walk options for the message search and the query. They go before the revisions.
  *
  * `-i --fixed-strings` covers the message search and the authors alike, so neither is read as a
- * regular expression. With paths, `--parents` makes Git rewrite each listed commit's parents to
- * the nearest listed ancestors, which keeps the graph's lanes joined across the hidden commits.
+ * regular expression. A whole author name has to be anchored at the start of `Name <email>`,
+ * which fixed strings cannot do; then every pattern is escaped into an extended regular
+ * expression instead, which still matches only that text. Paths do not rewrite parents, so each
+ * commit keeps its real parents and the graph draws the hidden ones as stubs.
  */
 export function logQueryOptions(filterText: string | undefined, query?: LogQuery): string[] {
     const args: string[] = [];
-    if (filterText) args.push(`--grep=${filterText}`);
-    for (const author of query?.authors ?? []) args.push(`--author=${author}`);
-    // Use --fixed-strings to treat the patterns as literal strings, preventing ReDoS via git's
-    // regex engine on user input.
-    if (args.length > 0) args.push("-i", "--fixed-strings");
+    const names = query?.authorNames ?? [];
+    const literal = names.length > 0 ? escapeExtendedRegex : (text: string) => text;
+    if (filterText) args.push(`--grep=${literal(filterText)}`);
+    for (const author of query?.authors ?? []) args.push(`--author=${literal(author)}`);
+    for (const name of names) args.push(`--author=^${escapeExtendedRegex(name)} <`);
+    // User input is only ever matched as literal text, so it cannot make Git's regex engine
+    // backtrack (ReDoS).
+    if (args.length > 0)
+        args.push("-i", names.length > 0 ? "--extended-regexp" : "--fixed-strings");
     if (query?.since !== undefined) args.push(`--since=${gitDate(query.since)}`);
     if (query?.until !== undefined) args.push(`--until=${gitDate(query.until)}`);
-    if (query?.paths?.length) args.push("--parents");
     return args;
 }
 
@@ -143,12 +156,14 @@ export async function readUserIdentity(
 }
 
 /**
- * The author patterns that stand for the user: their name as it stands before the email, so a
- * longer name that merely starts with it is not listed, and their email in its brackets.
+ * The author patterns that stand for the user: their whole name, so a longer name that merely
+ * contains it is not listed, and their email in its brackets.
  */
-export function userAuthorPatterns(identity: GitUserIdentity): string[] {
-    const patterns: string[] = [];
-    if (identity.name) patterns.push(`${identity.name} <`);
-    if (identity.email) patterns.push(`<${identity.email}>`);
-    return patterns;
+export function userAuthorPatterns(
+    identity: GitUserIdentity,
+): Required<Pick<LogQuery, "authors" | "authorNames">> {
+    return {
+        authors: identity.email ? [`<${identity.email}>`] : [],
+        authorNames: identity.name ? [identity.name] : [],
+    };
 }

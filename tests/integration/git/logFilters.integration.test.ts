@@ -119,11 +119,35 @@ describe("git log filters", () => {
         const identity = await repo.ops.getUserIdentity();
         expect(identity).toEqual(JANE);
         const commits = await repo.ops.getLog(500, "refs/heads/main", undefined, 0, {
-            query: { authors: userAuthorPatterns(identity!) },
+            query: userAuthorPatterns(identity!),
         });
         expect(subjects(commits)).toContain("jane: add app");
         expect(subjects(commits)).not.toContain("janet: change app");
         expect(subjects(commits).every((subject) => subject.startsWith("jane:"))).toBe(true);
+    });
+
+    it("stands for the user by the whole name, not by a longer name that ends alike", async () => {
+        const root = await mkdtemp(path.join(tmpdir(), "intelligit-log-filters-me-"));
+        roots.push(root);
+        const git = new GitExecutor(root);
+        await git.run(["init", "-q", "-b", "main"]);
+        await git.run(["config", "commit.gpgsign", "false"]);
+        const me = { name: "Li.Wu", email: "li@example.test" };
+        await commitAs(git, root, me, 0, "mine", { "a.txt": "1\n" });
+        await commitAs(git, root, { name: "Ali.Wu", email: "ali@example.test" }, 1, "longer", {
+            "a.txt": "2\n",
+        });
+        await commitAs(git, root, { name: "LixWu", email: "lix@example.test" }, 2, "dot", {
+            "a.txt": "3\n",
+        });
+        const ops = new GitOps(git);
+        const query = userAuthorPatterns(me);
+        expect(subjects(await ops.getLog(500, undefined, undefined, 0, { query }))).toEqual([
+            "mine",
+        ]);
+        // The message search beside it is still literal text.
+        expect(await ops.getLog(500, undefined, "m.ne", 0, { query })).toEqual([]);
+        expect(subjects(await ops.getLog(500, undefined, "MIN", 0, { query }))).toEqual(["mine"]);
     });
 
     it("limits to a range of commit dates, both ends included", async () => {
@@ -150,7 +174,7 @@ describe("git log filters", () => {
         expect(subjects(literal)).toEqual(["bob: add glob-named file"]);
     });
 
-    it("joins the listed commits to their nearest listed ancestors for the graph", async () => {
+    it("keeps each listed commit's real parents, even where they are not listed", async () => {
         const commits = await repo.ops.getLog(500, undefined, undefined, 0, {
             query: { paths: ["src/app.ts"] },
         });
@@ -159,11 +183,8 @@ describe("git log filters", () => {
             "janet: change app",
             "jane: add app",
         ]);
-        const byHash = new Map(commits.map((commit) => [commit.hash, commit]));
-        for (const commit of commits.slice(0, -1)) {
-            expect(commit.parentHashes.every((parent) => byHash.has(parent))).toBe(true);
-        }
-        expect(commits[0]!.parentHashes).toEqual([repo.hashes.get("janet: change app")]);
+        expect(commits[0]!.parentHashes).toEqual([repo.hashes.get("bob: add glob-named file")]);
+        expect(commits[1]!.parentHashes).toEqual([repo.hashes.get("bob: add docs")]);
     });
 
     it("combines every filter with the branch and the message search", async () => {

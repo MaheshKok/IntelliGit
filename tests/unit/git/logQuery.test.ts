@@ -49,14 +49,30 @@ describe("log query arguments", () => {
         expect(() => logQueryOptions(undefined, { until: -1 })).toThrow("Invalid date filter");
     });
 
-    it("rewrites parents and passes literal pathspecs from the root for paths", () => {
+    it("passes literal pathspecs from the root for paths and keeps the real parents", () => {
         const query = { paths: ["src/[id]/page.tsx", "docs"] };
-        expect(logQueryOptions(undefined, query)).toEqual(["--parents"]);
+        expect(logQueryOptions(undefined, query)).toEqual([]);
         expect(logQueryPathspecs(query)).toEqual([
             ":(top,literal)src/[id]/page.tsx",
             ":(top,literal)docs",
         ]);
         expect(logQueryPathspecs(undefined)).toEqual([]);
+    });
+
+    it("anchors a whole author name and escapes every other pattern to match only its text", () => {
+        expect(
+            logQueryOptions("fix (a|b)*", {
+                authors: ["<j.doe+1@example.test>"],
+                authorNames: ["Li [bot]"],
+            }),
+        ).toEqual([
+            "--grep=fix \\(a\\|b\\)\\*",
+            "--author=<j\\.doe\\+1@example\\.test>",
+            "--author=^Li \\[bot] <",
+            "-i",
+            "--extended-regexp",
+        ]);
+        expect(isEmptyLogQuery({ authorNames: ["Li"] })).toBe(false);
     });
 
     it("treats a query without any filter as no query", () => {
@@ -123,13 +139,14 @@ describe("user identity", () => {
         expect(await readUserIdentity(executor)).toBeNull();
     });
 
-    it("stands for the user by name before the email and by the bracketed email", () => {
-        expect(userAuthorPatterns({ name: "Jane", email: "jane@example.test" })).toEqual([
-            "Jane <",
-            "<jane@example.test>",
-        ]);
-        expect(userAuthorPatterns({ name: "", email: "jane@example.test" })).toEqual([
-            "<jane@example.test>",
-        ]);
+    it("stands for the user by the whole name and by the bracketed email", () => {
+        expect(userAuthorPatterns({ name: "Jane", email: "jane@example.test" })).toEqual({
+            authors: ["<jane@example.test>"],
+            authorNames: ["Jane"],
+        });
+        expect(userAuthorPatterns({ name: "", email: "jane@example.test" })).toEqual({
+            authors: ["<jane@example.test>"],
+            authorNames: [],
+        });
     });
 });
