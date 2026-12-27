@@ -2162,9 +2162,10 @@ describe("extension integration", () => {
         latestCommitPanelProvider?.refresh.mockClear();
 
         await requireCommand("intelligit.deleteBranches")({
+            // Rows a view sends carry the commit they showed, which Delete Tracked Branch leases on.
             branches: [
-                { name: "feature-local", isRemote: false, isCurrent: false },
-                { name: "feature-two", isRemote: false, isCurrent: false },
+                { name: "feature-local", isRemote: false, isCurrent: false, seenHash: "a1b2c3d4" },
+                { name: "feature-two", isRemote: false, isCurrent: false, seenHash: "b2c3d4e5" },
             ],
         });
 
@@ -3271,6 +3272,62 @@ describe("extension integration", () => {
         },
     );
 
+    it("Checkout Only refuses once the local branch it was offered for is gone, though a remote one has its name", async () => {
+        const row = (name: string, isRemote: boolean) => ({
+            name,
+            hash: FULL_HASH,
+            isRemote,
+            isCurrent: name === "main",
+            remote: "origin",
+            ...(isRemote ? {} : { upstream: "origin/b" }),
+            ahead: 0,
+            behind: 0,
+        });
+        // The local branch is named like the remote one, so only its kind tells them apart.
+        gitOpsState.getBranches.mockResolvedValue([
+            row("main", false),
+            row("origin/b", false),
+            row("origin/b", true),
+        ] as never);
+        await activateExtensionForCommandTests();
+        executorRun.mockImplementation(async (args: string[]) => {
+            if (args[0] === "fetch") throw new Error("offline");
+            return defaultExecutorRunImpl(args);
+        });
+        let acceptCheckoutOnly!: () => void;
+        showErrorMessage.mockImplementation(async (message?: string) => {
+            if (typeof message === "string" && message.startsWith("Could not fetch"))
+                return new Promise((resolve) => {
+                    acceptCheckoutOnly = () => resolve("Checkout Only");
+                });
+            return undefined;
+        });
+
+        await requireCommand("intelligit.checkoutAndUpdate")({ branch: row("origin/b", false) });
+        await vi.waitFor(() =>
+            expect(acceptCheckoutOnly, "control: the fetch failed").toBeDefined(),
+        );
+        gitOpsState.getBranches.mockResolvedValue([
+            row("main", false),
+            row("origin/b", true),
+        ] as never);
+        executorRun.mockClear();
+
+        acceptCheckoutOnly();
+
+        await vi.waitFor(() =>
+            expect(showErrorMessage).toHaveBeenCalledWith(
+                "Checkout failed: The selected branch is no longer available. Refresh the repository and try again.",
+            ),
+        );
+        expect(
+            executorRun.mock.calls.filter(
+                ([args]) => args[0] === "checkout" || args[0] === "switch",
+            ),
+            "nothing may be checked out",
+        ).toEqual([]);
+    });
+
     describe("Rename clicked behind a Create Worktree of the same branch (#548)", () => {
         const local = (name: string) => ({
             name,
@@ -3423,6 +3480,7 @@ describe("extension integration", () => {
             branch: {
                 name: "feature-local",
                 hash: FULL_HASH,
+                seenHash: FULL_HASH,
                 isRemote: false,
                 isCurrent: false,
                 upstream: "origin/feature-local",
@@ -3639,6 +3697,57 @@ describe("extension integration", () => {
                 ).toEqual([]);
             },
         );
+
+        it("refuses a remote branch given in branchNames, changing nothing", async () => {
+            await withBranches({ name: "origin/b", isRemote: true });
+
+            await expect(
+                requireCommand("intelligit.deleteBranches")({
+                    branchNames: [{ name: "origin/b", isRemote: true, seenHash: FULL_HASH }],
+                }),
+            ).rejects.toThrow("Expected all elements of 'branchNames' to be strings");
+
+            expect(pushDeletes(), "the server branch must not be deleted").toEqual([]);
+            expect(
+                executorRun.mock.calls.filter(([args]) => args[0] === "branch"),
+                "no branch is deleted",
+            ).toEqual([]);
+        });
+
+        it("refuses a bulk delete that gives both branches and branchNames, changing nothing", async () => {
+            await withBranches({ name: "b" });
+
+            await expect(
+                requireCommand("intelligit.deleteBranches")({
+                    branches: ["b"],
+                    branchNames: ["gone"],
+                }),
+            ).rejects.toThrow("Expected 'branches' or 'branchNames', not both");
+
+            expect(
+                executorRun.mock.calls.filter(([args]) => args[0] === "branch"),
+                "no branch is deleted",
+            ).toEqual([]);
+        });
+
+        it("offers only Restore after a bulk delete by name, which saw no commit to lease on", async () => {
+            await withBranches(
+                { name: "b", upstream: "origin/up" },
+                { name: "origin/up", isRemote: true },
+            );
+            showInformationMessage.mockClear();
+
+            await requireCommand("intelligit.deleteBranches")({ branchNames: ["b"] });
+
+            await vi.waitFor(() =>
+                expect(showInformationMessage).toHaveBeenCalledWith("Deleted: b", "Restore"),
+            );
+            expect(showInformationMessage).not.toHaveBeenCalledWith(
+                "Deleted: b",
+                "Restore",
+                "Delete Tracked Branch",
+            );
+        });
 
         it.each(["branches", "branchNames"])(
             "does not delete a branch a bulk %s list names that another worktree has checked out",

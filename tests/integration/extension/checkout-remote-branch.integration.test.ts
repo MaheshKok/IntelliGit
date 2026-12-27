@@ -2417,19 +2417,33 @@ describe("Deleting a branch on the server (#563)", () => {
         },
     );
 
-    it.each([
-        ["Delete Tracked Branch", `error: Delete tracked branch failed: ${MISSING}`],
-        ["Restore", "info: Restored develop"],
-    ])("after a local delete without the commit its row showed: %s", async (button, answer) => {
+    it("after a local delete without the commit its row showed: Restore", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         const before = onServer(mine, "develop");
-        press(button);
+        press("Restore");
         await views[0].send({
             ...rowClick(views[0], "branchAction", "deleteBranch", mine),
             seenHash: undefined,
         });
 
-        expect(await told()).toBe(answer);
+        expect(await told()).toBe("info: Restored develop");
+        expect(onServer(mine, "develop")).toBe(before);
+    });
+
+    // Delete Tracked Branch leases on the commit the row showed, so it is not offered without one (#548).
+    it("offers no Delete Tracked Branch after a local delete without the commit its row showed", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const before = onServer(mine, "develop");
+        const offered: string[][] = [];
+        host.reply = async (_message, buttons) => (offered.push(buttons), "");
+        await views[0].send({
+            ...rowClick(views[0], "branchAction", "deleteBranch", mine),
+            seenHash: undefined,
+        });
+
+        await vi.waitFor(() => expect(offered).toEqual([["Restore"]]), {
+            timeout: LONGEST_WAIT_MS,
+        });
         expect(onServer(mine, "develop")).toBe(before);
     });
 

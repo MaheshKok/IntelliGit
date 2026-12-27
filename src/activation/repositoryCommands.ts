@@ -67,7 +67,7 @@ import {
     type CommitPanelGitOperation,
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
-import { assertString } from "../views/messageValidation";
+import { assertString, assertStringArray } from "../views/messageValidation";
 import type { RefreshService } from "../views/RefreshService";
 import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
@@ -820,11 +820,16 @@ async function runScopedBranchCommand(
                 );
             return typeof value === "string" ? branch : { ...branch, seenHash: value.seenHash };
         };
+        // One selection list, or the handler would act on one and drop the other unchecked.
+        if (payload.branches && payload.branchNames)
+            throw new Error("Expected 'branches' or 'branchNames', not both");
+        // Names are local branches; they resolve to the branches themselves, so the handler sees
+        // which are checked out.
+        const names = payload.branchNames && assertStringArray(payload.branchNames, "branchNames");
         const validated = {
             ...(payload.branch ? { branch: resolveBranch(payload.branch) } : {}),
-            // Names resolve to the branches themselves, so the handler sees which are checked out.
-            ...(payload.branches || payload.branchNames
-                ? { branches: (payload.branches ?? payload.branchNames ?? []).map(resolveBranch) }
+            ...(payload.branches || names
+                ? { branches: (payload.branches ?? names ?? []).map(resolveBranch) }
                 : {}),
             ...readSeenCurrentBranch(item),
         };
