@@ -232,15 +232,18 @@
     "commitInfo.scope.versions": "Alterações entre {older} e {newer}",
     "commitInfo.scope.combined": {
         "one": "Alterações combinadas de {count} commit ({oldest}..{newest})",
+        "many": "Alterações combinadas de {count} commits ({oldest}..{newest})",
         "other": "Alterações combinadas de {count} commits ({oldest}..{newest})"
     },
     "commitInfo.scope.truncated": {
         "one": "Apenas {count} ficheiro é listado.",
+        "many": "Apenas os primeiros {count} ficheiros são listados.",
         "other": "Apenas os primeiros {count} ficheiros são listados."
     },
     "commitInfo.scope.versionsTitle": "Comparar Versões",
     "commitInfo.scope.combinedTitle": {
         "one": "{count} commit selecionado",
+        "many": "{count} commits selecionados",
         "other": "{count} commits selecionados"
     },
     "commitPanel.noChanges": "Sem alterações.",
