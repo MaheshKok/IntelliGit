@@ -19,12 +19,29 @@ vi.mock("node:path", async () => {
     const actual = await vi.importActual<typeof import("node:path")>("node:path");
     return { ...actual.win32, default: actual.win32 };
 });
-vi.mock("vscode", () => ({
-    Uri: {
-        file: (fsPath: string) => ({ scheme: "file", fsPath, toString: () => `file:${fsPath}` }),
-    },
-    workspace: { textDocuments: mocks.textDocuments },
-}));
+vi.mock("vscode", () => {
+    interface FakeFileUri {
+        scheme: string;
+        fsPath: string;
+        query: string;
+        fragment: string;
+        toString(): string;
+        with(change: { query?: string; fragment?: string }): FakeFileUri;
+    }
+    const file = (fsPath: string, query = "", fragment = ""): FakeFileUri => ({
+        scheme: "file",
+        fsPath,
+        query,
+        fragment,
+        toString: () =>
+            `file:${fsPath}${query ? `?${query}` : ""}${fragment ? `#${fragment}` : ""}`,
+        with: (change) => file(fsPath, change.query ?? query, change.fragment ?? fragment),
+    });
+    return {
+        Uri: { file: (fsPath: string) => file(fsPath) },
+        workspace: { textDocuments: mocks.textDocuments },
+    };
+});
 
 import { editorUriFor, findOpenTextDocument } from "../../../src/utils/openTextDocuments";
 import { setOpenedFolders } from "../../../src/utils/repositoryRoot";
@@ -202,6 +219,23 @@ describe("open documents through Windows workspace folders that are links", () =
             "the file was opened by its real path, not through the folder the user opened",
         ).toBe("file:d:\\Linked\\src\\a.ts");
     });
+
+    // The query or fragment names a separate document, so dropping it would open the plain file
+    // that the open-document lookup had just refused to take for this address.
+    it.each([
+        ["a query", { query: "variant", fragment: "" }, "?variant"],
+        ["a fragment", { query: "", fragment: "L10" }, "#L10"],
+    ])(
+        "keeps %s when it opens a file through the folder the user opened",
+        (_kind, parts, suffix) => {
+            const queried = { ...uri("C:\\Repo\\src\\a.ts"), ...parts } as never;
+
+            expect(
+                String(editorUriFor(queried)),
+                "the query or fragment was dropped when the file was spelled through the opened folder",
+            ).toBe(`file:d:\\Linked\\src\\a.ts${suffix}`);
+        },
+    );
 
     it("keeps any other address as it is", () => {
         const elsewhere = target("E:\\Other\\a.ts");
