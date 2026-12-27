@@ -83,8 +83,15 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
         git(local, "fetch", "origin", "+refs/heads/other:refs/remotes/origin/other");
     }
 
-    function checkout() {
-        return checkoutBranch(otherRow, [], new GitExecutor(local, undefined, gitEnv));
+    /** The index as a tree, so a change of contents under the same file name counts too. */
+    let indexBefore = "";
+    function recordIndex(): void {
+        indexBefore = git(local, "write-tree");
+    }
+
+    function checkout(row: Branch = otherRow) {
+        recordIndex();
+        return checkoutBranch(row, [], new GitExecutor(local, undefined, gitEnv));
     }
 
     function staged(): string[] {
@@ -99,6 +106,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
     function expectUntouched(stagedByUser: string[] = []): void {
         expect(git(local, "branch", "--show-current"), "still on main").toBe("main");
         expect(staged(), "nothing of other's is staged").toEqual(stagedByUser);
+        expect(git(local, "write-tree"), "the index is exactly as before").toBe(indexBefore);
         expect(localBranches(), "no local branch other was made").toEqual(["main"]);
     }
 
@@ -153,6 +161,20 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             );
         }
 
+        it("checks out with tracking from a remote whose name IntelliGit would not pass to Git as an argument", async () => {
+            // Git allows a slash in a remote name; checkout passes only the full ref, never the name.
+            git(parent, "clone", "--origin", "team/sub", origin, local);
+            const row = { ...otherRow, name: "team/sub/other" };
+            await expect(checkout(row)).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "sub/other",
+            });
+            expect(git(local, "branch", "--show-current")).toBe("sub/other");
+            expect(git(local, "rev-parse", "--abbrev-ref", "sub/other@{upstream}")).toBe(
+                "team/sub/other",
+            );
+        });
+
         it("checks out with tracking in a normal clone", async () => {
             git(parent, "clone", origin, local);
             await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
@@ -186,6 +208,7 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
     describe("control: Checkout and Update in a --single-branch clone", () => {
         it("refuses the branch with the same message before any Git command changes the repository", async () => {
             cloneSingleBranch();
+            recordIndex();
             const config = await readBranchMappingConfig(new GitExecutor(local, undefined, gitEnv));
             const plan = planCheckoutAndUpdate(otherRow, [], "main", config);
             expect(plan.kind).toBe("refused");
