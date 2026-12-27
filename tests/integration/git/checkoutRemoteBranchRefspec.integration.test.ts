@@ -251,6 +251,43 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             expect(probeLeftovers(), "no probe branch or settings are left").toEqual([]);
         }
 
+        it("leaves no probe branch in a submodule when Git is set to make branches there too", async () => {
+            const sub = path.join(parent, "sub");
+            git(parent, "init", "--initial-branch=main", sub);
+            git(sub, "config", "user.name", "Fixture");
+            git(sub, "config", "user.email", "fixture@example.test");
+            writeFileSync(path.join(sub, "sub.txt"), "sub\n");
+            git(sub, "add", "--", "sub.txt");
+            git(sub, "commit", "-m", "sub");
+            git(seed, "-c", "protocol.file.allow=always", "submodule", "add", sub, "sub");
+            git(seed, "commit", "-m", "add sub");
+            git(seed, "push", origin, "main");
+            serverBranch("with-sub", "with-sub.txt");
+            git(
+                parent,
+                "-c",
+                "protocol.file.allow=always",
+                "clone",
+                "--recurse-submodules",
+                origin,
+                local,
+            );
+            git(local, "config", "submodule.recurse", "true");
+            git(local, "config", "submodule.propagateBranches", "true");
+            await checkout({ ...otherRow, name: "origin/with-sub" }).catch(() => undefined);
+            const inSub = git(
+                path.join(local, "sub"),
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads/",
+            );
+            expect(
+                inSub.split("\n").filter((name) => name.startsWith("intelligit-track-probe-")),
+                "no probe branch is left in the submodule",
+            ).toEqual([]);
+            expectNoProbe();
+        });
+
         it("checks out as main does when HEAD is an unborn branch of the same name", async () => {
             git(parent, "init", "--initial-branch=main", local);
             git(local, "remote", "add", "origin", origin);
