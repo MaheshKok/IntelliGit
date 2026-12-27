@@ -3,7 +3,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { planCheckoutAndUpdate } from "../../../src/commands/branchSyncActions";
 import { GitExecutor } from "../../../src/git/executor";
+import { GitOps } from "../../../src/git/operations";
+import { readBranchMappingConfig } from "../../../src/git/serverBranchMapping";
 import { checkoutBranch } from "../../../src/services/gitHelpers";
 import type { Branch } from "../../../src/types";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
@@ -177,6 +180,34 @@ describe("Checkout of a remote branch that the remote's fetch settings do not co
             await expect(checkout()).resolves.toEqual({ kind: "checkedOut", branch: "other" });
             expectTrackingCheckout();
             expect(staged()).toEqual(["mine.txt"]);
+        });
+    });
+
+    describe("control: Checkout and Update in a --single-branch clone", () => {
+        it("refuses the branch with the same message before any Git command changes the repository", async () => {
+            cloneSingleBranch();
+            const config = await readBranchMappingConfig(new GitExecutor(local, undefined, gitEnv));
+            const plan = planCheckoutAndUpdate(otherRow, [], "main", config);
+            expect(plan.kind).toBe("refused");
+            expect(plan.kind === "refused" && plan.message).toContain(NOT_FETCHED);
+            expectUntouched();
+        });
+
+        it("would create a clean tracking branch even if it got past the refusal", async () => {
+            cloneSingleBranch();
+            const ops = new GitOps(new GitExecutor(local, undefined, gitEnv));
+            const fetchedTip = git(local, "rev-parse", "refs/remotes/origin/other");
+            await expect(
+                ops.createTrackingBranch({
+                    branch: "other",
+                    fetchedTip,
+                    remote: "origin",
+                    remoteBranch: "other",
+                }),
+            ).resolves.toEqual({ kind: "checked-out" });
+            expect(git(local, "branch", "--show-current")).toBe("other");
+            expect(git(local, "rev-parse", "HEAD")).toBe(fetchedTip);
+            expect(staged()).toEqual([]);
         });
     });
 });

@@ -9,6 +9,7 @@ import { branchRevision } from "../git/branchRefs";
 import {
     findServerBranchOfTrackingRef,
     findTrackedServerBranch,
+    readBranchMappingConfig,
     type BranchMappingConfig,
     type ServerBranchMatch,
 } from "../git/serverBranchMapping";
@@ -478,6 +479,10 @@ export async function checkoutBranch(
         return { kind: "checkedOut", branch: existingLocal.name };
     }
 
+    // Git stages the branch's files before it finds that it cannot track it, and leaves them
+    // staged, so a branch no fetch refspec maps is refused before Git touches anything.
+    const server = resolveServerBranch(branch.name, await readBranchMappingConfig(executor));
+    if (server.kind === "refused") throw new Error(server.message);
     await executor.run(["checkout", "--track", branchRevision(branch)]);
     return { kind: "checkedOut", branch: localName };
 }

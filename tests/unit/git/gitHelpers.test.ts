@@ -249,6 +249,42 @@ describe("checkoutBranch", () => {
 
         expect(executor.run).not.toHaveBeenCalled();
     });
+
+    it("reports a failed read of the fetch settings instead of checking out a remote branch without the check", async () => {
+        const executor = {
+            run: vi.fn(async () => ""),
+            runBinary: vi.fn(async () => {
+                throw new Error("could not read config");
+            }),
+        } as unknown as GitExecutor;
+
+        await expect(
+            checkoutBranch(makeBranch({ name: "origin/other", isRemote: true }), [], executor),
+        ).rejects.toThrow("could not read config");
+
+        expect(executor.run).not.toHaveBeenCalled();
+    });
+
+    it("checks out a local branch without reading the fetch settings", async () => {
+        const executor = {
+            run: vi.fn(async () => ""),
+            runBinary: vi.fn(async () => {
+                throw new Error("could not read config");
+            }),
+        } as unknown as GitExecutor;
+        const branches = [makeBranch({ name: "other" })];
+
+        await expect(
+            checkoutBranch(
+                makeBranch({ name: "origin/other", isRemote: true }),
+                branches,
+                executor,
+            ),
+        ).resolves.toEqual({ kind: "checkedOut", branch: "other" });
+
+        expect(executor.runBinary).not.toHaveBeenCalled();
+        expect(executor.run).toHaveBeenCalledWith(["checkout", "other", "--"]);
+    });
 });
 
 describe("push rejection rebase prompt", () => {
