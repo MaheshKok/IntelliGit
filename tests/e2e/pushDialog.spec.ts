@@ -86,13 +86,16 @@ test.describe("Push dialog", () => {
                 await dialog.getByLabel("Push tags").check();
                 await dialog.getByLabel("Tags to push").selectOption("all");
                 await page.screenshot({ path: testInfo.outputPath("push-dialog.png") });
+                // The dialog's own editor tab, which a landed push closes.
+                const dialogTab = page.getByRole("tab", { name: /^Push Commits to / });
+                await expect(dialogTab).toHaveCount(1);
                 await dialog.getByRole("button", { name: "Push", exact: true }).click();
 
                 await expect.poll(() => git(originRoot, env, ["rev-parse", MAIN_REF])).toBe(head);
                 await expect
                     .poll(() => git(originRoot, env, ["tag", "--list", "*push-dialog"]))
                     .toBe("light-push-dialog\nv-push-dialog");
-                await expect(page.locator('[data-testid="push-dialog-target"]')).toHaveCount(0);
+                await expect(dialogTab).toHaveCount(0);
             });
         });
     });
