@@ -41,6 +41,7 @@ import {
     pushToTarget,
     readCheckedOutBranch,
     readOutgoingCommits,
+    readRemovedCommits,
     readPushBranchState,
     readPushCommitFiles,
     readPushTarget,
@@ -50,6 +51,7 @@ import {
     type PushServerBranch,
     type PushTargetState,
     type PushToTargetRequest,
+    type RemovedCommits,
 } from "./pushDialog";
 import type { BranchMappingConfig } from "./serverBranchMapping";
 import {
@@ -996,6 +998,14 @@ export class GitOps {
         options?: { pageSize?: number; signal?: AbortSignal },
     ): Promise<OutgoingCommitPage> {
         return readOutgoingCommits(this.executor, branchOid, trackingOid, skip, options);
+    }
+    /** Lists, up to one page, the commits a force push would remove from the server branch. */
+    readRemovedCommits(
+        branchOid: string,
+        trackingOid: string,
+        signal?: AbortSignal,
+    ): Promise<RemovedCommits> {
+        return readRemovedCommits(this.executor, branchOid, trackingOid, signal);
     }
     /** Lists the files one outgoing commit changes against its first parent. */
     readPushCommitFiles(

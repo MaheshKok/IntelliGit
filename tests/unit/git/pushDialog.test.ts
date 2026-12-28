@@ -45,12 +45,14 @@ function fakeExecutor(outputs: Record<string, string>) {
 }
 
 describe("buildPushArguments", () => {
-    it("pushes the branch by full ref on both sides after --end-of-options", () => {
-        expect(buildPushArguments(request({ remoteBranch: "review/main" }))).toEqual([
+    it("pushes the reviewed commit to the target's full ref after --end-of-options", () => {
+        const pushed = request({ remoteBranch: "review/main" });
+        expect(buildPushArguments(pushed)).toEqual([
             "push",
+            "--no-follow-tags",
             "--end-of-options",
             "origin",
-            "refs/heads/main:refs/heads/review/main",
+            `${pushed.expectedOid}:refs/heads/review/main`,
         ]);
     });
 
@@ -90,6 +92,17 @@ describe("isStaleLeaseRejection", () => {
                 new Error(" ! [rejected]        main -> main (non-fast-forward)"),
             ),
         ).toBe(false);
+    });
+
+    it("still recognises it when color.transport colors the line", () => {
+        const esc = String.fromCharCode(27);
+        expect(
+            isStaleLeaseRejection(
+                new Error(
+                    `To ../origin.git\n ${esc}[31m! [rejected]        main -> main (stale info)${esc}[m\nerror: failed to push some refs`,
+                ),
+            ),
+        ).toBe(true);
     });
 });
 

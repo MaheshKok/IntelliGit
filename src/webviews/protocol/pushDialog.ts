@@ -48,6 +48,12 @@ export interface PushDialogState {
     setUpstream: boolean;
     commits: PushDialogCommit[];
     hasMore: boolean;
+    /**
+     * The commits the target has that the branch does not: what a force push removes from the
+     * server. At most one page; `removedHasMore` says when there are more.
+     */
+    removed: PushDialogCommit[];
+    removedHasMore: boolean;
     /** Whether Force push starts checked, as from the Force Push… action. */
     force: boolean;
 }

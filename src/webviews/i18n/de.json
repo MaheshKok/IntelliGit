@@ -469,6 +469,8 @@
     "pushDialog.tags.all": "Alle",
     "pushDialog.forcePush": "Push erzwingen",
     "pushDialog.forceHint": "Verwendet --force-with-lease: Git lehnt ab, wenn sich {target} geändert hat, seit IntelliGit es gelesen hat.",
+    "pushDialog.removed": "Push erzwingen entfernt diese Commits von {target}",
+    "pushDialog.removedMore": "…und weitere",
     "pushDialog.forceUnavailable": "{target} ist ein neuer Branch, daher gibt es nichts zu überschreiben.",
     "pushDialog.pushing": "Push läuft…",
     "pushDialog.retry": "Erneut versuchen",

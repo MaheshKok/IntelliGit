@@ -458,6 +458,8 @@
     "pushDialog.tags.all": "すべて",
     "pushDialog.forcePush": "強制プッシュ",
     "pushDialog.forceHint": "--force-with-lease を使用します。IntelliGit の読み取り後に {target} が移動していれば Git は拒否します。",
+    "pushDialog.removed": "強制プッシュで {target} から削除されるコミット",
+    "pushDialog.removedMore": "…ほかにもあります",
     "pushDialog.forceUnavailable": "{target} は新しいブランチのため、上書きするものはありません。",
     "pushDialog.pushing": "プッシュ中…",
     "pushDialog.retry": "再試行",

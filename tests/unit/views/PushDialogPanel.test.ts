@@ -130,6 +130,8 @@ function fixture(state: PushBranchState = branchState()) {
         })),
         pushToTarget: vi.fn(async () => ""),
         resolveCommitObjectId: vi.fn(async () => OID),
+        readRemovedCommits: vi.fn(async () => ({ commits: [] as Commit[], hasMore: false })),
+        deriveFor: vi.fn((): unknown => gitOps),
     };
     const refresh = vi.fn(async () => undefined);
     return { gitOps, refresh, commits, ops: gitOps as unknown as GitOps };
@@ -421,6 +423,99 @@ describe("Push dialog host boundary", () => {
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
         expect(mocks.rebaseOffer).toHaveBeenCalledOnce();
         expect(panel.disposed).toBe(true);
+    });
+
+    it("checks the checkout again before Rebase and Push rebases", async () => {
+        const f = fixture();
+        f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
+        const panel = await openReady(f);
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        const options = mocks.rebaseOffer.mock.calls[0]?.[3] as {
+            beforeRebase: () => Promise<string | undefined>;
+        };
+        await expect(options.beforeRebase()).resolves.toBeUndefined();
+        f.gitOps.readCheckedOutBranch.mockResolvedValueOnce("other");
+        await expect(options.beforeRebase()).resolves.toMatch(/changed since the dialog read/);
+    });
+
+    it("names the commits a force push removes in its question", async () => {
+        const f = fixture();
+        f.gitOps.readRemovedCommits.mockResolvedValue({
+            commits: [commitRow(9), commitRow(8)],
+            hasMore: false,
+        });
+        const panel = await openReady(f, { force: true });
+        const state = states(panel).at(-1)!;
+        expect(state.removed.map((commit) => commit.subject)).toEqual(["commit 9", "commit 8"]);
+        mocks.warning.mockResolvedValueOnce(undefined);
+        await panel.receive(pushRequest(state.revision, { force: true }));
+        expect(mocks.warning).toHaveBeenCalledWith(
+            "Force push main to origin/main?",
+            expect.objectContaining({
+                detail: expect.stringContaining(
+                    "Commits on origin/main that it removes:\n" +
+                        `${commitRow(9).hash.slice(0, 8)} commit 9\n` +
+                        `${commitRow(8).hash.slice(0, 8)} commit 8`,
+                ),
+            }),
+            "Force Push",
+        );
+        expect(panel.messages.at(-1)).toEqual({ type: "pushing", pushing: false });
+    });
+
+    it("holds every other request and a reopening while the force question is open", async () => {
+        const f = fixture();
+        const panel = await openReady(f, { force: true });
+        const { revision } = states(panel).at(-1)!;
+        let answer!: (value: string | undefined) => void;
+        mocks.warning.mockImplementationOnce(
+            () => new Promise<string | undefined>((resolve) => (answer = resolve)),
+        );
+        const pushing = panel.receive(pushRequest(revision, { force: true }));
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        await panel.receive({ type: "setTarget", remote: "fork", remoteBranch: "main" });
+        // An entry point reopens the dialog while the question is open; the push keeps it.
+        await openPushDialog({ gitOps: f.ops, refresh: f.refresh });
+        expect(f.gitOps.readPushTarget).toHaveBeenCalledTimes(1);
+        answer("Force Push");
+        await pushing;
+        expect(f.gitOps.pushToTarget).toHaveBeenCalledWith(
+            expect.objectContaining({
+                remote: "origin",
+                forceWithLease: { expectedOid: TRACKING },
+            }),
+        );
+    });
+
+    it("drops a reload answer for a session an entry point replaced meanwhile", async () => {
+        const f = fixture();
+        const panel = await openReady(f);
+        f.gitOps.readPushBranchState.mockImplementation(async (branch?: string) =>
+            branchState({ branch: branch ?? "main" }),
+        );
+        let answer!: (state: PushBranchState) => void;
+        f.gitOps.readPushBranchState.mockImplementationOnce(
+            () => new Promise<PushBranchState | undefined>((resolve) => (answer = resolve)),
+        );
+        const reloading = panel.receive({ type: "reload" });
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        await openPushDialog({ gitOps: f.ops, branch: "feature", refresh: f.refresh });
+        await vi.waitFor(() => expect(states(panel).at(-1)?.branch).toBe("feature"));
+        answer(branchState());
+        await reloading;
+        expect(states(panel).at(-1)?.branch).toBe("feature");
+    });
+
+    it("tells the webview the push ended even when the push path itself throws", async () => {
+        const f = fixture();
+        f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
+        const panel = await openReady(f);
+        f.gitOps.readCheckedOutBranch.mockRejectedValueOnce(new Error("git could not start"));
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        expect(panel.messages.slice(-2)).toEqual([
+            { type: "pushing", pushing: false },
+            { type: "error", message: "git could not start" },
+        ]);
     });
 
     it("closes on Cancel", async () => {

@@ -458,6 +458,8 @@
     "pushDialog.tags.all": "全部",
     "pushDialog.forcePush": "强制推送",
     "pushDialog.forceHint": "使用 --force-with-lease：如果 {target} 在 IntelliGit 读取后已移动，Git 会拒绝。",
+    "pushDialog.removed": "强制推送会从 {target} 移除这些提交",
+    "pushDialog.removedMore": "……以及更多",
     "pushDialog.forceUnavailable": "{target} 是新分支，因此没有可覆盖的内容。",
     "pushDialog.pushing": "正在推送…",
     "pushDialog.retry": "重试",

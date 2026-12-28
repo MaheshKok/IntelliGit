@@ -491,6 +491,8 @@
     "pushDialog.tags.all": "Wszystkie",
     "pushDialog.forcePush": "Wymuś wypchnięcie",
     "pushDialog.forceHint": "Używa --force-with-lease: Git odmówi, jeśli {target} zmieniła się od odczytu przez IntelliGit.",
+    "pushDialog.removed": "Wymuszone wypchnięcie usuwa te commity z {target}",
+    "pushDialog.removedMore": "…i więcej",
     "pushDialog.forceUnavailable": "{target} to nowa gałąź, więc nie ma czego nadpisać.",
     "pushDialog.pushing": "Wypychanie…",
     "pushDialog.retry": "Spróbuj ponownie",

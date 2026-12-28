@@ -480,6 +480,8 @@
     "pushDialog.tags.all": "Toutes",
     "pushDialog.forcePush": "Forcer la poussée",
     "pushDialog.forceHint": "Utilise --force-with-lease : Git refuse si {target} a changé depuis qu'IntelliGit l'a lu.",
+    "pushDialog.removed": "Forcer la poussée supprime ces commits de {target}",
+    "pushDialog.removedMore": "…et d'autres",
     "pushDialog.forceUnavailable": "{target} est une nouvelle branche ; il n'y a donc rien à écraser.",
     "pushDialog.pushing": "Poussée en cours…",
     "pushDialog.retry": "Réessayer",

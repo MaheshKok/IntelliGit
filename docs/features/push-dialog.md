@@ -28,14 +28,23 @@ The dialog shows:
 - **Changed files** of the selected commit, against its first parent.
 - **Push tags**: *Current branch* sends the annotated tags reachable from the
   pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
+  Unchecked, it sends none (`--no-follow-tags`), even with `push.followTags`
+  set.
 - **Force push**: always `--force-with-lease=refs/heads/<remote branch>:<tip>`
   with the remote-tracking tip the dialog read, never a plain `--force`. A
   confirmation names the branch, the commit it sends, the server branch and the
   lease. When the server branch moved since then, Git refuses and the dialog
-  says so. Force push is off for a new branch.
+  says so. Force push is off for a new branch. With Force push checked, the
+  dialog lists the commits the server branch has that the pushed branch does
+  not (`<branch>..<tracking tip>`): what the push removes from the server. The
+  confirmation names them too.
+- **Push** is off while there is nothing to send: no outgoing commits to a
+  branch the remote has, without Force push or *All* tags.
 
-The push sends exactly the branch tip the dialog listed: if the branch moved in
-the meantime, the dialog reloads instead of pushing. Errors read as for any
+The push sends exactly the branch tip the dialog listed, by its commit ID: if
+the branch moved in the meantime, the dialog reloads instead of pushing. The
+dialog stays bound to the repository it was opened for, even when IntelliGit
+switches to another repository while it is open. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers
 **Rebase and Push**.
 

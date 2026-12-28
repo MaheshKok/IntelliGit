@@ -62,7 +62,10 @@ export interface OpenPushDialogOptions {
 export async function openPushDialog(options: OpenPushDialogOptions): Promise<void> {
     const extensionUri = pushDialogExtensionUri;
     if (!extensionUri) throw new Error("Push dialog extension URI has not been initialized.");
-    const { gitOps } = options;
+    // Bound to the repository the push was asked for: every read and the push stay there, even
+    // when the caller's Git operations follow a repository switch while the dialog is open.
+    const repoRoot = (await options.gitOps.getRepositoryRoot()).trim();
+    const gitOps = options.gitOps.deriveFor(repoRoot);
     const branch = options.branch ?? (await gitOps.readCheckedOutBranch());
     if (!branch) {
         showTimedWarningMessage(
@@ -94,7 +97,6 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
         );
         return;
     }
-    const repoRoot = await gitOps.getRepositoryRoot();
     PushDialogPanel.show({
         extensionUri,
         gitOps,
@@ -184,7 +186,8 @@ class PushDialogPanel {
     private disposed = false;
     private ready = false;
     private pushing = false;
-    private loadingMore = false;
+    /** The revision a page read is running for; a newer target's Load More is never blocked by it. */
+    private loadingMore: number | undefined;
     /** Increases when an entry point reopens the dialog; the webview then resets its options. */
     private sessionId = 0;
     private revision = 0;
@@ -193,6 +196,8 @@ class PushDialogPanel {
     private target: PushTargetState | undefined;
     private commits: Commit[] = [];
     private hasMore = false;
+    private removed: Commit[] = [];
+    private removedHasMore = false;
     private reads = new AbortController();
     private fileRead: AbortController | undefined;
 
@@ -307,17 +312,26 @@ class PushDialogPanel {
         this.target = undefined;
         this.commits = [];
         this.hasMore = false;
+        this.removed = [];
+        this.removedHasMore = false;
         await this.post({ type: "loading" });
         const { gitOps, state } = this.session;
         try {
             const target = await gitOps.readPushTarget(state.mapping, this.selected);
-            const page = await gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {
-                signal: reads.signal,
-            });
+            const [page, removed] = await Promise.all([
+                gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {
+                    signal: reads.signal,
+                }),
+                target.trackingOid
+                    ? gitOps.readRemovedCommits(state.oid, target.trackingOid, reads.signal)
+                    : { commits: [], hasMore: false },
+            ]);
             if (revision !== this.revision || this.disposed) return;
             this.target = target;
             this.commits = page.commits;
             this.hasMore = page.hasMore;
+            this.removed = removed.commits;
+            this.removedHasMore = removed.hasMore;
             await this.post({ type: "state", state: this.snapshot(), ...(error ? { error } : {}) });
         } catch (failure) {
             if (revision !== this.revision || this.disposed) return;
@@ -325,10 +339,24 @@ class PushDialogPanel {
         }
     }
 
-    /** Reads the branch again, keeping the chosen target while its remote still exists. */
+    /**
+     * Reads the branch again, keeping the chosen target while its remote still exists. An answer
+     * for a session an entry point replaced, or overtaken by a newer read, is dropped.
+     */
     private async reload(error?: string): Promise<void> {
-        const { gitOps, state } = this.session;
-        const next = await gitOps.readPushBranchState(state.branch);
+        const session = this.session;
+        const revision = this.revision;
+        const current = (): boolean =>
+            session === this.session && revision === this.revision && !this.disposed;
+        const { gitOps, state } = session;
+        let next: PushBranchState | undefined;
+        try {
+            next = await gitOps.readPushBranchState(state.branch);
+        } catch (failure) {
+            if (!current()) return;
+            throw failure;
+        }
+        if (!current()) return;
         if (!next?.defaultTarget) {
             throw new Error(
                 next
@@ -370,8 +398,15 @@ class PushDialogPanel {
     /** Appends the next page of the current revision; pages of an older target are dropped. */
     private async loadMore(revision: number): Promise<void> {
         const target = this.target;
-        if (revision !== this.revision || !target || !this.hasMore || this.loadingMore) return;
-        this.loadingMore = true;
+        if (
+            revision !== this.revision ||
+            !target ||
+            !this.hasMore ||
+            this.loadingMore === revision
+        ) {
+            return;
+        }
+        this.loadingMore = revision;
         try {
             const page = await this.session.gitOps.readOutgoingCommits(
                 this.session.state.oid,
@@ -392,7 +427,7 @@ class PushDialogPanel {
             if (revision !== this.revision || this.disposed) return;
             throw failure;
         } finally {
-            this.loadingMore = false;
+            if (this.loadingMore === revision) this.loadingMore = undefined;
         }
     }
 
@@ -433,7 +468,8 @@ class PushDialogPanel {
             await this.reload(targetChangedMessage());
             return;
         }
-        const { gitOps, state } = this.session;
+        const session = this.session;
+        const { gitOps, state } = session;
         const lease = request.force ? target.trackingOid : undefined;
         if (request.force && lease === undefined) {
             throw new Error(
@@ -443,21 +479,36 @@ class PushDialogPanel {
                 ),
             );
         }
-        if (lease !== undefined && !(await confirmForcePush(state, target, lease))) return;
+        // The push owns the dialog from here, its question included: nothing else runs meanwhile.
         this.pushing = true;
-        await this.post({ type: "pushing", pushing: true });
-        let outcome: PushOutcome;
+        let outcome: PushOutcome | "cancelled" = "cancelled";
         try {
-            outcome = await runDialogPush(gitOps, state, target, request.tags, lease);
+            await this.post({ type: "pushing", pushing: true });
+            if (
+                lease !== undefined &&
+                !(await confirmForcePush(state, target, lease, this.removed, this.removedHasMore))
+            ) {
+                return;
+            }
+            // Another session or read may have replaced what the question named.
+            const replaced =
+                session !== this.session ||
+                request.revision !== this.revision ||
+                target !== this.target;
+            outcome = replaced
+                ? { kind: "moved" }
+                : await runDialogPush(gitOps, state, target, request.tags, lease);
         } finally {
             this.pushing = false;
+            if (outcome === "cancelled" || outcome.kind !== "pushed") {
+                await this.post({ type: "pushing", pushing: false });
+            }
         }
         if (outcome.kind === "pushed") {
             this.panel.dispose();
-            await refreshAfterPush(this.session.refresh);
+            await refreshAfterPush(session.refresh);
             return;
         }
-        await this.post({ type: "pushing", pushing: false });
         if (outcome.kind === "moved") {
             await this.reload(targetChangedMessage());
             return;
@@ -486,6 +537,8 @@ class PushDialogPanel {
             setUpstream: state.upstream === undefined,
             commits: this.commits.map(toDialogCommit),
             hasMore: this.hasMore,
+            removed: this.removed.map(toDialogCommit),
+            removedHasMore: this.removedHasMore,
             force,
         };
     }
@@ -517,11 +570,42 @@ function targetChangedMessage(): string {
     );
 }
 
-/** Names the branch, the commit it sends, the server branch and the lease before forcing. */
+/** Most removed commits the force-push question names one by one. */
+const FORCE_PUSH_NAMED_REMOVALS = 10;
+
+/**
+ * The force-push question's list of the commits the push removes from the server branch, or that
+ * it removes none.
+ */
+function removedCommitsDetail(
+    targetName: string,
+    removed: readonly Commit[],
+    hasMore: boolean,
+): string {
+    if (removed.length === 0) {
+        return vscode.l10n.t("No commit on {target} is removed.", { target: targetName });
+    }
+    const named = removed
+        .slice(0, FORCE_PUSH_NAMED_REMOVALS)
+        .map((commit) => `${commit.hash.slice(0, 8)} ${commit.message}`);
+    const more = hasMore || removed.length > FORCE_PUSH_NAMED_REMOVALS;
+    return [
+        vscode.l10n.t("Commits on {target} that it removes:", { target: targetName }),
+        ...named,
+        ...(more ? [vscode.l10n.t("…and more.")] : []),
+    ].join("\n");
+}
+
+/**
+ * Names the branch, the commit it sends, the server branch, the lease and the commits the push
+ * removes from the server branch before forcing.
+ */
 async function confirmForcePush(
     state: PushBranchState,
     target: PushServerBranch,
     lease: string,
+    removed: readonly Commit[],
+    removedHasMore: boolean,
 ): Promise<boolean> {
     const confirmLabel = vscode.l10n.t("Force Push");
     const targetName = `${target.remote}/${target.remoteBranch}`;
@@ -532,15 +616,18 @@ async function confirmForcePush(
         }),
         {
             modal: true,
-            detail: vscode.l10n.t(
-                "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.",
-                {
-                    target: targetName,
-                    commit: state.oid.slice(0, 8),
-                    lease: lease.slice(0, 8),
-                    branch: state.branch,
-                },
-            ),
+            detail: [
+                vscode.l10n.t(
+                    "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.",
+                    {
+                        target: targetName,
+                        commit: state.oid.slice(0, 8),
+                        lease: lease.slice(0, 8),
+                        branch: state.branch,
+                    },
+                ),
+                removedCommitsDetail(targetName, removed, removedHasMore),
+            ].join("\n\n"),
         },
         confirmLabel,
     );
@@ -590,11 +677,22 @@ async function runDialogPush(
             lease === undefined &&
             isRebaseablePushRejection(error) &&
             (await pullRebaseIntegratesTarget(gitOps, state, target)) &&
-            (await promptRebaseAfterPushRejection(error, gitOps, async () => {
-                const tip = await gitOps.resolveCommitObjectId(`refs/heads/${branch}`);
-                if (!tip) throw new PushBranchMovedError(branch);
-                await push(tip);
-            }))
+            (await promptRebaseAfterPushRejection(
+                error,
+                gitOps,
+                async () => {
+                    const tip = await gitOps.resolveCommitObjectId(`refs/heads/${branch}`);
+                    if (!tip) throw new PushBranchMovedError(branch);
+                    await push(tip);
+                },
+                {
+                    // The question may have stood open while another branch was checked out.
+                    beforeRebase: async () =>
+                        (await gitOps.readCheckedOutBranch()) === branch
+                            ? undefined
+                            : targetChangedMessage(),
+                },
+            ))
         ) {
             return { kind: "pushed" };
         }

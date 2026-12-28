@@ -606,6 +606,8 @@
     "pushDialog.tags.all": "All",
     "pushDialog.forcePush": "Force push",
     "pushDialog.forceHint": "Uses --force-with-lease: Git refuses if {target} moved since IntelliGit read it.",
+    "pushDialog.removed": "Force push removes these commits from {target}",
+    "pushDialog.removedMore": "…and more",
     "pushDialog.forceUnavailable": "{target} is a new branch, so there is nothing to overwrite.",
     "pushDialog.pushing": "Pushing…",
     "pushDialog.retry": "Retry",

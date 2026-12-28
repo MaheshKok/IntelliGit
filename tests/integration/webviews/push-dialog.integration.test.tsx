@@ -46,6 +46,8 @@ function dialogState(overrides: Partial<PushDialogState> = {}): PushDialogState 
             },
         ],
         hasMore: true,
+        removed: [],
+        removedHasMore: false,
         force: false,
         ...overrides,
     };
@@ -265,6 +267,75 @@ describe("Push dialog webview", () => {
         const force = byText("label", "Force push").querySelector("input")!;
         expect(force.checked).toBe(false);
         expect(force.disabled).toBe(true);
+    });
+
+    it("offers no Push with nothing to send, unless it forces, creates the branch or sends every tag", () => {
+        send({
+            type: "state",
+            state: dialogState({
+                commits: [],
+                hasMore: false,
+                removed: [
+                    {
+                        hash: HASH_B,
+                        shortHash: "bbbbbbb",
+                        subject: "Their change",
+                        author: "Bo",
+                        date: "2026-12-03T10:00:00Z",
+                    },
+                ],
+            }),
+        });
+        expect(document.body.textContent).toContain("No commits to push.");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(true);
+        check("Push tags");
+        type(byLabel<HTMLSelectElement>("Tags to push"), "all");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
+        check("Push tags");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(true);
+
+        // Force push lists what it removes from the server branch, and can push.
+        expect(document.querySelector('[data-testid="push-dialog-removed"]')).toBeNull();
+        check("Force push");
+        const removed = document.querySelector('[data-testid="push-dialog-removed"]');
+        expect(removed?.textContent).toContain("Force push removes these commits from origin/main");
+        expect(removed?.textContent).toContain("bbbbbbb Their change");
+        expect((byText("button", "Force Push…") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("keeps Push off after a read that failed, until the host lists the commits again", () => {
+        send({ type: "state", state: dialogState() });
+        send({ type: "loading" });
+        send({ type: "error", message: "Could not read origin/main" });
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(true);
+        send({ type: "state", state: dialogState({ revision: 2 }) });
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("keeps newer typing when an older target's answer arrives late", () => {
+        send({ type: "state", state: dialogState() });
+        type(byLabel<HTMLInputElement>("Remote branch"), "one");
+        act(() => vi.advanceTimersByTime(300));
+        type(byLabel<HTMLInputElement>("Remote branch"), "two");
+        act(() => vi.advanceTimersByTime(300));
+        expect(posted("setTarget").map((message) => message.remoteBranch)).toEqual(["one", "two"]);
+        send({
+            type: "state",
+            state: dialogState({
+                revision: 2,
+                target: { remote: "origin", remoteBranch: "one", isNew: true },
+            }),
+        });
+        expect(byLabel<HTMLInputElement>("Remote branch").value).toBe("two");
+        send({
+            type: "state",
+            state: dialogState({
+                revision: 3,
+                target: { remote: "origin", remoteBranch: "two", isNew: true },
+            }),
+        });
+        expect(byLabel<HTMLInputElement>("Remote branch").value).toBe("two");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
     });
 
     it("starts a reopened session with its own options and notes the new upstream", () => {

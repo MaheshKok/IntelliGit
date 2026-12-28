@@ -292,6 +292,25 @@
     font-size: 11px;
     color: var(--push-danger);
 }
+.push-dialog__removed {
+    max-height: 132px;
+    overflow: auto;
+    padding: 6px 8px;
+    border: 1px solid color-mix(in srgb, var(--push-danger) 60%, transparent);
+}
+.push-dialog__removed h2 {
+    margin: 0 0 4px;
+    font-size: 12px;
+    color: var(--push-danger);
+}
+.push-dialog__removed ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.push-dialog__removed p {
+    margin: 4px 0 0;
+}
 .push-dialog__actions {
     display: flex;
     gap: 8px;

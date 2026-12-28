@@ -480,6 +480,8 @@
     "pushDialog.tags.all": "Todas",
     "pushDialog.forcePush": "Forzar envío",
     "pushDialog.forceHint": "Usa --force-with-lease: Git lo rechaza si {target} cambió desde que IntelliGit lo leyó.",
+    "pushDialog.removed": "Forzar envío quita estos commits de {target}",
+    "pushDialog.removedMore": "…y más",
     "pushDialog.forceUnavailable": "{target} es una rama nueva, así que no hay nada que sobrescribir.",
     "pushDialog.pushing": "Enviando…",
     "pushDialog.retry": "Reintentar",

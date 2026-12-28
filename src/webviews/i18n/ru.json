@@ -491,6 +491,8 @@
     "pushDialog.tags.all": "Все",
     "pushDialog.forcePush": "Принудительная отправка",
     "pushDialog.forceHint": "Использует --force-with-lease: Git откажет, если {target} изменилась после чтения IntelliGit.",
+    "pushDialog.removed": "Принудительная отправка удалит эти коммиты из {target}",
+    "pushDialog.removedMore": "…и другие",
     "pushDialog.forceUnavailable": "{target} — новая ветка, поэтому перезаписывать нечего.",
     "pushDialog.pushing": "Отправка…",
     "pushDialog.retry": "Повторить",

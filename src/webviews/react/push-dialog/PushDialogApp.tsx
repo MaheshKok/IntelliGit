@@ -32,6 +32,11 @@ interface ViewState {
     commits: PushDialogCommit[];
     hasMore: boolean;
     loading: boolean;
+    /**
+     * Whether the listed commits are the host's answer for the current target. A new read clears
+     * it and only its answer sets it, so a read that failed never re-enables Push on old commits.
+     */
+    reviewed: boolean;
     loadingMore: boolean;
     pushing: boolean;
     error: string | null;
@@ -64,6 +69,7 @@ const INITIAL_STATE: ViewState = {
     commits: [],
     hasMore: false,
     loading: true,
+    reviewed: false,
     loadingMore: false,
     pushing: false,
     error: null,
@@ -90,6 +96,7 @@ function reducer(view: ViewState, action: ViewAction): ViewState {
                 commits: state.commits,
                 hasMore: state.hasMore,
                 loading: false,
+                reviewed: true,
                 loadingMore: false,
                 error: action.error ?? null,
                 selected: sameList ? view.selected : null,
@@ -103,7 +110,14 @@ function reducer(view: ViewState, action: ViewAction): ViewState {
             };
         }
         case "loading":
-            return { ...view, loading: true, error: null, selected: null, files: null };
+            return {
+                ...view,
+                loading: true,
+                reviewed: false,
+                error: null,
+                selected: null,
+                files: null,
+            };
         case "commits":
             if (action.revision !== view.state?.revision) return view;
             return {
@@ -380,6 +394,36 @@ function FilesPane({ view }: { view: ViewState }): React.ReactElement {
     );
 }
 
+/** The commits a force push would remove from the target, while Force push is checked. */
+function RemovedCommits({
+    view,
+    targetName,
+}: {
+    view: ViewState;
+    targetName: string;
+}): React.ReactElement | null {
+    const removed = view.state?.removed ?? [];
+    if (!view.reviewed || removed.length === 0) return null;
+    return (
+        <section
+            className="push-dialog__removed"
+            aria-labelledby="push-dialog-removed"
+            data-testid="push-dialog-removed"
+        >
+            <h2 id="push-dialog-removed">{t("pushDialog.removed", { target: targetName })}</h2>
+            <ul>
+                {removed.map((commit) => (
+                    <li key={commit.hash}>
+                        <code className="push-dialog__hash">{commit.shortHash}</code>{" "}
+                        <span className="push-dialog__subject">{commit.subject}</span>
+                    </li>
+                ))}
+            </ul>
+            {view.state?.removedHasMore && <p>{t("pushDialog.removedMore")}</p>}
+        </section>
+    );
+}
+
 /** Push tags, Force push, and the Push and Cancel buttons. */
 function PushFooter({
     view,
@@ -471,11 +515,14 @@ function PushFooter({
     );
 }
 
-/** Routes host messages into the view; a state for a sent target keeps newer typing. */
+/**
+ * Routes host messages into the view. The answer to a sent target keeps newer typing: the draft
+ * stays when the user typed on since, or while a newer target is still being read.
+ */
 function useHostMessages(
     api: VsCodeApi<PushDialogOutbound, unknown>,
     dispatch: Dispatch,
-    sentTarget: React.MutableRefObject<string | null>,
+    sentTargets: React.MutableRefObject<string[]>,
     draftKey: React.MutableRefObject<string>,
 ): void {
     useEffect(() => {
@@ -484,14 +531,16 @@ function useHostMessages(
             switch (message.type) {
                 case "state": {
                     const { remote, remoteBranch } = message.state.target;
-                    const sent = sentTarget.current;
-                    sentTarget.current = null;
+                    const key = targetKey(remote, remoteBranch);
+                    const at = sentTargets.current.indexOf(key);
+                    // An answer settles its own request and every older one it overtook.
+                    if (at >= 0) sentTargets.current = sentTargets.current.slice(at + 1);
                     dispatch({
                         type: "state",
                         state: message.state,
                         error: message.error,
                         keepDraft:
-                            sent === targetKey(remote, remoteBranch) && draftKey.current !== sent,
+                            at >= 0 && (sentTargets.current.length > 0 || draftKey.current !== key),
                     });
                     break;
                 }
@@ -517,7 +566,7 @@ function useHostMessages(
         window.addEventListener("message", onMessage);
         api.postMessage({ type: "ready" });
         return () => window.removeEventListener("message", onMessage);
-    }, [api, dispatch, draftKey, sentTarget]);
+    }, [api, dispatch, draftKey, sentTargets]);
 }
 
 function targetKey(remote: string, remoteBranch: string): string {
@@ -530,11 +579,11 @@ function targetKey(remote: string, remoteBranch: string): string {
 export function PushDialogApp(): React.ReactElement {
     const api = useMemo(() => getVsCodeApi<PushDialogOutbound, unknown>(), []);
     const [view, dispatch] = useReducer(reducer, INITIAL_STATE);
-    /** The target last sent to the host. */
-    const sentTarget = useRef<string | null>(null);
+    /** The targets sent to the host whose answers have not arrived, oldest first. */
+    const sentTargets = useRef<string[]>([]);
     /** The target in the fields now, trimmed. */
     const draftKey = useRef("");
-    useHostMessages(api, dispatch, sentTarget, draftKey);
+    useHostMessages(api, dispatch, sentTargets, draftKey);
     const { state, pushing, loading } = view;
     const revision = state?.revision;
 
@@ -552,7 +601,7 @@ export function PushDialogApp(): React.ReactElement {
     useEffect(() => {
         if (!draftChanged || !draftValid || pushing) return;
         const timer = setTimeout(() => {
-            sentTarget.current = targetKey(draftRemote, draftBranch);
+            sentTargets.current = [...sentTargets.current, targetKey(draftRemote, draftBranch)];
             api.postMessage({ type: "setTarget", remote: draftRemote, remoteBranch: draftBranch });
         }, TARGET_DEBOUNCE_MS);
         return () => clearTimeout(timer);
@@ -573,8 +622,23 @@ export function PushDialogApp(): React.ReactElement {
     }, [api, revision]);
     const cancel = useCallback(() => api.postMessage({ type: "cancel" }), [api]);
 
-    const canPush = !!state && !loading && !pushing && !draftChanged && draftValid;
     const { force, tagMode, tagsEnabled } = view;
+    // With nothing to send there is nothing to push, unless it overwrites the target, creates it
+    // or sends every tag.
+    const nothingToPush =
+        !!state &&
+        state.commits.length === 0 &&
+        !state.target.isNew &&
+        !force &&
+        !(tagsEnabled && tagMode === "all");
+    const canPush =
+        !!state &&
+        view.reviewed &&
+        !loading &&
+        !pushing &&
+        !draftChanged &&
+        draftValid &&
+        !nothingToPush;
     const push = useCallback(() => {
         if (!state || !canPush) return;
         api.postMessage({
@@ -640,6 +704,7 @@ export function PushDialogApp(): React.ReactElement {
                     </button>
                 </div>
             )}
+            {view.force && <RemovedCommits view={view} targetName={targetName} />}
             <PushFooter
                 view={view}
                 busy={busy}

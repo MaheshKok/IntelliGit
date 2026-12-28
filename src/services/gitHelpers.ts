@@ -351,6 +351,10 @@ export async function promptRebaseAfterPushRejection(
     error: unknown,
     gitOps: GitOps,
     retryPush: () => Promise<void>,
+    options: {
+        /** Checks again after the question; a message it resolves to stops before the rebase. */
+        beforeRebase?: () => Promise<string | undefined>;
+    } = {},
 ): Promise<boolean> {
     if (!isRebaseablePushRejection(error)) return false;
 
@@ -368,6 +372,8 @@ export async function promptRebaseAfterPushRejection(
         await runWithNotificationProgress(
             vscode.l10n.t("Rebasing and pushing current branch..."),
             async () => {
+                const refused = await options.beforeRebase?.();
+                if (refused) throw new Error(refused);
                 await gitOps.pullRebase();
                 await retryPush();
             },

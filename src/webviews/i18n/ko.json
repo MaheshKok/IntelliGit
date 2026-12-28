@@ -458,6 +458,8 @@
     "pushDialog.tags.all": "모두",
     "pushDialog.forcePush": "강제 푸시",
     "pushDialog.forceHint": "--force-with-lease를 사용합니다. IntelliGit이 읽은 뒤 {target}이(가) 이동했으면 Git이 거부합니다.",
+    "pushDialog.removed": "강제 푸시로 {target}에서 제거되는 커밋",
+    "pushDialog.removedMore": "…외 더 있음",
     "pushDialog.forceUnavailable": "{target}은(는) 새 브랜치이므로 덮어쓸 대상이 없습니다.",
     "pushDialog.pushing": "푸시하는 중…",
     "pushDialog.retry": "다시 시도",

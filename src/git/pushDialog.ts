@@ -243,6 +243,37 @@ export async function readOutgoingCommits(
     return { commits: commits.slice(0, pageSize), hasMore: commits.length > pageSize };
 }
 
+/** The commits a force push removes from the server branch, at most one page of them. */
+export interface RemovedCommits {
+    readonly commits: Commit[];
+    /** True when more commits than listed would be removed. */
+    readonly hasMore: boolean;
+}
+
+/**
+ * The commits on the server branch's remote-tracking tip that the pushed branch tip does not
+ * contain (`<branch>..<tracking tip>`): what a force push would remove from the server. Bounded to
+ * one page; `hasMore` says when there are more.
+ */
+export async function readRemovedCommits(
+    executor: GitExecutor,
+    branchOid: string,
+    trackingOid: string,
+    signal?: AbortSignal,
+): Promise<RemovedCommits> {
+    assertFullObjectId(branchOid);
+    assertFullObjectId(trackingOid);
+    const commits = await readRangeLog(executor, trackingOid, branchOid, {
+        maxCount: PUSH_COMMIT_PAGE_SIZE + 1,
+        skip: 0,
+        signal,
+    });
+    return {
+        commits: commits.slice(0, PUSH_COMMIT_PAGE_SIZE),
+        hasMore: commits.length > PUSH_COMMIT_PAGE_SIZE,
+    };
+}
+
 /**
  * Lists the files a commit changes against its first parent, the way a merge's own changes read,
  * or against nothing for a root commit. The read is bounded; a cut-off last record is dropped.
@@ -272,25 +303,26 @@ export async function readPushCommitFiles(
 }
 
 /**
- * The `git push` arguments for a request. The branch goes by its full ref on both sides, and a
- * force push leases exactly the target ref at the tip IntelliGit read, so tags pushed with it are
- * never forced and a moved server branch makes Git refuse the push.
+ * The `git push` arguments for a request. The source is the commit the user reviewed, so a branch
+ * moved by another program meanwhile pushes nothing new; only `--set-upstream` needs the branch's
+ * full ref there, which the push checks right before (see {@link pushToTarget}). A force push
+ * leases exactly the target ref at the tip IntelliGit read, so tags pushed with it are never forced
+ * and a moved server branch makes Git refuse the push. Unchecked Push tags also overrides a
+ * configured `push.followTags`.
  */
 export function buildPushArguments(request: PushToTargetRequest): string[] {
     const args = ["push"];
     if (request.setUpstream) args.push("--set-upstream");
     if (request.tags === "follow") args.push("--follow-tags");
     else if (request.tags === "all") args.push("--tags");
+    else args.push("--no-follow-tags");
     if (request.forceWithLease) {
         args.push(
             `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
         );
     }
-    args.push(
-        "--end-of-options",
-        request.remote,
-        `${HEADS}${request.branch}:${HEADS}${request.remoteBranch}`,
-    );
+    const source = request.setUpstream ? `${HEADS}${request.branch}` : request.expectedOid;
+    args.push("--end-of-options", request.remote, `${source}:${HEADS}${request.remoteBranch}`);
     return args;
 }
 
@@ -322,9 +354,14 @@ export async function pushToTarget(
 
 /** Whether Git refused a force-with-lease push because the server branch was not at the lease. */
 export function isStaleLeaseRejection(error: unknown): boolean {
-    // Git's line about the ref starts with "!" and may be translated, except for these words.
-    return /^ *!.*\(stale info\)$/m.test(getErrorMessage(error));
+    // Git's line about the ref starts with "!" and may be translated, except for these words. A
+    // configured color.transport colors it, so the color codes go first.
+    const message = getErrorMessage(error).replace(ANSI_COLOR, "");
+    return /^ *!.*\(stale info\)$/m.test(message);
 }
+
+/** The SGR color sequences Git writes with `color.transport`. */
+const ANSI_COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 function assertFullObjectId(value: string): void {
     if (!FULL_OID.test(value)) throw new Error("Invalid object ID for a push.");

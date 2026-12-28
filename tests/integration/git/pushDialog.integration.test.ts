@@ -332,6 +332,22 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         expect(git(origin, "tag", "--list").split("\n")).toEqual(["light", "v-other", "v1"]);
     });
 
+    it("pushes no tag with Push tags off, even where push.followTags is set", async () => {
+        const tip = commit(mine, "a.txt", "tagged");
+        git(mine, "tag", "-a", "-m", "release", "v1", tip);
+        git(mine, "config", "push.followTags", "true");
+        await gitOps.pushToTarget({
+            branch: "main",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        });
+        expect(onServer("refs/heads/main")).toBe(tip);
+        expect(git(origin, "tag", "--list")).toBe("");
+    });
+
     it("force-pushes with a lease on the remote-tracking tip while the server branch is still there", async () => {
         commit(mine, "a.txt", "published");
         git(mine, "push", "-q");
@@ -505,6 +521,39 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         ]);
         expect(panel.disposed).toBe(false);
         expect(panel.messages.at(-1)).toEqual({ type: "error", message: ui.errors[0] });
+    });
+
+    it("lists what a force push removes from a branch behind its upstream, and names it before forcing", async () => {
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "one.txt", "their first");
+        commit(collaborator, "two.txt", "their second");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        const theirs = onServer("refs/heads/main");
+        const { panel, state } = await open({ force: true });
+        expect(state.commits).toEqual([]);
+        expect(state.removed.map((commit) => commit.subject)).toEqual([
+            "their second",
+            "their first",
+        ]);
+        expect(state.removedHasMore).toBe(false);
+
+        ui.answer = undefined;
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: true,
+        });
+        expect(ui.questions).toHaveLength(1);
+        expect(ui.questions[0]).toContain("Commits on origin/main that it removes:");
+        expect(ui.questions[0]).toContain("their second");
+        expect(ui.questions[0]).toContain("their first");
+        // Dismissed: the server keeps its commits.
+        expect(onServer("refs/heads/main")).toBe(theirs);
+        expect(panel.messages.at(-1)).toEqual({ type: "pushing", pushing: false });
     });
 
     it("pushes nothing when the force confirmation is dismissed", async () => {
