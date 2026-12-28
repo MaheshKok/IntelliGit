@@ -296,68 +296,70 @@ describe("Delete Branch's Deleted offer", () => {
 
     // #643: a follow-up's turn ends when it asks for the views' refresh, as a click's own does, so
     // the refresh must be the one the click was given, which ends that turn.
-    it.each(["Restore", "Delete Tracked Branch"])(
-        "lets a later click start while %s's refresh is still running",
-        async (choice) => {
-            const queue = new RepositoryMutationCoordinator();
-            let endTurn: () => void = () => undefined;
-            // As activation queues work: the turn ends when the work settles or asks for a refresh.
-            const inClickOrder = (run: () => Promise<void>) =>
-                queue.run(
-                    "repo",
-                    () =>
-                        new Promise<void>((end) => {
-                            endTurn = () => end();
-                            void run().then(endTurn, endTurn);
-                        }),
-                );
-            let views = Promise.resolve();
-            const refresh = async () => {
-                endTurn();
-                await views;
-            };
-            // Before #643's fix the follow-ups ran the full refresh command instead.
-            mocks.executeCommand.mockImplementation(() => views);
-            let pick!: (choice: string) => void;
-            mocks.showInformationMessage.mockReturnValue(
-                new Promise((resolve) => {
-                    pick = resolve;
-                }),
+    it.each(
+        Object.keys(DELETE_PAYLOADS).flatMap((id) =>
+            ["Restore", "Delete Tracked Branch"].map((choice) => [id, choice]),
+        ),
+    )("%s: lets a later click start while %s's refresh is still running", async (id, choice) => {
+        const queue = new RepositoryMutationCoordinator();
+        let endTurn: () => void = () => undefined;
+        // As activation queues work: the turn ends when the work settles or asks for a refresh.
+        const inClickOrder = (run: () => Promise<void>) =>
+            queue.run(
+                "repo",
+                () =>
+                    new Promise<void>((end) => {
+                        endTurn = () => end();
+                        void run().then(endTurn, endTurn);
+                    }),
             );
-            const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
-            const branches = [TOPIC, { ...TOPIC, name: "origin/topic", isRemote: true }];
-            const { settled, run } = startHandler("intelligit.deleteBranch", {
-                payload: { branch: tracked },
-                inClickOrder,
-                branches,
-                refresh,
-            });
-            await settled;
-            let openViews!: () => void;
-            views = new Promise((resolve) => {
-                openViews = resolve;
-            });
-            const changed = () =>
-                run.mock.calls.some(([args]) =>
-                    choice === "Restore"
-                        ? args[0] === "branch" && args[1] === "topic"
-                        : args[0] === "push" && args.includes("--delete"),
-                );
+        let views = Promise.resolve();
+        let refreshes = 0;
+        const refresh = async () => {
+            refreshes++;
+            endTurn();
+            await views;
+        };
+        // Before #643's fix the follow-ups ran the full refresh command instead.
+        mocks.executeCommand.mockImplementation(() => views);
+        let pick!: (choice: string) => void;
+        mocks.showInformationMessage.mockReturnValue(
+            new Promise((resolve) => {
+                pick = resolve;
+            }),
+        );
+        const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+        const branches = [TOPIC, { ...TOPIC, name: "origin/topic", isRemote: true }];
+        const payload =
+            id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+        const { settled, run } = startHandler(id, { payload, inClickOrder, branches, refresh });
+        await settled;
+        const refreshesBefore = refreshes;
+        let openViews!: () => void;
+        views = new Promise((resolve) => {
+            openViews = resolve;
+        });
+        const changed = () =>
+            run.mock.calls.some(([args]) =>
+                choice === "Restore"
+                    ? args[0] === "branch" && args[1] === "topic"
+                    : args[0] === "push" && args.includes("--delete"),
+            );
 
-            pick(choice);
-            await vi.waitFor(() => expect(changed(), "control: the follow-up ran").toBe(true));
-            await nextTimerTurn();
-            let laterStarted = false;
-            const laterClick = queue.run("repo", async () => {
-                laterStarted = true;
-            });
-            await nextTimerTurn();
+        pick(choice);
+        await vi.waitFor(() => expect(changed(), "control: the follow-up ran").toBe(true));
+        await nextTimerTurn();
+        let laterStarted = false;
+        const laterClick = queue.run("repo", async () => {
+            laterStarted = true;
+        });
+        await nextTimerTurn();
 
-            expect(laterStarted, `a later click must not wait for ${choice}'s refresh`).toBe(true);
-            openViews();
-            await laterClick;
-        },
-    );
+        expect(refreshes - refreshesBefore, `${choice} must ask the click's refresh`).toBe(1);
+        expect(laterStarted, `a later click must not wait for ${choice}'s refresh`).toBe(true);
+        openViews();
+        await laterClick;
+    });
 
     it.each(Object.keys(DELETE_PAYLOADS))(
         "%s's Delete Tracked Branch reads the server branch's tip when its turn comes",
