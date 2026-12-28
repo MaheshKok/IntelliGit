@@ -222,6 +222,22 @@ describe("appendIgnorePatterns", () => {
         expect(await readFile(crlf, "utf8")).toBe("/a\r\n/c\r\n");
     });
 
+    it("writes a rule once when two appends to the same file overlap", async () => {
+        const directory = await scratch();
+        const file = path.join(directory, ".gitignore");
+
+        const results = await Promise.all([
+            appendIgnorePatterns(file, ["/a"]),
+            appendIgnorePatterns(path.join(directory, ".", ".gitignore"), ["/a", "/b"]),
+        ]);
+
+        expect(results).toEqual([
+            { added: ["/a"], present: [] },
+            { added: ["/b"], present: ["/a"] },
+        ]);
+        expect(await readFile(file, "utf8")).toBe("/a\n/b\n");
+    });
+
     it("adds a rule again after a negation that overrides it", async () => {
         const directory = await scratch();
         const file = path.join(directory, ".gitignore");

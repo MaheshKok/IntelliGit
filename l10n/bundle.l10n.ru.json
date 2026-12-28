@@ -1103,6 +1103,7 @@
     "{path} is already ignored.": "{path} уже игнорируется.",
     "The selected paths are already ignored.": "Выбранные пути уже игнорируются.",
     "Save or revert {file} first; it has unsaved changes.": "Сначала сохраните или отмените изменения в {file}: в нём есть несохранённые изменения.",
+    "{path} is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.": "{path} по-прежнему не игнорируется: другое правило, например строка ! в более глубоком .gitignore, перекрывает новое.",
     "A repository root can't be ignored.": "Корень репозитория нельзя игнорировать.",
     "The requested repository is no longer available. Select it again and retry.": "Запрошенный репозиторий больше недоступен. Выберите его снова и повторите попытку.",
     "Add to .gitignore is only available for local files and folders.": "Добавление в .gitignore доступно только для локальных файлов и папок.",

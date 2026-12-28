@@ -1103,6 +1103,7 @@
     "{path} is already ignored.": "{path} 已被忽略。",
     "The selected paths are already ignored.": "所選路徑已被忽略。",
     "Save or revert {file} first; it has unsaved changes.": "{file} 有未儲存的變更，請先儲存或還原。",
+    "{path} is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.": "{path} 仍未被忽略：另一條忽略規則（例如更深層 .gitignore 中的 ! 行）覆寫了新規則。",
     "A repository root can't be ignored.": "無法忽略儲存庫根目錄。",
     "The requested repository is no longer available. Select it again and retry.": "要求的儲存庫已無法使用。請重新選擇後再試一次。",
     "Add to .gitignore is only available for local files and folders.": "「新增至 .gitignore」僅適用於本機檔案和資料夾。",

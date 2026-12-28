@@ -28,8 +28,9 @@ export interface IgnoredFilesView {
     error?: string;
 }
 
-// Webview-wide, so replies meant for another repository's group never match.
-let requestSequence = 0;
+// Webview-wide, so replies meant for another repository's group never match. It starts from the
+// clock, so a reply to the document this one replaced cannot carry one of its numbers.
+let requestSequence = Date.now() * 1000;
 
 function isIgnoredFilesReply(value: unknown): value is IgnoredFilesReply {
     return (

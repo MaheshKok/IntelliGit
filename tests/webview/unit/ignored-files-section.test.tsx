@@ -276,6 +276,16 @@ describe("Ignored Files group", () => {
         expect(posted("cancelIgnoredFiles")).toHaveLength(2);
     });
 
+    it("cancels a pending listing when the section unmounts", () => {
+        mounted = mount(section());
+        act(() => header().click());
+        unmount(mounted.root, mounted.container);
+        mounted = undefined;
+        expect(posted("cancelIgnoredFiles")).toEqual([
+            { type: "cancelIgnoredFiles", repositoryRoot: root },
+        ]);
+    });
+
     it("ignores replies to other requests and other repositories", () => {
         mounted = mount(section());
         act(() => header().click());

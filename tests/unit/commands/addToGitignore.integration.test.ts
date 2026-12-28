@@ -377,6 +377,32 @@ describe("Add to .gitignore through links", () => {
         },
     );
 
+    it.skipIf(!posix)(
+        "refuses an unsaved ignore file not on disk yet, opened through a linked folder",
+        async () => {
+            const root = await repository();
+            await touch(root, "y.txt");
+            const linkParent = await realpath(
+                await mkdtemp(path.join(tmpdir(), "intelligit-link-")),
+            );
+            directories.push(linkParent);
+            const linked = path.join(linkParent, "project");
+            await symlink(root, linked);
+            const { value } = deps(root);
+            mocks.textDocuments = [
+                { isDirty: true, uri: new mocks.FileUri(path.join(linked, ".gitignore")) },
+            ];
+
+            pickLabel(".gitignore");
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "y.txt")), value);
+
+            expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain(
+                "Save or revert .gitignore",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
     it.skipIf(!posix)("never writes through a linked info/exclude or info folder", async () => {
         const root = await repository();
         await touch(root, "y.txt");
@@ -405,6 +431,26 @@ describe("Add to .gitignore through links", () => {
         );
         expect(await read(path.join(outside, "exclude"))).toBe("");
         expect(existsSync(path.join(outside, "info", "exclude"))).toBe(false);
+    });
+});
+
+describe("Add to .gitignore and the rules Git reads after it", () => {
+    it("says when a deeper .gitignore still keeps the path in", async () => {
+        const root = await repository();
+        await touch(root, "pkg/file.txt");
+        await writeFile(path.join(root, "pkg", ".gitignore"), "!file.txt\n");
+        const { value } = deps(root);
+
+        pickLabel(".gitignore");
+        await addToGitignoreFromContext(
+            new mocks.FileUri(path.join(root, "pkg", "file.txt")),
+            value,
+        );
+
+        expect(await read(path.join(root, ".gitignore"))).toBe("/pkg/file.txt\n");
+        expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+            "pkg/file.txt is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.",
+        );
     });
 });
 

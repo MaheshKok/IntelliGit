@@ -1103,6 +1103,7 @@
     "{path} is already ignored.": "{path} wird bereits ignoriert.",
     "The selected paths are already ignored.": "Die ausgewählten Pfade werden bereits ignoriert.",
     "Save or revert {file} first; it has unsaved changes.": "Speichern oder verwerfen Sie zuerst die Änderungen an {file}; die Datei hat ungespeicherte Änderungen.",
+    "{path} is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.": "{path} wird weiterhin nicht ignoriert: Eine andere Ignorierregel, etwa eine !-Zeile in einer tieferen .gitignore, hebt die neue auf.",
     "A repository root can't be ignored.": "Ein Repository-Stammverzeichnis kann nicht ignoriert werden.",
     "The requested repository is no longer available. Select it again and retry.": "Das angeforderte Repository ist nicht mehr verfügbar. Wählen Sie es erneut aus und versuchen Sie es noch einmal.",
     "Add to .gitignore is only available for local files and folders.": "Zu .gitignore hinzufügen ist nur für lokale Dateien und Ordner verfügbar.",

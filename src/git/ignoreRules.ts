@@ -126,7 +126,30 @@ export interface AppendedIgnorePatterns {
  * CRLF lines. A pattern counts as present when a line after the file's last `!` line equals it
  * exactly: a negation can re-include what an earlier line ignored, so the rule is added again.
  */
-export async function appendIgnorePatterns(
+export function appendIgnorePatterns(
+    filePath: string,
+    patterns: readonly string[],
+): Promise<AppendedIgnorePatterns> {
+    // One append at a time per file, so two overlapping requests never both add the same rule.
+    const key = path.resolve(filePath);
+    const previous = pendingAppends.get(key) ?? Promise.resolve();
+    // A failed earlier append was reported to its own caller; this one still runs.
+    const next = previous.then(
+        () => appendNow(filePath, patterns),
+        () => appendNow(filePath, patterns),
+    );
+    pendingAppends.set(key, next);
+    const settle = () => {
+        if (pendingAppends.get(key) === next) pendingAppends.delete(key);
+    };
+    next.then(settle, settle);
+    return next;
+}
+
+/** The latest append per resolved ignore file, which the next one waits for. */
+const pendingAppends = new Map<string, Promise<AppendedIgnorePatterns>>();
+
+async function appendNow(
     filePath: string,
     patterns: readonly string[],
 ): Promise<AppendedIgnorePatterns> {

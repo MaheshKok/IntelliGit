@@ -174,10 +174,16 @@ async function assertWritableTarget(repoRoot: string, target: IgnoreTarget): Pro
         throw notWritable();
 }
 
-/** The real path of a file, or its normalized path while it does not exist. */
+/** The real path of a file, or of its folder joined with its name while the file does not exist. */
 async function realOrNormalPath(filePath: string): Promise<string> {
     try {
         return await realpath(filePath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    // Not on disk (yet), but its folder may still be reached through a link.
+    try {
+        return path.join(await realpath(path.dirname(filePath)), path.basename(filePath));
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return path.normalize(filePath);
         throw error;
@@ -306,6 +312,21 @@ async function addPathsToGitignore(
     );
     reportAppended(target, added, present);
     if (added.length > 0) await refresh();
+    // Git decides: a rule in a file it reads later, such as a deeper .gitignore with a negation,
+    // can still keep an untracked path in.
+    const untracked = pending
+        .map((selection) => selection.path)
+        .filter((selected) => !tracked.includes(selected));
+    const ignoredNow = new Set(await gitOps.findIgnoredPaths(untracked));
+    const overridden = untracked.find((selected) => !ignoredNow.has(selected));
+    if (overridden !== undefined) {
+        void vscode.window.showWarningMessage(
+            vscode.l10n.t(
+                "{path} is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.",
+                { path: overridden },
+            ),
+        );
+    }
 }
 
 function readStringArray(value: unknown): string[] | undefined {
