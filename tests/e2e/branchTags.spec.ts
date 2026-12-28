@@ -129,7 +129,9 @@ test("the Tags section lists tags, filters the log by one, and pushes, deletes a
             .getByRole("button", { name: "Delete on Server", exact: true })
             .click();
         await expect(dialog).toContainText(`Delete tag ${ANNOTATED} on origin?`);
-        await expect(dialog).toContainText(`git push origin --delete refs/tags/${ANNOTATED}`);
+        await expect(dialog).toContainText(
+            `IntelliGit deletes refs/tags/${ANNOTATED} on origin only while it still points at`,
+        );
         await dialog.getByRole("button", { name: "Delete on Server", exact: true }).click();
         await expect.poll(() => onOrigin(`refs/tags/${ANNOTATED}`)).toBe("");
 

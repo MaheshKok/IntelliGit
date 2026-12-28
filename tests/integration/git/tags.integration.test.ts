@@ -296,11 +296,23 @@ describe("tag actions, with real Git and a bare origin", () => {
         await run("deleteTag", "v1.0");
 
         expect(ui.questions[1]).toBe(
-            "Delete tag v1.0 on origin?\nIntelliGit runs git push origin --delete refs/tags/v1.0. Local tags are not changed.",
+            `Delete tag v1.0 on origin?\nIntelliGit deletes refs/tags/v1.0 on origin only while it still points at ${first.slice(0, 8)}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.`,
         );
         expect(refIn(mine, "refs/tags/v1.0")).toBe("");
         expect(refIn(origin, "refs/tags/v1.0")).toBe("");
         expect(ui.infos).toEqual(["Deleted tag v1.0 on origin."]);
+    });
+
+    it("keeps the server's tag when it points elsewhere than the user's, and shows Git's refusal", async () => {
+        // Someone moved the tag on the server since this clone fetched it.
+        git(mine, "push", "-q", "origin", `${second}:refs/tags/v1.0`);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(second);
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(/^Delete failed: .*stale info/s);
+        expect(ui.infos).toEqual([]);
     });
 
     it("offers no Delete on Server after a local delete in a repository without remotes", async () => {

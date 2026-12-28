@@ -234,7 +234,7 @@
     "Deleted tag {tag}": "{tag} 태그를 삭제했습니다",
     "Delete tag {tag} on which remote?": "어느 원격에서 {tag} 태그를 삭제하시겠습니까?",
     "Delete tag {tag} on {remote}?": "{remote}에서 {tag} 태그를 삭제하시겠습니까?",
-    "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.": "IntelliGit이 git push {remote} --delete {ref}을(를) 실행합니다. 로컬 태그는 변경되지 않습니다.",
+    "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit은 {remote}의 {ref}가 가지고 있는 태그 {object}를 아직 가리킬 때만 삭제하고, 그렇지 않으면 Git의 거부를 표시합니다. 로컬 태그는 변경되지 않습니다.",
     "Deleting tag {tag} on {remote}...": "{remote}에서 {tag} 태그를 삭제하는 중...",
     "Deleted tag {tag} on {remote}.": "{remote}에서 {tag} 태그를 삭제했습니다.",
     "This repository has no remotes.": "이 저장소에는 원격이 없습니다.",

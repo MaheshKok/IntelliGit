@@ -234,7 +234,7 @@
     "Deleted tag {tag}": "タグ {tag} を削除しました",
     "Delete tag {tag} on which remote?": "どのリモートでタグ {tag} を削除しますか？",
     "Delete tag {tag} on {remote}?": "{remote} のタグ {tag} を削除しますか？",
-    "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.": "IntelliGit は git push {remote} --delete {ref} を実行します。ローカルのタグは変更されません。",
+    "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit は {remote} の {ref} が手元のタグ {object} をまだ指している場合にのみ削除し、そうでなければ Git の拒否を表示します。ローカルのタグは変更されません。",
     "Deleting tag {tag} on {remote}...": "{remote} のタグ {tag} を削除しています...",
     "Deleted tag {tag} on {remote}.": "{remote} のタグ {tag} を削除しました。",
     "This repository has no remotes.": "このリポジトリにはリモートがありません。",

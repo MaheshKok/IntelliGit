@@ -439,7 +439,7 @@
     "Deleted tag {tag}": "Deleted tag {tag}",
     "Delete tag {tag} on which remote?": "Delete tag {tag} on which remote?",
     "Delete tag {tag} on {remote}?": "Delete tag {tag} on {remote}?",
-    "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.": "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.",
+    "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.",
     "Deleting tag {tag} on {remote}...": "Deleting tag {tag} on {remote}...",
     "Deleted tag {tag} on {remote}.": "Deleted tag {tag} on {remote}.",
     "This repository has no remotes.": "This repository has no remotes.",

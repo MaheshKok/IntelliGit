@@ -234,7 +234,7 @@
     "Deleted tag {tag}": "已删除标签 {tag}",
     "Delete tag {tag} on which remote?": "在哪个远程上删除标签 {tag}？",
     "Delete tag {tag} on {remote}?": "在 {remote} 上删除标签 {tag}？",
-    "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.": "IntelliGit 将运行 git push {remote} --delete {ref}。本地标签不受影响。",
+    "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit 仅在 {remote} 上的 {ref} 仍指向你手中的标签 {object} 时才删除它，否则显示 Git 的拒绝信息。本地标签不受影响。",
     "Deleting tag {tag} on {remote}...": "正在 {remote} 上删除标签 {tag}...",
     "Deleted tag {tag} on {remote}.": "已在 {remote} 上删除标签 {tag}。",
     "This repository has no remotes.": "此仓库没有远程。",

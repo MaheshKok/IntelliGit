@@ -61,7 +61,7 @@ export async function runTagAction(deps: TagCommandDeps, request: TagActionReque
         case "deleteTag":
             return deleteTag(deps, tag);
         case "deleteTagOnServer":
-            return deleteTagOnServer(deps, tag.name);
+            return deleteTagOnServer(deps, tag);
         default: {
             const exhaustive: never = request.action;
             return exhaustive;
@@ -230,14 +230,17 @@ async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<v
         }
         return;
     }
-    if (action === deleteOnServerLabel) await deleteTagOnServer(deps, tag.name);
+    if (action === deleteOnServerLabel) await deleteTagOnServer(deps, tag);
 }
 
 /**
- * Deletes the tag on the remote the user picks, after a question that names the remote, the tag
- * and the exact Git command. Local tags are not changed.
+ * Deletes the tag on the remote the user picks, after a question that names the remote and the
+ * tag. The delete is leased on the object the user's tag holds (or held, after a local delete), so
+ * a server tag that someone moved, or that was another tag of the same name all along, is kept
+ * and Git's refusal is shown. Local tags are not changed.
  */
-async function deleteTagOnServer(deps: TagCommandDeps, name: string): Promise<void> {
+async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    const name = tag.name;
     const remote = await pickRemote(
         deps,
         vscode.l10n.t("Delete tag {tag} on which remote?", { tag: name }),
@@ -250,8 +253,8 @@ async function deleteTagOnServer(deps: TagCommandDeps, name: string): Promise<vo
         {
             modal: true,
             detail: vscode.l10n.t(
-                "IntelliGit runs git push {remote} --delete {ref}. Local tags are not changed.",
-                { remote, ref },
+                "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.",
+                { ref, remote, object: tag.objectHash.slice(0, 8) },
             ),
         },
         deleteLabel,
@@ -260,7 +263,13 @@ async function deleteTagOnServer(deps: TagCommandDeps, name: string): Promise<vo
     try {
         await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
-            () => deps.executor.run(["push", remote, "--delete", ref]),
+            () =>
+                deps.executor.run([
+                    "push",
+                    `--force-with-lease=${ref}:${tag.objectHash}`,
+                    remote,
+                    `:${ref}`,
+                ]),
         );
         showTimedInformationMessage(
             vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
