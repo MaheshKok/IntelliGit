@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { detach } from "./detach";
 
 const PREFIX = "IntelliGit";
 
@@ -21,12 +22,12 @@ export function withoutLinkBrackets(text: string): string {
 
 /** Shows a non-blocking information notification with the IntelliGit product prefix. */
 export function showTimedInformationMessage(message: string): void {
-    void vscode.window.showInformationMessage(withPrefix(message));
+    detach(vscode.window.showInformationMessage(withPrefix(message)));
 }
 
 /** Shows a non-blocking warning notification with the IntelliGit product prefix. */
 export function showTimedWarningMessage(message: string): void {
-    void vscode.window.showWarningMessage(withPrefix(stripCodiconPrefix(message)));
+    detach(vscode.window.showWarningMessage(withPrefix(stripCodiconPrefix(message))));
 }
 
 /**

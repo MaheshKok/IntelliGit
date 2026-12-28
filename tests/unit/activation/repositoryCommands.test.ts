@@ -1,3 +1,4 @@
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../src/services/updateStrategy", () => ({
@@ -845,6 +846,9 @@ describe("registerRepositoryCommands", () => {
         let active = "/repo";
         deps.getRepoRoot = () => active;
         vi.mocked(gitOps.deriveFor).mockReturnValue(scoped);
+        vi.mocked(scoped.getBranches).mockResolvedValue([
+            { name: "main", isCurrent: true, isRemote: false },
+        ] as never);
         scoped.getActiveOperation = vi.fn(async () => {
             active = "/other";
             return "none";
@@ -1386,7 +1390,8 @@ describe("registerRepositoryCommands", () => {
             gitOps.getActiveOperation = vi.fn(async () => "rebase");
             registerRepositoryCommands(makeDeps(gitOps));
 
-            const item = { branch: { name: "feature/available" } };
+            const item = { branch: { name: "feature/available", isRemote: false } };
+            vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
             await mocks.commands.get(commandId)?.(item);
 
             expect(mocks.branchHandlers.get(commandId)).toHaveBeenCalledWith(item);
@@ -1399,7 +1404,8 @@ describe("registerRepositoryCommands", () => {
         gitOps.getActiveOperation = vi.fn(async () => "none");
         registerRepositoryCommands(makeDeps(gitOps));
 
-        const item = { branch: { name: "feature/clear" } };
+        const item = { branch: { name: "feature/clear", isRemote: false } };
+        vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get(commandId)?.(item);
 
         expect(mocks.branchHandlers.get(commandId)).toHaveBeenCalledWith(item);
@@ -1579,10 +1585,322 @@ describe("registerRepositoryCommands", () => {
         gitOps.getActiveOperation = vi.fn(async () => "none");
         registerRepositoryCommands(makeDeps(gitOps));
 
-        const item = { branch: { name: "feature/payload" } };
+        const item = { branch: { name: "feature/payload", isRemote: false } };
+        vi.mocked(gitOps.getBranches).mockResolvedValue([item.branch] as never);
         await mocks.commands.get("intelligit.checkout")?.(item);
 
         expect(mocks.branchHandlers.get("intelligit.checkout")).toHaveBeenCalledWith(item);
+    });
+
+    // #548: a branch command looks Git up before its mutation queues, so a slow look-up for the
+    // first click let the second click's checkout run first and the first one run last.
+    describe("click order per repository (#548)", () => {
+        const repoA = path.resolve("repo-a");
+        const repoB = path.resolve("repo-b");
+        const branches = [
+            { name: "main", isCurrent: true, isRemote: false },
+            { name: "a", isCurrent: false, isRemote: false },
+            { name: "b", isCurrent: false, isRemote: false },
+            { name: "p", isCurrent: false, isRemote: false },
+        ];
+        type Wait = () => Promise<void>;
+        type Waits = Record<string, Wait[]>;
+        const gate = () => {
+            let open!: () => void;
+            const promise = new Promise<void>((resolve) => {
+                open = resolve;
+            });
+            return { wait: () => promise, open };
+        };
+        // Every chain a fast click runs is microtasks only, so one timer turn lets it finish.
+        const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+        /** The n-th branch look-up or operation probe of each root waits on that root's n-th wait. */
+        const setUp = (options: {
+            lookups?: Waits;
+            fences?: Waits;
+            handlers?: Waits;
+            /** The repository's current branch, as Git reports it when a click's turn comes. */
+            activeBranch?: () => string;
+        }) => {
+            const gitOps = makeGitOps();
+            const deps = makeDeps(gitOps);
+            deps.isKnownRepositoryRoot = () => true;
+            const { activeBranch } = options;
+            const scopedByRoot = new Map<string, GitOps>();
+            vi.mocked(gitOps.deriveFor).mockImplementation((root: string) => {
+                const known = scopedByRoot.get(root);
+                if (known) return known;
+                const scoped = makeGitOps();
+                let lookup = 0;
+                let fence = 0;
+                scoped.getActiveOperation = vi.fn(async () => {
+                    await options.fences?.[root]?.[fence++]?.();
+                    return "none" as const;
+                });
+                scoped.getBranches = vi.fn(async () => {
+                    await options.lookups?.[root]?.[lookup++]?.();
+                    return activeBranch
+                        ? branches.map((branch) => ({
+                              ...branch,
+                              isCurrent: branch.name === activeBranch(),
+                          }))
+                        : branches;
+                }) as never;
+                scopedByRoot.set(root, scoped);
+                return scoped;
+            });
+            const started: string[] = [];
+            const finished: string[] = [];
+            /** The current branch each handler was given when it started, by `id:label`. */
+            const seenCurrent: Record<string, string | undefined> = {};
+            mocks.createBranchCommands.mockImplementation((factoryDeps: unknown) =>
+                BRANCH_COMMAND_IDS.map((id) => ({
+                    id,
+                    handler: vi.fn(
+                        async (item: {
+                            branch?: Branch & { seenHash?: string };
+                            branches?: Branch[];
+                        }) => {
+                            const branch = item.branch ?? item.branches?.[0];
+                            const label = [branch?.name, item.branch?.seenHash]
+                                .filter(Boolean)
+                                .join("#");
+                            started.push(label);
+                            seenCurrent[`${id}:${label}`] = (
+                                factoryDeps as { getCurrentBranchName: () => string | undefined }
+                            ).getCurrentBranchName();
+                            await options.handlers?.[label]?.[0]?.();
+                            finished.push(label);
+                        },
+                    ),
+                })),
+            );
+            registerRepositoryCommands(deps);
+            const checkout = (
+                branch: string,
+                scope: { repositoryRoot?: string },
+                seenHash?: string,
+            ) =>
+                mocks.commands.get("intelligit.checkout")?.({
+                    ...scope,
+                    branch: { name: branch, ...(seenHash ? { seenHash } : {}) },
+                }) as Promise<void>;
+            const push = (branch: string, scope: { repositoryRoot?: string }) =>
+                mocks.commands.get("intelligit.pushBranch")?.({
+                    ...scope,
+                    branch: { name: branch },
+                }) as Promise<void>;
+            const click = (id: string, branch: string, scope: { repositoryRoot?: string }) =>
+                mocks.commands.get(id)?.({
+                    ...scope,
+                    ...(id === "intelligit.deleteBranches"
+                        ? { branches: [{ name: branch }] }
+                        : { branch: { name: branch } }),
+                }) as Promise<void>;
+            return { checkout, push, click, started, finished, seenCurrent };
+        };
+        // makeDeps' active repository, passed to deriveFor exactly as getRepoRoot returns it.
+        const activeRoot = makeDeps(makeGitOps()).getRepoRoot();
+
+        it("gives a click that names no repository the current branch of when its turn comes", async () => {
+            let current = "a";
+            const fenceB = gate();
+            // Checkout B's handler stands for the checkout and the refresh that follows it.
+            const checkOutB = async () => {
+                current = "b";
+            };
+            const { checkout, click, seenCurrent } = setUp({
+                fences: { [activeRoot]: [fenceB.wait] },
+                activeBranch: () => current,
+                handlers: { b: [checkOutB] },
+            });
+
+            const clickB = checkout("b", {});
+            const updateA = click("intelligit.updateBranch", "a", {});
+            await settle();
+            fenceB.open();
+            await Promise.all([clickB, updateA]);
+
+            expect(
+                seenCurrent["intelligit.updateBranch:a"],
+                "Update A must see B checked out, so it updates A instead of pulling into B",
+            ).toBe("b");
+        });
+
+        it("lines up a click that names its repository with one that names none", async () => {
+            const lookupA = gate();
+            const { checkout, started } = setUp({ lookups: { [activeRoot]: [lookupA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: activeRoot });
+            const clickB = checkout("b", {});
+            await settle();
+            expect(started, "both clicks are in the same repository's queue").toEqual([]);
+            lookupA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started).toEqual(["a", "b"]);
+        });
+
+        it.each(BRANCH_COMMAND_IDS.filter((id) => id !== "intelligit.pushBranch"))(
+            "keeps a later Checkout behind an earlier %s whose look-up is slow",
+            async (id) => {
+                const lookupFirst = gate();
+                const { checkout, click, started } = setUp({
+                    lookups: { [repoA]: [lookupFirst.wait] },
+                });
+
+                const first = click(id, "a", { repositoryRoot: repoA });
+                const second = checkout("b", { repositoryRoot: repoA });
+                await settle();
+                lookupFirst.open();
+                await Promise.all([first, second]);
+
+                expect(started, `${id} must keep its place in the click order`).toEqual(["a", "b"]);
+            },
+        );
+
+        it.each([
+            ["after", ["b", "a"] as const],
+            ["before", ["a", "b"] as const],
+        ])("ends on B when A's branch look-up resolves %s B's", async (_when, openOrder) => {
+            const lookupA = gate();
+            const lookupB = gate();
+            const opens = { a: lookupA.open, b: lookupB.open };
+            const { checkout, started } = setUp({
+                lookups: { [repoA]: [lookupA.wait, lookupB.wait] },
+            });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            opens[openOrder[0]]();
+            await settle();
+            opens[openOrder[1]]();
+            await Promise.all([clickA, clickB]);
+
+            expect(started, "checkouts must run in click order").toEqual(["a", "b"]);
+        });
+
+        it("starts B's checkout only after A's checkout has finished", async () => {
+            const handlerA = gate();
+            const { checkout, started, finished } = setUp({ handlers: { a: [handlerA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must wait while A's checkout is still running").toEqual(["a"]);
+            handlerA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(finished).toEqual(["a", "b"]);
+        });
+
+        it("runs a double click on one branch twice, in click order", async () => {
+            const first = gate();
+            const second = gate();
+            const { checkout, started } = setUp({
+                lookups: { [repoA]: [first.wait, second.wait] },
+            });
+
+            const clickOne = checkout("a", { repositoryRoot: repoA }, "click-1");
+            const clickTwo = checkout("a", { repositoryRoot: repoA }, "click-2");
+            second.open();
+            await settle();
+            first.open();
+            await Promise.all([clickOne, clickTwo]);
+
+            expect(started, "neither click may be swallowed or reordered").toEqual([
+                "a#click-1",
+                "a#click-2",
+            ]);
+        });
+
+        it("keeps click order for a checkout that names no repository", async () => {
+            const fenceA = gate();
+            const fenceB = gate();
+            const { checkout, started } = setUp({
+                fences: { [activeRoot]: [fenceA.wait, fenceB.wait] },
+            });
+
+            const clickA = checkout("a", {});
+            const clickB = checkout("b", {});
+            fenceB.open();
+            await settle();
+            fenceA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started, "checkouts must run in click order").toEqual(["a", "b"]);
+        });
+
+        it("does not hold one repository's checkout behind another repository's slow look-up", async () => {
+            const lookupA = gate();
+            const { checkout, started } = setUp({ lookups: { [repoA]: [lookupA.wait] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoB });
+            await settle();
+            expect(started, "repository B must not wait for repository A").toEqual(["b"]);
+            lookupA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started).toEqual(["b", "a"]);
+        });
+
+        it("lets the next click run once A's question is cancelled", async () => {
+            const askA = async () => {
+                expect(await mocks.showInputBox(), "control: the question was cancelled").toBe(
+                    undefined,
+                );
+            };
+            const { checkout, finished } = setUp({ handlers: { a: [askA] } });
+
+            await Promise.all([
+                checkout("a", { repositoryRoot: repoA }),
+                checkout("b", { repositoryRoot: repoA }),
+            ]);
+
+            expect(mocks.showInputBox).toHaveBeenCalledTimes(1);
+            expect(finished, "a cancelled question must release the next click").toEqual([
+                "a",
+                "b",
+            ]);
+        });
+
+        it("does not hold a checkout behind a push that waits on a question", async () => {
+            const question = gate();
+            const { checkout, push, started, finished } = setUp({
+                handlers: { p: [question.wait] },
+            });
+
+            const pushing = push("p", { repositoryRoot: repoA });
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            await settle();
+            expect(finished, "Push is not ordered with branch clicks").toEqual(["a"]);
+            question.open();
+            await Promise.all([pushing, clickA]);
+
+            expect(started).toEqual(["p", "a"]);
+        });
+
+        it("still runs B and reports A's error when A's look-up fails", async () => {
+            const lookupA = gate();
+            const failingLookupA = () =>
+                lookupA.wait().then(() => {
+                    throw new Error("A look-up failed");
+                });
+            const { checkout, started } = setUp({ lookups: { [repoA]: [failingLookupA] } });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const rejectedA = expect(clickA).rejects.toThrow("A look-up failed");
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            lookupA.open();
+            await rejectedA;
+            await settle();
+
+            expect(started, "A's failure must not swallow B").toEqual(["b"]);
+            await clickB;
+        });
     });
 
     it("publishes the current branch even when the working tree is dirty", async () => {
@@ -2222,27 +2540,29 @@ describe("findPayloadBranch", () => {
     });
     const local = branch("origin/feature", false);
     const remote = branch("origin/feature", true);
-    const branches = [local, remote];
-    const byName = new Map(branches.map((entry) => [entry.name, entry]));
 
     it("matches name and kind when the payload names its kind", () => {
-        expect(
-            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: false }),
-        ).toBe(local);
-        expect(
-            findPayloadBranch(branches, byName, { name: "origin/feature", isRemote: true }),
-        ).toBe(remote);
-        expect(
-            findPayloadBranch(branches, byName, { name: "gone", isRemote: true }),
-        ).toBeUndefined();
+        const branches = [local, remote];
+        expect(findPayloadBranch(branches, { name: "origin/feature", isRemote: false })).toBe(
+            local,
+        );
+        expect(findPayloadBranch(branches, { name: "origin/feature", isRemote: true })).toBe(
+            remote,
+        );
+        expect(findPayloadBranch(branches, { name: "gone", isRemote: true })).toBeUndefined();
     });
 
-    it("keeps the name-only lookup for bare names", () => {
-        expect(findPayloadBranch(branches, byName, "origin/feature")).toBe(
-            byName.get("origin/feature"),
-        );
-        expect(findPayloadBranch(branches, byName, { name: "origin/feature" })).toBe(
-            byName.get("origin/feature"),
-        );
+    // #548: a name-only lookup took the last row of that name, so Delete removed the server branch.
+    it.each([
+        ["listed first", [local, remote]],
+        ["listed last", [remote, local]],
+    ])("takes a bare name for the local branch, the remote one %s", (_order, branches) => {
+        expect(findPayloadBranch(branches, "origin/feature")).toBe(local);
+        expect(findPayloadBranch(branches, { name: "origin/feature" })).toBe(local);
+    });
+
+    it("never takes a bare name for a remote branch when no local one matches", () => {
+        expect(findPayloadBranch([remote], "origin/feature")).toBeUndefined();
+        expect(findPayloadBranch([remote], { name: "origin/feature" })).toBeUndefined();
     });
 });
