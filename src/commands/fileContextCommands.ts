@@ -193,16 +193,19 @@ export async function branchesFileFromContext(
         const scopedExecutor = executor.deriveFor(repoRoot);
         const worktreeService = new WorktreeService(scopedExecutor, () => repoRoot);
         try {
-            let worktreesAvailable = true;
-            try {
-                await worktreeService.refresh();
-            } catch {
-                worktreesAvailable = false;
-            }
-            const rawBranches = await scopedGitOps.getBranches();
-            const branches = worktreesAvailable
-                ? worktreeService.decorateBranches(rawBranches)
-                : rawBranches;
+            const readBranches = async () => {
+                let worktreesAvailable = true;
+                try {
+                    await worktreeService.refresh();
+                } catch {
+                    worktreesAvailable = false;
+                }
+                const rawBranches = await scopedGitOps.getBranches();
+                return worktreesAvailable
+                    ? worktreeService.decorateBranches(rawBranches)
+                    : rawBranches;
+            };
+            const branches = await readBranches();
             if (branches.length === 0) {
                 await vscode.window.showInformationMessage(
                     vscode.l10n.t("No branches are available."),
@@ -226,7 +229,20 @@ export async function branchesFileFromContext(
             );
             if (!selected) return;
             if (await rejectWhenOperationInProgress(scopedGitOps)) return;
-            const result = await checkoutBranch(selected.branch, branches, scopedExecutor);
+            // The branches as Git lists them now: they may have changed while the picker was open.
+            const current = await readBranches();
+            const branch = current.find(
+                (candidate) =>
+                    candidate.name === selected.branch.name &&
+                    candidate.isRemote === selected.branch.isRemote,
+            );
+            if (!branch)
+                throw new Error(
+                    vscode.l10n.t(
+                        "The selected branch is no longer available. Refresh the repository and try again.",
+                    ),
+                );
+            const result = await checkoutBranch(branch, current, scopedExecutor);
             if (result.kind === "openWorktree") {
                 const target = await vscode.window.showQuickPick(
                     [

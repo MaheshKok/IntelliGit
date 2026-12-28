@@ -83,6 +83,11 @@ vi.mock("../../../src/services/diffService", () => ({}));
 vi.mock("../../../src/utils/notifications", () => ({ showTimedInformationMessage: mocks.info }));
 
 import { branchesFileFromContext } from "../../../src/commands/fileContextCommands";
+import { fixturePath } from "../../helpers/fixturePaths";
+
+const actualGitHelpers = await vi.importActual<typeof import("../../../src/services/gitHelpers")>(
+    "../../../src/services/gitHelpers",
+);
 
 const scoped = {
     getBranches: mocks.branches,
@@ -128,7 +133,7 @@ describe("native Branches repository contract", () => {
             untrackedRemote: "origin/feature",
         });
         await branchesFileFromContext(
-            new mocks.Uri("/repo-b/selected.txt"),
+            new mocks.Uri(fixturePath("/repo-b/selected.txt")),
             gitOps,
             executor,
             refresh,
@@ -138,8 +143,62 @@ describe("native Branches repository contract", () => {
         );
     });
 
+    // #549: the picker can stay open while a terminal changes what the local branch tracks.
+    it.each([
+        [
+            "stops tracking",
+            "origin/feature",
+            undefined,
+            "Checked out feature. It does not track origin/feature, so it may hold other commits.",
+        ],
+        ["starts tracking", undefined, "origin/feature", "Checked out feature"],
+    ])(
+        "goes by the branches at the pick when the local branch %s the remote one while the picker is open (#549)",
+        async (_change, atOpen, atPick, told) => {
+            const rows = (upstream: string | undefined) => [
+                { name: "main", isCurrent: true, isRemote: false },
+                { name: "feature", isCurrent: false, isRemote: false, upstream },
+                { name: "origin/feature", isCurrent: false, isRemote: true },
+            ];
+            mocks.branches.mockResolvedValueOnce(rows(atOpen)).mockResolvedValueOnce(rows(atPick));
+            mocks.picker.mockImplementationOnce(async (items) => items[2]);
+            mocks.checkout.mockImplementation(actualGitHelpers.checkoutBranch);
+            await branchesFileFromContext(
+                new mocks.Uri(fixturePath("/repo-b/selected.txt")),
+                gitOps,
+                executor,
+                refresh,
+            );
+            expect(mocks.executor.run).toHaveBeenCalledExactlyOnceWith([
+                "checkout",
+                "feature",
+                "--",
+            ]);
+            expect(mocks.info).toHaveBeenCalledExactlyOnceWith(told);
+        },
+    );
+
+    it("checks out nothing and says why when the picked branch is gone at the pick", async () => {
+        mocks.branches
+            .mockResolvedValueOnce([
+                { name: "main", isCurrent: true, isRemote: false },
+                { name: "feature", isCurrent: false, isRemote: false },
+            ])
+            .mockResolvedValueOnce([{ name: "main", isCurrent: true, isRemote: false }]);
+        await branchesFileFromContext(
+            new mocks.Uri(fixturePath("/repo-b/selected.txt")),
+            gitOps,
+            executor,
+            refresh,
+        );
+        expect(mocks.checkout).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledExactlyOnceWith(
+            "Checkout failed: The selected branch is no longer available. Refresh the repository and try again.",
+        );
+    });
+
     it("keeps branch checkout available when only worktree discovery fails", async () => {
-        mocks.worktreesRefresh.mockRejectedValueOnce(new Error("worktree list unavailable"));
+        mocks.worktreesRefresh.mockRejectedValue(new Error("worktree list unavailable"));
         await branchesFileFromContext(
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
@@ -322,12 +381,12 @@ describe("native Branches repository contract", () => {
     });
 
     it("passes decorated local worktree metadata with a selected remote branch", async () => {
-        mocks.branches.mockResolvedValueOnce([
+        mocks.branches.mockResolvedValue([
             { name: "main", isCurrent: true, isRemote: false },
             { name: "linked", isCurrent: false, isRemote: false },
             { name: "origin/linked", isCurrent: false, isRemote: true },
         ]);
-        mocks.decorate.mockImplementationOnce((branches) =>
+        mocks.decorate.mockImplementation((branches) =>
             branches.map((branch) =>
                 branch.name === "linked"
                     ? { ...branch, isCheckedOutInWorktree: true, worktreePath: "/repo-b-linked" }
