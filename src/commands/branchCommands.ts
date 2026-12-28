@@ -441,7 +441,6 @@ async function deleteBranchRef(
 }
 
 type BranchDeleteConfirmation = {
-    isRemote: boolean;
     forceDelete: boolean;
     deleteAnywayLabel: string;
 };
@@ -516,7 +515,6 @@ async function confirmSingleBranchDelete(
     if (confirmed !== confirmLabel) return undefined;
 
     return {
-        isRemote,
         forceDelete: confirmLabel === deleteAnywayLabel,
         deleteAnywayLabel,
     };
