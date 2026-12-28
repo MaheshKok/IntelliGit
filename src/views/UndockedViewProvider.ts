@@ -1981,7 +1981,17 @@ export class UndockedViewProvider {
      * from 0 would repeat the newest commits below the old rows. The webview asks again after them.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore || this.offset === 0) return;
+        if (this.loadingMore || this.offset === 0) {
+            // Answered with no rows, or the webview would wait for it and never ask again.
+            this.postToWebview({
+                type: "loadCommits",
+                commits: [],
+                hasMore: false,
+                append: true,
+                unpushedHashes: [],
+            });
+            return;
+        }
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {

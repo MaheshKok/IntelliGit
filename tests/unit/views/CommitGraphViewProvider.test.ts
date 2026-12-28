@@ -1565,7 +1565,17 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         const pages = posted()
             .slice(before)
             .filter((message) => isRecord(message) && message.type === "loadCommits");
-        expect(pages).toEqual([expect.objectContaining({ append: false })]);
+        // A refused scroll may be answered with no rows; only the search's own first page has any.
+        expect(
+            pages.filter(
+                (page) =>
+                    isRecord(page) &&
+                    page.append &&
+                    Array.isArray(page.commits) &&
+                    page.commits.length > 0,
+            ),
+        ).toEqual([]);
+        expect(pages.at(-1)).toMatchObject({ append: false });
     }
 
     /** A Git log over the seeded repository; `repoKey` names it, as the active repository does. */
@@ -2038,6 +2048,51 @@ describe("CommitGraphViewProvider log filters", () => {
 
     const loadErrors = (messages: readonly unknown[]) =>
         messages.filter((message) => isRecord(message) && message.type === "loadError");
+    const loadCommitsPosts = (messages: readonly unknown[]) =>
+        messages.filter((message) => isRecord(message) && message.type === "loadCommits");
+
+    it("answers a scroll in the IntelliGit tab that comes before any first page", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        try {
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(getLog).not.toHaveBeenCalled();
+            expect(loadCommitsPosts(posted()), "the scroll is answered").toEqual([
+                {
+                    type: "loadCommits",
+                    commits: [],
+                    hasMore: false,
+                    append: true,
+                    unpushedHashes: [],
+                },
+            ]);
+
+            await panel.receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            const loaded = posted().length;
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(loadCommitsPosts(posted().slice(loaded))).toEqual([
+                expect.objectContaining({ type: "loadCommits", append: true }),
+            ]);
+        } finally {
+            getLog.mockRestore();
+            provider.dispose();
+        }
+    });
 
     it("names the page a failed read was for, in the bottom log", async () => {
         const root = { current: workspace.root };
@@ -2122,6 +2177,13 @@ describe("CommitGraphViewProvider log filters", () => {
             provider.resetFilters();
             root.current = workspace.root;
             provider.resetFilters();
+            // A's branch read fails, so no first page follows (repositoryMode.ts).
+            const failed = posted.length;
+            provider.clearCommitsOfOtherRepository();
+            // The rows listed with the old filters go, which also ends the wait for more of them.
+            expect(loadCommitsPosts(posted.slice(failed)), "stale rows kept").toEqual([
+                expect.objectContaining({ commits: [], hasMore: false, append: false }),
+            ]);
             const getLog = vi.spyOn(gitOps, "getLog");
             const before = posted.length;
             await receiveMessage({ type: "loadMore" });
@@ -2129,11 +2191,17 @@ describe("CommitGraphViewProvider log filters", () => {
                 getLog,
                 "a page read without the filters it was listed with",
             ).not.toHaveBeenCalled();
-            expect(
-                posted
-                    .slice(before)
-                    .some((message) => isRecord(message) && message.type === "loadCommits"),
-            ).toBe(false);
+            expect(loadCommitsPosts(posted.slice(before))).toEqual([]);
+
+            // The next first page lets paging go on.
+            // Two switches: the host's epoch is 2.
+            await receiveMessage({ type: "setLogFilters", filters: none, epoch: 2 });
+            const reloaded = posted.length;
+            await receiveMessage({ type: "loadMore" });
+            expect(getLog).toHaveBeenCalled();
+            expect(loadCommitsPosts(posted.slice(reloaded))).toEqual([
+                expect.objectContaining({ type: "loadCommits", append: true }),
+            ]);
         } finally {
             provider.dispose();
         }

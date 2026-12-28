@@ -181,8 +181,12 @@ export class CommitLogFilterController {
         this.post();
     }
 
-    /** Clears the filters and everything read for them, for a repository switch. */
-    reset(): void {
+    /**
+     * Clears the filters and everything read for them, for a repository switch. Returns whether a
+     * filter was set, so the rows listed with it are no longer a page of the log.
+     */
+    reset(): boolean {
+        const hadFilters = hasLogFilters(this.filters);
         this.generation += 1;
         this.stopReads();
         this.mePatterns = undefined;
@@ -190,6 +194,7 @@ export class CommitLogFilterController {
         this.filters = EMPTY_LOG_FILTERS;
         // Posted even with no filter set: the new epoch refuses requests chosen before the switch.
         this.post();
+        return hadFilters;
     }
 
     private post(): void {

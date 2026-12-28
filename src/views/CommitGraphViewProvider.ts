@@ -890,12 +890,15 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     resetFilters(): void {
         this.requestSeq += 1;
-        // No more rows until a first page is read with the filters that hold now (A -> B -> A).
-        this.offset = 0;
         this.currentBranch = null;
         this.filterText = "";
         this.compare.reset();
-        this.logFilters.reset();
+        if (this.logFilters.reset()) {
+            // Rows listed with the cleared filters are no page of this log (A -> B -> A): none are
+            // added to them, and a failed read of the repository empties them.
+            this.offset = 0;
+            this.pageRepoKey = undefined;
+        }
         this.commitChecks.clearProviderResolution();
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
