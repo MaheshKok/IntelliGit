@@ -13,6 +13,7 @@ initReactDomTestEnvironment();
 
 interface ListProps {
     commits?: { hash: string }[];
+    unpushedHashes?: Set<string>;
     onLoadMore?: () => void;
     logFiltersEpoch?: number;
     logFiltersDisabled?: boolean;
@@ -155,5 +156,46 @@ describe("IntelliGit tab log filters", () => {
         act(() => list.props!.onLoadMore!());
         send({ type: "loadError", message: "boom", append: false });
         expect(shown(), "rows listed without the filter that is set").toEqual([]);
+    });
+
+    it("keep the unpushed marks when a scroll is answered with no rows", async () => {
+        await mountUndocked();
+        send({ type: "repositories", repositories, selectedRepositoryRoot: "/repo-a" });
+        send({ type: "logFilters", filters: none, epoch: 0 });
+        send({
+            type: "loadCommits",
+            append: false,
+            hasMore: true,
+            commits: [row("c1"), row("c2")],
+            unpushedHashes: ["c1"],
+        });
+        act(() => list.props!.onLoadMore!());
+        // UndockedViewProvider.loadMore answers a scroll it cannot page yet with no rows.
+        send({
+            type: "loadCommits",
+            append: true,
+            hasMore: false,
+            commits: [],
+            unpushedHashes: [],
+        });
+        expect(shown()).toEqual(["c1", "c2"]);
+        const unpushed = list.props?.unpushedHashes?.has("c1") ?? false;
+        expect(unpushed, "c1 is shown as pushed").toBe(true);
+        const { getCommitMenuItems } =
+            await import("../../../src/webviews/react/commit-list/commitMenu");
+        const undo = getCommitMenuItems(row("c1"), unpushed, true).find(
+            (item) => item.action === "undoCommit",
+        );
+        expect(undo?.disabled).toBe(false);
+
+        // A page with rows still says which are unpushed now.
+        send({
+            type: "loadCommits",
+            append: true,
+            hasMore: false,
+            commits: [row("c3")],
+            unpushedHashes: [],
+        });
+        expect(list.props?.unpushedHashes?.size).toBe(0);
     });
 });

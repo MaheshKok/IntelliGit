@@ -127,7 +127,11 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
                 commits: action.append ? [...state.commits, ...action.commits] : action.commits,
                 selectedHash: action.selectedHash,
                 hasMore: action.hasMore,
-                unpushedHashes: new Set(action.unpushedHashes ?? []),
+                // A page that adds no rows says nothing about the shown ones, such as which are unpushed.
+                unpushedHashes:
+                    action.append && action.commits.length === 0
+                        ? state.unpushedHashes
+                        : new Set(action.unpushedHashes ?? []),
             };
         case "setBranches":
             return {

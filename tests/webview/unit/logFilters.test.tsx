@@ -26,6 +26,8 @@ import {
 } from "../../../src/webviews/react/commit-list/logFilterModel";
 import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
+import deCatalog from "../../../src/webviews/i18n/de.json";
+import enCatalog from "../../../src/webviews/i18n/en.json";
 
 const vscode = vi.hoisted(() => ({ postMessage: vi.fn() }));
 vi.mock("../../../src/webviews/react/shared/vscodeApi", () => ({
@@ -366,6 +368,40 @@ describe("Date filter", () => {
         unmount(root, container);
     });
 
+    it("ends a range no earlier than 1 January 1970, in a zone ahead of UTC", () => {
+        const savedTimezone = process.env.TZ;
+        process.env.TZ = "Asia/Kolkata";
+        try {
+            const { container, root, onChange } = renderList();
+            openMenu(container, "date");
+            click(menuItem("Select…"));
+            const form = document.body.querySelector<HTMLElement>(
+                '[data-testid="commit-filter-date-form"]',
+            );
+            const [from, to] = [...(form?.querySelectorAll<HTMLInputElement>("input") ?? [])];
+            const apply = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+            expect([from?.min, to?.min]).toEqual(["1970-01-01", "1970-01-01"]);
+
+            // Its last millisecond is before 1970, which the host refuses.
+            expect(localDayEnd("1969-12-31")).toBeLessThan(0);
+            setInput(to!, "1969-12-31");
+            expect(apply?.disabled, "a range the host refuses").toBe(true);
+
+            setInput(to!, "1970-01-01");
+            expect(apply?.disabled).toBe(false);
+            act(() => {
+                form?.querySelector("form")?.requestSubmit();
+            });
+            expect(onChange).toHaveBeenLastCalledWith(
+                filters({ date: { kind: "range", until: localDayEnd("1970-01-01") } }),
+            );
+            unmount(root, container);
+        } finally {
+            if (savedTimezone === undefined) delete process.env.TZ;
+            else process.env.TZ = savedTimezone;
+        }
+    });
+
     it("fits its form in a short panel and scrolls inside it", () => {
         const fullHeight = window.innerHeight;
         Object.defineProperty(window, "innerHeight", { value: 180, configurable: true });
@@ -498,6 +534,39 @@ describe("log filter model", () => {
             me: false,
             authors,
         });
+    });
+
+    it("keeps an author named like the user's own word apart from it", () => {
+        const named = filters({ me: true, authors: ["Me"] });
+        expect(formatUserFilterInput(named)).toBe('me, "Me"');
+        expect(parseUserFilterInput(formatUserFilterInput(named))).toEqual({
+            me: true,
+            authors: ["Me"],
+        });
+        expect(parseUserFilterInput(' "me" ')).toEqual({ me: false, authors: ["me"] });
+        expect(parseUserFilterInput("ME")).toEqual({ me: true, authors: [] });
+
+        // German: "ich" stands for the user as well as "me".
+        Object.defineProperty(window, "intelligitI18n", {
+            configurable: true,
+            value: {
+                locale: "de",
+                fallbackLocale: "en",
+                catalog: deCatalog,
+                fallbackCatalog: enCatalog,
+            },
+        });
+        try {
+            const german = filters({ me: true, authors: ["Ich", "me"] });
+            expect(formatUserFilterInput(german)).toBe('ich, "Ich", "me"');
+            expect(parseUserFilterInput(formatUserFilterInput(german))).toEqual({
+                me: true,
+                authors: ["Ich", "me"],
+            });
+            expect(parseUserFilterInput("ich")).toEqual({ me: true, authors: [] });
+        } finally {
+            installWebviewI18n();
+        }
     });
 
     it("converts calendar days to and from instants in this time zone", () => {

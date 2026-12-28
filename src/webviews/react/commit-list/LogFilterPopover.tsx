@@ -186,6 +186,9 @@ export function UserFilterForm({
     );
 }
 
+/** The first day the host takes: it refuses instants before 1970. */
+const FIRST_DAY = "1970-01-01";
+
 function initialDay(date: LogDateFilter | null, end: "since" | "until"): string {
     if (date?.kind !== "range") return "";
     const instant = date[end];
@@ -209,7 +212,9 @@ export function DateFilterForm({
     const since = from ? localDayStart(from) : undefined;
     const until = to ? localDayEnd(to) : undefined;
     const reversed = since !== undefined && until !== undefined && since > until;
-    const canApply = (since !== undefined || until !== undefined) && !reversed;
+    // A first day is never before 1970 (localDayStart); a last day before it is refused.
+    const beforeFirstDay = until !== undefined && until < 0;
+    const canApply = (since !== undefined || until !== undefined) && !reversed && !beforeFirstDay;
     const submit = (event: React.FormEvent): void => {
         event.preventDefault();
         if (!canApply) return;
@@ -233,6 +238,7 @@ export function DateFilterForm({
                     <input
                         type="date"
                         value={from}
+                        min={FIRST_DAY}
                         max={to || undefined}
                         onChange={(event) => setFrom(event.target.value)}
                         style={LOG_FILTER_INPUT_STYLE}
@@ -243,7 +249,7 @@ export function DateFilterForm({
                     <input
                         type="date"
                         value={to}
-                        min={from || undefined}
+                        min={from > FIRST_DAY ? from : FIRST_DAY}
                         onChange={(event) => setTo(event.target.value)}
                         style={LOG_FILTER_INPUT_STYLE}
                     />

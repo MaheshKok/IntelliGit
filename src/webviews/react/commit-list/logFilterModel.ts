@@ -44,21 +44,29 @@ export function userFilterValues(filters: CommitLogFilters): string[] {
     return [...(filters.me ? [t("commit.filter.user.me")] : []), ...filters.authors];
 }
 
-/** A name with a comma or a quote is quoted, CSV style, so that reading it back keeps it whole. */
-function quoteUserEntry(value: string): string {
-    return /[",]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+/**
+ * An author with a comma or a quote, or one named like the user's own word, is quoted, CSV style,
+ * so that reading it back keeps it whole and an author.
+ */
+function quoteAuthorEntry(value: string): string {
+    return /[",]/.test(value) || isMeEntry(value.trim()) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 /** The User filter as its text field holds it: names or emails separated by commas. */
 export function formatUserFilterInput(filters: CommitLogFilters): string {
-    return userFilterValues(filters).map(quoteUserEntry).join(", ");
+    const me = filters.me ? [t("commit.filter.user.me")] : [];
+    return [...me, ...filters.authors.map(quoteAuthorEntry)].join(", ");
 }
 
-/** Splits the User filter's text at the commas outside double quotes, unquoting the entries. */
-function splitUserEntries(text: string): string[] {
-    const entries: string[] = [];
+/**
+ * Splits the User filter's text at the commas outside double quotes, unquoting the entries, and
+ * says which held quotes.
+ */
+function splitUserEntries(text: string): { value: string; quoted: boolean }[] {
+    const entries: { value: string; quoted: boolean }[] = [];
     let entry = "";
     let quoted = false;
+    let hadQuotes = false;
     for (let index = 0; index < text.length; index++) {
         const char = text[index];
         if (char === '"' && quoted && text[index + 1] === '"') {
@@ -66,30 +74,32 @@ function splitUserEntries(text: string): string[] {
             index++;
         } else if (char === '"') {
             quoted = !quoted;
+            hadQuotes = true;
         } else if (char === "," && !quoted) {
-            entries.push(entry);
+            entries.push({ value: entry, quoted: hadQuotes });
             entry = "";
+            hadQuotes = false;
         } else {
             entry += char;
         }
     }
-    entries.push(entry);
+    entries.push({ value: entry, quoted: hadQuotes });
     return entries;
 }
 
 /**
- * Reads the User filter's text field: comma-separated names or emails, where "me" (or this
- * locale's word for it) stands for the user and a name with a comma is in double quotes. Blank
- * entries and repeats are dropped.
+ * Reads the User filter's text field: comma-separated names or emails, where an unquoted "me" (or
+ * this locale's word for it) stands for the user and a name with a comma is in double quotes.
+ * Blank entries and repeats are dropped.
  */
 export function parseUserFilterInput(text: string): { authors: string[]; me: boolean } {
     const authors: string[] = [];
     let me = false;
     const seen = new Set<string>();
     for (const entry of splitUserEntries(text)) {
-        const value = entry.trim();
+        const value = entry.value.trim();
         if (!value) continue;
-        if (isMeEntry(value)) {
+        if (!entry.quoted && isMeEntry(value)) {
             me = true;
             continue;
         }
