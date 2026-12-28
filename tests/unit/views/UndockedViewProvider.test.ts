@@ -312,6 +312,9 @@ describe("UndockedViewProvider addressed mutations", () => {
                     .filter((sent) => sent.type === "logFilters")
                     .at(-1);
                 expect(held, "the switch posts its new epoch").toMatchObject({ epoch: 1 });
+                // The order undocked-log-filters.test.tsx replays into the webview.
+                const types = post.mock.calls.map(([sent]) => (sent as { type?: string }).type);
+                expect(types.indexOf("logFilters")).toBeLessThan(types.indexOf("repositories"));
                 post.mockClear();
                 await panel.receiveMessage({ ...message, epoch: 0 });
                 expect(post.mock.calls.map(([sent]) => sent)).toEqual([held]);

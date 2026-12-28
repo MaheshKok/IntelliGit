@@ -242,7 +242,7 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             return;
         case "logFilters":
             // New filters start a first page, which replaces a page still loading.
-            context.loadingMore.current = false;
+            if (data.reloads) context.loadingMore.current = false;
             context.graphDispatch({
                 type: "setLogFilters",
                 filters: data.filters,

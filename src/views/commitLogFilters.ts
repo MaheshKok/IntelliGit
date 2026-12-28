@@ -192,8 +192,13 @@ export class CommitLogFilterController {
         this.post();
     }
 
-    private post(): void {
-        this.host.post({ type: "logFilters", filters: this.filters, epoch: this.generation });
+    private post(reloads = false): void {
+        this.host.post({
+            type: "logFilters",
+            filters: this.filters,
+            epoch: this.generation,
+            ...(reloads && { reloads: true }),
+        });
     }
 
     /** Stops the running filtered reads, for a view that closes; the next first page reads anew. */
@@ -289,7 +294,7 @@ export class CommitLogFilterController {
         }
         this.filters = filters;
         this.host.invalidateDemand();
-        this.post();
+        this.post(true);
         await this.host.reload();
     }
 

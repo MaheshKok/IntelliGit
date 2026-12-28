@@ -890,6 +890,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     resetFilters(): void {
         this.requestSeq += 1;
+        // No more rows until a first page is read with the filters that hold now (A -> B -> A).
+        this.offset = 0;
         this.currentBranch = null;
         this.filterText = "";
         this.compare.reset();

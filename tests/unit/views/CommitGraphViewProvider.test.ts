@@ -1907,6 +1907,7 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
+                reloads: true,
             });
             const expected = gitLogHashes(["--all", "--", "conflict.txt"]);
             expect(expected.length).toBeGreaterThan(0);
@@ -2016,6 +2017,7 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
+                reloads: true,
             });
 
             // What repositoryMode.ts does on a switch, before B's first page arrives.
@@ -2031,6 +2033,35 @@ describe("CommitGraphViewProvider log filters", () => {
             // The refusals post what holds; the recording fails on any error toast.
             const held = { type: "logFilters", filters: none, epoch: 1 };
             expect(posted.slice(before)).toEqual([held, held]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("adds no unfiltered page to a filtered list after A -> B -> A", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(loadedCommitHashes(posted).length).toBeGreaterThan(0);
+            // Both switches happen before either repository's first page is read again.
+            root.current = "/B";
+            provider.resetFilters();
+            root.current = workspace.root;
+            provider.resetFilters();
+            const getLog = vi.spyOn(gitOps, "getLog");
+            const before = posted.length;
+            await receiveMessage({ type: "loadMore" });
+            expect(
+                getLog,
+                "a page read without the filters it was listed with",
+            ).not.toHaveBeenCalled();
+            expect(
+                posted
+                    .slice(before)
+                    .some((message) => isRecord(message) && message.type === "loadCommits"),
+            ).toBe(false);
         } finally {
             provider.dispose();
         }
@@ -2066,6 +2097,7 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
+                reloads: true,
             });
             expect(loadedCommitHashes(view.posted)).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),
@@ -2121,6 +2153,7 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
+                reloads: true,
             });
             expect(loadedCommitHashes(posted())).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),

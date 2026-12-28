@@ -168,9 +168,45 @@ describe("useCommitGraphMessages", () => {
             post({
                 type: "logFilters",
                 filters: { authors: [], me: false, date: null, paths: ["src"] },
+                epoch: 0,
+                reloads: true,
             });
             post({ type: "loadError", message: "boom" });
             expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: true });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("keeps more of the list on a failed read when the filter post reloads nothing", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        // A page of more rows is loading, as after a scroll while "me" was still being read.
+        const pagination = { current: true };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness
+                        dispatch={dispatch}
+                        postMessage={vi.fn()}
+                        selectedHash={null}
+                        pagination={pagination}
+                    />,
+                );
+            });
+            // "Me" could not be read: the host posts what still holds, and reads nothing new.
+            post({
+                type: "logFilters",
+                filters: { authors: [], me: false, date: null, paths: [] },
+                epoch: 0,
+            });
+            post({ type: "loadError", message: "boom" });
+            expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: false });
         } finally {
             await act(async () => {
                 root.unmount();

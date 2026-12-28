@@ -96,6 +96,11 @@ export type LogFiltersInbound =
            * one chosen before a switch is told apart.
            */
           epoch: number;
+          /**
+           * Set when a first page is read next with these filters, which replaces a page of more
+           * rows still loading. A refusal or a repost reads nothing.
+           */
+          reloads?: true;
       }
     | {
           /** The answer to `requestLogAuthors`. */

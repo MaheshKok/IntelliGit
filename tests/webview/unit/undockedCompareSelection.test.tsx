@@ -44,13 +44,19 @@ const COMPARE = {
     boundary: [],
 };
 
-function Harness({ graphDispatch }: { graphDispatch: (action: unknown) => void }): null {
+function Harness({
+    graphDispatch,
+    loadingMore = { current: false },
+}: {
+    graphDispatch: (action: unknown) => void;
+    loadingMore?: { current: boolean };
+}): null {
     useUnifiedMessages({
         graphDispatch,
         cpDispatch: vi.fn(),
         applyCommitPanelAction: vi.fn(),
         cpStateRef: { current: {} as never },
-        loadingMore: { current: false },
+        loadingMore,
         selectedHash: "bb22",
         selectedRepositoryRoot: "/repo",
         setRepositories: vi.fn(),
@@ -140,6 +146,33 @@ describe("undocked log filters", () => {
             });
             post({ type: "logFilters", filters });
             expect(graphDispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("keeps more of the list on a failed read when the post reloads nothing", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const graphDispatch = vi.fn();
+        // A page of more rows is loading, as after a scroll.
+        const loadingMore = { current: true };
+        const filters = { authors: [], me: false, date: null, paths: [] };
+        try {
+            await act(async () => {
+                root.render(<Harness graphDispatch={graphDispatch} loadingMore={loadingMore} />);
+            });
+            // The host refusing a request, or failing to read "me", re-posts what holds.
+            post({ type: "logFilters", filters, epoch: 0 });
+            post({ type: "loadError", message: "boom" });
+            expect(graphDispatch).toHaveBeenLastCalledWith({
+                type: "loadError",
+                clearCommits: false,
+            });
         } finally {
             await act(async () => {
                 root.unmount();

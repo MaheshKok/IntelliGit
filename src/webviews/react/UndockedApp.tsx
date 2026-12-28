@@ -115,7 +115,12 @@ const initialGraphState: GraphState = {
 function graphReducer(state: GraphState, action: GraphAction): GraphState {
     switch (action.type) {
         case "resetRepository":
-            return { ...initialGraphState, iconFonts: state.iconFonts };
+            // The epoch is the host view's, not the repository's: the host posts the new one first.
+            return {
+                ...initialGraphState,
+                iconFonts: state.iconFonts,
+                logFiltersEpoch: state.logFiltersEpoch,
+            };
         case "loadCommits":
             return {
                 ...state,
