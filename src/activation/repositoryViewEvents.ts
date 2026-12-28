@@ -26,12 +26,14 @@ import type {
     RebaseSubmissionEntry,
     RebaseSessionManifest,
 } from "../git/interactiveRebase/types";
+import { promptAndOpenWorktree } from "../commands/branchCommands";
 import { handleCommitContextAction } from "../commands/commitCommands";
 import { openCommitFileDiff } from "../services/diffService";
 import { RefreshService } from "../views/RefreshService";
 import { CommitGraphViewProvider } from "../views/CommitGraphViewProvider";
 import { CommitInfoViewProvider } from "../views/CommitInfoViewProvider";
 import { CommitPanelViewProvider } from "../views/CommitPanelViewProvider";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { runWithNotificationProgress } from "../utils/notifications";
 
@@ -279,12 +281,17 @@ export function registerRepositoryViewEvents(
         const worktree = getCurrentWorktrees().find((candidate) => candidate.path === worktreePath);
         if (!worktree) return;
         if (action === "open") {
-            void vscode.commands.executeCommand("intelligit.openWorktree", {
-                branch: {
-                    name: worktree.branch ?? worktree.path,
-                    worktreePath: worktree.path,
-                },
-            });
+            // A worktree row names its folder, which the host snapshot vouched for; a detached
+            // worktree has no branch, so it never goes through the branch-command dispatcher.
+            detach(
+                promptAndOpenWorktree(worktree.branch ?? worktree.path, worktree.path),
+                (error) =>
+                    vscode.window.showErrorMessage(
+                        vscode.l10n.t("Branch action failed: {message}", {
+                            message: getErrorMessage(error),
+                        }),
+                    ),
+            );
             return;
         }
         void vscode.commands.executeCommand(`intelligit.worktree.${action}`, {

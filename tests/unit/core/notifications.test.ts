@@ -80,4 +80,30 @@ describe("notifications", () => {
         );
         expect(vscodeMock.window.withProgress).not.toHaveBeenCalled();
     });
+
+    it.each([
+        ["showTimedInformationMessage", showTimedInformationMessage, "showInformationMessage"],
+        ["showTimedWarningMessage", showTimedWarningMessage, "showWarningMessage"],
+    ] as const)(
+        "%s logs a failed notification instead of leaving it unhandled",
+        async (_name, show, api) => {
+            vscodeMock.window[api].mockRejectedValueOnce(new Error("toast broke"));
+            const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            const unhandled: unknown[] = [];
+            const record = (reason: unknown) => unhandled.push(reason);
+            process.on("unhandledRejection", record);
+            try {
+                show("Committed successfully.");
+                await new Promise<void>((resolve) => setTimeout(resolve, 20));
+                expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+                expect(consoleError).toHaveBeenCalledWith(
+                    "[IntelliGit] A step that runs in the background failed:",
+                    expect.objectContaining({ message: "toast broke" }),
+                );
+            } finally {
+                process.off("unhandledRejection", record);
+                consoleError.mockRestore();
+            }
+        },
+    );
 });
