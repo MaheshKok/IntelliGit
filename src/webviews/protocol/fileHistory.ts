@@ -55,6 +55,8 @@ export type HistoryOutbound =
 export type HistoryInbound =
     | SyntaxThemeInbound
     | { type: "historyState"; state: FileHistoryState }
+    /** Only the scope of the shown history changed, such as a reselected range's notices. */
+    | { type: "historyScope"; scope: HistoryScope }
     | { type: "historyError"; message: string }
     /** A slow read started; it may be stopped with `historyCancel` when `cancellable`. */
     | { type: "historyLoading"; message: string; cancellable: boolean }

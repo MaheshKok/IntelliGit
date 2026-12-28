@@ -103,6 +103,12 @@ export function useFileHistory() {
                     sameHistory ? retained : first ? [first.hash] : [],
                     retained.length > 0 && local.current,
                 );
+            } else if (message.type === "historyScope") {
+                // The rows stay, and so do a running read's progress and the last error.
+                if (snapshot.current) {
+                    snapshot.current = { ...snapshot.current, scope: message.scope };
+                    setState(snapshot.current);
+                }
             } else if (message.type === "historyLoading") {
                 setProgress({ message: message.message, cancellable: message.cancellable });
             } else if (message.type === "historyError") {

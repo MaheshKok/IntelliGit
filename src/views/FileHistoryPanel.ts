@@ -152,6 +152,8 @@ export class FileHistoryPanel {
     private shownLimit = HISTORY_PAGE_SIZE;
     /** The history the webview shows, so a reselected range can update its notices alone. */
     private shownState: FileHistoryState | undefined;
+    /** The encoding the shown range patches were read in; undefined for UTF-8. */
+    private loadedEncoding: string | undefined;
     private generation = 0;
     private previewGeneration = 0;
     private closed = false;
@@ -227,22 +229,23 @@ export class FileHistoryPanel {
 
     /**
      * The same lines of a commit selected again can come with other local changes, so the notices
-     * of the newer selection replace the shown ones at once, whatever becomes of a reload. Only
-     * another encoding reads the history again, since its patches decode differently.
+     * of the newer selection replace the shown ones at once, without touching a running read.
+     * The history is read again only when its patches were not read in this encoding, also after
+     * such a read failed or was cancelled.
      */
     private async updateSelection(selection: SelectionHistoryRange): Promise<void> {
         if (this.options.kind !== "selection") return;
         const shown = this.options.selection;
-        const reload = shown.encoding !== selection.encoding;
-        if (!reload && JSON.stringify(shown.notices) === JSON.stringify(selection.notices)) return;
+        const reload =
+            selection.encoding !== shown.encoding || selection.encoding !== this.loadedEncoding;
+        const sameNotices = JSON.stringify(shown.notices) === JSON.stringify(selection.notices);
+        if (!reload && sameNotices) return;
         this.options = { ...this.options, selection };
-        if (this.shownState) {
+        if (this.shownState && !sameNotices) {
             const { startLine, endLine, notices } = selection;
-            this.shownState = {
-                ...this.shownState,
-                scope: { kind: "selection", startLine, endLine, notices },
-            };
-            await this.post({ type: "historyState", state: this.shownState });
+            const scope = { kind: "selection" as const, startLine, endLine, notices };
+            this.shownState = { ...this.shownState, scope };
+            await this.post({ type: "historyScope", scope });
         }
         if (reload) await this.refresh();
     }
@@ -385,6 +388,8 @@ export class FileHistoryPanel {
                 state.scope = { kind: "selection", startLine, endLine, notices };
             } else if (current.kind === "folder") state.scope = { kind: "folder" };
             this.shownState = state;
+            this.loadedEncoding =
+                options.kind === "selection" ? options.selection.encoding : undefined;
             await this.post({ type: "historyState", state });
             if (result.truncated) {
                 await this.post({

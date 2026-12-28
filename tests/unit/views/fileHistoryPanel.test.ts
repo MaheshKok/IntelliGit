@@ -23,7 +23,11 @@ vi.mock("vscode", () => ({
     l10n: { t: (value: string) => value },
     commands: { executeCommand: mocks.move },
     extensions: { all: [] },
-    workspace: { openTextDocument: mocks.openDocument },
+    workspace: {
+        openTextDocument: mocks.openDocument,
+        decode: async (bytes: Uint8Array, options: { encoding: string }) =>
+            Buffer.from(bytes).toString(options.encoding === "windows1252" ? "latin1" : "utf8"),
+    },
     window: {
         createWebviewPanel: () => {
             const state = {
@@ -515,26 +519,55 @@ describe("selection history window", () => {
     it("shows the notices of the same lines selected again without reading the history again", async () => {
         mocks.lineHistory.mockResolvedValue({
             entries: [entry],
-            hasMore: false,
+            hasMore: true,
             patches: new Map(),
             truncated: false,
         });
         const panel = await openLoaded(selectionOptions);
         const reads = mocks.lineHistory.mock.calls.length;
         await FileHistoryPanel.open(selectionOptions);
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads);
+
+        // Selected again while "Load more" still reads: the read and its progress go on.
+        let signal: AbortSignal | undefined;
+        let finish!: () => void;
+        mocks.lineHistory.mockImplementationOnce(
+            (_executor: unknown, request: { signal: AbortSignal }) =>
+                new Promise((resolve) => {
+                    signal = request.signal;
+                    finish = () =>
+                        resolve({
+                            entries: [entry],
+                            hasMore: false,
+                            patches: new Map(),
+                            truncated: false,
+                        });
+                }),
+        );
+        const more = panel.receive({ type: "historyMore" });
+        await vi.waitFor(() => expect(signal).toBeDefined());
+        const before = panel.messages.length;
         await FileHistoryPanel.open({
             ...selectionOptions,
             selection: { ...selectionOptions.selection, notices: [] },
         });
 
         expect(mocks.panels).toHaveLength(1);
-        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads);
+        expect(signal?.aborted).toBe(false);
+        expect(panel.messages.slice(before)).toEqual([
+            {
+                type: "historyScope",
+                scope: { kind: "selection", startLine: 3, endLine: 4, notices: [] },
+            },
+        ]);
+        finish();
+        await more;
         expect(panel.messages.filter((m: any) => m.type === "historyState").at(-1)).toMatchObject({
-            state: { entries: [entry], scope: { kind: "selection", notices: [] } },
+            state: { scope: { kind: "selection", notices: [] } },
         });
     });
 
-    it("keeps a reselected range's notices when the reload for its encoding fails", async () => {
+    it("reads a reselected range again in its encoding until such a read succeeds", async () => {
         mocks.lineHistory.mockResolvedValueOnce({
             entries: [entry],
             hasMore: false,
@@ -542,18 +575,34 @@ describe("selection history window", () => {
             truncated: false,
         });
         const panel = await openLoaded(selectionOptions);
-        mocks.lineHistory.mockRejectedValueOnce(new Error("fatal: gone"));
-        await FileHistoryPanel.open({
+        const encoded = {
             ...selectionOptions,
             selection: { ...selectionOptions.selection, notices: [], encoding: "windows1252" },
+        };
+        mocks.lineHistory.mockRejectedValueOnce(new Error("fatal: gone"));
+        await FileHistoryPanel.open(encoded);
+
+        const [, request] = mocks.lineHistory.mock.calls.at(-1) as [
+            unknown,
+            { decode?: (bytes: Uint8Array) => Promise<string> },
+        ];
+        await expect(request.decode?.(Buffer.from("caf\xe9", "latin1"))).resolves.toBe("café");
+        expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
+        expect(panel.messages.filter((m: any) => m.type === "historyScope").at(-1)).toMatchObject({
+            scope: { notices: [] },
         });
 
-        const [, request] = mocks.lineHistory.mock.calls.at(-1) as [unknown, { decode?: unknown }];
-        expect(request.decode).toEqual(expect.any(Function));
-        expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
-        expect(panel.messages.filter((m: any) => m.type === "historyState").at(-1)).toMatchObject({
-            state: { scope: { kind: "selection", notices: [] } },
+        const reads = mocks.lineHistory.mock.calls.length;
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map(),
+            truncated: false,
         });
+        await FileHistoryPanel.open(encoded);
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads + 1);
+        await FileHistoryPanel.open(encoded);
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads + 1);
     });
 
     it("keeps one window per selected range of a commit", async () => {

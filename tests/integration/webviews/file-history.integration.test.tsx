@@ -426,6 +426,18 @@ describe("selection and folder history in the shared window", () => {
         expect(selection().hashes).toEqual([selectionState.entries[0].hash]);
     });
 
+    it("updates the notices of the shown lines without ending a running read", () => {
+        message({ type: "historyState", state: { ...selectionState, hasMore: true } });
+        message({ type: "historyLoading", message: "Searching history…", cancellable: true });
+        message({
+            type: "historyScope",
+            scope: { kind: "selection", startLine: 3, endLine: 4, notices: ["Newer notice"] },
+        });
+        expect(document.querySelector('[role="note"]')?.textContent).toBe("Newer notice");
+        expect(document.querySelector(".file-history-progress button")?.textContent).toBe("Cancel");
+        expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+    });
+
     it("shows cancellable progress before the first page and while loading more", () => {
         message({ type: "historyLoading", message: "Searching history…", cancellable: true });
         expect(document.querySelector('[role="status"]')?.textContent).toContain(
