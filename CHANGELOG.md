@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.21] - 2026-12-28
+
+### Fixed
+
+- When you click Checkout on one branch and then quickly on another, you now always end up on the branch you clicked last. Branch actions in the same repository now run one at a time, in the order you clicked them, and no click is skipped. Other repositories are not held up. While an action is waiting for your answer in a dialog, a list or an input box, your later branch clicks in that repository wait for it too. Push is not held in this line, and neither the "Deleted" notice with its Restore button nor a Merge error message holds anything up. When you do pick Restore or Delete Tracked Branch in that notice, or Checkout Only after a failed fetch, it waits its turn behind the branch actions you clicked before it. A branch action that waits for its turn now reads the repository's branches from Git when it starts, so it sees the branch you are on then, not the one you were on when you clicked. This also applies to branch actions run from the Command Palette or a menu: if the branch is gone by then, you are told that the selected branch is no longer available, and if Git cannot list the repository's worktrees, the action stops instead of guessing (Merge into Current and Update carry on without that list). A branch name a click does not mark as remote means the local branch, even when a remote branch has the same name. When you pick Checkout Only, Restore or Delete Tracked Branch later, the repository is read again when it takes its turn, so Checkout Only opens a worktree made for that branch in the meantime, and a Restore that cannot read the repository says Restore failed. Open on a worktree row opens that worktree's folder directly, so a detached worktree opens again, and an undocked tab opens the worktree of the repository it shows. Delete Branches given branch names now sees which of them another worktree has checked out. After a delete by branch name, the notice offers only Restore: Delete Tracked Branch needs the commit you saw, and a name shows none. Update on the current branch, Checkout and Rebase, and Rebase and Push after a rejected push, change nothing if another branch was checked out in the meantime, and Checkout and Rebase rebases onto the branch its menu named; Rebase and Push also waits its turn.
+
 ## [0.44.20] - 2026-12-27
 
 ### Fixed
