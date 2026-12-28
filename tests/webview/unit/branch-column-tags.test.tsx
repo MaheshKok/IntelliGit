@@ -3,7 +3,12 @@
 import React, { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Branch } from "../../../src/types";
-import type { TagRow, TagsInbound } from "../../../src/webviews/protocol/tags";
+import {
+    MAX_TAG_FILTER_LENGTH,
+    MAX_TAG_WINDOW,
+    type TagRow,
+    type TagsInbound,
+} from "../../../src/webviews/protocol/tags";
 import { BranchColumn } from "../../../src/webviews/react/BranchColumn";
 import { initReactDomTestEnvironment, mount, unmount } from "../../helpers/reactDomTestUtils";
 import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
@@ -280,6 +285,34 @@ describe("BranchColumn Tags section", () => {
         expect(container.textContent).toContain("No tags");
         answer({ tags: [], matched: 0, total: 0, failed: true });
         expect(container.textContent).toContain("Tags could not be read");
+        unmount(root, container);
+    });
+
+    it("never asks for a larger window than the host shows", () => {
+        const { root, container } = renderColumn();
+        answer({ tags: TAGS.slice(0, 2), matched: MAX_TAG_WINDOW * 2, total: MAX_TAG_WINDOW * 2 });
+        const showMore = container.querySelector<HTMLElement>("[data-tag-show-more]")!;
+        for (let click = 0; click < MAX_TAG_WINDOW / 200 + 2; click++) act(() => showMore.click());
+        const limits = posted("requestTags").map((request) => request.limit as number);
+        expect(Math.max(...limits)).toBe(MAX_TAG_WINDOW);
+        unmount(root, container);
+    });
+
+    it("answers a search longer than any tag name itself, with no match", () => {
+        const { root, container } = renderColumn();
+        answer({ tags: TAGS, matched: 4, total: 4 });
+        const before = posted("requestTags").length;
+        const search = container.querySelector<HTMLInputElement>("input")!;
+        act(() => {
+            const setValue = Object.getOwnPropertyDescriptor(
+                HTMLInputElement.prototype,
+                "value",
+            )!.set!;
+            setValue.call(search, "x".repeat(MAX_TAG_FILTER_LENGTH + 1));
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(posted("requestTags")).toHaveLength(before);
+        expect(tagRows(container)).toEqual([]);
         unmount(root, container);
     });
 });

@@ -14,7 +14,7 @@ import {
     type BranchRef,
     type WorktreeAction,
 } from "../protocol/commitGraphTypes";
-import { TAG_WINDOW_SIZE } from "../protocol/tags";
+import { MAX_TAG_WINDOW, TAG_WINDOW_SIZE } from "../protocol/tags";
 import { ContextMenu } from "./shared/components/ContextMenu";
 import {
     getBranchMenuItems,
@@ -189,7 +189,11 @@ function branchColumnReducer(
                 tagContextMenu: action.menu,
             };
         case "showMoreTags":
-            return { ...state, tagLimit: state.tagLimit + TAG_WINDOW_SIZE };
+            // The host shows at most MAX_TAG_WINDOW tags, and refuses a larger window.
+            return {
+                ...state,
+                tagLimit: Math.min(state.tagLimit + TAG_WINDOW_SIZE, MAX_TAG_WINDOW),
+            };
         case "closeContextMenu":
             return { ...state, contextMenu: null, worktreeContextMenu: null, tagContextMenu: null };
         default: {

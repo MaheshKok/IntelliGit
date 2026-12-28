@@ -1,6 +1,6 @@
 import React from "react";
 import type { ThemeFolderIconMap, ThemeTreeIcon } from "../../../../types";
-import { tagHistoryFilter, type TagRow } from "../../../protocol/tags";
+import { MAX_TAG_WINDOW, tagHistoryFilter, type TagRow } from "../../../protocol/tags";
 import { ChevronIcon, TagIcon } from "../../shared/components/Icons";
 import { TreeFolderIcon } from "../../shared/components/TreeIcons";
 import { t } from "../../shared/i18n";
@@ -101,7 +101,9 @@ export function TagSection({
                         ) : (
                             <div style={NO_MATCH_STYLE}>{status}</div>
                         )}
-                        {answer && answer.matched > answer.tags.length ? (
+                        {answer &&
+                        answer.matched > answer.tags.length &&
+                        answer.tags.length < MAX_TAG_WINDOW ? (
                             <button
                                 type="button"
                                 className="branch-row"

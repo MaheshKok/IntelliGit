@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TagAction, TagsInbound, TagsOutbound } from "../../protocol/tags";
+import {
+    MAX_TAG_FILTER_LENGTH,
+    type TagAction,
+    type TagsInbound,
+    type TagsOutbound,
+} from "../../protocol/tags";
 import { getVsCodeApi } from "../shared/vscodeApi";
 
 // One counter per webview, so a request ID is never reused by another branch column.
@@ -57,13 +62,17 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
         return () => window.removeEventListener("message", onMessage);
     }, []);
 
+    // No tag the section lists has a name longer than the host's search limit, so a longer search
+    // matches nothing; it is answered here, as the host would refuse it.
+    const searchTooLong = filter.length > MAX_TAG_FILTER_LENGTH;
+
     // The host owns the tags; this keeps its answer in step with what the section shows.
     useEffect(() => {
-        if (!open) return;
+        if (!open || searchTooLong) return;
         const requestId = ++lastRequestId;
         newest.current = requestId;
         getVsCodeApi<TagsOutbound>().postMessage({ type: "requestTags", requestId, filter, limit });
-    }, [open, filter, limit, refreshKey]);
+    }, [open, filter, limit, refreshKey, searchTooLong]);
 
     const repoKey = answer?.repoKey;
     const runAction = useCallback(
@@ -79,5 +88,10 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
         [repoKey],
     );
 
-    return { answer, runAction };
+    return {
+        answer: searchTooLong
+            ? { tags: [], matched: 0, total: answer?.total ?? 0, ...(repoKey && { repoKey }) }
+            : answer,
+        runAction,
+    };
 }
