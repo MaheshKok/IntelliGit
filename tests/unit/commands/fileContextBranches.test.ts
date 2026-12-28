@@ -178,6 +178,29 @@ describe("native Branches repository contract", () => {
         },
     );
 
+    it("refuses the checkout when a Git operation starts while the branches are read again", async () => {
+        mocks.branches.mockResolvedValueOnce([
+            { name: "main", isCurrent: true, isRemote: false },
+            { name: "feature", isCurrent: false, isRemote: false },
+        ]);
+        mocks.branches.mockImplementationOnce(async () => {
+            mocks.operation.mockResolvedValue("merge");
+            return [
+                { name: "main", isCurrent: true, isRemote: false },
+                { name: "feature", isCurrent: false, isRemote: false },
+            ];
+        });
+        await branchesFileFromContext(
+            new mocks.Uri(fixturePath("/repo-b/selected.txt")),
+            gitOps,
+            executor,
+            refresh,
+        );
+        expect(mocks.branches, "control: the branches were read again").toHaveBeenCalledTimes(2);
+        expect(mocks.checkout, "a merge started during the read").not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining("A merge is in progress"));
+    });
+
     it("checks out nothing and says why when the picked branch is gone at the pick", async () => {
         mocks.branches
             .mockResolvedValueOnce([

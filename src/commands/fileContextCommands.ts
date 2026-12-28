@@ -228,7 +228,6 @@ export async function branchesFileFromContext(
                 },
             );
             if (!selected) return;
-            if (await rejectWhenOperationInProgress(scopedGitOps)) return;
             // The branches as Git lists them now: they may have changed while the picker was open.
             const current = await readBranches();
             const branch = current.find(
@@ -242,6 +241,7 @@ export async function branchesFileFromContext(
                         "The selected branch is no longer available. Refresh the repository and try again.",
                     ),
                 );
+            if (await rejectWhenOperationInProgress(scopedGitOps)) return;
             const result = await checkoutBranch(branch, current, scopedExecutor);
             if (result.kind === "openWorktree") {
                 const target = await vscode.window.showQuickPick(
