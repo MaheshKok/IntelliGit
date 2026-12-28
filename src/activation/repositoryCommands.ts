@@ -798,11 +798,24 @@ async function runScopedBranchCommand(
         const readBranches = () =>
             readBranchesFromGit(executor, gitOps, repositoryRoot, canUseUndecoratedBranches);
         let currentBranches = await readBranches();
+        let failedRead: { error: unknown } | undefined;
+        /** The branches of the latest read; a failed read is thrown to whatever asks for them. */
+        const branchesNow = (): Branch[] => {
+            if (failedRead) throw failedRead.error;
+            return currentBranches;
+        };
         // A follow-up the user accepts later, such as Checkout Only or Restore, takes its own turn
-        // and reads the repository again then: an earlier click may have changed it (#548).
+        // and reads the repository again then: an earlier click may have changed it (#548). A failed
+        // read stops only the follow-ups that ask for the branches; Restore needs only the commit it
+        // saved, so it still runs.
         const inFreshTurn = (run: () => Promise<void>): Promise<void> =>
             inClickOrder(async () => {
-                currentBranches = await readBranches();
+                try {
+                    currentBranches = await readBranches();
+                    failedRead = undefined;
+                } catch (error) {
+                    failedRead = { error };
+                }
                 await run();
             });
         const payload = item as {
@@ -842,8 +855,8 @@ async function runScopedBranchCommand(
         const commands: BranchCommandEntry[] = createBranchCommands({
             executor,
             gitOps,
-            getCurrentBranchName: () => currentBranches.find((branch) => branch.isCurrent)?.name,
-            getCurrentBranches: () => currentBranches,
+            getCurrentBranchName: () => branchesNow().find((branch) => branch.isCurrent)?.name,
+            getCurrentBranches: branchesNow,
             createWorktree: (options) => worktrees.createWorktree(options).then(() => undefined),
             openConflictSession: (labels = {}) =>
                 deps.openConflictSessionForRepository(gitOps, repositoryRoot, labels),

@@ -3600,17 +3600,21 @@ describe("extension integration", () => {
         );
     });
 
-    // #548: Restore and Delete Tracked Branch read the repository again at their own turn.
-    it.each([
-        ["Restore", "Restore failed: git broke", "Delete tracked branch failed: git broke"],
-        [
-            "Delete Tracked Branch",
-            "Delete tracked branch failed: git broke",
-            "Restore failed: git broke",
-        ],
-    ])(
-        "reports a %s whose turn cannot read the repository in its own words",
-        async (choice, reported, other) => {
+    // #548: Restore and Delete Tracked Branch take their own turn, which reads the repository again.
+    // Restore needs only the commit it saved, so a failed read must not keep the branch deleted;
+    // Delete Tracked Branch leases on the server branch that read names, so it must refuse.
+    describe("a choice in the Deleted notice whose turn cannot read the repository (#548)", () => {
+        const reads = {
+            "the branch list": () =>
+                gitOpsState.getBranches.mockRejectedValue(new Error("git broke")),
+            "the worktree list": () =>
+                executorRun.mockImplementation(async (args: string[]) => {
+                    if (args[0] === "worktree" && args[1] === "list") throw new Error("git broke");
+                    return defaultExecutorRunImpl(args);
+                }),
+        };
+
+        async function deleteAndPick(choice: string, failRead: () => unknown): Promise<void> {
             await activateExtensionForCommandTests();
             await reportBranches(
                 { name: "feature-local", upstream: "origin/feature-local", remote: "origin" },
@@ -3618,7 +3622,7 @@ describe("extension integration", () => {
             );
             showInformationMessage.mockImplementation(async (message?: string) => {
                 if (typeof message === "string" && message.startsWith("Deleted: feature-local")) {
-                    gitOpsState.getBranches.mockRejectedValue(new Error("git broke"));
+                    failRead();
                     return choice;
                 }
                 return undefined;
@@ -3635,11 +3639,44 @@ describe("extension integration", () => {
                     remote: "origin",
                 },
             });
+        }
 
-            await vi.waitFor(() => expect(showErrorMessage).toHaveBeenCalledWith(reported));
-            expect(showErrorMessage, "the other choice's words").not.toHaveBeenCalledWith(other);
-        },
-    );
+        it.each(Object.keys(reads))("restores the branch though %s fails", async (read) => {
+            await deleteAndPick("Restore", reads[read as keyof typeof reads]);
+
+            await vi.waitFor(() =>
+                expect(executorRun, "Restore must recreate the branch").toHaveBeenCalledWith([
+                    "branch",
+                    "feature-local",
+                    `${FULL_HASH}^{commit}`,
+                ]),
+            );
+            await vi.waitFor(() =>
+                expect(showInformationMessage).toHaveBeenCalledWith(
+                    expect.stringContaining("Restored feature-local"),
+                ),
+            );
+        });
+
+        it.each(Object.keys(reads))(
+            "refuses Delete Tracked Branch, deleting nothing on the server, when %s fails",
+            async (read) => {
+                await deleteAndPick("Delete Tracked Branch", reads[read as keyof typeof reads]);
+
+                await vi.waitFor(() =>
+                    expect(showErrorMessage).toHaveBeenCalledWith(
+                        "Delete tracked branch failed: git broke",
+                    ),
+                );
+                expect(
+                    executorRun.mock.calls.filter(
+                        ([args]) => args[0] === "push" && args.includes("--delete"),
+                    ),
+                    "the server branch must not be deleted",
+                ).toEqual([]);
+            },
+        );
+    });
 
     it("supports delete tracked branch action after deleting local branch", async () => {
         gitOpsState.getBranches.mockResolvedValue([
