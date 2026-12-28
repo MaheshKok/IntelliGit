@@ -1089,5 +1089,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit 已无法放弃未完成的操作“{name}”，只能完成它。要在不创建提交的情况下完成吗?",
     "Its changes stay in your files.": "其更改会保留在你的文件中。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "当前检出的是“{current}”，而不是菜单中显示的“{seen}”，因此未做任何更改。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在“{seen}”上开始的，但当前检出的是“{current}”，因此未拉取任何内容。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "拉取是在“{seen}”上开始的，但当前检出的是“{current}”，因此未拉取任何内容。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已检出 {branch}。它没有跟踪 {remote}，因此可能包含其他提交。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。"
 }

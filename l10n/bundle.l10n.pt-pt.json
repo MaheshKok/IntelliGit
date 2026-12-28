@@ -1089,5 +1089,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "O IntelliGit já não pode descartar a ação não concluída \"{name}\", apenas concluí-la. Concluir sem criar um commit?",
     "Its changes stay in your files.": "As alterações dela permanecem nos seus ficheiros.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Agora o checkout é de '{current}', não de '{seen}' como o menu mostrava, por isso nada foi alterado.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', por isso nada foi puxado."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', por isso nada foi puxado.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Check-out de {branch} efetuado. Não acompanha {remote}, por isso pode ter outros commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} efetuado e rebase em {onto}. {branch} não acompanha {remote}, por isso pode ter outros commits."
 }

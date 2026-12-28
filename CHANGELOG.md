@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When you search the commit list, the lines to commits the search hides now end in short stubs instead of running to the bottom of the graph.
 
+## [0.44.22] - 2026-12-28
+
+### Fixed
+
+- When you check out a remote branch and IntelliGit switches to your existing local branch of the same name, it now tells you if that local branch does not track the remote branch, so you know it may hold other commits. Your local branch is still left exactly as it was.
+
 ## [0.44.21] - 2026-12-28
 
 ### Fixed
