@@ -63,6 +63,14 @@ function dateBounds(date: LogDateFilter | null, nowMs: number): { since?: number
  * `null` for anything outside it. The real paths are compared too, so a folder reached through a
  * symbolic link (such as macOS's `/tmp`) still counts as inside.
  */
+/**
+ * Whether a picked repository path passes the check every later filter change sends it through,
+ * which refuses control characters (`assertRepoRelativePath`).
+ */
+function isSendablePath(repoPath: string): boolean {
+    return !/[\0\r\n]/.test(repoPath);
+}
+
 async function repositoryPath(fsPath: string, root: string): Promise<string | null> {
     const candidates: [string, string][] = [[root, fsPath]];
     // A path that cannot be resolved keeps the plain comparison above, which is still exact for it.
@@ -211,8 +219,8 @@ export class CommitLogFilterController {
 
     /**
      * Applies validated filters and reloads the first page. "Me" is resolved first; without a
-     * configured Git user it is dropped with a warning, so the User filter never silently lists
-     * every author. A newer change made while the identity is read wins over this one.
+     * configured or readable Git user it is dropped with a warning, so the User filter never
+     * silently lists every author. A newer change made while the identity is read wins over this.
      */
     private async apply(requested: CommitLogFilters): Promise<void> {
         const generation = this.generation;
@@ -220,13 +228,12 @@ export class CommitLogFilterController {
         const current = (): boolean => generation === this.generation && request === this.requests;
         let filters = requested;
         if (filters.me && this.mePatterns === undefined) {
-            let identity: GitUserIdentity | null;
+            let identity: GitUserIdentity | null = null;
             try {
                 identity = await this.host.git().getUserIdentity();
             } catch (error) {
-                // The webview already shows "me"; it must show the filters that still hold.
-                if (current()) this.post();
-                throw error;
+                // As without a configured user: "me" is dropped and the other filters still apply.
+                logGitOpsWarning("Reading the Git user for the log's User filter failed", error);
             }
             if (!current()) return;
             this.mePatterns = userAuthorPatterns(identity ?? { name: "", email: "" });
@@ -274,13 +281,28 @@ export class CommitLogFilterController {
         }
     }
 
+    /**
+     * Asks whether to pick files or folders where VS Code's dialog cannot offer both: on Windows
+     * and Linux, allowing both makes it pick folders only.
+     */
+    private async pickPathKind(): Promise<{ files: boolean; folders: boolean } | undefined> {
+        if (process.platform === "darwin") return { files: true, folders: true };
+        const files = { label: vscode.l10n.t("Files"), files: true, folders: false };
+        const folders = { label: vscode.l10n.t("Folders"), files: false, folders: true };
+        return vscode.window.showQuickPick([files, folders], {
+            placeHolder: vscode.l10n.t("Filter the log by files or by folders?"),
+        });
+    }
+
     /** Lets the user pick files or folders of the repository and adds them to the Paths filter. */
     private async pickPaths(): Promise<void> {
         const generation = this.generation;
         const root = (await this.host.git().getRepositoryRoot()).trim();
+        const kind = await this.pickPathKind();
+        if (!kind || generation !== this.generation) return;
         const picked = await vscode.window.showOpenDialog({
-            canSelectFiles: true,
-            canSelectFolders: true,
+            canSelectFiles: kind.files,
+            canSelectFolders: kind.folders,
             canSelectMany: true,
             defaultUri: vscode.Uri.file(root),
             openLabel: vscode.l10n.t("Filter by Paths"),
@@ -298,8 +320,15 @@ export class CommitLogFilterController {
                 vscode.l10n.t("Only files and folders inside the repository can filter its log."),
             );
         }
-        // The repository root itself stands for the whole history, so it adds no path.
-        const added = resolved.filter((value): value is string => Boolean(value));
+        // The repository root itself stands for the whole history, so it adds no path. A name
+        // the webview could not send back, such as one with a line break, is left out.
+        const inside = resolved.filter((value): value is string => Boolean(value));
+        const added = inside.filter(isSendablePath);
+        if (added.length < inside.length) {
+            void vscode.window.showWarningMessage(
+                vscode.l10n.t("Paths with line breaks can't filter the log."),
+            );
+        }
         if (added.length === 0) return;
         const paths = [...new Set([...this.filters.paths, ...added])];
         if (paths.length > MAX_LOG_FILTER_PATHS) {

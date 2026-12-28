@@ -17,8 +17,9 @@ branch picked in the branch tree, and they also apply to
   be left open. Dates are the commit dates Git compares with `--since` and
   `--until`.
 - **Paths** opens VS Code's picker for files and folders inside the repository.
-  Picked paths are added to the filter, and choosing a path in the menu takes it
-  out again. A commit is listed when it changed any of them.
+  On Windows and Linux, where that picker takes either files or folders, it asks
+  which first. Picked paths are added to the filter, and choosing a path in the
+  menu takes it out again. A commit is listed when it changed any of them.
 
 Each view keeps its own filters while it stays open, like its branch filter.
 Switching to another repository clears them. In a narrow list the three filters

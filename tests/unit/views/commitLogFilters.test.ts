@@ -1,11 +1,12 @@
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const vscodeMock = vi.hoisted(() => ({
     showWarningMessage: vi.fn(),
     showOpenDialog: vi.fn(),
+    showQuickPick: vi.fn(),
 }));
 
 vi.mock("vscode", () => ({
@@ -16,6 +17,7 @@ vi.mock("vscode", () => ({
     window: {
         showWarningMessage: vscodeMock.showWarningMessage,
         showOpenDialog: vscodeMock.showOpenDialog,
+        showQuickPick: vscodeMock.showQuickPick,
     },
     Uri: {
         file: (fsPath: string) => ({ scheme: "file", fsPath }),
@@ -82,6 +84,7 @@ async function queryOfNextPage(
 beforeEach(() => {
     vscodeMock.showWarningMessage.mockReset();
     vscodeMock.showOpenDialog.mockReset();
+    vscodeMock.showQuickPick.mockReset();
 });
 
 describe("CommitLogFilterController", () => {
@@ -228,21 +231,21 @@ describe("CommitLogFilterController", () => {
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
 
-    it("tells the webview what still holds when the user's identity cannot be read", async () => {
+    it("drops me and applies the other filters when the user's identity cannot be read", async () => {
         const git = fakeGit();
         const { controller, posted, reload } = controllerWith(git);
+        git.getUserIdentity.mockRejectedValueOnce(new Error("config unreadable"));
         await controller.handleMessage({
             type: "setLogFilters",
-            filters: filters({ paths: ["src"] }),
+            filters: filters({ me: true, authors: ["Bob"], paths: ["docs"] }),
         });
-        git.getUserIdentity.mockRejectedValueOnce(new Error("config unreadable"));
-        await expect(
-            controller.handleMessage({
-                type: "setLogFilters",
-                filters: filters({ me: true, paths: ["src"] }),
-            }),
-        ).rejects.toThrow("config unreadable");
-        expect(posted.at(-1)).toEqual({ type: "logFilters", filters: filters({ paths: ["src"] }) });
+        expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
+            "Set user.name or user.email in your Git config to show your own commits.",
+        );
+        expect(posted.at(-1)).toEqual({
+            type: "logFilters",
+            filters: filters({ authors: ["Bob"], paths: ["docs"] }),
+        });
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
@@ -333,6 +336,12 @@ describe("CommitLogFilterController", () => {
     });
 
     describe("picking paths", () => {
+        const originalPlatform = process.platform;
+        const onPlatform = (value: NodeJS.Platform) =>
+            Object.defineProperty(process, "platform", { value, configurable: true });
+        beforeEach(() => onPlatform("darwin"));
+        afterEach(() => onPlatform(originalPlatform));
+
         async function repository(): Promise<string> {
             const root = await realpath(await mkdtemp(path.join(tmpdir(), "intelligit-paths-")));
             roots.push(root);
@@ -383,6 +392,51 @@ describe("CommitLogFilterController", () => {
             );
             expect(posted).toEqual([]);
             expect(reload).not.toHaveBeenCalled();
+        });
+
+        it("asks for files or folders where the dialog cannot offer both", async () => {
+            onPlatform("linux");
+            const root = await repository();
+            const { controller, posted } = controllerWith(fakeGit(root));
+            vscodeMock.showQuickPick.mockImplementationOnce(
+                async (items: Array<{ label: string }>) => items[1],
+            );
+            vscodeMock.showOpenDialog.mockResolvedValue([file(path.join(root, "src"))]);
+            await controller.handleMessage({ type: "pickLogPaths" });
+            expect(vscodeMock.showQuickPick.mock.calls[0]?.[0]).toEqual([
+                expect.objectContaining({ label: "Files" }),
+                expect.objectContaining({ label: "Folders" }),
+            ]);
+            expect(vscodeMock.showOpenDialog).toHaveBeenCalledWith(
+                expect.objectContaining({ canSelectFiles: false, canSelectFolders: true }),
+            );
+            expect(posted.at(-1)).toEqual({
+                type: "logFilters",
+                filters: filters({ paths: ["src"] }),
+            });
+
+            vscodeMock.showOpenDialog.mockClear();
+            vscodeMock.showQuickPick.mockResolvedValueOnce(undefined);
+            await controller.handleMessage({ type: "pickLogPaths" });
+            expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
+        });
+
+        it("leaves out a picked name the filter could not send back", async () => {
+            const root = await repository();
+            const { controller, posted, reload } = controllerWith(fakeGit(root));
+            vscodeMock.showOpenDialog.mockResolvedValue([
+                file(path.join(root, "line\nbreak")),
+                file(path.join(root, "src")),
+            ]);
+            await controller.handleMessage({ type: "pickLogPaths" });
+            expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
+                "Paths with line breaks can't filter the log.",
+            );
+            expect(posted.at(-1)).toEqual({
+                type: "logFilters",
+                filters: filters({ paths: ["src"] }),
+            });
+            expect(reload).toHaveBeenCalledTimes(1);
         });
 
         it("leaves the filters alone when the picker is dismissed", async () => {

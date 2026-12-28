@@ -93,7 +93,14 @@ function LogFilterPopover({
             aria-labelledby={titleId}
             data-testid={testId}
             className="commit-log-filter-popover"
-            style={{ ...LOG_FILTER_POPOVER_STYLE, left: position.left, top: position.top }}
+            // A short panel scrolls the form, so Apply and Cancel stay reachable.
+            style={{
+                ...LOG_FILTER_POPOVER_STYLE,
+                left: position.left,
+                top: position.top,
+                maxHeight: `calc(100vh - ${position.top + EDGE}px)`,
+                overflowY: "auto",
+            }}
             onKeyDown={onKeyDown}
         >
             <style>{LOG_FILTER_POPOVER_CSS}</style>

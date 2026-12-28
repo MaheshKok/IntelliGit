@@ -329,7 +329,12 @@ describe("Date filter", () => {
         const { container, root, onChange } = renderList();
         openMenu(container, "date");
         click(menuItem("Select…"));
-        const form = document.body.querySelector('[data-testid="commit-filter-date-form"]');
+        const form = document.body.querySelector<HTMLElement>(
+            '[data-testid="commit-filter-date-form"]',
+        );
+        // A short panel scrolls the form instead of hiding Apply below its edge.
+        expect(form?.style.overflowY).toBe("auto");
+        expect(form?.style.maxHeight).toMatch(/^calc\(100vh - \d+px\)$/);
         const [from, to] = [...(form?.querySelectorAll<HTMLInputElement>("input") ?? [])];
         const apply = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
         expect(apply?.disabled).toBe(true);
