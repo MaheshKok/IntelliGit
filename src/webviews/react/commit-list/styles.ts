@@ -367,6 +367,7 @@ export const LOG_FILTER_POPOVER_STYLE: CSSProperties = {
     zIndex: Z_INDEX.popover,
     width: 300,
     maxWidth: "calc(100vw - 16px)",
+    overflowY: "auto",
     boxSizing: "border-box",
     padding: 12,
     display: "flex",

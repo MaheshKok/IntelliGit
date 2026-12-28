@@ -4,13 +4,16 @@
 // the menus and "Select…" forms, the lazily read author list, and the graph of a filtered list.
 
 import React, { act } from "react";
+import { ChakraProvider } from "@chakra-ui/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Commit } from "../../../src/types";
 import {
     EMPTY_LOG_FILTERS,
     type CommitLogFilters,
 } from "../../../src/webviews/protocol/logFilters";
+import { CommitGraphPanel } from "../../../src/webviews/react/CommitGraphPanel";
 import { CommitList } from "../../../src/webviews/react/CommitList";
+import theme from "../../../src/webviews/react/commit-panel/theme";
 import {
     dateFilterValue,
     formatLocalDay,
@@ -334,7 +337,7 @@ describe("Date filter", () => {
         );
         // A short panel scrolls the form instead of hiding Apply below its edge.
         expect(form?.style.overflowY).toBe("auto");
-        expect(form?.style.maxHeight).toMatch(/^calc\(100vh - \d+px\)$/);
+        expect(form?.style.maxHeight).toMatch(/^\d+(\.\d+)?px$/);
         const [from, to] = [...(form?.querySelectorAll<HTMLInputElement>("input") ?? [])];
         const apply = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
         expect(apply?.disabled).toBe(true);
@@ -360,6 +363,29 @@ describe("Date filter", () => {
             }),
         );
         unmount(root, container);
+    });
+
+    it("fits its form in a short panel and scrolls inside it", () => {
+        const fullHeight = window.innerHeight;
+        Object.defineProperty(window, "innerHeight", { value: 180, configurable: true });
+        try {
+            const { container, root } = renderList();
+            const button = chip(container, "date").querySelector("button[aria-haspopup]")!;
+            button.getBoundingClientRect = () =>
+                ({ left: 10, top: 30, right: 40, bottom: 56, width: 30, height: 26 }) as DOMRect;
+            openMenu(container, "date");
+            click(menuItem("Select…"));
+            const form = document.body.querySelector<HTMLElement>(
+                '[data-testid="commit-filter-date-form"]',
+            );
+            expect(form?.style.top).toBe("60px");
+            // The panel's 180px less the form's top and an 8px margin: Apply stays reachable.
+            expect(form?.style.maxHeight).toBe("112px");
+            expect(form?.style.overflowY).toBe("auto");
+            unmount(root, container);
+        } finally {
+            Object.defineProperty(window, "innerHeight", { value: fullHeight, configurable: true });
+        }
     });
 
     it("closes its form on Escape without changing the filter", () => {
@@ -444,5 +470,46 @@ describe("log filter model", () => {
         expect(graphStubParents(commits, false, undefined)).toBeUndefined();
         expect(graphStubParents(commits, false, ["b"])).toEqual(new Set(["b"]));
         expect(graphStubParents(commits, true, ["b"])).toEqual(new Set(["b", "x", "y"]));
+    });
+});
+
+describe("bottom Git log filter requests", () => {
+    it("name the repository whose rows they were chosen on", () => {
+        const postMessage = vi.fn();
+        const { root, container } = mount(
+            <ChakraProvider theme={theme}>
+                <CommitGraphPanel
+                    vscode={{ postMessage, getState: () => undefined, setState: vi.fn() } as never}
+                    sendReady={false}
+                />
+            </ChakraProvider>,
+        );
+        act(() => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        type: "loadCommits",
+                        append: false,
+                        hasMore: false,
+                        commits: [commit("c1", [])],
+                        repoKey: "/repo-a",
+                    },
+                }),
+            );
+        });
+        openMenu(container, "date");
+        click(menuItem("Last 24 hours"));
+        expect(postMessage).toHaveBeenCalledWith({
+            type: "setLogFilters",
+            filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
+            repositoryRoot: "/repo-a",
+        });
+        openMenu(container, "paths");
+        click(menuItem("Select Files or Folders"));
+        expect(postMessage).toHaveBeenCalledWith({
+            type: "pickLogPaths",
+            repositoryRoot: "/repo-a",
+        });
+        unmount(root, container);
     });
 });

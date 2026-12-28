@@ -486,14 +486,14 @@ export function CommitGraphPanel({
         (filters: CommitLogFilters) => {
             dispatch({ type: "setLogFilters", filters });
             loadingMore.current = false;
-            vscode.postMessage({ type: "setLogFilters", filters });
+            vscode.postMessage({ type: "setLogFilters", filters, repositoryRoot: pageRepoKey });
         },
-        [vscode],
+        [vscode, pageRepoKey],
     );
 
     const handlePickLogPaths = useCallback(() => {
-        vscode.postMessage({ type: "pickLogPaths" });
-    }, [vscode]);
+        vscode.postMessage({ type: "pickLogPaths", repositoryRoot: pageRepoKey });
+    }, [vscode, pageRepoKey]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;

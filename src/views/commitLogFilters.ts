@@ -95,6 +95,30 @@ async function repositoryPath(fsPath: string, root: string): Promise<string | nu
 }
 
 /**
+ * What the Paths picker may select. macOS's dialog picks files and folders together; on Windows
+ * and Linux a dialog that allows both shows only folders, so the user says which first. Returns
+ * `undefined` when that question is dismissed.
+ */
+async function pathPickTargets(): Promise<
+    { canSelectFiles: boolean; canSelectFolders: boolean } | undefined
+> {
+    if (process.platform === "darwin") return { canSelectFiles: true, canSelectFolders: true };
+    const picked = await vscode.window.showQuickPick(
+        [
+            { label: vscode.l10n.t("Files"), canSelectFiles: true, canSelectFolders: false },
+            { label: vscode.l10n.t("Folders"), canSelectFiles: false, canSelectFolders: true },
+        ],
+        { placeHolder: vscode.l10n.t("Filter the log by files or by folders?") },
+    );
+    return (
+        picked && {
+            canSelectFiles: picked.canSelectFiles,
+            canSelectFolders: picked.canSelectFolders,
+        }
+    );
+}
+
+/**
  * One graph host's User, Date and Paths filters.
  *
  * The host keeps them for its view, like the branch filter, and clears them with the other
@@ -281,28 +305,14 @@ export class CommitLogFilterController {
         }
     }
 
-    /**
-     * Asks whether to pick files or folders where VS Code's dialog cannot offer both: on Windows
-     * and Linux, allowing both makes it pick folders only.
-     */
-    private async pickPathKind(): Promise<{ files: boolean; folders: boolean } | undefined> {
-        if (process.platform === "darwin") return { files: true, folders: true };
-        const files = { label: vscode.l10n.t("Files"), files: true, folders: false };
-        const folders = { label: vscode.l10n.t("Folders"), files: false, folders: true };
-        return vscode.window.showQuickPick([files, folders], {
-            placeHolder: vscode.l10n.t("Filter the log by files or by folders?"),
-        });
-    }
-
     /** Lets the user pick files or folders of the repository and adds them to the Paths filter. */
     private async pickPaths(): Promise<void> {
         const generation = this.generation;
         const root = (await this.host.git().getRepositoryRoot()).trim();
-        const kind = await this.pickPathKind();
-        if (!kind || generation !== this.generation) return;
+        const targets = await pathPickTargets();
+        if (!targets || generation !== this.generation) return;
         const picked = await vscode.window.showOpenDialog({
-            canSelectFiles: kind.files,
-            canSelectFolders: kind.folders,
+            ...targets,
             canSelectMany: true,
             defaultUri: vscode.Uri.file(root),
             openLabel: vscode.l10n.t("Filter by Paths"),

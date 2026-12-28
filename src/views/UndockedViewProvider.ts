@@ -1162,6 +1162,8 @@ export class UndockedViewProvider {
             "compareWithCurrent",
             "swapCompare",
             "closeCompare",
+            "setLogFilters",
+            "pickLogPaths",
         ].includes(msg.type);
         if (
             [

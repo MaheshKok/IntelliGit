@@ -49,9 +49,11 @@ function LogFilterPopover({
 }: PopoverProps): React.ReactElement {
     const ref = useRef<HTMLDialogElement | null>(null);
     const titleId = useId();
+    // A short panel leaves little room under the button; the form scrolls within what is left.
     const [position, setPosition] = useState(() => {
         const rect = anchor.getBoundingClientRect();
-        return { left: rect.left, top: rect.bottom + 4 };
+        const top = rect.bottom + 4;
+        return { left: rect.left, top, maxHeight: window.innerHeight - top - EDGE };
     });
 
     useLayoutEffect(() => {
@@ -59,9 +61,11 @@ function LogFilterPopover({
         if (!panel) return;
         const rect = anchor.getBoundingClientRect();
         const width = panel.getBoundingClientRect().width;
+        const top = rect.bottom + 4;
         setPosition({
             left: Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE)),
-            top: rect.bottom + 4,
+            top,
+            maxHeight: window.innerHeight - top - EDGE,
         });
         panel.querySelector<HTMLInputElement>("input")?.focus();
         return () => {
@@ -93,14 +97,7 @@ function LogFilterPopover({
             aria-labelledby={titleId}
             data-testid={testId}
             className="commit-log-filter-popover"
-            // A short panel scrolls the form, so Apply and Cancel stay reachable.
-            style={{
-                ...LOG_FILTER_POPOVER_STYLE,
-                left: position.left,
-                top: position.top,
-                maxHeight: `calc(100vh - ${position.top + EDGE}px)`,
-                overflowY: "auto",
-            }}
+            style={{ ...LOG_FILTER_POPOVER_STYLE, ...position }}
             onKeyDown={onKeyDown}
         >
             <style>{LOG_FILTER_POPOVER_CSS}</style>

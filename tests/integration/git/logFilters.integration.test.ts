@@ -161,6 +161,17 @@ describe("git log filters", () => {
         ]);
     });
 
+    it("reads a date bound exactly from 1970 to the year 2100", async () => {
+        /** 2100-01-01T00:00:00Z, long after every seeded commit. */
+        const year2100 = 4_102_444_800;
+        const all = subjects(await repo.ops.getLog(500));
+        const read = async (query: { since?: number; until?: number }) =>
+            subjects(await repo.ops.getLog(500, undefined, undefined, 0, { query }));
+        expect(await read({ since: 0 })).toEqual(all);
+        expect(await read({ until: year2100 })).toEqual(all);
+        expect(await read({ since: year2100 })).toEqual([]);
+    });
+
     it("lists the commits that changed a folder or a file, with names taken literally", async () => {
         const folder = await repo.ops.getLog(500, undefined, undefined, 0, {
             query: { paths: ["docs"] },

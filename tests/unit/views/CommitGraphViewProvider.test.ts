@@ -1873,7 +1873,8 @@ describe("CommitGraphViewProvider log filters", () => {
 
     const none = { authors: [], me: false, date: null, paths: [] };
 
-    async function resolveCardGraph() {
+    /** `root`, when given, is the repository the host names as active, as repositoryMode.ts does. */
+    async function resolveCardGraph(root?: { current: string }) {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
         );
@@ -1881,7 +1882,10 @@ describe("CommitGraphViewProvider log filters", () => {
             createFakeExtensionUri(),
             gitOps,
             new CredentialStore(createInertSecretStorage()),
-            buildProviderOptions("card"),
+            {
+                ...buildProviderOptions("card"),
+                ...(root && { relayRepoKey: () => root.current }),
+            },
         );
         const view = createInspectableFakeCommitGraphWebviewView();
         provider.setBranches(await gitOps.getBranches(), []);
@@ -1976,6 +1980,42 @@ describe("CommitGraphViewProvider log filters", () => {
         }
     });
 
+    it("refuses a filter request queued in A after the host switches to B", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        // The picker starts by reading the repository it opens in.
+        const getRepositoryRoot = vi.spyOn(gitOps, "getRepositoryRoot");
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            const inA = { type: "setLogFilters", filters, repositoryRoot: workspace.root };
+            await receiveMessage(inA);
+            expect(filterMessages(posted).at(-1), "the control: A's rows filter A").toEqual({
+                type: "logFilters",
+                filters,
+            });
+
+            // What repositoryMode.ts does on a switch, before B's first page arrives.
+            root.current = "/B";
+            provider.resetFilters();
+            getLog.mockClear();
+            getRepositoryRoot.mockClear();
+            const before = posted.length;
+            await receiveMessage(inA);
+            await receiveMessage({ type: "pickLogPaths", repositoryRoot: workspace.root });
+            expect(getLog, "A's filter must not filter B").not.toHaveBeenCalled();
+            expect(getRepositoryRoot, "nor open a picker for B").not.toHaveBeenCalled();
+            expect(filterMessages(posted.slice(before))).toEqual([]);
+            expect(posted.at(-1)).toMatchObject({ type: "error" });
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
     it("filters the IntelliGit tab's log too", async () => {
         const gitOps = new GitOps(
             new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
@@ -1995,7 +2035,11 @@ describe("CommitGraphViewProvider log filters", () => {
         const posted = () => post.mock.calls.map(([message]) => message);
         try {
             const filters = { ...none, paths: ["conflict.txt"] };
-            await panel.receiveMessage({ type: "setLogFilters", filters });
+            await panel.receiveMessage({
+                type: "setLogFilters",
+                filters,
+                repositoryRoot: workspace.root,
+            });
             expect(filterMessages(posted()).at(-1)).toEqual({ type: "logFilters", filters });
             expect(loadedCommitHashes(posted())).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),

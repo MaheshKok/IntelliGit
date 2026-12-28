@@ -288,6 +288,26 @@ describe("UndockedViewProvider addressed mutations", () => {
             provider.dispose();
         }
     });
+
+    it.each([
+        { type: "setLogFilters", filters: { authors: [], me: false, date: null, paths: ["src"] } },
+        { type: "pickLogPaths" },
+    ])("refuses a $type request that names another repository or none", async (message) => {
+        const { provider } = createBridgeProvider("/repo-b", [
+            { root: "/repo-a", label: "A", kind: "repository" },
+            { root: "/repo-b", label: "B", kind: "repository" },
+        ]);
+        const panel = openTestPanel(provider);
+        try {
+            for (const sent of [message, { ...message, repositoryRoot: "/repo-a" }]) {
+                await expect(panel.receiveMessage(sent)).rejects.toThrow(
+                    "The requested repository is no longer available.",
+                );
+            }
+        } finally {
+            provider.dispose();
+        }
+    });
 });
 
 describe("UndockedViewProvider commit-detail re-post on webview reload", () => {

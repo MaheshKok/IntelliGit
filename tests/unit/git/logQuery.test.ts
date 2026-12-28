@@ -37,10 +37,10 @@ describe("log query arguments", () => {
         ]);
     });
 
-    it("writes dates in Git's own format with an explicit UTC offset", () => {
+    it("writes dates as Git's raw seconds with an explicit UTC offset", () => {
         expect(logQueryOptions(undefined, { since: 0, until: 1_700_000_000 })).toEqual([
-            "--since=1970-01-01 00:00:00 +0000",
-            "--until=2023-11-14 22:13:20 +0000",
+            "--since=@0 +0000",
+            "--until=@1700000000 +0000",
         ]);
     });
 

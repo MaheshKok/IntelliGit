@@ -135,7 +135,9 @@ describe("undocked repository selector", () => {
             source.handleFetch();
             source.handlePull();
             source.handleSync();
-            expect(postMessage).toHaveBeenCalledTimes(8);
+            source.handleLogFilters({ authors: [], me: false, date: null, paths: ["src"] });
+            source.handlePickLogPaths();
+            expect(postMessage).toHaveBeenCalledTimes(10);
             for (const [message] of postMessage.mock.calls)
                 expect(message).toMatchObject({ repositoryRoot });
         }

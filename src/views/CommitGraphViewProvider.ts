@@ -565,8 +565,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         await this.compare.handleMessage(msg);
                         break;
                     case "setLogFilters":
-                    case "requestLogAuthors":
                     case "pickLogPaths":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
+                        await this.logFilters.handleMessage(msg);
+                        break;
+                    case "requestLogAuthors":
                         await this.logFilters.handleMessage(msg);
                         break;
                     case "worktreeAction":

@@ -69,6 +69,8 @@ export type LogFiltersOutbound =
           type: "setLogFilters";
           /** Validated by the host before any of it reaches Git. */
           filters: CommitLogFilters;
+          /** Repository whose rows the filters were chosen on; another one's request is refused. */
+          repositoryRoot?: string;
       }
     | {
           /** Asks for the User filter's list; sent when the User menu opens, never on a refresh. */
@@ -79,6 +81,8 @@ export type LogFiltersOutbound =
     | {
           /** Opens the system picker for files or folders and adds the picked ones to the Paths filter. */
           type: "pickLogPaths";
+          /** Repository whose rows the picker was opened from; another one's request is refused. */
+          repositoryRoot?: string;
       };
 
 /** Filter state a host posts to its graph webview. */

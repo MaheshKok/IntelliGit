@@ -29,12 +29,15 @@ export function isEmptyLogQuery(query: LogQuery | undefined): boolean {
     );
 }
 
-/** Git's own date format with an explicit UTC offset, which every Git version parses exactly. */
+/**
+ * Git's raw `@<seconds> <offset>` date. Git misreads a calendar date in a far year (2100-01-01
+ * comes back as January 2026), but reads the raw seconds exactly.
+ */
 function gitDate(seconds: number): string {
     if (!Number.isSafeInteger(seconds) || seconds < 0) {
         throw new Error("Invalid date filter received for git log.");
     }
-    return `${new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} +0000`;
+    return `@${seconds} +0000`;
 }
 
 /** Escapes text so that an extended regular expression matches exactly that text. */

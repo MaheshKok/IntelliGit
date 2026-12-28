@@ -81,10 +81,20 @@ async function queryOfNextPage(
     return options?.query;
 }
 
+const originalPlatform = process.platform;
+
+function pretendPlatform(value: NodeJS.Platform): void {
+    Object.defineProperty(process, "platform", { value, configurable: true });
+}
+
 beforeEach(() => {
     vscodeMock.showWarningMessage.mockReset();
     vscodeMock.showOpenDialog.mockReset();
     vscodeMock.showQuickPick.mockReset();
+});
+
+afterEach(() => {
+    pretendPlatform(originalPlatform);
 });
 
 describe("CommitLogFilterController", () => {
@@ -336,11 +346,7 @@ describe("CommitLogFilterController", () => {
     });
 
     describe("picking paths", () => {
-        const originalPlatform = process.platform;
-        const onPlatform = (value: NodeJS.Platform) =>
-            Object.defineProperty(process, "platform", { value, configurable: true });
-        beforeEach(() => onPlatform("darwin"));
-        afterEach(() => onPlatform(originalPlatform));
+        beforeEach(() => pretendPlatform("darwin"));
 
         async function repository(): Promise<string> {
             const root = await realpath(await mkdtemp(path.join(tmpdir(), "intelligit-paths-")));
@@ -352,6 +358,8 @@ describe("CommitLogFilterController", () => {
         const file = (fsPath: string) => ({ scheme: "file", fsPath });
 
         it("adds the picked files and folders as repository paths, once each", async () => {
+            // macOS's dialog picks files and folders together, so nothing is asked first.
+            pretendPlatform("darwin");
             const root = await repository();
             const git = fakeGit(root);
             const { controller, posted, reload } = controllerWith(git);
@@ -379,9 +387,55 @@ describe("CommitLogFilterController", () => {
             });
             expect(reload).toHaveBeenCalledTimes(2);
             expect(vscodeMock.showWarningMessage).not.toHaveBeenCalled();
+            expect(vscodeMock.showQuickPick).not.toHaveBeenCalled();
+        });
+
+        for (const platform of ["win32", "linux"] as const) {
+            it(`asks for files or folders first on ${platform}, whose dialog cannot pick both`, async () => {
+                pretendPlatform(platform);
+                const root = await repository();
+                const { controller, posted } = controllerWith(fakeGit(root));
+                const choose = (label: string) =>
+                    vscodeMock.showQuickPick.mockImplementationOnce(
+                        async (items: readonly { label: string }[]) =>
+                            items.find((item) => item.label === label),
+                    );
+
+                choose("Files");
+                vscodeMock.showOpenDialog.mockResolvedValueOnce(undefined);
+                await controller.handleMessage({ type: "pickLogPaths" });
+                expect(vscodeMock.showOpenDialog).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ canSelectFiles: true, canSelectFolders: false }),
+                );
+
+                choose("Folders");
+                vscodeMock.showOpenDialog.mockResolvedValueOnce([
+                    file(path.join(root, "src", "views")),
+                ]);
+                await controller.handleMessage({ type: "pickLogPaths" });
+                expect(vscodeMock.showOpenDialog).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ canSelectFiles: false, canSelectFolders: true }),
+                );
+                expect(posted.at(-1)).toEqual({
+                    type: "logFilters",
+                    filters: filters({ paths: ["src/views"] }),
+                });
+            });
+        }
+
+        it("opens no dialog when the files-or-folders question is dismissed", async () => {
+            pretendPlatform("win32");
+            const root = await repository();
+            const { controller, posted } = controllerWith(fakeGit(root));
+            vscodeMock.showQuickPick.mockResolvedValueOnce(undefined);
+            await controller.handleMessage({ type: "pickLogPaths" });
+            expect(vscodeMock.showQuickPick).toHaveBeenCalledTimes(1);
+            expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
+            expect(posted).toEqual([]);
         });
 
         it("warns about a pick outside the repository and adds nothing for it", async () => {
+            pretendPlatform("darwin");
             const root = await repository();
             const git = fakeGit(root);
             const { controller, posted, reload } = controllerWith(git);
@@ -392,33 +446,6 @@ describe("CommitLogFilterController", () => {
             );
             expect(posted).toEqual([]);
             expect(reload).not.toHaveBeenCalled();
-        });
-
-        it("asks for files or folders where the dialog cannot offer both", async () => {
-            onPlatform("linux");
-            const root = await repository();
-            const { controller, posted } = controllerWith(fakeGit(root));
-            vscodeMock.showQuickPick.mockImplementationOnce(
-                async (items: Array<{ label: string }>) => items[1],
-            );
-            vscodeMock.showOpenDialog.mockResolvedValue([file(path.join(root, "src"))]);
-            await controller.handleMessage({ type: "pickLogPaths" });
-            expect(vscodeMock.showQuickPick.mock.calls[0]?.[0]).toEqual([
-                expect.objectContaining({ label: "Files" }),
-                expect.objectContaining({ label: "Folders" }),
-            ]);
-            expect(vscodeMock.showOpenDialog).toHaveBeenCalledWith(
-                expect.objectContaining({ canSelectFiles: false, canSelectFolders: true }),
-            );
-            expect(posted.at(-1)).toEqual({
-                type: "logFilters",
-                filters: filters({ paths: ["src"] }),
-            });
-
-            vscodeMock.showOpenDialog.mockClear();
-            vscodeMock.showQuickPick.mockResolvedValueOnce(undefined);
-            await controller.handleMessage({ type: "pickLogPaths" });
-            expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
         });
 
         it("leaves out a picked name the filter could not send back", async () => {
@@ -440,6 +467,7 @@ describe("CommitLogFilterController", () => {
         });
 
         it("leaves the filters alone when the picker is dismissed", async () => {
+            pretendPlatform("darwin");
             const root = await repository();
             const { controller, posted } = controllerWith(fakeGit(root));
             vscodeMock.showOpenDialog.mockResolvedValue(undefined);

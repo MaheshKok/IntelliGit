@@ -135,16 +135,22 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
 
     const handleLogFilters = useCallback(
         (filters: CommitLogFilters) => {
+            if (!selectedRepositoryRoot) return;
             graphDispatch({ type: "setLogFilters", filters });
             loadingMore.current = false;
-            vscode.postMessage({ type: "setLogFilters", filters });
+            vscode.postMessage({
+                type: "setLogFilters",
+                filters,
+                repositoryRoot: selectedRepositoryRoot,
+            });
         },
-        [graphDispatch, loadingMore],
+        [graphDispatch, loadingMore, selectedRepositoryRoot],
     );
 
     const handlePickLogPaths = useCallback(() => {
-        vscode.postMessage({ type: "pickLogPaths" });
-    }, []);
+        if (!selectedRepositoryRoot) return;
+        vscode.postMessage({ type: "pickLogPaths", repositoryRoot: selectedRepositoryRoot });
+    }, [selectedRepositoryRoot]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;
