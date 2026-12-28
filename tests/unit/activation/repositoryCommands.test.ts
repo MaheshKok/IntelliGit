@@ -1456,8 +1456,17 @@ describe("registerRepositoryCommands", () => {
             handlers?: Waits;
             /** The repository's current branch, as Git reports it when a click's turn comes. */
             activeBranch?: () => string;
-            /** Labels whose handler asks for a refresh after its Git work, and what it does then. */
-            refreshing?: Record<string, (refresh: () => Promise<void>) => Promise<void>>;
+            /**
+             * Labels whose handler does more after its Git work, given its refresh and the queue
+             * for its follow-ups.
+             */
+            refreshing?: Record<
+                string,
+                (
+                    refresh: () => Promise<void>,
+                    inClickOrder: (run: () => Promise<void>) => Promise<void>,
+                ) => Promise<void>
+            >;
             /** Stands for the views' refresh of a repository. */
             refreshRepository?: (root: string) => Promise<void>;
         }) => {
@@ -1511,9 +1520,13 @@ describe("registerRepositoryCommands", () => {
                             ).getCurrentBranchName();
                             await options.handlers?.[label]?.[0]?.();
                             finished.push(label);
+                            const later = factoryDeps as {
+                                refreshRepository: () => Promise<void>;
+                                inClickOrder: (run: () => Promise<void>) => Promise<void>;
+                            };
                             await options.refreshing?.[label]?.(
-                                (factoryDeps as { refreshRepository: () => Promise<void> })
-                                    .refreshRepository,
+                                later.refreshRepository,
+                                later.inClickOrder,
                             );
                         },
                     ),
@@ -1719,6 +1732,51 @@ describe("registerRepositoryCommands", () => {
             expect(seen, "the handler shows the refresh failure the way it did").toEqual([
                 "views could not be read",
             ]);
+        });
+
+        // A follow-up such as Restore takes its own turn; its Git work holds the next click as a
+        // click's does, and its refresh does not (#643).
+        it("holds a later click behind a follow-up's Git work", async () => {
+            const followUpWork = gate();
+            let followUp!: Promise<void>;
+            const { checkout, started } = setUp({
+                refreshing: {
+                    a: async (_refresh, inClickOrder) => {
+                        followUp = inClickOrder(followUpWork.wait);
+                    },
+                },
+            });
+
+            await checkout("a", { repositoryRoot: repoA });
+            await settle();
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must wait while the follow-up's Git work is running").toEqual(["a"]);
+            followUpWork.open();
+            await Promise.all([followUp, clickB]);
+
+            expect(started).toEqual(["a", "b"]);
+        });
+
+        it("starts a later click while a follow-up's refresh is still running", async () => {
+            const refreshFollowUp = gate();
+            let followUp!: Promise<void>;
+            const { checkout, started } = setUp({
+                refreshing: {
+                    a: async (refresh, inClickOrder) => {
+                        followUp = inClickOrder(refresh);
+                    },
+                },
+                refreshRepository: refreshFollowUp.wait,
+            });
+
+            await checkout("a", { repositoryRoot: repoA });
+            await settle();
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must not wait for the follow-up's refresh").toEqual(["a", "b"]);
+            refreshFollowUp.open();
+            await Promise.all([followUp, clickB]);
         });
 
         it("runs a double click on one branch twice, in click order", async () => {
