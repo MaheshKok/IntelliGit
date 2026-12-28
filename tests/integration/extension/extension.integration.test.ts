@@ -1812,6 +1812,8 @@ describe("extension integration", () => {
         await removeScratchDirectories(worktreeParent);
         executeCommandFallback.mockClear();
         executorRun.mockClear();
+        // Git's worktree paths are resolved, so on Windows "/repo-feature" opens as a drive path.
+        const vscode = await import("vscode");
         await getCommand("intelligit.openWorktree")({
             branch: {
                 name: "feature-worktree",
@@ -1821,7 +1823,7 @@ describe("extension integration", () => {
         });
         expect(executeCommandFallback).toHaveBeenCalledWith(
             "vscode.openFolder",
-            { fsPath: "/repo-feature", path: "/repo-feature" },
+            vscode.Uri.file(fixturePath("/repo-feature")),
             { forceNewWindow: false, forceReuseWindow: true },
         );
 
@@ -1839,7 +1841,7 @@ describe("extension integration", () => {
         expect(executorRun).not.toHaveBeenCalledWith(["checkout", "feature-worktree"]);
         expect(executeCommandFallback).toHaveBeenCalledWith(
             "vscode.openFolder",
-            { fsPath: "/repo-feature", path: "/repo-feature" },
+            vscode.Uri.file(fixturePath("/repo-feature")),
             { forceNewWindow: false, forceReuseWindow: true },
         );
         executorRun.mockClear();
@@ -3257,7 +3259,7 @@ describe("extension integration", () => {
         });
 
         it("control: fetches A when the click names its repository", async () => {
-            await updateABehindCheckoutB({ updateRoot: "/repo" });
+            await updateABehindCheckoutB({ updateRoot: fixturePath("/repo") });
             expectFetchOfA();
         });
 
@@ -3504,7 +3506,7 @@ describe("extension integration", () => {
         });
 
         it("control: refuses when the click names its repository", async () => {
-            await renameBBehindCreateWorktreeB("/repo");
+            await renameBBehindCreateWorktreeB(fixturePath("/repo"));
             expectRenameRefused();
         });
     });
