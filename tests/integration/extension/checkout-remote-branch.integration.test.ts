@@ -640,6 +640,68 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
         expect(git(mine, "rev-parse", BRANCH)).toBe(before);
     });
 
+    // #549: the local branch of the same name may follow nothing, or another branch.
+    describe.each([
+        ["has no upstream", ""],
+        ["tracks another branch", "origin/main"],
+    ])("when the existing local branch %s (#549)", (_state, upstream) => {
+        const UNTRACKED = `${BRANCH} does not track origin/${BRANCH}, so it may hold other commits.`;
+
+        /** A clone whose local branch `BRANCH` sits on main and does not follow `origin/BRANCH`. */
+        const untrackedClone = (): string => {
+            const { mine } = repositories(BRANCH);
+            git(mine, "branch", "--no-track", BRANCH, "main");
+            if (upstream) git(mine, "branch", "-q", "-u", upstream, BRANCH);
+            return mine;
+        };
+        const upstreamOf = (repo: string): string =>
+            git(repo, "for-each-ref", "--format=%(upstream:short)", `refs/heads/${BRANCH}`);
+
+        it("Checkout says so, and only switches to it", async () => {
+            const mine = untrackedClone();
+            const before = git(mine, "rev-parse", BRANCH);
+            await start(mine);
+            await openTab();
+
+            expect(await checkout(`origin/${BRANCH}`, mine)).toContain(
+                `Checked out ${BRANCH}. It does not track origin/${BRANCH}, so it may hold other commits.`,
+            );
+            expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+            expect(git(mine, "rev-parse", BRANCH), "the branch was moved").toBe(before);
+            expect(upstreamOf(mine), "the branch's upstream was changed").toBe(upstream);
+        });
+
+        it("Checkout and Rebase says so", async () => {
+            const mine = untrackedClone();
+            await start(mine);
+            await openTab();
+
+            expect(
+                await click({
+                    type: "branchAction",
+                    action: "checkoutAndRebase",
+                    branchName: `origin/${BRANCH}`,
+                    isRemote: true,
+                    repositoryRoot: mine,
+                    seenCurrentBranch: "main",
+                }),
+            ).toContain(`Checked out ${BRANCH} and rebased onto main. ${UNTRACKED}`);
+            expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+            expect(upstreamOf(mine), "the branch's upstream was changed").toBe(upstream);
+        });
+    });
+
+    it("says only Checked out when the existing local branch tracks the remote branch (#549)", async () => {
+        const { mine } = repositories(BRANCH);
+        git(mine, "branch", "-q", "--track", BRANCH, `origin/${BRANCH}`);
+        await start(mine);
+        await openTab();
+
+        const told = await checkout(`origin/${BRANCH}`, mine);
+        expect(told).toMatch(new RegExp(String.raw`Checked out ${BRANCH}$`));
+        expect(git(mine, "branch", "--show-current")).toBe(BRANCH);
+    });
+
     it("keeps unsaved work and says why when Git refuses to switch", async () => {
         const { mine } = repositories(BRANCH);
         writeFileSync(path.join(mine, "file.txt"), "my work\n");

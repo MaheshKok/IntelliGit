@@ -74,7 +74,11 @@ vi.mock("../../../src/services/worktreeService", () => ({
         dispose = mocks.dispose;
     },
 }));
-vi.mock("../../../src/services/gitHelpers", () => ({ checkoutBranch: mocks.checkout }));
+vi.mock("../../../src/services/gitHelpers", async (importOriginal) => ({
+    checkoutBranch: mocks.checkout,
+    checkedOutMessage: (await importOriginal<typeof import("../../../src/services/gitHelpers")>())
+        .checkedOutMessage,
+}));
 vi.mock("../../../src/services/diffService", () => ({}));
 vi.mock("../../../src/utils/notifications", () => ({ showTimedInformationMessage: mocks.info }));
 
@@ -117,6 +121,23 @@ beforeEach(() => {
 });
 
 describe("native Branches repository contract", () => {
+    it("says when the checkout lands on a local branch that does not track the remote one (#549)", async () => {
+        mocks.checkout.mockResolvedValueOnce({
+            kind: "checkedOut",
+            branch: "feature",
+            untrackedRemote: "origin/feature",
+        });
+        await branchesFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            executor,
+            refresh,
+        );
+        expect(mocks.info).toHaveBeenCalledExactlyOnceWith(
+            "Checked out feature. It does not track origin/feature, so it may hold other commits.",
+        );
+    });
+
     it("keeps branch checkout available when only worktree discovery fails", async () => {
         mocks.worktreesRefresh.mockRejectedValueOnce(new Error("worktree list unavailable"));
         await branchesFileFromContext(

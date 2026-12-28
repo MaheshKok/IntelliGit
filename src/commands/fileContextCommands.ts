@@ -4,7 +4,12 @@ import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import type { StashEntry } from "../types";
-import { checkoutBranch, getCheckedOutBranchName, isValidTagName } from "../services/gitHelpers";
+import {
+    checkedOutMessage,
+    checkoutBranch,
+    getCheckedOutBranchName,
+    isValidTagName,
+} from "../services/gitHelpers";
 import { WorktreeService } from "../services/worktreeService";
 import {
     compareEditorFileWithBranch,
@@ -246,9 +251,7 @@ export async function branchesFileFromContext(
                 }
                 return;
             }
-            showTimedInformationMessage(
-                vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-            );
+            showTimedInformationMessage(checkedOutMessage(result));
             try {
                 await refresh(repoRoot);
             } catch (error) {

@@ -1080,5 +1080,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit больше не может отменить незавершённое действие «{name}», его можно только завершить. Завершить без создания коммита?",
     "Its changes stay in your files.": "Его изменения останутся в ваших файлах.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Сейчас извлечена ветка '{current}', а не '{seen}', как показывало меню, поэтому ничего не изменено.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Извлечение началось на ветке '{seen}', но сейчас извлечена ветка '{current}', поэтому ничего не извлечено.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch}. Эта ветка не отслеживает {remote}, поэтому может содержать другие коммиты.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch} и перебазирование на {onto}. {branch} не отслеживает {remote}, поэтому может содержать другие коммиты."
 }
