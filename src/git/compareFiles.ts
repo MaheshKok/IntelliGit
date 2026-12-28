@@ -111,8 +111,9 @@ export function compareFileStatsPathBytes(entry: CompareFileEntry): number {
 
 /**
  * Reads line counts for at most {@link MAX_COMPARE_FILE_STATS_PATHS} listed files, keyed by
- * path. A renamed file is read together with its source so Git pairs them again; other files are
- * read without rename detection, so two unrelated rows of one request are never paired.
+ * path. A renamed file is counted between exactly its listed source and destination, since rename
+ * detection run again over paths that hold a folder can pick another source. Other files are read
+ * together without rename detection, so two unrelated rows of one request are never paired.
  */
 export async function readCompareFileStats(
     executor: Pick<GitExecutor, "runBinary">,
@@ -128,44 +129,44 @@ export async function readCompareFileStats(
     const bytes = entries.reduce((sum, entry) => sum + compareFileStatsPathBytes(entry), 0);
     if (bytes > MAX_COMPARE_FILE_STATS_PATH_BYTES && entries.length > 1)
         throw new Error("Too many path bytes in one line-count request.");
-    const read = async (
-        group: readonly CompareFileEntry[],
-        renames: boolean,
-    ): Promise<Map<string, CompareFileStat>> => {
-        if (!group.length) return new Map();
-        const paths = new Set(
-            group.flatMap((entry) =>
-                entry.oldPath === undefined ? [entry.path] : [entry.oldPath, entry.path],
-            ),
-        );
-        const result = await executor.runBinary(
-            [
-                "--literal-pathspecs",
-                "diff-tree",
-                "-r",
-                "--numstat",
-                "-z",
-                ...(renames ? ["-M"] : []),
-                base,
-                tip,
-                "--",
-                ...paths,
-            ],
-            { signal, maxOutputBytes: COMPARE_FILE_STATS_MAX_BYTES },
-        );
+    const numstat = async (args: string[]): Promise<Map<string, CompareFileStat>> => {
+        const result = await executor.runBinary(args, {
+            signal,
+            maxOutputBytes: COMPARE_FILE_STATS_MAX_BYTES,
+        });
         if (result.truncated) throw new Error("Git line counts exceeded their output budget.");
         return parseNulNumstat(result.stdout.toString("utf8"));
     };
-    const [renamed, plain] = await Promise.all([
-        read(
-            entries.filter((entry) => entry.oldPath !== undefined),
-            true,
-        ),
-        read(
-            entries.filter((entry) => entry.oldPath === undefined),
-            false,
-        ),
+    const plainEntries = entries.filter((entry) => entry.oldPath === undefined);
+    const [plain, ...renames] = await Promise.all([
+        plainEntries.length
+            ? numstat([
+                  "--literal-pathspecs",
+                  "diff-tree",
+                  "-r",
+                  "--numstat",
+                  "-z",
+                  base,
+                  tip,
+                  "--",
+                  ...plainEntries.map((entry) => entry.path),
+              ])
+            : new Map<string, CompareFileStat>(),
+        ...entries
+            .filter((entry) => entry.oldPath !== undefined)
+            .map((entry) =>
+                numstat([
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--numstat",
+                    "-z",
+                    `${base}:${entry.oldPath}`,
+                    `${tip}:${entry.path}`,
+                ]),
+            ),
     ]);
+    const renamed = new Map(renames.flatMap((counts) => [...counts]));
     const stats = new Map<string, CompareFileStat>();
     for (const entry of entries) {
         const counted = (entry.oldPath === undefined ? plain : renamed).get(entry.path);

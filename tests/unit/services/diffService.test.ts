@@ -1302,6 +1302,12 @@ describe("openRevisionPairFileDiff", () => {
         expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("deleted.ts", base, {
             listedName: true,
         });
+        // The viewer reads no side the file is missing on, even where Git has a folder there.
+        const probed = mocks.runBinary.mock.calls.map(([args]) => (args as string[]).join(" "));
+        expect(probed).toContain(`cat-file -s ${tip}:added.ts`);
+        expect(probed).toContain(`cat-file -s ${base}:deleted.ts`);
+        expect(probed).not.toContain(`cat-file -s ${base}:added.ts`);
+        expect(probed).not.toContain(`cat-file -s ${tip}:deleted.ts`);
     });
 
     it("refuses a short revision and a path outside the repository", async () => {

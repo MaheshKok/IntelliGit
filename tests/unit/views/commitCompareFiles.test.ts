@@ -82,7 +82,10 @@ function createGit(lists: Record<string, CompareFileList>) {
             commonDir: "/repo/.git",
         })),
         getFileContentAtRef: vi.fn(async () => ""),
+        deriveFor: vi.fn((_root: string): unknown => undefined),
     };
+    // The repository-bound facade a diff reads through; here the same fake.
+    git.deriveFor.mockImplementation(() => git);
     return { git, facade: git as unknown as CommitCompareFilesGit };
 }
 
@@ -258,6 +261,34 @@ describe("CommitCompareFiles", () => {
         expect(git.getMergeBase).toHaveBeenCalledTimes(2);
     });
 
+    it("stops another pair's read when the tips come back to the listed pair", async () => {
+        const { files, git, posted, setSubject } = setup({
+            [SELECTED]: listOf(entry("a.txt")),
+            [MOVED]: listOf(entry("stale.txt")),
+        });
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const slow = deferred<CompareFileList>();
+        git.getCompareFiles.mockImplementationOnce(async () => slow.promise);
+        setSubject({ tips: { selected: MOVED, current: CURRENT } });
+        files.update();
+        await flush();
+        const signal = git.getCompareFiles.mock.calls.at(-1)?.[2];
+
+        setSubject({ tips: { selected: SELECTED, current: CURRENT } });
+        files.update();
+        expect(signal?.aborted).toBe(true);
+        slow.resolve(listOf(entry("stale.txt")));
+        await flush();
+        const paths = posted.flatMap((message) =>
+            message.type === "setCompareFiles" && message.files.kind === "listed"
+                ? message.files.files.map((file) => file.path)
+                : [],
+        );
+        expect(paths).not.toContain("stale.txt");
+    });
+
     it("stops a superseded read and never posts its answer", async () => {
         const { files, git, posted, setSubject } = setup();
         const slow = deferred<CompareFileList>();
@@ -395,6 +426,14 @@ describe("CommitCompareFiles", () => {
             ).toThrow(/Too many/);
         });
 
+        it("reads nothing for a request that arrives after the Log view is back", async () => {
+            const { files, git, last } = await opened();
+            files.setOpen(false);
+            files.requestStats(last().generation, ["src/a.ts"]);
+            await flush();
+            expect(git.getCompareFileStats).not.toHaveBeenCalled();
+        });
+
         it("marks rows Git could not count as unavailable and logs why", async () => {
             const { files, git, posted, log, last } = await opened();
             git.getCompareFileStats.mockRejectedValueOnce(new Error("numstat failed"));
@@ -453,6 +492,40 @@ describe("CommitCompareFiles", () => {
                 expect.objectContaining({ rightOid: CURRENT, rightLabel: "main" }),
                 expect.anything(),
             );
+        });
+
+        it("reads both sides from the listing repository, and opens only the latest file of a list still shown", async () => {
+            const { files, git, openDiff, last } = setup();
+            files.setOpen(true);
+            files.request();
+            await flush();
+            const { generation } = last();
+            const lookups: Array<Deferred<{ root: string; gitDir: string; commonDir: string }>> =
+                [];
+            git.getGitDirectories.mockImplementation(() => {
+                const lookup = deferred<{ root: string; gitDir: string; commonDir: string }>();
+                lookups.push(lookup);
+                return lookup.promise;
+            });
+            const repo = { root: "/repo", gitDir: "/repo/.git", commonDir: "/repo/.git" };
+
+            const older = files.openFile(generation, "src/a.ts");
+            const newer = files.openFile(generation, "src/new.ts");
+            lookups[1].resolve(repo);
+            lookups[0].resolve(repo);
+            await Promise.all([older, newer]);
+            expect(openDiff).toHaveBeenCalledTimes(1);
+            expect(openDiff).toHaveBeenCalledWith(
+                expect.objectContaining({ file: expect.objectContaining({ path: "src/new.ts" }) }),
+                git,
+            );
+            expect(git.deriveFor).toHaveBeenCalledWith("/repo");
+
+            const closed = files.openFile(generation, "src/a.ts");
+            files.close();
+            lookups[2].resolve(repo);
+            await closed;
+            expect(openDiff).toHaveBeenCalledTimes(1);
         });
 
         it("refuses a replaced list and a file it does not hold", async () => {

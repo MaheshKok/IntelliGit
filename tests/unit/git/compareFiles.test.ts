@@ -64,11 +64,11 @@ describe("compare file reads", () => {
         });
     });
 
-    it("counts renamed files with their source and other files without rename detection", async () => {
+    it("counts a renamed file between its two listed files and other files without rename detection", async () => {
         const git = executor();
         git.runBinary.mockImplementation(async (args: string[]) => ({
             stdout: Buffer.from(
-                args.includes("-M") ? "3\t1\t\0old.txt\0new.txt\0" : "-\t-\timage.png\0",
+                args[0] === "diff" ? "3\t1\t\0old.txt\0new.txt\0" : "-\t-\timage.png\0",
             ),
             stderr: Buffer.alloc(0),
             truncated: false,
@@ -84,17 +84,13 @@ describe("compare file reads", () => {
         });
         expect(git.runBinary).toHaveBeenCalledWith(
             [
-                "--literal-pathspecs",
-                "diff-tree",
-                "-r",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
                 "--numstat",
                 "-z",
-                "-M",
-                BASE,
-                TIP,
-                "--",
-                "old.txt",
-                "new.txt",
+                `${BASE}:old.txt`,
+                `${TIP}:new.txt`,
             ],
             expect.anything(),
         );

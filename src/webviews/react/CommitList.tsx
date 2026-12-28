@@ -932,8 +932,12 @@ export function CommitList({
                     showCiColumn={showCiCell}
                     commitChecks={commitChecks}
                     onSelectCommit={handleRowSelect}
+                    // Rows the Files view covers drop their check badges, and with them an open
+                    // check popover, which is portaled over whatever shows instead.
                     onRequestCommitChecks={
-                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined
+                        onRequestCommitChecks && rowsVisible
+                            ? handleRequestCommitChecksFromRow
+                            : undefined
                     }
                     onOpenCommitCheckUrl={onOpenCommitCheckUrl}
                     onSignInForCommitChecks={onSignInForCommitChecks}

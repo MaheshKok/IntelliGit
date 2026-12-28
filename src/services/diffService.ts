@@ -977,16 +977,23 @@ export async function openRevisionPairFileDiff(
     );
     const leftPath = left?.path ?? filePath;
     const title = `${filePath} (${request.leftLabel} ↔ ${request.rightLabel})`;
+    // Each side names the path exactly as Git listed it, and a side the file does not exist on
+    // is empty, even where the other commit has a folder of that name.
+    const sideSpec = (side: { path: string; rev: string } | null, rev: string): SideSpec =>
+        side
+            ? { kind: "ref", ref: side.rev, path: side.path }
+            : {
+                  kind: "provider",
+                  label: rev.slice(0, 8),
+                  identity: JSON.stringify(["absent", rev, filePath]),
+                  load: async () => ({ status: "missing" }),
+              };
     await openUnifiedDiff(
         {
             repoRoot: request.repoRoot,
             path: filePath,
-            left: {
-                kind: "ref",
-                ref: request.leftOid,
-                ...(leftPath === filePath ? {} : { path: leftPath }),
-            },
-            right: { kind: "ref", ref: request.rightOid },
+            left: sideSpec(left, request.leftOid),
+            right: sideSpec(right, request.rightOid),
             languageId: "",
             title,
         },

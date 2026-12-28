@@ -41,6 +41,7 @@ export type CommitCompareFilesGit = Pick<
     | "getCompareFileStats"
     | "getGitDirectories"
     | "getFileContentAtRef"
+    | "deriveFor"
 >;
 
 /** The host webview's icon theme, so listed files show the icons of its other file trees. */
@@ -150,6 +151,8 @@ export class CommitCompareFiles {
     private statsQueue: CompareFileEntry[] = [];
     private readonly statsQueued = new Set<string>();
     private statsRunning = false;
+    /** Counts file opens, so only the latest one opens its diff. */
+    private openRequests = 0;
 
     /** Creates a closed Files view; nothing is read until it opens and asks. */
     constructor(private readonly options: CommitCompareFilesOptions) {}
@@ -209,6 +212,8 @@ export class CommitCompareFiles {
         if (listed.length > MAX_STATS_REQUEST_PATHS) {
             throw new Error("Too many files in one line-count request from the comparison.");
         }
+        // The Log view keeps the list for a return to Files; a late request must not read again.
+        if (!this.open) return;
         const read = this.shown?.generation === requested ? this.shown.read : undefined;
         if (read?.kind !== "listed") return;
         for (const path of listed) {
@@ -222,7 +227,9 @@ export class CommitCompareFiles {
     }
 
     /**
-     * Opens one file of the shown list in a diff of the merge base against the listed tip.
+     * Opens one file of the shown list in a diff of the merge base against the listed tip. Both
+     * sides are read from the repository that listed it, and nothing opens once a newer file, the
+     * Log view or another list took over while the repository was looked up.
      *
      * @throws When the list was replaced since, or the file is not in it.
      */
@@ -237,8 +244,13 @@ export class CommitCompareFiles {
         }
         const entry = read.byPath.get(file);
         if (!entry) throw new Error("Invalid file request: the file is not listed.");
-        const git = this.options.git();
-        const { root } = await git.getGitDirectories();
+        // A click that arrives after the Log view came back opens nothing.
+        if (!this.open) return;
+        const request = ++this.openRequests;
+        const facade = this.options.git();
+        const { root } = await facade.getGitDirectories();
+        if (request !== this.openRequests || !this.open || this.shown !== shown) return;
+        const git = facade.deriveFor(root);
         const open = this.options.openDiff ?? openRevisionPairFileDiff;
         await open(
             {
@@ -264,7 +276,16 @@ export class CommitCompareFiles {
             tipsKey !== undefined &&
             this.pending.direction === subject.direction &&
             this.pending.tipsKey === tipsKey;
-        if ((key !== undefined && this.shown?.read?.key === key) || reading) {
+        if (key !== undefined && this.shown?.read?.key === key) {
+            // Back at the shown pair: a read of another pair would replace it with a stale list.
+            if (this.pending && !reading) {
+                this.pending.controller.abort();
+                this.pending = undefined;
+            }
+            if (repost) this.repost();
+            return;
+        }
+        if (reading) {
             if (repost) this.repost();
             return;
         }

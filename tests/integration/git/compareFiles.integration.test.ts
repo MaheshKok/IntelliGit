@@ -148,6 +148,25 @@ describe("compare files with real Git", () => {
         });
     });
 
+    it("counts a listed rename between its own two files, whatever else a folder path holds", async () => {
+        const shared = Array.from({ length: 20 }, (_, index) => `shared ${index}`).join("\n");
+        await git.run(["checkout", "-q", "-b", "folder-to-file", tips.base]);
+        const before = await commit("two files in a folder", {
+            "foo/a": `${shared}\nonly a\n`,
+            "foo/b": `${shared}\nonly b\n`,
+        });
+        await git.run(["rm", "-rq", "foo"]);
+        const after = await commit("the folder becomes a file", {
+            foo: `${shared}\nonly b\nadded\n`,
+            x: `${shared}\nonly b\n`,
+        });
+        await git.run(["checkout", "-q", "main"]);
+        const stats = await readCompareFileStats(git, before, after, [
+            { path: "foo", oldPath: "foo/a", status: "R" },
+        ]);
+        expect(stats.get("foo")).toEqual({ additions: 2, deletions: 1 });
+    });
+
     it("cuts a list off at its file limit and at its output budget, never mid-record", async () => {
         const limited = await readCompareFiles(git, tips.base, tips.feature, { limit: 2 });
         expect(limited.files.map((file) => file.path)).toEqual(["a.txt", "added.txt"]);
