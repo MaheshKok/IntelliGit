@@ -2,6 +2,9 @@
 // Provides branch resolution, hash validation, and commit utilities
 // used by multiple command modules.
 
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
@@ -478,8 +481,90 @@ export async function checkoutBranch(
         return { kind: "checkedOut", branch: existingLocal.name };
     }
 
-    await executor.run(["checkout", "--track", branchRevision(branch)]);
+    // `checkout --track` stages the branch's files before Git finds that it cannot track the ref,
+    // and leaves them staged. `branch --track` gives Git's verdict without touching HEAD, the
+    // index or the files, so it runs first on a branch name only this call uses. Submodules are
+    // left out: `--no-recurse-submodules` still makes the branch in them, these settings do not.
+    // The user's hooks never see the probe, so a hook that allows only some branch names, or
+    // refuses deletions, cannot block a checkout that works without it or keep the probe alive.
+    // The real checkout runs them all.
+    await executor.runWithinMutationGate(async (run) => {
+        const probe = `intelligit-track-probe-${randomUUID()}`;
+        const noHooks = await settingsWithoutHooks(run, probe);
+        try {
+            // The error shown to the user names the first two arguments, so the probe's
+            // hooks path, which holds its name, comes after them.
+            await run([
+                "-c",
+                "submodule.recurse=false",
+                ...noHooks,
+                "-c",
+                "submodule.propagateBranches=false",
+                "branch",
+                "--track",
+                "--",
+                probe,
+                branchRevision(branch),
+            ]);
+        } finally {
+            await removeTrackingProbe(run, probe, noHooks);
+        }
+        await run(["checkout", "--track", branchRevision(branch)]);
+    });
     return { kind: "checkedOut", branch: localName };
+}
+
+type RunGit = Parameters<Parameters<GitExecutor["runWithinMutationGate"]>[0]>[0];
+
+/**
+ * `-c` settings that keep the user's hooks out of one command: a hooks directory that does not
+ * exist, for scripts in the hooks directory, and `enabled=false` for each hook set in config,
+ * which `core.hooksPath` does not reach. `-c` splits at the first "=", so a hook whose name
+ * holds one still runs; it can only refuse the probe, and with it the checkout.
+ */
+async function settingsWithoutHooks(run: RunGit, probe: string): Promise<string[]> {
+    const settings = ["-c", `core.hooksPath=${path.join(tmpdir(), probe)}`];
+    const keys = await run(
+        ["config", "-z", "--name-only", "--get-regexp", String.raw`^hook\..*\.command$`],
+        { expectedExitCodes: [0, 1] },
+    );
+    for (const key of keys.split("\0")) {
+        const name = key.slice("hook.".length, -".command".length);
+        if (key && !name.includes("=")) settings.push("-c", `hook.${name}.enabled=false`);
+    }
+    return settings;
+}
+
+/**
+ * Removes the probe branch and its settings, which Git may have made even while refusing. Each
+ * removal runs even if the other fails. A failure is only logged, so the caller still reports
+ * Git's verdict on tracking.
+ */
+async function removeTrackingProbe(run: RunGit, probe: string, noHooks: string[]): Promise<void> {
+    const ref = `refs/heads/${probe}`;
+    try {
+        const made = await run(["rev-parse", "--verify", "--quiet", ref], {
+            expectedExitCodes: [0, 1],
+        });
+        if (made) await run([...noHooks, "update-ref", "-d", ref, made.trim()]);
+    } catch (cleanupError) {
+        console.error(
+            "[IntelliGit] Could not remove the branch IntelliGit made to ask Git about tracking:",
+            cleanupError,
+        );
+    }
+    try {
+        // The probe's name holds only letters, digits and dashes, so it is safe in a pattern.
+        const settings = await run(["config", "--get-regexp", String.raw`^branch\.${probe}\.`], {
+            expectedExitCodes: [0, 1],
+        });
+        if (settings) await run(["config", "--remove-section", `branch.${probe}`]);
+    } catch (cleanupError) {
+        console.error(
+            "[IntelliGit] Could not remove the settings of the branch IntelliGit made to ask Git about tracking:",
+            cleanupError,
+        );
+    }
 }
 
 /**
