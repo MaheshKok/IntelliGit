@@ -37,6 +37,26 @@ interface PopoverProps {
 }
 
 /**
+ * Under the button when the form fits there; otherwise moved up just far enough, never above the
+ * panel's top margin. A form taller than the panel scrolls inside it.
+ */
+function popoverPosition(
+    anchor: HTMLElement,
+    panel: HTMLElement | null,
+): { left: number; top: number; maxHeight: number } {
+    const rect = anchor.getBoundingClientRect();
+    const width = panel?.getBoundingClientRect().width ?? 0;
+    // scrollHeight is the whole form, however much of it a maxHeight cuts off; plus its border.
+    const height = panel ? panel.scrollHeight + panel.offsetHeight - panel.clientHeight : 0;
+    const top = Math.max(EDGE, Math.min(rect.bottom + 4, window.innerHeight - EDGE - height));
+    return {
+        left: Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE)),
+        top,
+        maxHeight: window.innerHeight - top - EDGE,
+    };
+}
+
+/**
  * A form floating under its filter button. Escape or a click elsewhere closes it, its first field
  * takes focus, and focus goes back to the button when it closes.
  */
@@ -49,26 +69,17 @@ function LogFilterPopover({
 }: PopoverProps): React.ReactElement {
     const ref = useRef<HTMLDialogElement | null>(null);
     const titleId = useId();
-    // A short panel leaves little room under the button; the form scrolls within what is left.
-    const [position, setPosition] = useState(() => {
-        const rect = anchor.getBoundingClientRect();
-        const top = rect.bottom + 4;
-        return { left: rect.left, top, maxHeight: window.innerHeight - top - EDGE };
-    });
+    const [position, setPosition] = useState(() => popoverPosition(anchor, null));
 
     useLayoutEffect(() => {
         const panel = ref.current;
         if (!panel) return;
-        const rect = anchor.getBoundingClientRect();
-        const width = panel.getBoundingClientRect().width;
-        const top = rect.bottom + 4;
-        setPosition({
-            left: Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE)),
-            top,
-            maxHeight: window.innerHeight - top - EDGE,
-        });
+        const place = (): void => setPosition(popoverPosition(anchor, panel));
+        place();
+        window.addEventListener("resize", place);
         panel.querySelector<HTMLInputElement>("input")?.focus();
         return () => {
+            window.removeEventListener("resize", place);
             if (anchor.isConnected) anchor.focus();
         };
     }, [anchor]);

@@ -448,6 +448,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         logFilters={logFilters}
                                         onLogFiltersChange={handleLogFilters}
                                         onPickLogPaths={handlePickLogPaths}
+                                        logFiltersDisabled={!repositoryRoot}
                                     />
                                 </div>
 

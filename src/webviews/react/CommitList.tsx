@@ -139,12 +139,14 @@ function LogFilters({
     listWidth,
     onChange,
     onPickPaths,
+    disabled,
 }: {
     filters: CommitLogFilters | undefined;
     /** The list's measured width; 0 before it is measured. */
     listWidth: number;
     onChange: ((filters: CommitLogFilters) => void) | undefined;
     onPickPaths: (() => void) | undefined;
+    disabled: boolean | undefined;
 }): React.ReactElement | null {
     if (!filters || !onChange || !onPickPaths) return null;
     return (
@@ -153,6 +155,7 @@ function LogFilters({
             compact={listWidth > 0 && listWidth < LOG_FILTER_LABELS_MIN_LIST_WIDTH}
             onChange={onChange}
             onPickPaths={onPickPaths}
+            disabled={disabled}
         />
     );
 }
@@ -241,6 +244,8 @@ interface Props {
     onLogFiltersChange?: (filters: CommitLogFilters) => void;
     /** Opens the host's file and folder picker for the Paths filter. */
     onPickLogPaths?: () => void;
+    /** Greys out the User, Date and Paths buttons, such as before the host names the repository. */
+    logFiltersDisabled?: boolean;
 }
 
 type RetryAttempt = {
@@ -354,6 +359,7 @@ export function CommitList({
     logFilters,
     onLogFiltersChange,
     onPickLogPaths,
+    logFiltersDisabled,
 }: Props): React.ReactElement {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -854,6 +860,7 @@ export function CommitList({
                         listWidth={viewportWidth}
                         onChange={onLogFiltersChange}
                         onPickPaths={onPickLogPaths}
+                        disabled={logFiltersDisabled}
                     />
                     <BranchScopeLabel label={branchScopeLabel} comparing={compare != null} />
                 </div>

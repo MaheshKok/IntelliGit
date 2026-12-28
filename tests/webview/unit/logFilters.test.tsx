@@ -5,7 +5,7 @@
 
 import React, { act } from "react";
 import { ChakraProvider } from "@chakra-ui/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Commit } from "../../../src/types";
 import {
     EMPTY_LOG_FILTERS,
@@ -388,6 +388,64 @@ describe("Date filter", () => {
         }
     });
 
+    /** Opens the Date form in a panel `height` tall, its button ending at `bottom`. */
+    function openDateFormIn(height: number, bottom: number, formHeight: number) {
+        Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+        Object.defineProperty(HTMLDialogElement.prototype, "scrollHeight", {
+            get: () => formHeight,
+            configurable: true,
+        });
+        const { container, root } = renderList();
+        const button = chip(container, "date").querySelector("button[aria-haspopup]")!;
+        button.getBoundingClientRect = () =>
+            ({ left: 10, top: bottom - 26, right: 40, bottom, width: 30, height: 26 }) as DOMRect;
+        openMenu(container, "date");
+        click(menuItem("Select…"));
+        const form = document.body.querySelector<HTMLElement>(
+            '[data-testid="commit-filter-date-form"]',
+        )!;
+        return { container, root, form };
+    }
+
+    describe("in a short panel", () => {
+        let fullHeight = 0;
+        beforeEach(() => {
+            fullHeight = window.innerHeight;
+        });
+        afterEach(() => {
+            Object.defineProperty(window, "innerHeight", { value: fullHeight, configurable: true });
+            Reflect.deleteProperty(HTMLDialogElement.prototype, "scrollHeight");
+        });
+
+        it("moves a form with no room under its button up into the panel", () => {
+            const { container, root, form } = openDateFormIn(100, 88, 150);
+            // Too tall for the panel: it starts at the top margin and scrolls in the 84px left.
+            expect(form.style.top).toBe("8px");
+            expect(form.style.maxHeight).toBe("84px");
+            unmount(root, container);
+        });
+
+        it("keeps a form whose button sits at the panel's bottom inside the panel", () => {
+            const { container, root, form } = openDateFormIn(100, 96, 60);
+            expect(form.style.top).toBe("32px");
+            expect(form.style.maxHeight).toBe("60px");
+            unmount(root, container);
+        });
+
+        it("places an open form again when the panel is resized", () => {
+            const { container, root, form } = openDateFormIn(400, 56, 150);
+            expect(form.style.top).toBe("60px");
+            expect(form.style.maxHeight).toBe("332px");
+            Object.defineProperty(window, "innerHeight", { value: 180, configurable: true });
+            act(() => {
+                window.dispatchEvent(new Event("resize"));
+            });
+            expect(form.style.top).toBe("22px");
+            expect(form.style.maxHeight).toBe("150px");
+            unmount(root, container);
+        });
+    });
+
     it("closes its form on Escape without changing the filter", () => {
         const { container, root, onChange } = renderList();
         openMenu(container, "date");
@@ -474,9 +532,9 @@ describe("log filter model", () => {
 });
 
 describe("bottom Git log filter requests", () => {
-    it("name the repository whose rows they were chosen on", () => {
+    function mountPanel() {
         const postMessage = vi.fn();
-        const { root, container } = mount(
+        const mounted = mount(
             <ChakraProvider theme={theme}>
                 <CommitGraphPanel
                     vscode={{ postMessage, getState: () => undefined, setState: vi.fn() } as never}
@@ -484,19 +542,85 @@ describe("bottom Git log filter requests", () => {
                 />
             </ChakraProvider>,
         );
+        return { ...mounted, postMessage };
+    }
+
+    function fromHost(data: Record<string, unknown>): void {
         act(() => {
-            window.dispatchEvent(
-                new MessageEvent("message", {
-                    data: {
-                        type: "loadCommits",
-                        append: false,
-                        hasMore: false,
-                        commits: [commit("c1", [])],
-                        repoKey: "/repo-a",
-                    },
-                }),
-            );
+            window.dispatchEvent(new MessageEvent("message", { data }));
         });
+    }
+
+    function firstPage(repoKey: string): void {
+        fromHost({
+            type: "loadCommits",
+            append: false,
+            hasMore: false,
+            commits: [commit("c1", [])],
+            repoKey,
+        });
+    }
+
+    const filterRequests = (postMessage: ReturnType<typeof vi.fn>) =>
+        postMessage.mock.calls
+            .map(([message]) => message as { type: string })
+            .filter(
+                (message) => message.type === "setLogFilters" || message.type === "pickLogPaths",
+            );
+
+    it("wait for the first page, which names the repository they are sent for", () => {
+        const { root, container, postMessage } = mountPanel();
+        const buttons = () => [...chip(container, "date").querySelectorAll("button")];
+        expect(buttons().every((button) => button.disabled)).toBe(true);
+        openMenu(container, "date");
+        expect(menuItems()).toEqual([]);
+        expect(filterRequests(postMessage)).toEqual([]);
+
+        firstPage("/repo-a");
+        expect(buttons().some((button) => button.disabled)).toBe(false);
+        openMenu(container, "date");
+        click(menuItem("Last 24 hours"));
+        expect(filterRequests(postMessage)).toEqual([
+            {
+                type: "setLogFilters",
+                filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
+                repositoryRoot: "/repo-a",
+            },
+        ]);
+        unmount(root, container);
+    });
+
+    it("drop a filter the host refused once another repository's rows arrive", () => {
+        const { root, container, postMessage } = mountPanel();
+        firstPage("/repo-a");
+        // Chosen on A's rows after the host switched to B: the host refuses it and echoes nothing.
+        openMenu(container, "date");
+        click(menuItem("Last 7 days"));
+        expect(chip(container, "date").dataset.active).toBe("true");
+
+        firstPage("/repo-b");
+        expect(chip(container, "date").dataset.active).toBe("false");
+        postMessage.mockClear();
+        openMenu(container, "user");
+        click(menuItem("me"));
+        expect(filterRequests(postMessage)).toEqual([
+            { type: "setLogFilters", filters: filters({ me: true }), repositoryRoot: "/repo-b" },
+        ]);
+        unmount(root, container);
+    });
+
+    it("keep the filters the host posts before a reloaded webview's first page", () => {
+        const { root, container } = mountPanel();
+        const date = { kind: "preset", preset: "last7Days" } as const;
+        fromHost({ type: "logFilters", filters: filters({ date }) });
+        firstPage("/repo-a");
+        expect(chip(container, "date").dataset.active).toBe("true");
+        unmount(root, container);
+    });
+
+    it("name the repository whose rows they were chosen on", () => {
+        const { root, container, postMessage } = mountPanel();
+        firstPage("/repo-a");
         openMenu(container, "date");
         click(menuItem("Last 24 hours"));
         expect(postMessage).toHaveBeenCalledWith({

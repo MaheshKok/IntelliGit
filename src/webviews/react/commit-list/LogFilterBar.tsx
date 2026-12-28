@@ -52,6 +52,8 @@ interface Props {
     onChange: (filters: CommitLogFilters) => void;
     /** Opens the host's picker; the picked files or folders are added to the Paths filter. */
     onPickPaths: () => void;
+    /** Greys the buttons out while a filter change could not yet be sent. */
+    disabled?: boolean;
 }
 
 const CHECK = <VscCheck size={14} aria-hidden="true" />;
@@ -87,6 +89,7 @@ function LogFilterChip({
     value,
     compact,
     expanded,
+    disabled,
     onPress,
     onOpen,
     onClear,
@@ -95,6 +98,7 @@ function LogFilterChip({
     value: string | null;
     compact: boolean;
     expanded: boolean;
+    disabled: boolean;
     onPress: (kind: FilterKind) => void;
     onOpen: (kind: FilterKind, button: HTMLButtonElement, byKeyboard: boolean) => void;
     onClear: (kind: FilterKind) => void;
@@ -115,6 +119,7 @@ function LogFilterChip({
                 aria-expanded={expanded}
                 aria-label={text}
                 title={text}
+                disabled={disabled}
                 onMouseDown={() => onPress(kind)}
                 onClick={(event) => onOpen(kind, event.currentTarget, event.detail === 0)}
                 style={LOG_FILTER_BUTTON_STYLE}
@@ -137,6 +142,7 @@ function LogFilterChip({
                     type="button"
                     aria-label={t(keys.clear)}
                     title={t(keys.clear)}
+                    disabled={disabled}
                     onClick={() => onClear(kind)}
                     style={LOG_FILTER_CLEAR_STYLE}
                 >
@@ -299,6 +305,7 @@ export function LogFilterBar({
     compact = false,
     onChange,
     onPickPaths,
+    disabled = false,
 }: Props): React.ReactElement {
     const [open, setOpen] = useState<OpenSurface | null>(null);
     const authors = useLogAuthors();
@@ -391,6 +398,7 @@ export function LogFilterBar({
                     value={chipValue(kind, filters)}
                     compact={compact}
                     expanded={openMenuKind === kind}
+                    disabled={disabled}
                     onPress={notePress}
                     onOpen={openMenu}
                     onClear={clear}

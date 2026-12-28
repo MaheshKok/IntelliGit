@@ -434,6 +434,25 @@ describe("CommitLogFilterController", () => {
             expect(posted).toEqual([]);
         });
 
+        it("asks nothing for a repository switched away from while its root was read", async () => {
+            pretendPlatform("win32");
+            const root = await repository();
+            const git = fakeGit(root);
+            let resolveRoot: (value: string) => void = () => {};
+            git.getRepositoryRoot.mockImplementationOnce(
+                () => new Promise<string>((resolve) => (resolveRoot = resolve)),
+            );
+            const { controller, posted } = controllerWith(git);
+            const picking = controller.handleMessage({ type: "pickLogPaths" });
+            await vi.waitFor(() => expect(git.getRepositoryRoot).toHaveBeenCalled());
+            controller.reset();
+            resolveRoot(`${root}\n`);
+            await picking;
+            expect(vscodeMock.showQuickPick).not.toHaveBeenCalled();
+            expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
+            expect(posted).toEqual([]);
+        });
+
         it("warns about a pick outside the repository and adds nothing for it", async () => {
             pretendPlatform("darwin");
             const root = await repository();

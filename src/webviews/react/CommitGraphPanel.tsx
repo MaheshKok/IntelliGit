@@ -195,6 +195,14 @@ function commitGraphPanelReducer(
                 hasMore: action.hasMore,
                 unpushedHashes: new Set(action.unpushedHashes ?? []),
                 pageRepoKey: action.append ? state.pageRepoKey : action.repoKey,
+                // The host clears its filters on a repository switch, so another repository's
+                // first page drops any filter it never confirmed, such as one chosen on old rows.
+                logFilters:
+                    !action.append &&
+                    state.pageRepoKey !== undefined &&
+                    action.repoKey !== state.pageRepoKey
+                        ? EMPTY_LOG_FILTERS
+                        : state.logFilters,
                 // The list asks for the badges of its visible commits with every new page.
                 commitChecks:
                     action.append || action.repoKey === state.pageRepoKey
@@ -720,6 +728,8 @@ export function CommitGraphPanel({
                         logFilters={logFilters}
                         onLogFiltersChange={handleLogFilters}
                         onPickLogPaths={handlePickLogPaths}
+                        // A filter request names the rows' repository, known from the first page.
+                        logFiltersDisabled={pageRepoKey === undefined}
                     />
                 </div>
 

@@ -309,6 +309,7 @@ export class CommitLogFilterController {
     private async pickPaths(): Promise<void> {
         const generation = this.generation;
         const root = (await this.host.git().getRepositoryRoot()).trim();
+        if (generation !== this.generation) return;
         const targets = await pathPickTargets();
         if (!targets || generation !== this.generation) return;
         const picked = await vscode.window.showOpenDialog({

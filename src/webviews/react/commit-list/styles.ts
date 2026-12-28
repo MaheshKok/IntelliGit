@@ -349,6 +349,7 @@ export const LOG_FILTER_CSS = `
 .${LOG_FILTER_CHIP_CLASS} button { transition: background-color ${MOTION.state}; }
 .${LOG_FILTER_CHIP_CLASS} button:hover,
 .${LOG_FILTER_CHIP_CLASS} button[aria-expanded="true"] { background-color: ${JETBRAINS_UI.color.toolbarHover}; }
+.${LOG_FILTER_CHIP_CLASS} button:disabled { opacity: 0.5; background-color: transparent; }
 .${LOG_FILTER_CHIP_CLASS} button:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
 .${LOG_FILTER_CHIP_CLASS} button:hover > svg[data-chevron] { transform: translateY(1px); }
 .${LOG_FILTER_CHIP_CLASS} svg[data-chevron] { transition: transform ${MOTION.transform}; }
