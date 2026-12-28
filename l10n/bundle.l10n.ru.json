@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "Недопустимое имя тега '{tag}'. Имена тегов должны быть допустимыми именами ссылок Git.",
     "Created tag {tag}.": "Создан тег {tag}.",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "Тег {tag} больше не существует. Обновите репозиторий и повторите попытку.",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "Тег {tag} был перемещён после того, как вы его выбрали. Обновите репозиторий и повторите попытку.",
     "Checkout tag {tag}? This creates a detached HEAD state.": "Извлечь тег {tag}? Это создаёт состояние отсоединённого HEAD.",
     "Checked out tag {tag}.": "Тег {tag} извлечён.",
     "Push tag {tag} to which remote?": "В какой удалённый репозиторий отправить тег {tag}?",

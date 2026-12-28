@@ -12,6 +12,7 @@ import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
 import type { TagActionRequest } from "../webviews/protocol/tags";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
+import { rejectWhenOperationInProgress } from "./operationFence";
 import { currentBranchRefusal, rejectWhenCurrentBranchChanged } from "./seenCurrentBranch";
 
 /**
@@ -23,7 +24,10 @@ export const TAG_ACTION_COMMAND = "intelligit.tagAction";
 /** Repository services one tag action runs with, all bound to the repository of the clicked row. */
 export interface TagCommandDeps {
     executor: Pick<GitExecutor, "run" | "runWithinMutationGate">;
-    gitOps: Pick<GitOps, "readTagRef" | "getRemoteNames" | "getConflictFilesDetailed">;
+    gitOps: Pick<
+        GitOps,
+        "readTagRef" | "getRemoteNames" | "getConflictFilesDetailed" | "getActiveOperation"
+    >;
     /** Refreshes the views of the repository the tag belongs to. */
     refresh: () => Promise<void>;
     openConflictSession: (labels: MergeLabels) => Promise<void>;
@@ -78,10 +82,19 @@ async function checkoutTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> 
         checkoutLabel,
     );
     if (confirm !== checkoutLabel) return;
+    // Again after the question: an operation may have begun while it was open.
+    if (await rejectWhenOperationInProgress(deps.gitOps)) return;
     try {
-        // With "--" the ref is never a file. Git still reports "HEAD detached at <tag>".
-        await deps.executor.run(["checkout", "--detach", tagRef(tag.name), "--"]);
-        showTimedInformationMessage(vscode.l10n.t("Checked out tag {tag}.", { tag: tag.name }));
+        const refused = await deps.executor.runWithinMutationGate(async (run) => {
+            const moved = await tagMovedRefusal(run, tag);
+            if (moved) return moved;
+            // With "--" the ref is never a file. Git still reports "HEAD detached at <tag>".
+            await run(["checkout", "--detach", tagRef(tag.name), "--"]);
+            return undefined;
+        });
+        if (refused) vscode.window.showErrorMessage(refused);
+        else
+            showTimedInformationMessage(vscode.l10n.t("Checked out tag {tag}.", { tag: tag.name }));
     } catch (err) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Checkout failed: {message}", { message: getErrorMessage(err) }),
@@ -107,8 +120,19 @@ async function newBranchFromTag(deps: TagCommandDeps, tag: GitTagRef): Promise<v
         );
         return;
     }
+    // Again after the question: an operation may have begun while it was open.
+    if (await rejectWhenOperationInProgress(deps.gitOps)) return;
     try {
-        await deps.executor.run(["checkout", "-b", newName, tagRef(tag.name), "--"]);
+        const refused = await deps.executor.runWithinMutationGate(async (run) => {
+            const moved = await tagMovedRefusal(run, tag);
+            if (moved) return moved;
+            await run(["checkout", "-b", newName, tagRef(tag.name), "--"]);
+            return undefined;
+        });
+        if (refused) {
+            vscode.window.showErrorMessage(refused);
+            return;
+        }
         showTimedInformationMessage(
             vscode.l10n.t("Created and checked out {branch}", { branch: newName }),
         );
@@ -132,9 +156,12 @@ async function mergeTagIntoCurrent(
     if (await rejectWhenCurrentBranchChanged(deps.executor, seen)) return;
     await runMergeCommand(tag.name, deps.gitOps, {
         targetBranch: seen || undefined,
+        // Again after the question: an operation may have begun while it was open.
+        beforeMerge: async () => !(await rejectWhenOperationInProgress(deps.gitOps)),
         merge: () =>
             deps.executor.runWithinMutationGate(async (run) => {
-                const refused = await currentBranchRefusal(run, seen);
+                const refused =
+                    (await currentBranchRefusal(run, seen)) ?? (await tagMovedRefusal(run, tag));
                 if (refused) return refused;
                 // Git writes the name it is given into the merge message ("Merge tag 'v1.0'") and
                 // the conflict markers, so it gets the shortest one that still means only this tag.
@@ -158,7 +185,8 @@ async function pushTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     try {
         await runWithNotificationProgress(
             vscode.l10n.t("Pushing tag {tag} to {remote}...", { tag: tag.name, remote }),
-            () => deps.executor.run(["push", remote, tagRef(tag.name)]),
+            // The object the tag held when it was chosen, under the tag's name, even if the tag moved.
+            () => deps.executor.run(["push", remote, `${tag.objectHash}:${tagRef(tag.name)}`]),
         );
         showTimedInformationMessage(
             vscode.l10n.t("Pushed tag {tag} to {remote}.", { tag: tag.name, remote }),
@@ -197,8 +225,37 @@ async function deleteTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
         );
         return;
     }
-    await deps.refresh();
+    // The tag is gone already, so a failed refresh must not cost the Restore offer.
+    await refreshAfterTagChange(deps);
     await offerAfterDelete(deps, tag);
+}
+
+/** Refreshes the views after a tag ref changed; a failure is logged, as the change itself held. */
+async function refreshAfterTagChange(deps: TagCommandDeps): Promise<void> {
+    try {
+        await deps.refresh();
+    } catch (error) {
+        logGitOpsWarning("Refreshing the views after a tag change failed", error);
+    }
+}
+
+/** A refusal when the tag no longer holds the object it held when the action started. */
+async function tagMovedRefusal(
+    run: (args: string[], options?: { expectedExitCodes?: readonly number[] }) => Promise<string>,
+    tag: GitTagRef,
+): Promise<string | undefined> {
+    const current = await run(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", tagRef(tag.name)],
+        { expectedExitCodes: [0, 1] },
+    );
+    return current.trim() === tag.objectHash
+        ? undefined
+        : vscode.l10n.t(
+              "Tag {tag} moved since you chose it. Refresh the repository and try again.",
+              {
+                  tag: tag.name,
+              },
+          );
 }
 
 /** The note after a local delete, with Restore and, when there is a remote, Delete on Server. */
@@ -221,13 +278,14 @@ async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<v
         try {
             // An empty old value makes Git refuse when a tag of that name exists again.
             await deps.executor.run(["update-ref", tagRef(tag.name), tag.objectHash, ""]);
-            showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
-            await deps.refresh();
         } catch (err) {
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
             );
+            return;
         }
+        showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
+        await refreshAfterTagChange(deps);
         return;
     }
     if (action === deleteOnServerLabel) await deleteTagOnServer(deps, tag);

@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "Nom de balise invalide : « {tag} ». Les noms de balises doivent être des références Git valides.",
     "Created tag {tag}.": "Étiquette créée {tag}.",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "L'étiquette {tag} n'existe plus. Actualisez le dépôt et réessayez.",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "L'étiquette {tag} a été déplacée depuis que vous l'avez choisie. Actualisez le dépôt et réessayez.",
     "Checkout tag {tag}? This creates a detached HEAD state.": "Checkout l'étiquette {tag} ? Cela crée un état HEAD détaché.",
     "Checked out tag {tag}.": "Checkout de l'étiquette {tag} effectué.",
     "Push tag {tag} to which remote?": "Vers quel remote pousser l'étiquette {tag} ?",

@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "'{tag}'는 유효하지 않은 태그 이름입니다. 태그 이름은 유효한 Git 참조 이름이어야 합니다.",
     "Created tag {tag}.": "태그 {tag}를 생성했습니다.",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "{tag} 태그가 더 이상 존재하지 않습니다. 저장소를 새로 고친 후 다시 시도하세요.",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "{tag} 태그가 선택한 뒤에 이동되었습니다. 저장소를 새로 고친 후 다시 시도하세요.",
     "Checkout tag {tag}? This creates a detached HEAD state.": "{tag} 태그를 체크아웃하시겠습니까? 이렇게 하면 분리된 HEAD 상태가 생성됩니다.",
     "Checked out tag {tag}.": "{tag} 태그를 체크아웃했습니다.",
     "Push tag {tag} to which remote?": "{tag} 태그를 어느 원격으로 푸시하시겠습니까?",

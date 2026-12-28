@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "無効なタグ名「{tag}」です。タグ名は有効なGit参照名である必要があります。",
     "Created tag {tag}.": "タグ{tag}を作成しました。",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "タグ {tag} はもう存在しません。リポジトリを更新してから、もう一度お試しください。",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "タグ {tag} は選択した後に移動されました。リポジトリを更新してから、もう一度お試しください。",
     "Checkout tag {tag}? This creates a detached HEAD state.": "タグ {tag} をチェックアウトしますか？これにより、デタッチされたHEAD状態が作成されます。",
     "Checked out tag {tag}.": "タグ {tag} をチェックアウトしました。",
     "Push tag {tag} to which remote?": "タグ {tag} をどのリモートにプッシュしますか？",

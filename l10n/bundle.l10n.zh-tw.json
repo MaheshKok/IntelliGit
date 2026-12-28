@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "標籤名稱“{tag}”無效。標籤名稱必須是有效的 Git 引用名稱。",
     "Created tag {tag}.": "建立標籤 {tag}。",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "標籤 {tag} 已不存在。請重新整理儲存庫後重試。",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "標籤 {tag} 在你選擇後已被移動。請重新整理儲存庫後重試。",
     "Checkout tag {tag}? This creates a detached HEAD state.": "簽出標籤 {tag}？這將建立一個分離的 HEAD 狀態。",
     "Checked out tag {tag}.": "已簽出標籤 {tag}。",
     "Push tag {tag} to which remote?": "要將標籤 {tag} 推送到哪個遠端？",

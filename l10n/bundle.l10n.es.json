@@ -223,6 +223,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "Nombre de etiqueta no válido '{tag}'. Los nombres de las etiquetas deben ser nombres de referencia de Git válidos.",
     "Created tag {tag}.": "Etiqueta creada {tag}.",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "La etiqueta {tag} ya no existe. Actualiza el repositorio e inténtalo de nuevo.",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "La etiqueta {tag} se ha movido desde que la elegiste. Actualiza el repositorio e inténtalo de nuevo.",
     "Checkout tag {tag}? This creates a detached HEAD state.": "¿Hacer checkout de la etiqueta {tag}? Esto crea un estado HEAD separado.",
     "Checked out tag {tag}.": "Checkout de la etiqueta {tag} realizado.",
     "Push tag {tag} to which remote?": "¿A qué remoto hacer push de la etiqueta {tag}?",

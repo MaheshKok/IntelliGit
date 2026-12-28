@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,7 +144,7 @@ let first: string;
 let second: string;
 let third: string;
 const diffs: string[] = [];
-const refreshes = { count: 0 };
+const refreshes = { count: 0, fail: false };
 
 function deps(): TagCommandDeps {
     const executor = new GitExecutor(mine, undefined, gitEnv);
@@ -153,6 +153,7 @@ function deps(): TagCommandDeps {
         gitOps,
         refresh: async () => {
             refreshes.count += 1;
+            if (refreshes.fail) throw new Error("refresh failed");
         },
         openConflictSession: async () => undefined,
         refreshConflictUi: async () => undefined,
@@ -200,6 +201,7 @@ beforeEach(() => {
     ui.pick = undefined;
     diffs.length = 0;
     refreshes.count = 0;
+    refreshes.fail = false;
 });
 
 afterEach(() => {
@@ -323,6 +325,19 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(mine, "refs/tags/v1.0")).toBe("");
     });
 
+    it("still offers Restore when the views cannot refresh after the delete", async () => {
+        refreshes.fail = true;
+        ui.answers = ["Delete"];
+        ui.noteAnswer = "Restore";
+        await run("deleteTag", "v1.0");
+        expect(ui.notes).toEqual([
+            { message: "Deleted tag v1.0", buttons: ["Restore", "Delete on Server"] },
+        ]);
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+        expect(ui.infos).toEqual(["Restored v1.0"]);
+        expect(ui.errors).toEqual([]);
+    });
+
     it("keeps the tag when the question is dismissed", async () => {
         ui.answers = [undefined];
         await run("deleteTag", "v1.0");
@@ -362,6 +377,24 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
         expect(git(mine, "status")).toContain("HEAD detached at v2.0");
         expect(refreshes.count).toBe(1);
+    });
+
+    it("does not check out a tag once a rebase began while the question was open", async () => {
+        ui.answers = ["Checkout"];
+        ui.whileAsking = () => mkdirSync(path.join(mine, ".git", "rebase-merge"));
+        await run("checkoutTag", "v2.0");
+        expect(git(mine, "symbolic-ref", "--short", "HEAD")).toBe("main");
+        expect(ui.errors).toEqual(["A rebase is in progress — continue or abort it first."]);
+    });
+
+    it("does not check out a tag that was moved while the question was open", async () => {
+        ui.answers = ["Checkout"];
+        ui.whileAsking = () => git(mine, "tag", "-f", "v2.0", first);
+        await run("checkoutTag", "v2.0");
+        expect(git(mine, "symbolic-ref", "--short", "HEAD")).toBe("main");
+        expect(ui.errors).toEqual([
+            "Tag v2.0 moved since you chose it. Refresh the repository and try again.",
+        ]);
     });
 
     it("checks out the tag, not a branch of the same name", async () => {

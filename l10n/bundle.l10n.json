@@ -428,6 +428,7 @@
     "Invalid tag name '{tag}'. Tag names must be valid git ref names.": "Invalid tag name '{tag}'. Tag names must be valid git ref names.",
     "Created tag {tag}.": "Created tag {tag}.",
     "Tag {tag} no longer exists. Refresh the repository and try again.": "Tag {tag} no longer exists. Refresh the repository and try again.",
+    "Tag {tag} moved since you chose it. Refresh the repository and try again.": "Tag {tag} moved since you chose it. Refresh the repository and try again.",
     "Checkout tag {tag}? This creates a detached HEAD state.": "Checkout tag {tag}? This creates a detached HEAD state.",
     "Checked out tag {tag}.": "Checked out tag {tag}.",
     "Push tag {tag} to which remote?": "Push tag {tag} to which remote?",

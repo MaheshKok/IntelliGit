@@ -1427,7 +1427,11 @@ describe("registerRepositoryCommands", () => {
         );
 
         it("fences exactly the tag actions that move HEAD", () => {
-            expect(FENCED_TAG_ACTIONS).toEqual(["checkoutTag", "mergeTagIntoCurrent"]);
+            expect(FENCED_TAG_ACTIONS).toEqual([
+                "checkoutTag",
+                "newBranchFromTag",
+                "mergeTagIntoCurrent",
+            ]);
         });
 
         it("runs a tag action with Git and refresh bound to the row's repository", async () => {

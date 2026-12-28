@@ -85,13 +85,14 @@ export const BRANCH_COMMAND_FENCE_DECISIONS: Readonly<Record<string, boolean | u
 };
 
 /**
- * Exhaustive operation-fence decision for each tag context-menu action, matching the decision of
- * the branch action each one mirrors. Deleting or pushing a tag ref leaves the working tree,
- * the index and HEAD alone, so it cannot disturb a rebase or merge in progress.
+ * Exhaustive operation-fence decision for each tag context-menu action. Every action that checks
+ * something out or merges is fenced, New Branch from too, since it checks the new branch out.
+ * Deleting or pushing a tag ref leaves the working tree, the index and HEAD alone, so it cannot
+ * disturb a rebase or merge in progress.
  */
 export const TAG_ACTION_FENCE_DECISIONS = {
     checkoutTag: true,
-    newBranchFromTag: false,
+    newBranchFromTag: true,
     showTagDiffWithWorkingTree: false,
     mergeTagIntoCurrent: true,
     pushTag: false,
