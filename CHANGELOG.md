@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A branch action you click right after another one in the same repository, such as Delete Branches after Delete, now starts as soon as the earlier action has changed the repository, instead of waiting for all the views to finish reloading. On a slow machine that wait could stretch past half a minute. Reloading the views also no longer locks Git's index, so it cannot make the action you just clicked fail.
+- A branch action you click right after another one in the same repository, such as Delete Branches after Delete, now starts as soon as the earlier action has changed the repository, instead of waiting for all the views to finish reloading. On a slow machine that wait could stretch past half a minute. Reloading the views also no longer locks Git's index, so it cannot make the action you just clicked fail, and a reload that fails right after Delete no longer offers to force-delete the branch.
 
 ## [0.45.0] - 2026-12-28
 

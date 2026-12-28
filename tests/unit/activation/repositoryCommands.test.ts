@@ -1779,6 +1779,29 @@ describe("registerRepositoryCommands", () => {
             await Promise.all([followUp, clickB]);
         });
 
+        it("ends a failed click's turn even when what it threw looks like a promise", async () => {
+            // A turn that took this value as its result would wait for it forever.
+            const neverSettles = { then: () => undefined };
+            const { checkout, started } = setUp({
+                handlers: {
+                    a: [
+                        async () => {
+                            throw neverSettles;
+                        },
+                    ],
+                },
+            });
+
+            // Wrapped, or the catch would hand back the thenable and wait on it.
+            const clickA = checkout("a", { repositoryRoot: repoA }).catch((error) => ({ error }));
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+
+            expect(started, "B must start once A has failed").toEqual(["a", "b"]);
+            expect((await clickA)?.error, "A still reports its own failure").toBe(neverSettles);
+            await clickB;
+        });
+
         it("runs a double click on one branch twice, in click order", async () => {
             const first = gate();
             const second = gate();

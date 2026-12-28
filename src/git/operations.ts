@@ -1154,9 +1154,12 @@ export class GitOps {
         };
         // Fetch unstaged and staged numstat in parallel
         const [unstagedStat, stagedStat] = await Promise.all([
-            // Else a stat-dirty path makes Git rewrite the whole index under index.lock.
+            // Else a stat-dirty path makes Git rewrite the whole index under index.lock, or a
+            // submodule's: the diff runs status in it, which only the environment reaches.
             this.executor
-                .run(["-c", "diff.autoRefreshIndex=false", "diff", "--numstat"])
+                .run(["-c", "diff.autoRefreshIndex=false", "diff", "--numstat"], {
+                    env: { GIT_OPTIONAL_LOCKS: "0" },
+                })
                 .catch((err) => {
                     logGitOpsWarning("Failed to get unstaged numstat", err, {
                         userWarningMessage: unstagedStatsUnavailableMessage(),
@@ -2276,15 +2279,12 @@ export class GitOps {
     }
     /** Lists unresolved conflict paths from Git diff's NUL-delimited unmerged output. */
     async getConflictedFiles(): Promise<string[]> {
-        // Else a stat-dirty path makes Git rewrite the whole index under index.lock.
-        const out = await this.executor.run([
-            "-c",
-            "diff.autoRefreshIndex=false",
-            "diff",
-            "--name-only",
-            "-z",
-            "--diff-filter=U",
-        ]);
+        // Else a stat-dirty path makes Git rewrite the whole index under index.lock, or a
+        // submodule's: the diff runs status in it, which only the environment reaches.
+        const out = await this.executor.run(
+            ["-c", "diff.autoRefreshIndex=false", "diff", "--name-only", "-z", "--diff-filter=U"],
+            { env: { GIT_OPTIONAL_LOCKS: "0" } },
+        );
         return out.split("\0").filter(Boolean);
     }
     /**

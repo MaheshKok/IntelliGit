@@ -688,7 +688,8 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                     () =>
                         new Promise<void>((endTurn) => {
                             work = run(endTurn);
-                            void work.then(endTurn, endTurn);
+                            const finish = () => endTurn();
+                            void work.then(finish, finish);
                         }),
                 )
                 .then(() => work);
