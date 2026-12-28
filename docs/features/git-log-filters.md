@@ -11,7 +11,9 @@ branch picked in the branch tree, and they also apply to
   user that `user.name` and `user.email` in your Git config name. Picking one
   shows that person's commits. **Select…** takes several names or emails,
   separated by commas; "me" stands for you there too. An author matches when
-  their name or email contains the text, without regard to case.
+  their name or email contains the text, without regard to case. When your Git
+  config names no user, or cannot be read, "me" is left out with a message and
+  the other filters still apply.
 - **Date** offers the last 24 hours, the last 7 days and the last 30 days, or
   **Select…** for a first and a last day; both days are included and either may
   be left open. Dates are the commit dates Git compares with `--since` and
@@ -19,7 +21,9 @@ branch picked in the branch tree, and they also apply to
 - **Paths** opens VS Code's picker for files and folders inside the repository.
   On Windows and Linux, where that picker takes either files or folders, it asks
   which first. Picked paths are added to the filter, and choosing a path in the
-  menu takes it out again. A commit is listed when it changed any of them.
+  menu takes it out again. A commit is listed when it changed any of them. A
+  picked name with a line break in it cannot filter the log, so it is left out
+  with a message.
 
 Each view keeps its own filters while it stays open, like its branch filter.
 Switching to another repository clears them. In a narrow list the three filters
