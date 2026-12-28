@@ -1080,5 +1080,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "未完了の操作「{name}」は、IntelliGit ではもう破棄できず、完了することだけができます。コミットを作成せずに完了しますか?",
     "Its changes stay in your files.": "変更はファイルに残ります。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "メニューに表示されていた '{seen}' ではなく、現在は '{current}' がチェックアウトされているため、何も変更しませんでした。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。"
 }

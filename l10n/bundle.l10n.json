@@ -463,6 +463,8 @@
     "Created and checked out {branch}": "Created and checked out {branch}",
     "{branch} is already the current branch.": "{branch} is already the current branch.",
     "Checked out {branch} and rebased onto {onto}": "Checked out {branch} and rebased onto {onto}",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Checked out {branch}. It does not track {remote}, so it may hold other commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.",
     "Checkout and rebase failed: {message}": "Checkout and rebase failed: {message}",
     "The current branch's upstream no longer exists on the remote. Publish the branch again or configure tracking before pulling.": "The current branch's upstream no longer exists on the remote. Publish the branch again or configure tracking before pulling.",
     "'{branch}' does not track a remote branch, so there is nothing to update it from. Use Checkout instead.": "'{branch}' does not track a remote branch, so there is nothing to update it from. Use Checkout instead.",

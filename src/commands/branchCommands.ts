@@ -21,6 +21,7 @@ import {
     showTimedInformationMessage,
 } from "../utils/notifications";
 import {
+    checkedOutMessage,
     checkoutBranch,
     deleteOnServer,
     getCheckedOutBranchName,
@@ -797,9 +798,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         await promptAndOpenWorktree(result.branch, result.path);
                         return;
                     }
-                    showTimedInformationMessage(
-                        vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-                    );
+                    showTimedInformationMessage(checkedOutMessage(result));
                     await refreshRepository();
                 } catch (err) {
                     const msg = getErrorMessage(err);
@@ -884,10 +883,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     }
                     await executor.run(["rebase", onto]);
                     showTimedInformationMessage(
-                        vscode.l10n.t("Checked out {branch} and rebased onto {onto}", {
-                            branch: checkedOut,
-                            onto,
-                        }),
+                        result.untrackedRemote
+                            ? vscode.l10n.t(
+                                  "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.",
+                                  { branch: checkedOut, onto, remote: result.untrackedRemote },
+                              )
+                            : vscode.l10n.t("Checked out {branch} and rebased onto {onto}", {
+                                  branch: checkedOut,
+                                  onto,
+                              }),
                     );
                     await refreshRepository();
                 } catch (err) {

@@ -1080,5 +1080,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ne peut plus abandonner l'action inachevée « {name} », seulement la terminer. La terminer sans créer de commit ?",
     "Its changes stay in your files.": "Ses modifications restent dans vos fichiers.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "« {current} » est maintenant extrait, et non « {seen} » comme l’indiquait le menu ; rien n’a été modifié.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} extrait. Cette branche ne suit pas {remote} et peut donc contenir d'autres commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} extrait et rebasé sur {onto}. {branch} ne suit pas {remote} et peut donc contenir d'autres commits."
 }

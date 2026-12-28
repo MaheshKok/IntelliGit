@@ -1080,5 +1080,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit nie może już odrzucić niedokończonej akcji „{name}”, może ją tylko ukończyć. Ukończyć ją bez tworzenia commita?",
     "Its changes stay in your files.": "Jej zmiany pozostaną w Twoich plikach.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Teraz wyewidencjonowana jest gałąź „{current}”, a nie „{seen}”, jak pokazywało menu, więc nic nie zostało zmienione.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Pobieranie rozpoczęto na gałęzi „{seen}”, ale teraz wyewidencjonowana jest „{current}”, więc nic nie zostało pobrane.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Wyewidencjonowano {branch}. Ta gałąź nie śledzi {remote}, więc może zawierać inne commity.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Wyewidencjonowano {branch} i ponownie oparto na {onto}. {branch} nie śledzi {remote}, więc może zawierać inne commity."
 }
