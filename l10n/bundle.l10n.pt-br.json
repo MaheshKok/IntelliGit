@@ -275,6 +275,7 @@
     "Update failed: {message}": "Falha na atualização: {message}",
     "Pushing {branch}...": "Enviando {branch}...",
     "Pushed {branch}": "Enviado {branch}",
+    "Pushed {branch}, but setting its upstream failed: {message}": "{branch} foi enviado, mas falhou ao definir seu upstream: {message}",
     "Push failed: {message}": "Falha no envio: {message}",
     "Rename {branch} to": "Renomeie {branch} para",
     "Renamed {oldBranch} to {newBranch}": "Renomeamos {oldBranch} para {newBranch}",

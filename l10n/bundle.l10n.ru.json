@@ -275,6 +275,7 @@
     "Update failed: {message}": "Обновление не удалось: {message}",
     "Pushing {branch}...": "Толкание {branch}...",
     "Pushed {branch}": "Отправлена ​​{branch}",
+    "Pushed {branch}, but setting its upstream failed: {message}": "{branch} отправлена, но не удалось задать её upstream: {message}",
     "Push failed: {message}": "Отправка не удалась: {message}",
     "Rename {branch} to": "Переименовать {branch} в",
     "Renamed {oldBranch} to {newBranch}": "Переименование {oldBranch} в {newBranch}",

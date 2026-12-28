@@ -69,6 +69,11 @@ export interface PushTargetState extends PushServerBranch {
     readonly trackingRef?: string;
     /** The commit that ref pointed at when IntelliGit read it; absent when it does not exist. */
     readonly trackingOid?: string;
+    /**
+     * Without a tracking tip: every remote-tracking tip as it was read, so each page of outgoing
+     * commits excludes the same commits even when a fetch moves a ref in between.
+     */
+    readonly remoteTips?: readonly string[];
 }
 
 /** One page of the commits a push would send. */
@@ -121,17 +126,22 @@ export async function readCheckedOutBranch(
 }
 
 /**
- * Rebases `branch` onto its upstream while it is still the checked-out branch. The check and the
- * rebase share one turn of the repository lock, so nothing can check another branch out between
- * them. False, with nothing changed, when another branch or a detached HEAD is checked out.
+ * Rebases `branch` onto the server branch `target` while it is still the checked-out branch. The
+ * check and the rebase share one turn of the repository lock, so nothing can check another branch
+ * out between them. False, with nothing changed, when another branch or a detached HEAD is
+ * checked out.
  */
 export async function pullRebaseCheckedOut(
     executor: Pick<GitExecutor, "runWithinMutationGate">,
     branch: string,
+    target: PushServerBranch,
 ): Promise<boolean> {
+    assertValidRemoteName(target.remote);
+    assertValidBranchName(target.remoteBranch, "remote branch name");
     return executor.runWithinMutationGate(async (run) => {
         if ((await run(["branch", "--show-current"])).trim() !== branch) return false;
-        await run(["pull", "--rebase"]);
+        // The server branch the push goes to, even if the branch's upstream changed meanwhile.
+        await run(["pull", "--rebase", target.remote, target.remoteBranch]);
         return true;
     });
 }
@@ -220,9 +230,18 @@ export async function readPushTarget(
     assertValidBranchName(target.remoteBranch, "remote branch name");
     const { remote, remoteBranch } = target;
     const trackingRef = findTrackingRefOfServerBranch(mapping, remote, remoteBranch);
-    if (!trackingRef) return { remote, remoteBranch };
-    const trackingOid = await resolveCommitObjectId(executor, trackingRef);
-    return { remote, remoteBranch, trackingRef, ...(trackingOid ? { trackingOid } : {}) };
+    const trackingOid = trackingRef
+        ? await resolveCommitObjectId(executor, trackingRef)
+        : undefined;
+    if (trackingRef && trackingOid) return { remote, remoteBranch, trackingRef, trackingOid };
+    const remoteTips = await readRemoteTips(executor);
+    return { remote, remoteBranch, ...(trackingRef ? { trackingRef } : {}), remoteTips };
+}
+
+/** The distinct commits the remote-tracking refs point at. */
+async function readRemoteTips(executor: GitExecutor): Promise<string[]> {
+    const output = await executor.run(["for-each-ref", "--format=%(objectname)", "refs/remotes"]);
+    return [...new Set(output.split("\n").filter((line) => FULL_OID.test(line)))];
 }
 
 /**
@@ -235,7 +254,12 @@ export async function readOutgoingCommits(
     branchOid: string,
     trackingOid: string | undefined,
     skip: number,
-    options: { pageSize?: number; signal?: AbortSignal } = {},
+    options: {
+        pageSize?: number;
+        signal?: AbortSignal;
+        /** Without a tracking tip, the remote-tracking tips the target was read with. */
+        remoteTips?: readonly string[];
+    } = {},
 ): Promise<OutgoingCommitPage> {
     assertFullObjectId(branchOid);
     if (!Number.isSafeInteger(skip) || skip < 0) throw new Error("Invalid commit page offset.");
@@ -251,9 +275,15 @@ export async function readOutgoingCommits(
         const args = ["log", "-z", `--max-count=${pageSize + 1}`];
         args.push(`--pretty=format:${COMMIT_LOG_FORMAT}`);
         if (skip > 0) args.push(`--skip=${skip}`);
-        // A full object ID cannot be read as an option, and `--not --remotes` has to follow it.
-        args.push(branchOid, "--not", "--remotes", "--");
-        const result = await executor.runBinary(args, { signal: options.signal });
+        const remoteTips = options.remoteTips ?? (await readRemoteTips(executor));
+        remoteTips.forEach(assertFullObjectId);
+        // On stdin, so any number of remote-tracking tips fits.
+        args.push("--stdin", "--");
+        const input = Buffer.from(
+            [branchOid, ...remoteTips.map((tip) => `^${tip}`)].join("\n") + "\n",
+            "utf8",
+        );
+        const result = await executor.runBinary(args, { signal: options.signal, input });
         commits = parseCommitLog(result.stdout.toString("utf8"));
     }
     return { commits: commits.slice(0, pageSize), hasMore: commits.length > pageSize };
@@ -328,7 +358,6 @@ export async function readPushCommitFiles(
  */
 export function buildPushArguments(request: PushToTargetRequest): string[] {
     const args = ["push"];
-    if (request.setUpstream) args.push("--set-upstream");
     if (request.tags === "follow") args.push("--follow-tags");
     else if (request.tags === "all") args.push("--tags");
     else args.push("--no-follow-tags");
@@ -337,9 +366,24 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
             `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
         );
     }
-    const source = request.setUpstream ? `${HEADS}${request.branch}` : request.expectedOid;
-    args.push("--end-of-options", request.remote, `${source}:${HEADS}${request.remoteBranch}`);
+    // The reviewed commit, never the branch name, which another process could move meanwhile.
+    args.push(
+        "--end-of-options",
+        request.remote,
+        `${request.expectedOid}:${HEADS}${request.remoteBranch}`,
+    );
     return args;
+}
+
+/** The push landed, but the branch could not be set to track the server branch. */
+export class PushUpstreamNotSetError extends Error {
+    /** Names the pushed branch and keeps Git's error as the cause. */
+    constructor(branch: string, cause: unknown) {
+        super(`Pushed ${branch}, but its upstream could not be set: ${getErrorMessage(cause)}`, {
+            cause,
+        });
+        this.name = "PushUpstreamNotSetError";
+    }
 }
 
 /**
@@ -364,7 +408,21 @@ export async function pushToTarget(
             { expectedExitCodes: [0, 1] },
         );
         if (tip.trim() !== request.expectedOid) throw new PushBranchMovedError(request.branch);
-        return run(args);
+        const output = await run(args);
+        // What `--set-upstream` would configure; an object ID source does not set it.
+        if (request.setUpstream) {
+            try {
+                await run(["config", `branch.${request.branch}.remote`, request.remote]);
+                await run([
+                    "config",
+                    `branch.${request.branch}.merge`,
+                    `${HEADS}${request.remoteBranch}`,
+                ]);
+            } catch (error) {
+                throw new PushUpstreamNotSetError(request.branch, error);
+            }
+        }
+        return output;
     });
 }
 

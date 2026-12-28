@@ -980,9 +980,9 @@ export class GitOps {
     readCheckedOutBranch(): Promise<string | undefined> {
         return readCheckedOutBranch(this.executor);
     }
-    /** Rebases `branch` onto its upstream only while it is checked out, checked under the same lock. */
-    pullRebaseCheckedOut(branch: string): Promise<boolean> {
-        return pullRebaseCheckedOut(this.executor, branch);
+    /** Rebases `branch` onto `target` only while it is checked out, checked under the same lock. */
+    pullRebaseCheckedOut(branch: string, target: PushServerBranch): Promise<boolean> {
+        return pullRebaseCheckedOut(this.executor, branch, target);
     }
     /** Reads what the Push dialog shows about a local branch; `undefined` when it has no commit. */
     readPushBranchState(branch: string): Promise<PushBranchState | undefined> {
@@ -1000,7 +1000,7 @@ export class GitOps {
         branchOid: string,
         trackingOid: string | undefined,
         skip: number,
-        options?: { pageSize?: number; signal?: AbortSignal },
+        options?: { pageSize?: number; signal?: AbortSignal; remoteTips?: readonly string[] },
     ): Promise<OutgoingCommitPage> {
         return readOutgoingCommits(this.executor, branchOid, trackingOid, skip, options);
     }

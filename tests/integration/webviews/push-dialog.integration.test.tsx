@@ -288,7 +288,9 @@ describe("Push dialog webview", () => {
         });
         expect(document.body.textContent).toContain("No commits to push.");
         expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(true);
+        // Tags of the current branch can still be missing on the server.
         check("Push tags");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
         type(byLabel<HTMLSelectElement>("Tags to push"), "all");
         expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
         check("Push tags");

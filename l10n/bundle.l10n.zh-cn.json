@@ -275,6 +275,7 @@
     "Update failed: {message}": "更新失败：{message}",
     "Pushing {branch}...": "正在推送 {branch}...",
     "Pushed {branch}": "推送 {branch}",
+    "Pushed {branch}, but setting its upstream failed: {message}": "已推送 {branch}，但设置其上游失败：{message}",
     "Push failed: {message}": "推送失败：{message}",
     "Rename {branch} to": "将 {branch} 重命名为",
     "Renamed {oldBranch} to {newBranch}": "将 {oldBranch} 重命名为 {newBranch}",

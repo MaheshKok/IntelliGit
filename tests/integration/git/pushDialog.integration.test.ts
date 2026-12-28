@@ -212,6 +212,44 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(page.commits.map((row) => row.hash)).toEqual([local]);
     });
 
+    it("pages a new branch's commits against the remote tips the target was read with", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const mineCommits = ["one", "two", "three"].map((name) =>
+            commit(mine, `${name}.txt`, name),
+        );
+        const state = await gitOps.readPushBranchState("feature");
+        const target = await gitOps.readPushTarget(state!.mapping, state!.defaultTarget!);
+        const first = await gitOps.readOutgoingCommits(state!.oid, undefined, 0, {
+            pageSize: 2,
+            remoteTips: target.remoteTips,
+        });
+        // A fetch between pages: origin now has the oldest local commit.
+        git(mine, "push", "-q", "origin", `${mineCommits[0]}:refs/heads/elsewhere`);
+        git(mine, "fetch", "-q");
+        const second = await gitOps.readOutgoingCommits(state!.oid, undefined, 2, {
+            pageSize: 2,
+            remoteTips: target.remoteTips,
+        });
+        expect([...first.commits, ...second.commits].map((row) => row.hash)).toEqual(
+            [...mineCommits].reverse(),
+        );
+    });
+
+    it("pushes a new branch's reviewed commit and then sets its upstream", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const tip = commit(mine, "feature.txt", "feature work");
+        await gitOps.pushToTarget({
+            branch: "feature",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "feature",
+            setUpstream: true,
+            tags: "none",
+        });
+        expect(onServer("refs/heads/feature")).toBe(tip);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "feature@{upstream}")).toBe("origin/feature");
+    });
+
     it("defaults to a push remote configured apart from the upstream, as git push does", async () => {
         git(base, "init", "-q", "--bare", "-b", "main", "fork.git");
         git(mine, "remote", "add", "fork", path.join(base, "fork.git"));
@@ -229,11 +267,14 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         git(mine, "fetch", "-q");
         git(mine, "checkout", "-q", "-b", "other");
 
-        await expect(gitOps.pullRebaseCheckedOut("main")).resolves.toBe(false);
+        const target = { remote: "origin", remoteBranch: "main" };
+        await expect(gitOps.pullRebaseCheckedOut("main", target)).resolves.toBe(false);
         expect(git(mine, "rev-parse", "main")).toBe(mineTip);
 
+        // The reviewed server branch, not whatever the branch tracks by now.
         git(mine, "checkout", "-q", "main");
-        await expect(gitOps.pullRebaseCheckedOut("main")).resolves.toBe(true);
+        git(mine, "config", "branch.main.merge", "refs/heads/elsewhere");
+        await expect(gitOps.pullRebaseCheckedOut("main", target)).resolves.toBe(true);
         expect(git(mine, "rev-parse", "main^")).toBe(git(mine, "rev-parse", "origin/main"));
     });
 

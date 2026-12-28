@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
 import {
     PushBranchMovedError,
+    PushUpstreamNotSetError,
     isStaleLeaseRejection,
     type PushBranchState,
     type PushServerBranch,
@@ -59,6 +60,9 @@ export interface OpenPushDialogOptions {
     readonly inTurn?: (rebaseAndPush: () => Promise<void>) => Promise<void>;
 }
 
+/** The latest Push dialog opening per repository root; an older one shows nothing. */
+const pushDialogOpenings = new Map<string, number>();
+
 /**
  * Opens the Push dialog for a local branch, or explains why there is nothing to review: a
  * detached HEAD, a branch without a commit, or no remote, which hands over to Publish when the
@@ -70,6 +74,10 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
     // Bound to the repository the push was asked for: every read and the push stay there, even
     // when the caller's Git operations follow a repository switch while the dialog is open.
     const repoRoot = (await options.gitOps.getRepositoryRoot()).trim();
+    // A later Push for this repository wins over this one if its reads finish first.
+    const opening = (pushDialogOpenings.get(repoRoot) ?? 0) + 1;
+    pushDialogOpenings.set(repoRoot, opening);
+    const superseded = (): boolean => pushDialogOpenings.get(repoRoot) !== opening;
     const gitOps = options.gitOps.deriveFor(repoRoot);
     const branch = options.branch ?? (await gitOps.readCheckedOutBranch());
     if (!branch) {
@@ -89,6 +97,7 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
         );
         return;
     }
+    if (superseded()) return;
     if (!state.defaultTarget) {
         if (options.publish) {
             await options.publish();
@@ -328,6 +337,7 @@ class PushDialogPanel {
             const [page, removed] = await Promise.all([
                 gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {
                     signal: reads.signal,
+                    ...(target.remoteTips ? { remoteTips: target.remoteTips } : {}),
                 }),
                 target.trackingOid
                     ? gitOps.readRemovedCommits(state.oid, target.trackingOid, reads.signal)
@@ -419,7 +429,10 @@ class PushDialogPanel {
                 this.session.state.oid,
                 target.trackingOid,
                 this.commits.length,
-                { signal: this.reads.signal },
+                {
+                    signal: this.reads.signal,
+                    ...(target.remoteTips ? { remoteTips: target.remoteTips } : {}),
+                },
             );
             if (revision !== this.revision || this.disposed) return;
             this.commits = [...this.commits, ...page.commits];
@@ -673,6 +686,16 @@ async function runDialogPush(
         return { kind: "pushed" };
     } catch (error) {
         if (error instanceof PushBranchMovedError) return { kind: "moved" };
+        if (error instanceof PushUpstreamNotSetError) {
+            // The server branch has changed already; only the tracking setting is missing.
+            void vscode.window.showWarningMessage(
+                vscode.l10n.t("Pushed {branch}, but setting its upstream failed: {message}", {
+                    branch,
+                    message: getErrorMessage(error.cause),
+                }),
+            );
+            return { kind: "pushed" };
+        }
         if (lease !== undefined && isStaleLeaseRejection(error)) {
             const message = vscode.l10n.t(
                 "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
@@ -698,7 +721,7 @@ async function runDialogPush(
                     // The question may have stood open while another branch was checked out;
                     // the check and the rebase share one lock turn (#548).
                     rebase: async () => {
-                        if (!(await gitOps.pullRebaseCheckedOut(branch))) {
+                        if (!(await gitOps.pullRebaseCheckedOut(branch, target))) {
                             throw new Error(targetChangedMessage());
                         }
                     },

@@ -30,9 +30,11 @@ function request(overrides: Partial<PushToTargetRequest> = {}): PushToTargetRequ
 /** An executor answering each Git subcommand with fixed stdout, recording every argv. */
 function fakeExecutor(outputs: Record<string, string>) {
     const calls: string[][] = [];
+    const inputs: Array<string | undefined> = [];
     const executor = {
-        runBinary: async (args: string[]) => {
+        runBinary: async (args: string[], options?: { input?: Buffer }) => {
             calls.push(args);
+            inputs.push(options?.input?.toString("utf8"));
             return {
                 stdout: Buffer.from(outputs[args[0]] ?? ""),
                 stderr: Buffer.alloc(0),
@@ -41,7 +43,7 @@ function fakeExecutor(outputs: Record<string, string>) {
             };
         },
     } as unknown as GitExecutor;
-    return { executor, calls };
+    return { executor, calls, inputs };
 }
 
 describe("buildPushArguments", () => {
@@ -56,14 +58,14 @@ describe("buildPushArguments", () => {
         ]);
     });
 
-    it("sets the upstream and maps the tag modes to --follow-tags and --tags", () => {
+    it("pushes the reviewed commit for a new upstream too, and maps the tag modes to --follow-tags and --tags", () => {
+        // The upstream is configured after the push; `--set-upstream` would need the branch name.
         expect(buildPushArguments(request({ setUpstream: true, tags: "follow" }))).toEqual([
             "push",
-            "--set-upstream",
             "--follow-tags",
             "--end-of-options",
             "origin",
-            "refs/heads/main:refs/heads/main",
+            `${OID}:refs/heads/main`,
         ]);
         expect(buildPushArguments(request({ tags: "all" }))).toContain("--tags");
     });
@@ -185,20 +187,23 @@ describe("readPushBranchState", () => {
 });
 
 describe("readOutgoingCommits", () => {
-    it("reads the commits on no remote-tracking branch when the target has no tip", async () => {
-        const { executor, calls } = fakeExecutor({ log: "" });
-        await readOutgoingCommits(executor, OID, undefined, 500, { pageSize: 10 });
+    it("reads the commits on none of the remote-tracking tips the target was read with", async () => {
+        const { executor, calls, inputs } = fakeExecutor({ log: "" });
+        const tip = "c".repeat(40);
+        await readOutgoingCommits(executor, OID, undefined, 500, {
+            pageSize: 10,
+            remoteTips: [tip],
+        });
         expect(calls[0]).toEqual([
             "log",
             "-z",
             "--max-count=11",
             expect.stringMatching(/^--pretty=format:/),
             "--skip=500",
-            OID,
-            "--not",
-            "--remotes",
+            "--stdin",
             "--",
         ]);
+        expect(inputs[0]).toBe(`${OID}\n^${tip}\n`);
     });
 
     it("refuses anything but a full object ID and a whole page offset", async () => {

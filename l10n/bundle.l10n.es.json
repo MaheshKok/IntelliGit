@@ -275,6 +275,7 @@
     "Update failed: {message}": "Error al actualizar: {message}",
     "Pushing {branch}...": "Pushndo {branch}...",
     "Pushed {branch}": "Empujado {branch}",
+    "Pushed {branch}, but setting its upstream failed: {message}": "Se hizo push de {branch}, pero no se pudo establecer su upstream: {message}",
     "Push failed: {message}": "Error al enviar: {message}",
     "Rename {branch} to": "Cambiar el nombre de {branch} a",
     "Renamed {oldBranch} to {newBranch}": "Se cambió el nombre de {oldBranch} a {newBranch}.",

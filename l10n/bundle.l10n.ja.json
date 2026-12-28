@@ -275,6 +275,7 @@
     "Update failed: {message}": "更新に失敗しました: {message}",
     "Pushing {branch}...": "{branch}をプッシュしています...",
     "Pushed {branch}": "{branch}をプッシュしました",
+    "Pushed {branch}, but setting its upstream failed: {message}": "{branch} をプッシュしましたが、アップストリームの設定に失敗しました: {message}",
     "Push failed: {message}": "プッシュに失敗しました: {message}",
     "Rename {branch} to": "{branch} の名前を変更します",
     "Renamed {oldBranch} to {newBranch}": "{oldBranch} を {newBranch} に名前変更しました。",

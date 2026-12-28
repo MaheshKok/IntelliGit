@@ -517,6 +517,7 @@
     "The local and remote branches have diverged. Merge or rebase the tracked remote branch, then try again.": "The local and remote branches have diverged. Merge or rebase the tracked remote branch, then try again.",
     "Pushing {branch}...": "Pushing {branch}...",
     "Pushed {branch}": "Pushed {branch}",
+    "Pushed {branch}, but setting its upstream failed: {message}": "Pushed {branch}, but setting its upstream failed: {message}",
     "Push failed: {message}": "Push failed: {message}",
     "Rename {branch} to": "Rename {branch} to",
     "Renamed {oldBranch} to {newBranch}": "Renamed {oldBranch} to {newBranch}",

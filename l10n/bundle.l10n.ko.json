@@ -275,6 +275,7 @@
     "Update failed: {message}": "업데이트 실패: {message}",
     "Pushing {branch}...": "{branch}를 푸시하는 중...",
     "Pushed {branch}": "{branch}를 푸시했습니다.",
+    "Pushed {branch}, but setting its upstream failed: {message}": "{branch}을(를) 푸시했지만 업스트림 설정에 실패했습니다: {message}",
     "Push failed: {message}": "푸시 실패: {message}",
     "Rename {branch} to": "{branch}의 이름을 다음으로 변경합니다.",
     "Renamed {oldBranch} to {newBranch}": "{oldBranch}를 {newBranch}로 이름을 변경했습니다.",

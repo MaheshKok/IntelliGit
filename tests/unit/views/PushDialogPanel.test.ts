@@ -78,6 +78,7 @@ import {
     parsePushDialogRequest,
     setPushDialogExtensionUri,
 } from "../../../src/views/PushDialogPanel";
+import { PushUpstreamNotSetError } from "../../../src/git/pushDialog";
 
 const OID = "a".repeat(40);
 const TRACKING = "b".repeat(40);
@@ -112,7 +113,7 @@ function fixture(state: PushBranchState = branchState()) {
     const commits = [commitRow(1), commitRow(2), commitRow(3)];
     const gitOps = {
         readCheckedOutBranch: vi.fn(async () => "main"),
-        pullRebaseCheckedOut: vi.fn(async (_branch: string) => true),
+        pullRebaseCheckedOut: vi.fn(async (_branch: string, _target: unknown) => true),
         readPushBranchState: vi.fn(async (): Promise<PushBranchState | undefined> => state),
         getRepositoryRoot: vi.fn(async () => "/repo-a"),
         readPushTarget: vi.fn(
@@ -426,6 +427,38 @@ describe("Push dialog host boundary", () => {
         expect(panel.disposed).toBe(true);
     });
 
+    it("shows nothing for an opening a later Push of the repository overtook", async () => {
+        const f = fixture();
+        let finishMain!: (state: PushBranchState) => void;
+        f.gitOps.readPushBranchState.mockImplementationOnce(
+            () => new Promise<PushBranchState>((resolve) => (finishMain = resolve)),
+        );
+        const opening = openPushDialog({ gitOps: f.ops, branch: "main", refresh: f.refresh });
+        await vi.waitFor(() => expect(finishMain).toBeDefined());
+        f.gitOps.readPushBranchState.mockResolvedValueOnce(branchState({ branch: "feature" }));
+        await openPushDialog({ gitOps: f.ops, branch: "feature", refresh: f.refresh });
+        finishMain(branchState());
+        await opening;
+
+        expect(mocks.panels).toHaveLength(1);
+        const panel = mocks.panels[0]!;
+        await panel.receive({ type: "ready" });
+        expect(states(panel).at(-1)?.branch).toBe("feature");
+    });
+
+    it("counts a push whose upstream could not be set as pushed, and says so", async () => {
+        const f = fixture(branchState({ upstream: undefined }));
+        f.gitOps.pushToTarget.mockRejectedValueOnce(
+            new PushUpstreamNotSetError("main", new Error("config locked")),
+        );
+        const panel = await openReady(f);
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        expect(mocks.warning).toHaveBeenCalledWith(
+            "Pushed main, but setting its upstream failed: config locked",
+        );
+        expect(panel.disposed).toBe(true);
+    });
+
     it("checks the checkout again with the rebase, in the turn the caller gave it", async () => {
         const f = fixture();
         f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
@@ -440,7 +473,10 @@ describe("Push dialog host boundary", () => {
         };
         expect(options.inTurn).toBe(inTurn);
         await options.rebase();
-        expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledWith("main");
+        expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledWith(
+            "main",
+            expect.objectContaining({ remote: "origin", remoteBranch: "main" }),
+        );
         f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
         await expect(options.rebase()).rejects.toThrow(/changed since the dialog read/);
     });

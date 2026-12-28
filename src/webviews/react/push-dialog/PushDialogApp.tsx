@@ -624,13 +624,9 @@ export function PushDialogApp(): React.ReactElement {
 
     const { force, tagMode, tagsEnabled } = view;
     // With nothing to send there is nothing to push, unless it overwrites the target, creates it
-    // or sends every tag.
+    // or sends tags, which --follow-tags does for an unchanged tip too.
     const nothingToPush =
-        !!state &&
-        state.commits.length === 0 &&
-        !state.target.isNew &&
-        !force &&
-        !(tagsEnabled && tagMode === "all");
+        !!state && state.commits.length === 0 && !state.target.isNew && !force && !tagsEnabled;
     const canPush =
         !!state &&
         view.reviewed &&
