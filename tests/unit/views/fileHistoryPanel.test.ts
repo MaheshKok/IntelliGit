@@ -512,6 +512,30 @@ describe("selection history window", () => {
         expect(signal?.aborted).toBe(true);
     });
 
+    it("shows the notices of the same lines selected again, and reads a non-UTF-8 range in its encoding", async () => {
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map(),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        const reloads = mocks.lineHistory.mock.calls.length;
+        await FileHistoryPanel.open(selectionOptions);
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reloads);
+
+        await FileHistoryPanel.open({
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, notices: [], encoding: "windows1252" },
+        });
+        expect(mocks.panels).toHaveLength(1);
+        expect(panel.messages.filter((m: any) => m.type === "historyState").at(-1)).toMatchObject({
+            state: { scope: { kind: "selection", notices: [] } },
+        });
+        const [, request] = mocks.lineHistory.mock.calls.at(-1) as [unknown, { decode?: unknown }];
+        expect(request.decode).toEqual(expect.any(Function));
+    });
+
     it("keeps one window per selected range of a commit", async () => {
         await FileHistoryPanel.open(selectionOptions);
         await FileHistoryPanel.open(selectionOptions);

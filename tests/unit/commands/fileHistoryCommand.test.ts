@@ -123,6 +123,7 @@ describe("selection history command", () => {
             ref: commit,
             range: { startLine: 2, endLine: 3 },
             moved: false,
+            encoding: "utf8",
         });
         await showSelectionHistory({} as never, fileUri as never);
         expect(
@@ -133,7 +134,7 @@ describe("selection history command", () => {
             "src/file.ts",
             { startLine: 2, endLine: 3 },
             ["1", "2", "3", "4", "5"],
-            expect.any(Function),
+            { encoding: "utf8", decode: expect.any(Function) },
         );
         expect(mocks.open).toHaveBeenCalledWith({
             kind: "selection",
@@ -153,6 +154,7 @@ describe("selection history command", () => {
             ref: commit,
             range: { startLine: 2, endLine: 2 },
             moved: false,
+            encoding: "utf8",
         });
         await showSelectionHistory({} as never);
         expect(mocks.committed).toHaveBeenCalledWith(
@@ -160,7 +162,7 @@ describe("selection history command", () => {
             "src/file.ts",
             { startLine: 2, endLine: 2 },
             ["a", "b"],
-            expect.any(Function),
+            { encoding: "utf8", decode: expect.any(Function) },
         );
     });
 
@@ -173,6 +175,7 @@ describe("selection history command", () => {
             ref: commit,
             range: { startLine: 2, endLine: 3 },
             moved: false,
+            encoding: "utf8",
         });
         await showSelectionHistory({} as never, fileUri as never);
         expect(mocks.readFile).toHaveBeenCalledWith("/repo/src/file.ts");
@@ -184,7 +187,7 @@ describe("selection history command", () => {
             "src/file.ts",
             { startLine: 2, endLine: 3 },
             ["a", "b", "c"],
-            expect.any(Function),
+            { encoding: "utf8", decode: expect.any(Function) },
         );
         expect(mocks.open.mock.calls[0][0].selection.notices).toEqual([
             "This file has unsaved changes. History uses the saved file.",
@@ -219,6 +222,43 @@ describe("selection history command", () => {
         await showSelectionHistory({} as never);
         expect(mocks.open).not.toHaveBeenCalled();
         expect(mocks.error).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["symlink", "Git stores this file as a symbolic link"],
+        ["filtered", "Git stores this file through a filter such as Git LFS"],
+        ["utf16", "Git can't follow the lines of a file stored as UTF-16"],
+    ])("says why a %s file has no line history", async (status, message) => {
+        editor("a\nb\n", [0, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({ status });
+        await showSelectionHistory({} as never);
+        expect(mocks.open).not.toHaveBeenCalled();
+        expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining(message));
+    });
+
+    it("passes on the encoding of committed text that isn't UTF-8", async () => {
+        editor("caf\u00e9\n", [0, 0]);
+        mocks.run.mockResolvedValue("/repo\n");
+        mocks.committed.mockResolvedValue({
+            status: "found",
+            ref: commit,
+            range: { startLine: 1, endLine: 1 },
+            moved: false,
+            encoding: "windows1252",
+        });
+        await showSelectionHistory({} as never);
+        expect(mocks.open).toHaveBeenCalledWith(
+            expect.objectContaining({
+                selection: {
+                    ref: commit,
+                    startLine: 1,
+                    endLine: 1,
+                    notices: [],
+                    encoding: "windows1252",
+                },
+            }),
+        );
     });
 
     it("rejects a resource that is not the active editor's document", async () => {

@@ -38,6 +38,8 @@ interface SelectionHistoryRange extends LineRange {
     ref: string;
     /** Localized explanations of local changes the history leaves out. */
     notices: string[];
+    /** The encoding the file's committed text is stored in, when it isn't UTF-8. */
+    encoding?: string;
 }
 
 /** Inputs captured before opening a root-bound history window. */
@@ -155,7 +157,7 @@ export class FileHistoryPanel {
 
     private constructor(
         private readonly panel: vscode.WebviewPanel,
-        private readonly options: FileHistoryPanelOptions,
+        private options: FileHistoryPanelOptions,
         key: string,
     ) {
         this.executor = new GitExecutor(options.repoRoot);
@@ -200,6 +202,7 @@ export class FileHistoryPanel {
         const existing = this.windows.get(key);
         if (existing) {
             existing.panel.reveal();
+            if (options.kind === "selection") return existing.updateSelection(options.selection);
             return Promise.resolve();
         }
         const rawPanel = vscode.window.createWebviewPanel(
@@ -218,6 +221,22 @@ export class FileHistoryPanel {
         this.windows.set(key, history);
         history.initialize();
         return Promise.resolve();
+    }
+
+    /**
+     * The same lines of a commit selected again can come with other local changes, so the notices
+     * (and the encoding) of the newer selection replace the shown ones.
+     */
+    private async updateSelection(selection: SelectionHistoryRange): Promise<void> {
+        if (this.options.kind !== "selection") return;
+        const shown = this.options.selection;
+        if (
+            shown.encoding === selection.encoding &&
+            JSON.stringify(shown.notices) === JSON.stringify(selection.notices)
+        )
+            return;
+        this.options = { ...this.options, selection };
+        await this.refresh();
     }
 
     /** Validates webview commands against host-owned history before executing them. */
@@ -384,12 +403,19 @@ export class FileHistoryPanel {
     private async loadPage(ref: string, limit: number, signal: AbortSignal): Promise<HistoryPage> {
         const { options } = this;
         if (options.kind === "selection") {
+            const { encoding } = options.selection;
             return await getLineHistory(this.executor, {
                 filePath: options.filePath,
                 range: options.selection,
                 ref,
                 limit,
                 signal,
+                ...(encoding
+                    ? {
+                          decode: async (bytes: Uint8Array) =>
+                              await vscode.workspace.decode(bytes, { encoding }),
+                      }
+                    : {}),
             });
         }
         if (options.kind === "folder") {

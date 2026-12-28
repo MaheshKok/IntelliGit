@@ -48,9 +48,10 @@ async function commit(subject: string): Promise<string> {
 }
 
 /** Reads committed bytes as UTF-8, as the editor does for these files. */
-async function utf8(bytes: Uint8Array): Promise<string> {
-    return Buffer.from(bytes).toString("utf8");
-}
+const utf8 = {
+    encoding: "utf8",
+    decode: async (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8"),
+};
 
 /** The saved file's lines as the editor numbers them. */
 async function saved(file: string): Promise<string[]> {
@@ -199,6 +200,7 @@ describe("line history with real Git", () => {
             ref: head,
             range: { startLine: 3, endLine: 5 },
             moved: true,
+            encoding: "utf8",
         });
         await expect(
             resolveCommittedLineRange(
@@ -222,6 +224,7 @@ describe("line history with real Git", () => {
             ref: head,
             range: { startLine: 7, endLine: 7 },
             moved: true,
+            encoding: "utf8",
         });
     });
 
@@ -266,6 +269,98 @@ describe("line history with real Git", () => {
         ).resolves.toMatchObject({ status: "found", range: { startLine: 2, endLine: 2 } });
     });
 
+    it("refuses symbolic links and filtered files, whose stored text is not the editor's", async () => {
+        await write("target.txt", lines(3));
+        await commit("target");
+        const linkText = (
+            await git.runBinary(["hash-object", "-w", "--stdin"], {
+                input: Buffer.from("target.txt"),
+            })
+        ).stdout
+            .toString("utf8")
+            .trim();
+        await git.run(["update-index", "--add", "--cacheinfo", `120000,${linkText},link.txt`]);
+        await git.run(["commit", "-q", "-m", "link"]);
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "link.txt",
+                { startLine: 2, endLine: 2 },
+                ["line 1", "line 2", "line 3"],
+                utf8,
+            ),
+        ).resolves.toEqual({ status: "symlink" });
+
+        await write(".gitattributes", "*.bin.txt filter=lfs\n");
+        await write("big.bin.txt", lines(3));
+        await commit("filtered");
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "big.bin.txt",
+                { startLine: 1, endLine: 1 },
+                await saved("big.bin.txt"),
+                utf8,
+            ),
+        ).resolves.toEqual({ status: "filtered" });
+    });
+
+    it("reads a file Git stores as UTF-8 through working-tree-encoding, and refuses one stored as UTF-16", async () => {
+        const utf16le = {
+            encoding: "utf16le",
+            decode: async (bytes: Uint8Array) => Buffer.from(bytes).toString("utf16le"),
+        };
+        await write(".gitattributes", "wte.txt working-tree-encoding=UTF-16LE\n");
+        await writeFile(path.join(root, "wte.txt"), Buffer.from("alpha\nbeta\nGAMMA\n", "utf16le"));
+        await writeFile(
+            path.join(root, "raw.txt"),
+            Buffer.from("first\n\u010asecond\nthird\n", "utf16le"),
+        );
+        await commit("utf-16");
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "wte.txt",
+                { startLine: 2, endLine: 2 },
+                ["alpha", "beta", "GAMMA"],
+                utf16le,
+            ),
+        ).resolves.toMatchObject({
+            status: "found",
+            range: { startLine: 2, endLine: 2 },
+            moved: false,
+            encoding: "utf8",
+        });
+        await expect(
+            resolveCommittedLineRange(
+                git,
+                "raw.txt",
+                { startLine: 3, endLine: 3 },
+                ["first", "\u010asecond", "third"],
+                utf16le,
+            ),
+        ).resolves.toEqual({ status: "utf16" });
+    });
+
+    it("reads a range patch of a Latin-1 file in its own encoding", async () => {
+        await writeFile(path.join(root, "menu.txt"), Buffer.from("soup\ncaf\xe9\n", "latin1"));
+        await commit("create");
+        await writeFile(path.join(root, "menu.txt"), Buffer.from("soup\ncaf\xe8\n", "latin1"));
+        const head = await commit("accent");
+        const page = await getLineHistory(git, {
+            filePath: "menu.txt",
+            range: { startLine: 2, endLine: 2 },
+            ref: head,
+            limit: 10,
+            decode: async (bytes) => Buffer.from(bytes).toString("latin1"),
+        });
+        expect(parseLineRangePatch(page.patches.get(head) ?? "")).toMatchObject({
+            before: ["café"],
+            after: ["cafè"],
+        });
+        expect(page.entries[0]).toMatchObject({ hash: head, pathAtRevision: "menu.txt" });
+    });
+
     it("treats untracked files and unborn repositories as having no history", async () => {
         await writeFile(
             path.join(root, "latin1.txt"),
@@ -273,7 +368,10 @@ describe("line history with real Git", () => {
         );
         await commit("latin1");
         // An editor reading the file as Latin-1 numbers the same lines as Git.
-        const latin1 = async (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1");
+        const latin1 = {
+            encoding: "iso88591",
+            decode: async (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1"),
+        };
         await expect(
             resolveCommittedLineRange(
                 git,
@@ -286,6 +384,7 @@ describe("line history with real Git", () => {
             status: "found",
             range: { startLine: 1, endLine: 1 },
             moved: false,
+            encoding: "iso88591",
         });
 
         await write("untracked.txt", lines(2));

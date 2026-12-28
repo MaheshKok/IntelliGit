@@ -148,7 +148,7 @@ export async function showSelectionHistory(
             located.relativePath,
             range,
             saved,
-            decode,
+            { encoding, decode },
         );
         if (committed.status === "uncommitted-file") {
             throw new Error(vscode.l10n.t("This file is not committed yet, so it has no history."));
@@ -158,6 +158,27 @@ export async function showSelectionHistory(
             throw new Error(
                 vscode.l10n.t(
                     "Git doesn't count a lone CR as a line break, so it can't show the history of these lines.",
+                ),
+            );
+        }
+        if (committed.status === "symlink") {
+            throw new Error(
+                vscode.l10n.t(
+                    "Git stores this file as a symbolic link, so its lines have no history of their own.",
+                ),
+            );
+        }
+        if (committed.status === "filtered") {
+            throw new Error(
+                vscode.l10n.t(
+                    "Git stores this file through a filter such as Git LFS, so it can't show the history of these lines.",
+                ),
+            );
+        }
+        if (committed.status === "utf16") {
+            throw new Error(
+                vscode.l10n.t(
+                    "Git can't follow the lines of a file stored as UTF-16, so it can't show the history of these lines.",
                 ),
             );
         }
@@ -174,7 +195,15 @@ export async function showSelectionHistory(
             extensionUri,
             repoRoot: located.repoRoot,
             filePath: located.relativePath,
-            selection: { ref: committed.ref, ...committed.range, notices },
+            selection: {
+                ref: committed.ref,
+                ...committed.range,
+                notices,
+                // The range patches are read in the committed text's encoding when it isn't UTF-8.
+                ...(/^utf8(bom)?$/.test(committed.encoding)
+                    ? {}
+                    : { encoding: committed.encoding }),
+            },
         });
     } catch (error) {
         await showHistoryError(error);

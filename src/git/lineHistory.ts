@@ -45,12 +45,35 @@ export interface LineRangeChange {
     newRange?: LineRange;
 }
 
-/** Where a saved-file range sits in the last commit, or why it has no history. */
+/**
+ * Where a saved-file range sits in the last commit, or why it has no history. `encoding` is the
+ * one the committed text was read in, which the range patches are read in too.
+ */
 export type CommittedLineRange =
-    | { status: "found"; ref: string; range: LineRange; moved: boolean }
+    | { status: "found"; ref: string; range: LineRange; moved: boolean; encoding: string }
     | { status: "uncommitted-file" }
     | { status: "uncommitted-lines" }
-    | { status: "lone-cr" };
+    | { status: "lone-cr" }
+    | { status: "symlink" }
+    | { status: "filtered" }
+    | { status: "utf16" };
+
+/** How the editor read the saved file: its encoding name and a decoder for it. */
+export interface SavedTextEncoding {
+    encoding: string;
+    decode: (bytes: Uint8Array) => Promise<string>;
+}
+
+/** The value of a Git attribute for one path, or undefined when it is unspecified or unset. */
+function attributeValue(output: string, attribute: string): string | undefined {
+    const fields = output.split("\0");
+    for (let index = 0; index + 2 < fields.length; index += 3) {
+        if (fields[index + 1] !== attribute) continue;
+        const value = fields[index + 2];
+        return value === "unspecified" || value === "unset" ? undefined : value;
+    }
+    return undefined;
+}
 
 /**
  * Finds the lines of the last commit that a range of the saved file came from.
@@ -60,15 +83,20 @@ export type CommittedLineRange =
  * against the committed file in memory. Neither Git's diff settings nor diff attributes, nor a
  * save in the meantime, can change that answer. Lines that exist only locally are dropped; a
  * range made entirely of them has no history. Editors also end a line at a lone CR, which Git
- * does not, so such a committed file has no line history Git could answer for. `decode` reads
- * the committed bytes in the encoding the saved lines were read with.
+ * does not, so such a committed file has no line history Git could answer for.
+ *
+ * The committed bytes are read in the encoding the saved lines were read with, or as UTF-8 when
+ * `working-tree-encoding` makes Git store them so. Git counts lines by the byte 0x0A, which a
+ * file stored as UTF-16 can hold inside a character, and keeps the stored form of a file that a
+ * filter (such as Git LFS) or a symbolic link stands for, so those have no line history that
+ * matches the editor's lines.
  */
 export async function resolveCommittedLineRange(
     executor: Pick<GitExecutor, "run" | "runBinary">,
     filePath: string,
     range: LineRange,
     savedLines: readonly string[],
-    decode: (bytes: Uint8Array) => Promise<string>,
+    saved: SavedTextEncoding,
 ): Promise<CommittedLineRange> {
     assertHistoryPath(filePath);
     assertLineRange(range);
@@ -92,14 +120,34 @@ export async function resolveCommittedLineRange(
         return tab > 0 && record.slice(tab + 1) === filePath && record.split(" ")[1] === "blob";
     });
     if (!blob) return { status: "uncommitted-file" };
-    const objectId = assertHistoryObjectId(blob.slice(0, blob.indexOf("\t")).split(" ")[2]);
-    const committed = await decode(
-        (await executor.runBinary(["cat-file", "blob", objectId])).stdout,
-    );
+    const [mode, , id] = blob.slice(0, blob.indexOf("\t")).split(" ");
+    if (mode === "120000") return { status: "symlink" };
+    const attributes = await executor.run([
+        "check-attr",
+        "-z",
+        "filter",
+        "working-tree-encoding",
+        "--",
+        filePath,
+    ]);
+    if (attributeValue(attributes, "filter") !== undefined) return { status: "filtered" };
+    const storedAsUtf8 = attributeValue(attributes, "working-tree-encoding") !== undefined;
+    if (!storedAsUtf8 && /^utf16(le|be)$/i.test(saved.encoding)) return { status: "utf16" };
+    const bytes = (await executor.runBinary(["cat-file", "blob", assertHistoryObjectId(id)]))
+        .stdout;
+    const committed = storedAsUtf8
+        ? Buffer.from(bytes).toString("utf8")
+        : await saved.decode(bytes);
     if (/\r(?!\n)/.test(committed)) return { status: "lone-cr" };
     const mapped = mapLineRangeToOlder(diffLineHunks(splitTextLines(committed), savedLines), range);
     if (!mapped.range) return { status: "uncommitted-lines" };
-    return { status: "found", ref, range: mapped.range, moved: mapped.changed };
+    return {
+        status: "found",
+        ref,
+        range: mapped.range,
+        moved: mapped.changed,
+        encoding: storedAsUtf8 ? "utf8" : saved.encoding,
+    };
 }
 
 /**
@@ -109,7 +157,8 @@ export async function resolveCommittedLineRange(
  * Git walks incrementally without parent rewriting, so `--max-count` stops the walk after the
  * page instead of after the whole history. A longer page reruns from the same immutable commit,
  * because the range of an older commit depends on every newer one. Patches stay raw text here;
- * only metadata and the file names of each record are read.
+ * only metadata and the file names of each record are read. `decode` reads the hunks of a file
+ * not stored as UTF-8; commit fields and file names are UTF-8 either way.
  */
 export async function getLineHistory(
     executor: Pick<GitExecutor, "run" | "runBinary">,
@@ -119,6 +168,7 @@ export async function getLineHistory(
         ref: string;
         limit: number;
         signal?: AbortSignal;
+        decode?: (bytes: Uint8Array) => Promise<string>;
     },
 ): Promise<LineHistoryPage> {
     const { filePath, range, limit } = options;
@@ -151,6 +201,7 @@ export async function getLineHistory(
         { signal: options.signal, maxOutputBytes: MAX_LINE_HISTORY_BYTES },
     );
     const parsed = parseLineHistory(result.stdout.toString("utf8"), filePath, result.truncated);
+    if (options.decode) await decodePatchHunks(result.stdout, parsed, options.decode);
     const entries = parsed.entries.slice(0, limit);
     await decorateHistoryRefs(executor, entries);
     return {
@@ -215,6 +266,36 @@ export function parseLineHistory(
         historicalPath = entry.previousPath ?? pathAtRevision;
     }
     return { entries, patches };
+}
+
+/**
+ * Reads each record's hunks again from Git's bytes with `decode`, keeping its UTF-8 file header.
+ * Records start at the same `\n` + mark bytes in both readings, and the entries are in record
+ * order.
+ */
+async function decodePatchHunks(
+    output: Buffer,
+    parsed: { entries: FileHistoryEntry[]; patches: Map<string, string> },
+    decode: (bytes: Uint8Array) => Promise<string>,
+): Promise<void> {
+    const mark = Buffer.from(`\n${RECORD_MARK}`, "utf8");
+    const starts: number[] = output[0] === RECORD_MARK.charCodeAt(0) ? [0] : [];
+    for (let index = output.indexOf(mark); index >= 0; index = output.indexOf(mark, index + 1)) {
+        starts.push(index + 1);
+    }
+    for (const [index, entry] of parsed.entries.entries()) {
+        const end = starts[index + 1] ?? output.length;
+        const metadataEnd = output.indexOf(0x0a, starts[index]);
+        if (metadataEnd < 0 || metadataEnd >= end) continue;
+        const patch = output.subarray(metadataEnd + 1, end);
+        const startsWithHunk = patch.subarray(0, 3).toString("utf8") === "@@ ";
+        const hunks = startsWithHunk ? 0 : patch.indexOf("\n@@ ") + 1;
+        if (!startsWithHunk && hunks === 0) continue;
+        parsed.patches.set(
+            entry.hash,
+            patch.subarray(0, hunks).toString("utf8") + (await decode(patch.subarray(hunks))),
+        );
+    }
 }
 
 /**

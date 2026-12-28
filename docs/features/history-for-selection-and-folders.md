@@ -30,6 +30,11 @@ Git only knows the saved file and the last commit, so:
   IntelliGit says so instead of showing other lines. An untracked or newly added
   file has no history either, nor has a file whose lines end with a lone CR,
   which Git does not count as a line break.
+- Git keeps a symbolic link, a file behind a filter such as Git LFS, and a file
+  stored as UTF-16 in a form whose lines don't match the editor's, so IntelliGit
+  says it can't show their line history. A file that `working-tree-encoding`
+  makes Git store as UTF-8 works, and a file in another encoding is read in the
+  editor's encoding, its diffs too.
 
 ## Show Folder History
 
