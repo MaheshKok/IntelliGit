@@ -143,6 +143,8 @@ async function unhandledRejectionsDuring(task: () => Promise<void>): Promise<unk
 let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps a test's failing toast, which a later test's toast would then throw.
+    mocks.showErrorMessage.mockResolvedValue(undefined);
     mocks.showWarningMessage.mockImplementation(async (_message: string, ...rest: unknown[]) =>
         rest.find((item) => typeof item === "string"),
     );
