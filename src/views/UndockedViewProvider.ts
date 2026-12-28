@@ -1162,8 +1162,6 @@ export class UndockedViewProvider {
             "compareWithCurrent",
             "swapCompare",
             "closeCompare",
-            "setLogFilters",
-            "pickLogPaths",
         ].includes(msg.type);
         if (
             [
@@ -1269,10 +1267,12 @@ export class UndockedViewProvider {
                 this.sendPersistedColumnWidths();
                 this.sendSettings();
                 this.sendRepositories();
+                // Before any await: a webview whose first read fails still gets the epoch its
+                // filter buttons wait for.
+                this.logFilters.repost();
                 await this.iconTheme.initIconThemeData();
                 await this.sendBranches();
                 this.compare.repost();
-                this.logFilters.repost();
                 await this.loadInitial();
                 this.postCommitDetailState();
                 await this.refreshCommitPanelData();

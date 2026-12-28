@@ -51,6 +51,8 @@ export interface UseUndockedActionsParams {
     checkedPaths: Set<string>;
     selectedRepositoryRoot: string | null;
     shouldPublishBranch: boolean;
+    /** The host's filter epoch, unset until the host posts one. */
+    logFiltersEpoch: number | undefined;
 }
 
 /** Callback set consumed by the undocked layout and child panes. */
@@ -109,6 +111,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         checkedPaths,
         selectedRepositoryRoot,
         shouldPublishBranch,
+        logFiltersEpoch,
     } = params;
     const handleSelectRepository = useCallback((repositoryRoot: string) => {
         loadingMore.current = false;
@@ -135,22 +138,19 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
 
     const handleLogFilters = useCallback(
         (filters: CommitLogFilters) => {
-            if (!selectedRepositoryRoot) return;
+            // The epoch refuses a stale request; a repository is still needed to filter at all.
+            if (!selectedRepositoryRoot || logFiltersEpoch === undefined) return;
             graphDispatch({ type: "setLogFilters", filters });
             loadingMore.current = false;
-            vscode.postMessage({
-                type: "setLogFilters",
-                filters,
-                repositoryRoot: selectedRepositoryRoot,
-            });
+            vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
         },
-        [graphDispatch, loadingMore, selectedRepositoryRoot],
+        [graphDispatch, loadingMore, selectedRepositoryRoot, logFiltersEpoch],
     );
 
     const handlePickLogPaths = useCallback(() => {
-        if (!selectedRepositoryRoot) return;
-        vscode.postMessage({ type: "pickLogPaths", repositoryRoot: selectedRepositoryRoot });
-    }, [selectedRepositoryRoot]);
+        if (!selectedRepositoryRoot || logFiltersEpoch === undefined) return;
+        vscode.postMessage({ type: "pickLogPaths", epoch: logFiltersEpoch });
+    }, [selectedRepositoryRoot, logFiltersEpoch]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;

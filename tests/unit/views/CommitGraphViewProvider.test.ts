@@ -1897,11 +1897,17 @@ describe("CommitGraphViewProvider log filters", () => {
     it("lists only the commits that changed a path, keeps the filter for a reloaded webview and clears it with the repository", async () => {
         const { provider, posted, receiveMessage } = await resolveCardGraph();
         try {
-            // A webview starts without filters, so none are posted until one is set.
-            expect(filterMessages(posted)).toEqual([]);
+            // A webview learns the filters and their epoch on "ready", even with none set.
+            expect(filterMessages(posted)).toEqual([
+                { type: "logFilters", filters: none, epoch: 0 },
+            ]);
             const filters = { ...none, paths: ["conflict.txt"] };
-            await receiveMessage({ type: "setLogFilters", filters });
-            expect(filterMessages(posted).at(-1)).toEqual({ type: "logFilters", filters });
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
             const expected = gitLogHashes(["--all", "--", "conflict.txt"]);
             expect(expected.length).toBeGreaterThan(0);
             expect(loadedCommitHashes(posted)).toEqual(expected);
@@ -1916,12 +1922,16 @@ describe("CommitGraphViewProvider log filters", () => {
             const pageAt = afterReady.findIndex(
                 (message) => isRecord(message) && message.type === "loadCommits",
             );
-            expect(afterReady[filtersAt]).toEqual({ type: "logFilters", filters });
+            expect(afterReady[filtersAt]).toEqual({ type: "logFilters", filters, epoch: 0 });
             expect(filtersAt).toBeLessThan(pageAt);
             expect(loadedCommitHashes(posted)).toEqual(expected);
 
             provider.resetFilters();
-            expect(filterMessages(posted).at(-1)).toEqual({ type: "logFilters", filters: none });
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters: none,
+                epoch: 1,
+            });
         } finally {
             provider.dispose();
         }
@@ -1932,12 +1942,14 @@ describe("CommitGraphViewProvider log filters", () => {
         try {
             await receiveMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: { ...none, authors: ["intelligit FIXTURE"] },
             });
             expect(loadedCommitHashes(posted)).toEqual(gitLogHashes(["--all"]));
 
             await receiveMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: { ...none, authors: ["someone else"] },
             });
             expect(loadedCommitHashes(posted)).toEqual([]);
@@ -1945,6 +1957,7 @@ describe("CommitGraphViewProvider log filters", () => {
             // The fixture's commits are dated in 2000.
             await receiveMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: { ...none, date: { kind: "preset", preset: "last24Hours" } },
             });
             expect(loadedCommitHashes(posted)).toEqual([]);
@@ -1952,6 +1965,7 @@ describe("CommitGraphViewProvider log filters", () => {
             await receiveMessage({ type: "filterBranch", branch: FIXTURE_REFS.feature });
             await receiveMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: { ...none, date: { kind: "range", until: Date.UTC(2001, 0, 1) } },
             });
             expect(loadedCommitHashes(posted)).toEqual(
@@ -1969,33 +1983,39 @@ describe("CommitGraphViewProvider log filters", () => {
             .mockResolvedValue(undefined);
         const getLog = vi.spyOn(gitOps, "getLog");
         try {
-            await receiveMessage({ type: "setLogFilters", filters: { ...none, paths: ["../x"] } });
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, paths: ["../x"] },
+            });
             expect(getLog).not.toHaveBeenCalled();
             expect(posted.at(-1)).toMatchObject({ type: "error" });
             // The webview showed the refused filter; it is told that none holds.
-            expect(filterMessages(posted)).toEqual([{ type: "logFilters", filters: none }]);
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters: none,
+                epoch: 0,
+            });
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();
         }
     });
 
-    it("refuses a filter request queued in A after the host switches to B", async () => {
+    it("refuses a filter request sent before a repository switch, without an error", async () => {
         const root = { current: workspace.root };
         const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
-        const showErrorMessage = vi
-            .spyOn(vscodeRuntime.window, "showErrorMessage")
-            .mockResolvedValue(undefined);
         const getLog = vi.spyOn(gitOps, "getLog");
         // The picker starts by reading the repository it opens in.
         const getRepositoryRoot = vi.spyOn(gitOps, "getRepositoryRoot");
         try {
             const filters = { ...none, paths: ["conflict.txt"] };
-            const inA = { type: "setLogFilters", filters, repositoryRoot: workspace.root };
+            const inA = { type: "setLogFilters", filters, epoch: 0 };
             await receiveMessage(inA);
             expect(filterMessages(posted).at(-1), "the control: A's rows filter A").toEqual({
                 type: "logFilters",
                 filters,
+                epoch: 0,
             });
 
             // What repositoryMode.ts does on a switch, before B's first page arrives.
@@ -2005,11 +2025,72 @@ describe("CommitGraphViewProvider log filters", () => {
             getRepositoryRoot.mockClear();
             const before = posted.length;
             await receiveMessage(inA);
-            await receiveMessage({ type: "pickLogPaths", repositoryRoot: workspace.root });
+            await receiveMessage({ type: "pickLogPaths", epoch: 0 });
             expect(getLog, "A's filter must not filter B").not.toHaveBeenCalled();
             expect(getRepositoryRoot, "nor open a picker for B").not.toHaveBeenCalled();
-            expect(filterMessages(posted.slice(before))).toEqual([]);
-            expect(posted.at(-1)).toMatchObject({ type: "error" });
+            // The refusals post what holds; the recording fails on any error toast.
+            const held = { type: "logFilters", filters: none, epoch: 1 };
+            expect(posted.slice(before)).toEqual([held, held]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("posts the filters before its first read, which may never finish", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches(), []);
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        const getLog = vi.spyOn(gitOps, "getLog").mockReturnValueOnce(new Promise(() => {}));
+        try {
+            void view.receiveMessage({ type: "ready" });
+            await vi.waitFor(() => expect(getLog).toHaveBeenCalled());
+            expect(filterMessages(view.posted)).toEqual([
+                { type: "logFilters", filters: none, epoch: 0 },
+            ]);
+            expect(
+                view.posted.some((message) => isRecord(message) && message.type === "loadCommits"),
+            ).toBe(false);
+
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await view.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(view.posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
+            expect(loadedCommitHashes(view.posted)).toEqual(
+                gitLogHashes(["--all", "--", "conflict.txt"]),
+            );
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("tells a reloaded webview the filters it holds even when the first read fails", async () => {
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            vi.spyOn(gitOps, "getLog").mockRejectedValueOnce(new Error("index.lock busy"));
+            const before = posted.length;
+            await receiveMessage({ type: "ready" }).catch(() => undefined);
+            const afterReady = posted.slice(before);
+            expect(filterMessages(afterReady)).toEqual([{ type: "logFilters", filters, epoch: 0 }]);
+            expect(
+                afterReady.some((message) => isRecord(message) && message.type === "loadCommits"),
+            ).toBe(false);
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();
@@ -2035,12 +2116,12 @@ describe("CommitGraphViewProvider log filters", () => {
         const posted = () => post.mock.calls.map(([message]) => message);
         try {
             const filters = { ...none, paths: ["conflict.txt"] };
-            await panel.receiveMessage({
-                type: "setLogFilters",
+            await panel.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(posted()).at(-1)).toEqual({
+                type: "logFilters",
                 filters,
-                repositoryRoot: workspace.root,
+                epoch: 0,
             });
-            expect(filterMessages(posted()).at(-1)).toEqual({ type: "logFilters", filters });
             expect(loadedCommitHashes(posted())).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),
             );

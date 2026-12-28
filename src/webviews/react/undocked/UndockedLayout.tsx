@@ -71,6 +71,8 @@ export interface UndockedLayoutProps {
     compare: CommitCompareView | null;
     /** The User, Date and Paths filters, as the host last applied them. */
     logFilters: CommitLogFilters;
+    /** The host's filter epoch, unset until the host posts one. */
+    logFiltersEpoch?: number;
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
@@ -176,6 +178,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         unpushedHashes,
         compare,
         logFilters,
+        logFiltersEpoch,
         currentBranchName,
         currentBranchHeadHash,
         commitChecks,
@@ -448,6 +451,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         logFilters={logFilters}
                                         onLogFiltersChange={handleLogFilters}
                                         onPickLogPaths={handlePickLogPaths}
+                                        logFiltersEpoch={logFiltersEpoch}
                                         logFiltersDisabled={!repositoryRoot}
                                     />
                                 </div>

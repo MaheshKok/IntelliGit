@@ -69,7 +69,8 @@ export type GraphAction =
     | { type: "selectCommit"; hash: string }
     | { type: "selectBranch"; branch: string | null }
     | { type: "setFilterText"; text: string }
-    | { type: "setLogFilters"; filters: CommitLogFilters }
+    /** `epoch` comes with the host's post; a change chosen in the webview keeps the last one. */
+    | { type: "setLogFilters"; filters: CommitLogFilters; epoch?: number }
     | {
           type: "setCompare";
           compare: CommitCompareView | null;

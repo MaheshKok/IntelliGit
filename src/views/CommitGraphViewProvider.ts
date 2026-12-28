@@ -515,10 +515,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                             type: "setViewVisibility",
                             visible: webviewView.visible,
                         });
+                        // Before any await: a webview whose first read fails still gets the
+                        // epoch its filter buttons wait for.
+                        this.logFilters.repost();
                         await this.iconTheme.initIconThemeData();
                         await this.sendBranches();
                         this.compare.repost();
-                        this.logFilters.repost();
                         await this.loadInitial();
                         this.postCommitDetailState();
                         if (this.view === webviewView) {
@@ -565,11 +567,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         await this.compare.handleMessage(msg);
                         break;
                     case "setLogFilters":
-                    case "pickLogPaths":
-                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
-                        await this.logFilters.handleMessage(msg);
-                        break;
                     case "requestLogAuthors":
+                    case "pickLogPaths":
                         await this.logFilters.handleMessage(msg);
                         break;
                     case "worktreeAction":

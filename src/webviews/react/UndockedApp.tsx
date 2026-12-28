@@ -89,6 +89,8 @@ interface GraphState {
     compare: CommitCompareView | null;
     /** The User, Date and Paths filters, as the host last applied them. */
     logFilters: CommitLogFilters;
+    /** The host's filter epoch, echoed in each filter request; unset until the host posts one. */
+    logFiltersEpoch?: number;
 }
 
 const initialGraphState: GraphState = {
@@ -180,7 +182,11 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
         case "setFilterText":
             return { ...state, filterText: action.text };
         case "setLogFilters":
-            return { ...state, logFilters: action.filters };
+            return {
+                ...state,
+                logFilters: action.filters,
+                logFiltersEpoch: action.epoch ?? state.logFiltersEpoch,
+            };
         case "setCompare":
             // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
             // shown, paged or cherry-picked under the new banner; a count update keeps them.
@@ -260,6 +266,7 @@ function App(): React.ReactElement {
         showCiColumn,
         compare,
         logFilters,
+        logFiltersEpoch,
     } = graphState;
     const loadingMore = useRef(false);
     const currentBranch = useMemo(
@@ -580,6 +587,7 @@ function App(): React.ReactElement {
         checkedPaths,
         selectedRepositoryRoot,
         shouldPublishBranch,
+        logFiltersEpoch,
     });
 
     const onToggleGroupBy = useCallback(() => {
@@ -656,6 +664,7 @@ function App(): React.ReactElement {
                 handleBranchAction={actions.handleBranchAction}
                 compare={compare}
                 logFilters={logFilters}
+                logFiltersEpoch={logFiltersEpoch}
                 handleLogFilters={actions.handleLogFilters}
                 handlePickLogPaths={actions.handlePickLogPaths}
                 handleCompareWithCurrent={actions.handleCompareWithCurrent}

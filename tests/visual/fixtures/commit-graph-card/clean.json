@@ -13,6 +13,19 @@
         {
             "contextId": "commit-graph-card",
             "message": {
+                "type": "logFilters",
+                "filters": {
+                    "authors": [],
+                    "me": false,
+                    "date": null,
+                    "paths": []
+                },
+                "epoch": 0
+            }
+        },
+        {
+            "contextId": "commit-graph-card",
+            "message": {
                 "type": "setBranches",
                 "branches": [
                     {

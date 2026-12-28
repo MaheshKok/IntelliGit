@@ -143,6 +143,14 @@ export class CommitLogFilterController {
 
     /** Handles one filter message from the webview; its fields are untrusted. */
     async handleMessage(message: LogFiltersOutbound): Promise<void> {
+        if (
+            message.type !== "requestLogAuthors" &&
+            assertNumber(message.epoch, "epoch") !== this.generation
+        ) {
+            // Chosen before a repository switch: the webview is shown what holds now instead.
+            this.post();
+            return;
+        }
         switch (message.type) {
             case "setLogFilters": {
                 let filters: CommitLogFilters;
@@ -165,24 +173,27 @@ export class CommitLogFilterController {
         }
     }
 
-    /** Posts the filters to a webview that has just (re)loaded, which starts without any. */
+    /**
+     * Posts the filters and epoch to a webview that has just (re)loaded, which knows neither and
+     * keeps its filter buttons disabled until it does.
+     */
     repost(): void {
-        if (hasLogFilters(this.filters)) this.post();
+        this.post();
     }
 
     /** Clears the filters and everything read for them, for a repository switch. */
     reset(): void {
-        const hadFilters = hasLogFilters(this.filters);
         this.generation += 1;
         this.stopReads();
         this.mePatterns = undefined;
         this.resolved = undefined;
         this.filters = EMPTY_LOG_FILTERS;
-        if (hadFilters) this.post();
+        // Posted even with no filter set: the new epoch refuses requests chosen before the switch.
+        this.post();
     }
 
     private post(): void {
-        this.host.post({ type: "logFilters", filters: this.filters });
+        this.host.post({ type: "logFilters", filters: this.filters, epoch: this.generation });
     }
 
     /** Stops the running filtered reads, for a view that closes; the next first page reads anew. */

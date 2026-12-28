@@ -140,6 +140,7 @@ function LogFilters({
     onChange,
     onPickPaths,
     disabled,
+    epoch,
 }: {
     filters: CommitLogFilters | undefined;
     /** The list's measured width; 0 before it is measured. */
@@ -147,6 +148,7 @@ function LogFilters({
     onChange: ((filters: CommitLogFilters) => void) | undefined;
     onPickPaths: (() => void) | undefined;
     disabled: boolean | undefined;
+    epoch: number | undefined;
 }): React.ReactElement | null {
     if (!filters || !onChange || !onPickPaths) return null;
     return (
@@ -155,7 +157,8 @@ function LogFilters({
             compact={listWidth > 0 && listWidth < LOG_FILTER_LABELS_MIN_LIST_WIDTH}
             onChange={onChange}
             onPickPaths={onPickPaths}
-            disabled={disabled}
+            // A request echoes the host's epoch, which the host posts on "ready".
+            disabled={disabled || epoch === undefined}
         />
     );
 }
@@ -244,8 +247,13 @@ interface Props {
     onLogFiltersChange?: (filters: CommitLogFilters) => void;
     /** Opens the host's file and folder picker for the Paths filter. */
     onPickLogPaths?: () => void;
-    /** Greys out the User, Date and Paths buttons, such as before the host names the repository. */
+    /** Greys out the User, Date and Paths buttons, such as while no repository is selected. */
     logFiltersDisabled?: boolean;
+    /**
+     * The host's filter epoch; the buttons stay disabled until it arrives, and a new one closes
+     * any filter menu or form left open.
+     */
+    logFiltersEpoch?: number;
 }
 
 type RetryAttempt = {
@@ -360,6 +368,7 @@ export function CommitList({
     onLogFiltersChange,
     onPickLogPaths,
     logFiltersDisabled,
+    logFiltersEpoch,
 }: Props): React.ReactElement {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -856,11 +865,14 @@ export function CommitList({
                         )}
                     </div>
                     <LogFilters
+                        // A menu chosen from after a repository switch would add to the new one.
+                        key={logFiltersEpoch}
                         filters={logFilters}
                         listWidth={viewportWidth}
                         onChange={onLogFiltersChange}
                         onPickPaths={onPickLogPaths}
                         disabled={logFiltersDisabled}
+                        epoch={logFiltersEpoch}
                     />
                     <BranchScopeLabel label={branchScopeLabel} comparing={compare != null} />
                 </div>

@@ -69,8 +69,8 @@ export type LogFiltersOutbound =
           type: "setLogFilters";
           /** Validated by the host before any of it reaches Git. */
           filters: CommitLogFilters;
-          /** Repository whose rows the filters were chosen on; another one's request is refused. */
-          repositoryRoot?: string;
+          /** The epoch of the host's last "logFilters"; an older one's request is refused. */
+          epoch: number;
       }
     | {
           /** Asks for the User filter's list; sent when the User menu opens, never on a refresh. */
@@ -81,8 +81,8 @@ export type LogFiltersOutbound =
     | {
           /** Opens the system picker for files or folders and adds the picked ones to the Paths filter. */
           type: "pickLogPaths";
-          /** Repository whose rows the picker was opened from; another one's request is refused. */
-          repositoryRoot?: string;
+          /** The epoch of the host's last "logFilters"; an older one's request is refused. */
+          epoch: number;
       };
 
 /** Filter state a host posts to its graph webview. */
@@ -91,6 +91,11 @@ export type LogFiltersInbound =
           /** The filters the host applies now; it may differ from what the webview asked for. */
           type: "logFilters";
           filters: CommitLogFilters;
+          /**
+           * Advances on every repository switch; the webview sends it back with each request, so
+           * one chosen before a switch is told apart.
+           */
+          epoch: number;
       }
     | {
           /** The answer to `requestLogAuthors`. */

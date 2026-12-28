@@ -81,6 +81,7 @@ function renderList(
             logFilters={logFilters}
             onLogFiltersChange={onChange}
             onPickLogPaths={onPick}
+            logFiltersEpoch={0}
         />,
     );
     return { ...mounted, onChange, onPick };
@@ -561,6 +562,11 @@ describe("bottom Git log filter requests", () => {
         });
     }
 
+    /** What the host posts on "ready" and on every repository switch. */
+    function hostFilters(epoch: number, set: Partial<CommitLogFilters> = {}): void {
+        fromHost({ type: "logFilters", filters: filters(set), epoch });
+    }
+
     const filterRequests = (postMessage: ReturnType<typeof vi.fn>) =>
         postMessage.mock.calls
             .map(([message]) => message as { type: string })
@@ -568,7 +574,7 @@ describe("bottom Git log filter requests", () => {
                 (message) => message.type === "setLogFilters" || message.type === "pickLogPaths",
             );
 
-    it("wait for the first page, which names the repository they are sent for", () => {
+    it("wait for the host's epoch, which comes before any page, and echo it", () => {
         const { root, container, postMessage } = mountPanel();
         const buttons = () => [...chip(container, "date").querySelectorAll("button")];
         expect(buttons().every((button) => button.disabled)).toBe(true);
@@ -576,64 +582,66 @@ describe("bottom Git log filter requests", () => {
         expect(menuItems()).toEqual([]);
         expect(filterRequests(postMessage)).toEqual([]);
 
-        firstPage("/repo-a");
+        // The first page may still be reading, or may never come.
+        hostFilters(3);
         expect(buttons().some((button) => button.disabled)).toBe(false);
         openMenu(container, "date");
         click(menuItem("Last 24 hours"));
+        openMenu(container, "paths");
+        click(menuItem("Select Files or Folders"));
         expect(filterRequests(postMessage)).toEqual([
             {
                 type: "setLogFilters",
                 filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
-                repositoryRoot: "/repo-a",
+                epoch: 3,
             },
+            { type: "pickLogPaths", epoch: 3 },
         ]);
         unmount(root, container);
     });
 
-    it("drop a filter the host refused once another repository's rows arrive", () => {
+    it("drop a filter the host refused, close a menu left open, and send the new epoch", () => {
         const { root, container, postMessage } = mountPanel();
+        hostFilters(0);
         firstPage("/repo-a");
-        // Chosen on A's rows after the host switched to B: the host refuses it and echoes nothing.
         openMenu(container, "date");
         click(menuItem("Last 7 days"));
         expect(chip(container, "date").dataset.active).toBe("true");
+        openMenu(container, "user");
+        expect(menuItems().length).toBeGreaterThan(0);
 
-        firstPage("/repo-b");
+        // The host had switched repositories: it refuses the request and posts what holds.
+        hostFilters(1);
         expect(chip(container, "date").dataset.active).toBe("false");
+        expect(menuItems(), "the old repository's menu").toEqual([]);
         postMessage.mockClear();
         openMenu(container, "user");
         click(menuItem("me"));
         expect(filterRequests(postMessage)).toEqual([
-            { type: "setLogFilters", filters: filters({ me: true }), repositoryRoot: "/repo-b" },
+            { type: "setLogFilters", filters: filters({ me: true }), epoch: 1 },
         ]);
         unmount(root, container);
     });
 
     it("keep the filters the host posts before a reloaded webview's first page", () => {
         const { root, container } = mountPanel();
-        const date = { kind: "preset", preset: "last7Days" } as const;
-        fromHost({ type: "logFilters", filters: filters({ date }) });
+        hostFilters(0, { date: { kind: "preset", preset: "last7Days" } });
         firstPage("/repo-a");
         expect(chip(container, "date").dataset.active).toBe("true");
         unmount(root, container);
     });
 
-    it("name the repository whose rows they were chosen on", () => {
+    it("let a reloaded webview whose first read failed clear the host's filters", () => {
         const { root, container, postMessage } = mountPanel();
-        firstPage("/repo-a");
-        openMenu(container, "date");
-        click(menuItem("Last 24 hours"));
-        expect(postMessage).toHaveBeenCalledWith({
-            type: "setLogFilters",
-            filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
-            repositoryRoot: "/repo-a",
-        });
-        openMenu(container, "paths");
-        click(menuItem("Select Files or Folders"));
-        expect(postMessage).toHaveBeenCalledWith({
-            type: "pickLogPaths",
-            repositoryRoot: "/repo-a",
-        });
+        hostFilters(2, { date: { kind: "preset", preset: "last7Days" } });
+        const clear = chip(container, "date").querySelector<HTMLButtonElement>(
+            'button[aria-label="Clear Date filter"]',
+        )!;
+        expect(clear.disabled).toBe(false);
+        click(clear);
+        expect(filterRequests(postMessage)).toEqual([
+            { type: "setLogFilters", filters: EMPTY_LOG_FILTERS, epoch: 2 },
+        ]);
         unmount(root, container);
     });
 });

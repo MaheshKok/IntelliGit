@@ -161,6 +161,8 @@ interface CommitGraphPanelState {
     compareRepoKey?: string;
     /** The User, Date and Paths filters, as the host last applied them. */
     logFilters: CommitLogFilters;
+    /** The host's filter epoch, echoed in each filter request; unset until the host posts one. */
+    logFiltersEpoch?: number;
 }
 
 const initialCommitGraphPanelState: CommitGraphPanelState = {
@@ -195,14 +197,6 @@ function commitGraphPanelReducer(
                 hasMore: action.hasMore,
                 unpushedHashes: new Set(action.unpushedHashes ?? []),
                 pageRepoKey: action.append ? state.pageRepoKey : action.repoKey,
-                // The host clears its filters on a repository switch, so another repository's
-                // first page drops any filter it never confirmed, such as one chosen on old rows.
-                logFilters:
-                    !action.append &&
-                    state.pageRepoKey !== undefined &&
-                    action.repoKey !== state.pageRepoKey
-                        ? EMPTY_LOG_FILTERS
-                        : state.logFilters,
                 // The list asks for the badges of its visible commits with every new page.
                 commitChecks:
                     action.append || action.repoKey === state.pageRepoKey
@@ -271,7 +265,11 @@ function commitGraphPanelReducer(
         case "setFilterText":
             return { ...state, filterText: action.text };
         case "setLogFilters":
-            return { ...state, logFilters: action.filters };
+            return {
+                ...state,
+                logFilters: action.filters,
+                logFiltersEpoch: action.epoch ?? state.logFiltersEpoch,
+            };
         case "setCompare": {
             const next = { ...state, compare: action.compare, compareRepoKey: action.repoKey };
             // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
@@ -327,6 +325,7 @@ export function CommitGraphPanel({
         compare,
         compareRepoKey,
         logFilters,
+        logFiltersEpoch,
     } = state;
     const [branchWidth, setBranchWidth] = useState(() => {
         try {
@@ -492,16 +491,18 @@ export function CommitGraphPanel({
 
     const handleLogFilters = useCallback(
         (filters: CommitLogFilters) => {
+            if (logFiltersEpoch === undefined) return;
             dispatch({ type: "setLogFilters", filters });
             loadingMore.current = false;
-            vscode.postMessage({ type: "setLogFilters", filters, repositoryRoot: pageRepoKey });
+            vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
         },
-        [vscode, pageRepoKey],
+        [vscode, logFiltersEpoch],
     );
 
     const handlePickLogPaths = useCallback(() => {
-        vscode.postMessage({ type: "pickLogPaths", repositoryRoot: pageRepoKey });
-    }, [vscode, pageRepoKey]);
+        if (logFiltersEpoch === undefined) return;
+        vscode.postMessage({ type: "pickLogPaths", epoch: logFiltersEpoch });
+    }, [vscode, logFiltersEpoch]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;
@@ -728,8 +729,7 @@ export function CommitGraphPanel({
                         logFilters={logFilters}
                         onLogFiltersChange={handleLogFilters}
                         onPickLogPaths={handlePickLogPaths}
-                        // A filter request names the rows' repository, known from the first page.
-                        logFiltersDisabled={pageRepoKey === undefined}
+                        logFiltersEpoch={logFiltersEpoch}
                     />
                 </div>
 

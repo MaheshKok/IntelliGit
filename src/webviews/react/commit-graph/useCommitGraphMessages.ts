@@ -164,7 +164,7 @@ export function useCommitGraphMessages(params: {
                 case "logFilters":
                     // New filters start a first page, which replaces a page still loading.
                     loadingMore.current = false;
-                    dispatch({ type: "setLogFilters", filters: data.filters });
+                    dispatch({ type: "setLogFilters", filters: data.filters, epoch: data.epoch });
                     break;
                 case "setCompare":
                     // Opening, swapping or closing a comparison replaces the rows, like a

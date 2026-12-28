@@ -112,10 +112,15 @@ describe("CommitLogFilterController", () => {
         const { controller, posted, reload, invalidateDemand } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ authors: [" Bob "], paths: ["src"] }),
         });
         expect(posted).toEqual([
-            { type: "logFilters", filters: filters({ authors: ["Bob"], paths: ["src"] }) },
+            {
+                type: "logFilters",
+                epoch: 0,
+                filters: filters({ authors: ["Bob"], paths: ["src"] }),
+            },
         ]);
         expect(invalidateDemand).toHaveBeenCalledTimes(1);
         expect(reload).toHaveBeenCalledTimes(1);
@@ -130,41 +135,88 @@ describe("CommitLogFilterController", () => {
         const { controller, posted, reload } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ paths: ["src"] }),
         });
         await expect(
             controller.handleMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: filters({ paths: ["../outside"] }),
             }),
         ).rejects.toThrow("escaping repo root");
         expect(posted.at(-1)).toEqual({
             type: "logFilters",
+            epoch: 0,
             filters: filters({ paths: ["src"] }),
         });
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it("tells a reloaded webview only about filters that are set", async () => {
+    it("tells a reloaded webview the filters and epoch, even with no filter set", async () => {
         const { controller, posted } = controllerWith(fakeGit());
         controller.repost();
-        controller.reset();
-        expect(posted).toEqual([]);
+        expect(posted).toEqual([{ type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS }]);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
         });
         controller.repost();
         expect(posted.slice(-2)).toEqual([
             {
                 type: "logFilters",
+                epoch: 0,
                 filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
             },
             {
                 type: "logFilters",
+                epoch: 0,
                 filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
             },
         ]);
+    });
+
+    it("posts every repository switch, so a request from before the last one is refused", async () => {
+        // A -> B -> A: neither switch had filters to clear, and each still names a new epoch.
+        const { controller, posted, reload } = controllerWith(fakeGit());
+        controller.reset();
+        controller.reset();
+        expect(posted, "two posts").toEqual([
+            { type: "logFilters", epoch: 1, filters: EMPTY_LOG_FILTERS },
+            { type: "logFilters", epoch: 2, filters: EMPTY_LOG_FILTERS },
+        ]);
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch: 1,
+            filters: filters({ date: { kind: "preset", preset: "last7Days" } }),
+        });
+        expect(reload).not.toHaveBeenCalled();
+        expect(posted.at(-1)).toEqual({ type: "logFilters", epoch: 2, filters: EMPTY_LOG_FILTERS });
+    });
+
+    it("refuses a request sent before a repository switch and posts what holds instead", async () => {
+        const git = fakeGit();
+        const { controller, posted, reload } = controllerWith(git);
+        controller.repost();
+        const { epoch } = posted[0] as { epoch: number };
+        controller.reset();
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch,
+            filters: filters({ paths: ["src"] }),
+        });
+        expect(reload).not.toHaveBeenCalled();
+        expect(posted.at(-1)).toEqual({
+            type: "logFilters",
+            epoch: epoch + 1,
+            filters: EMPTY_LOG_FILTERS,
+        });
+        const posts = posted.length;
+        await controller.handleMessage({ type: "pickLogPaths", epoch });
+        expect(git.getRepositoryRoot).not.toHaveBeenCalled();
+        expect(posted).toHaveLength(posts + 1);
+        expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
 
     it("counts a preset back from each first page and keeps it for the pages after", async () => {
@@ -172,6 +224,7 @@ describe("CommitLogFilterController", () => {
         const { controller } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ date: { kind: "preset", preset: "last7Days" } }),
         });
         const since = Math.floor((NOW - 7 * 24 * 60 * 60 * 1000) / 1000);
@@ -187,6 +240,7 @@ describe("CommitLogFilterController", () => {
         const { controller } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ date: { kind: "range", since: 1_000_999, until: 2_000_999 } }),
         });
         expect(await queryOfNextPage(controller, git)).toEqual({ since: 1_000, until: 2_000 });
@@ -197,6 +251,7 @@ describe("CommitLogFilterController", () => {
         const { controller } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ paths: ["src"] }),
         });
         controller.startFirstPage();
@@ -210,9 +265,14 @@ describe("CommitLogFilterController", () => {
     it("resolves me once to the user's name and email", async () => {
         const git = fakeGit();
         const { controller } = controllerWith(git);
-        await controller.handleMessage({ type: "setLogFilters", filters: filters({ me: true }) });
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
+            filters: filters({ me: true }),
+        });
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch: 0,
             filters: filters({ me: true, authors: ["Bob"] }),
         });
         expect(git.getUserIdentity).toHaveBeenCalledTimes(1);
@@ -231,12 +291,17 @@ describe("CommitLogFilterController", () => {
         const { controller, posted, reload } = controllerWith(git);
         const choosingMe = controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ me: true }),
         });
-        await controller.handleMessage({ type: "setLogFilters", filters: EMPTY_LOG_FILTERS });
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch: 0,
+            filters: EMPTY_LOG_FILTERS,
+        });
         answer({ name: "Jane", email: "jane@example.test" });
         await choosingMe;
-        expect(posted).toEqual([{ type: "logFilters", filters: EMPTY_LOG_FILTERS }]);
+        expect(posted).toEqual([{ type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS }]);
         expect(reload).toHaveBeenCalledTimes(1);
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
@@ -247,6 +312,7 @@ describe("CommitLogFilterController", () => {
         git.getUserIdentity.mockRejectedValueOnce(new Error("config unreadable"));
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ me: true, authors: ["Bob"], paths: ["docs"] }),
         });
         expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
@@ -254,6 +320,7 @@ describe("CommitLogFilterController", () => {
         );
         expect(posted.at(-1)).toEqual({
             type: "logFilters",
+            epoch: 0,
             filters: filters({ authors: ["Bob"], paths: ["docs"] }),
         });
         expect(reload).toHaveBeenCalledTimes(1);
@@ -263,11 +330,15 @@ describe("CommitLogFilterController", () => {
         const git = fakeGit();
         git.getUserIdentity.mockResolvedValue(null as never);
         const { controller, posted } = controllerWith(git);
-        await controller.handleMessage({ type: "setLogFilters", filters: filters({ me: true }) });
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch: 0,
+            filters: filters({ me: true }),
+        });
         expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
             "Set user.name or user.email in your Git config to show your own commits.",
         );
-        expect(posted).toEqual([{ type: "logFilters", filters: EMPTY_LOG_FILTERS }]);
+        expect(posted).toEqual([{ type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS }]);
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
 
@@ -330,18 +401,23 @@ describe("CommitLogFilterController", () => {
         const { controller, posted } = controllerWith(git);
         await controller.handleMessage({
             type: "setLogFilters",
+            epoch: 0,
             filters: filters({ me: true, paths: ["src"] }),
         });
         const answer = controller.handleMessage({ type: "requestLogAuthors", requestId: 1 });
         controller.reset();
         release();
         await answer;
-        expect(posted.at(-1)).toEqual({ type: "logFilters", filters: EMPTY_LOG_FILTERS });
+        expect(posted.at(-1)).toEqual({ type: "logFilters", epoch: 1, filters: EMPTY_LOG_FILTERS });
         expect(posted.some((message) => message.type === "logAuthors")).toBe(false);
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
         // "Me" is read again for the next repository.
         const identityReads = git.getUserIdentity.mock.calls.length;
-        await controller.handleMessage({ type: "setLogFilters", filters: filters({ me: true }) });
+        await controller.handleMessage({
+            type: "setLogFilters",
+            epoch: 1,
+            filters: filters({ me: true }),
+        });
         expect(git.getUserIdentity).toHaveBeenCalledTimes(identityReads + 1);
     });
 
@@ -365,6 +441,7 @@ describe("CommitLogFilterController", () => {
             const { controller, posted, reload } = controllerWith(git);
             await controller.handleMessage({
                 type: "setLogFilters",
+                epoch: 0,
                 filters: filters({ paths: ["src"] }),
             });
             vscodeMock.showOpenDialog.mockResolvedValue([
@@ -372,7 +449,7 @@ describe("CommitLogFilterController", () => {
                 file(path.join(root, "src")),
                 file(root),
             ]);
-            await controller.handleMessage({ type: "pickLogPaths" });
+            await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             expect(vscodeMock.showOpenDialog).toHaveBeenCalledWith(
                 expect.objectContaining({
                     canSelectFiles: true,
@@ -383,6 +460,7 @@ describe("CommitLogFilterController", () => {
             );
             expect(posted.at(-1)).toEqual({
                 type: "logFilters",
+                epoch: 0,
                 filters: filters({ paths: ["src", "src/views"] }),
             });
             expect(reload).toHaveBeenCalledTimes(2);
@@ -403,7 +481,7 @@ describe("CommitLogFilterController", () => {
 
                 choose("Files");
                 vscodeMock.showOpenDialog.mockResolvedValueOnce(undefined);
-                await controller.handleMessage({ type: "pickLogPaths" });
+                await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
                 expect(vscodeMock.showOpenDialog).toHaveBeenLastCalledWith(
                     expect.objectContaining({ canSelectFiles: true, canSelectFolders: false }),
                 );
@@ -412,12 +490,13 @@ describe("CommitLogFilterController", () => {
                 vscodeMock.showOpenDialog.mockResolvedValueOnce([
                     file(path.join(root, "src", "views")),
                 ]);
-                await controller.handleMessage({ type: "pickLogPaths" });
+                await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
                 expect(vscodeMock.showOpenDialog).toHaveBeenLastCalledWith(
                     expect.objectContaining({ canSelectFiles: false, canSelectFolders: true }),
                 );
                 expect(posted.at(-1)).toEqual({
                     type: "logFilters",
+                    epoch: 0,
                     filters: filters({ paths: ["src/views"] }),
                 });
             });
@@ -428,7 +507,7 @@ describe("CommitLogFilterController", () => {
             const root = await repository();
             const { controller, posted } = controllerWith(fakeGit(root));
             vscodeMock.showQuickPick.mockResolvedValueOnce(undefined);
-            await controller.handleMessage({ type: "pickLogPaths" });
+            await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             expect(vscodeMock.showQuickPick).toHaveBeenCalledTimes(1);
             expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
             expect(posted).toEqual([]);
@@ -443,14 +522,14 @@ describe("CommitLogFilterController", () => {
                 () => new Promise<string>((resolve) => (resolveRoot = resolve)),
             );
             const { controller, posted } = controllerWith(git);
-            const picking = controller.handleMessage({ type: "pickLogPaths" });
+            const picking = controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             await vi.waitFor(() => expect(git.getRepositoryRoot).toHaveBeenCalled());
             controller.reset();
             resolveRoot(`${root}\n`);
             await picking;
             expect(vscodeMock.showQuickPick).not.toHaveBeenCalled();
             expect(vscodeMock.showOpenDialog).not.toHaveBeenCalled();
-            expect(posted).toEqual([]);
+            expect(posted).toEqual([{ type: "logFilters", epoch: 1, filters: EMPTY_LOG_FILTERS }]);
         });
 
         it("warns about a pick outside the repository and adds nothing for it", async () => {
@@ -459,7 +538,7 @@ describe("CommitLogFilterController", () => {
             const git = fakeGit(root);
             const { controller, posted, reload } = controllerWith(git);
             vscodeMock.showOpenDialog.mockResolvedValue([file(path.dirname(root))]);
-            await controller.handleMessage({ type: "pickLogPaths" });
+            await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
                 "Only files and folders inside the repository can filter its log.",
             );
@@ -474,12 +553,13 @@ describe("CommitLogFilterController", () => {
                 file(path.join(root, "line\nbreak")),
                 file(path.join(root, "src")),
             ]);
-            await controller.handleMessage({ type: "pickLogPaths" });
+            await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
                 "Paths with line breaks can't filter the log.",
             );
             expect(posted.at(-1)).toEqual({
                 type: "logFilters",
+                epoch: 0,
                 filters: filters({ paths: ["src"] }),
             });
             expect(reload).toHaveBeenCalledTimes(1);
@@ -490,7 +570,7 @@ describe("CommitLogFilterController", () => {
             const root = await repository();
             const { controller, posted } = controllerWith(fakeGit(root));
             vscodeMock.showOpenDialog.mockResolvedValue(undefined);
-            await controller.handleMessage({ type: "pickLogPaths" });
+            await controller.handleMessage({ type: "pickLogPaths", epoch: 0 });
             expect(posted).toEqual([]);
         });
     });
