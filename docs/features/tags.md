@@ -23,8 +23,9 @@ Right-clicking a tag opens its menu in JetBrains order:
   Git's "Merge tag 'v1.0'" message. Like Merge for a branch, it is refused when
   another branch is checked out than the menu named.
 - **Push Tag** pushes `refs/tags/<name>` to the repository's remote, or to the
-  one you pick when there are several (`origin` first). Git refuses to replace a
-  different tag of the same name on the remote.
+  one you pick when there are several (`origin` first), and only that tag, even
+  with `push.followTags` set. Git refuses to replace a different tag of the same
+  name on the remote.
 - **Delete** (Delete or ⌫ on a focused tag) deletes the local tag after a
   question that says a remote keeps its copy. Afterwards a note offers
   **Restore**, which brings back exactly the tag that was deleted (an annotated

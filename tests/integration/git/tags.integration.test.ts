@@ -253,6 +253,15 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
     });
 
+    it("pushes only the chosen tag, even where push.followTags is set", async () => {
+        // An annotated tag on a commit the pushed tag reaches, which push.followTags would send.
+        annotatedTag(mine, "v0.9", first, 0);
+        git(mine, "config", "push.followTags", "true");
+        await run("pushTag", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe(refIn(mine, "refs/tags/v2.0"));
+        expect(refIn(origin, "refs/tags/v0.9")).toBe("");
+    });
+
     it("asks which remote to push to when there are several, origin first", async () => {
         git(base, "init", "-q", "--bare", "-b", "main", "backup.git");
         git(mine, "remote", "add", "backup", path.join(base, "backup.git"));
@@ -296,6 +305,15 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(git(mine, "cat-file", "-t", "refs/tags/v2.0")).toBe("tag");
         expect(refIn(origin, "refs/tags/v2.0")).toBe(object);
         expect(ui.infos).toEqual(["Restored v2.0"]);
+    });
+
+    it("deletes a symbolic tag itself, never the branch it names", async () => {
+        git(mine, "symbolic-ref", "refs/tags/symbolic", "refs/heads/side");
+        ui.answers = ["Delete"];
+        await run("deleteTag", "symbolic");
+        expect(refIn(mine, "refs/tags/symbolic")).toBe("");
+        expect(refIn(mine, "refs/heads/side")).toBe(third);
+        expect(ui.errors).toEqual([]);
     });
 
     it("deletes the tag on the server from the note after a local delete", async () => {

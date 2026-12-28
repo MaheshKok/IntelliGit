@@ -207,7 +207,14 @@ async function pushTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
         await runWithNotificationProgress(
             vscode.l10n.t("Pushing tag {tag} to {remote}...", { tag: tag.name, remote }),
             // The object the tag held when it was chosen, under the tag's name, even if the tag moved.
-            () => deps.executor.run(["push", remote, `${tag.objectHash}:${tagRef(tag.name)}`]),
+            // Only this tag: push.followTags would also send other annotated tags.
+            () =>
+                deps.executor.run([
+                    "push",
+                    "--no-follow-tags",
+                    remote,
+                    `${tag.objectHash}:${tagRef(tag.name)}`,
+                ]),
         );
         showTimedInformationMessage(
             vscode.l10n.t("Pushed tag {tag} to {remote}.", { tag: tag.name, remote }),
@@ -238,8 +245,15 @@ async function deleteTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     );
     if (confirm !== deleteLabel) return;
     try {
-        // The old value makes Git refuse when the tag was moved since it was looked up.
-        await deps.executor.run(["update-ref", "-d", tagRef(tag.name), tag.objectHash]);
+        // The old value makes Git refuse when the tag was moved since it was looked up, and
+        // --no-deref deletes a symbolic tag itself, never the branch it names.
+        await deps.executor.run([
+            "update-ref",
+            "--no-deref",
+            "-d",
+            tagRef(tag.name),
+            tag.objectHash,
+        ]);
     } catch (err) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
@@ -297,8 +311,15 @@ async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<v
     );
     if (action === restoreLabel) {
         try {
-            // An empty old value makes Git refuse when a tag of that name exists again.
-            await deps.executor.run(["update-ref", tagRef(tag.name), tag.objectHash, ""]);
+            // An empty old value makes Git refuse when a tag of that name exists again, also a
+            // symbolic one, which --no-deref keeps from writing the ref it names.
+            await deps.executor.run([
+                "update-ref",
+                "--no-deref",
+                tagRef(tag.name),
+                tag.objectHash,
+                "",
+            ]);
         } catch (err) {
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
