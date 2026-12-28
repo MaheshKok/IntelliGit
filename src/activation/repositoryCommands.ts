@@ -35,6 +35,7 @@ import {
     showCurrentRevision,
     showFileDiff,
 } from "../commands/fileContextCommands";
+import { RepositoryMutationCoordinator } from "../git/mutationCoordinator";
 import { GitOps } from "../git/operations";
 import { remoteUrlToWebUrl } from "../git/remoteWebUrl";
 import { runPublishBranchFlow } from "../services/publishService";
@@ -70,7 +71,7 @@ import {
     type CommitPanelGitOperation,
 } from "../views/commitPanelActions";
 import { trackUnversionedFilesFromPanel } from "../views/panelFileActions";
-import { assertString } from "../views/messageValidation";
+import { assertString, assertStringArray } from "../views/messageValidation";
 import type { RefreshService } from "../views/RefreshService";
 import { openBranchWorkingTreeDiff } from "../views/BranchWorkingTreeDiffPanel";
 import { NO_REPOSITORY_MESSAGE, workspaceRoots } from "./common";
@@ -679,6 +680,17 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
             openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
         changelists: ChangelistStore.forStorage(deps.context.workspaceState),
     });
+    // Branch clicks run one at a time per repository, in click order, look-ups included (#548). Its
+    // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
+    // must not await a non-modal notification: one left in the notification center holds the queue.
+    const clickOrder = new RepositoryMutationCoordinator();
+    /** Queues work for `root`, both clicks and the follow-ups they offer. */
+    const queueFor =
+        (root: string) =>
+        (run: () => Promise<void>): Promise<void> =>
+            clickOrder.run(path.resolve(root), run);
+    // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
+    const isUnordered = (commandId: string) => commandId === "intelligit.pushBranch";
 
     for (const cmd of branchCommands) {
         deps.context.subscriptions.push(
@@ -702,86 +714,39 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                         ),
                     );
                 }
-                if (hasExplicitRoot)
-                    return runScopedBranchCommand(deps, cmd.id, explicitRoot as string, item);
-                const repoRoot = captureRepositoryRoot(deps);
-                const executor = deps.executor.deriveFor(repoRoot);
-                const operationGitOps = deps.gitOps.deriveFor(repoRoot);
-                const currentBranch = deps.getCurrentBranchName();
-                const branches = deps.getCurrentBranches();
-                const worktrees = new WorktreeService(executor, () => repoRoot);
-                try {
-                    const captured = createBranchCommands({
-                        executor,
-                        gitOps: operationGitOps,
-                        getCurrentBranchName: () => currentBranch,
-                        getCurrentBranches: () => branches,
-                        createWorktree: (opts) =>
-                            worktrees.createWorktree(opts).then(() => undefined),
-                        openConflictSession: (labels = {}) =>
-                            deps.openConflictSessionForRepository(
-                                operationGitOps,
-                                repoRoot,
-                                labels,
-                            ),
-                        refreshConflictUi: async () => {
-                            if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                await deps.refreshService().refreshConflictUi();
-                        },
-                        refreshRepository: async () => {
-                            if (deps.refreshRepository) await deps.refreshRepository(repoRoot);
-                            else if (areSameRepositoryRoot(repoRoot, deps.getRepoRoot()))
-                                await deps.refreshActiveRepository();
-                            else await deps.refreshService().refreshCommitPanels();
-                        },
-                        publishBranch: () => publishRepository(deps, repoRoot),
-                        showDiffWithWorkingTree: (branch) =>
-                            openBranchWorkingTreeDiff(deps.context.extensionUri, repoRoot, branch),
-                        changelists: ChangelistStore.forStorage(deps.context.workspaceState),
-                    }).find((entry) => entry.id === cmd.id);
-                    if (
-                        BRANCH_COMMAND_FENCE_DECISIONS[cmd.id] !== false &&
-                        (await rejectWhenOperationInProgress(operationGitOps))
-                    )
-                        return;
-                    if (!captured) throw new Error(`Missing captured branch command: ${cmd.id}`);
-                    const validated =
-                        item &&
-                        typeof item === "object" &&
-                        ("branch" in item || "branches" in item || "branchNames" in item)
-                            ? {
-                                  ...(item as {
-                                      branch?: Branch;
-                                      branches?: Branch[];
-                                      branchNames?: string[];
-                                  }),
-                                  ...readSeenCurrentBranch(item),
-                              }
-                            : { branch: undefined };
-                    return await captured.handler(validated);
-                } finally {
-                    worktrees.dispose();
-                }
+                // A click that names no repository takes the active one, captured now. When its
+                // turn comes, both read that repository from Git: the cached branch state may
+                // be from before an earlier click changed it (#548).
+                const repositoryRoot = hasExplicitRoot
+                    ? (explicitRoot as string)
+                    : captureRepositoryRoot(deps);
+                const inClickOrder = queueFor(repositoryRoot);
+                const run = () =>
+                    runScopedBranchCommand(
+                        deps,
+                        cmd.id,
+                        repositoryRoot,
+                        item && typeof item === "object" ? item : {},
+                        inClickOrder,
+                    );
+                return isUnordered(cmd.id) ? run() : inClickOrder(run);
             }),
         );
     }
 }
 
 /**
- * Finds a command payload's branch in a fresh branch list. A payload that names its kind is matched
- * on name and kind, so a local branch named like a remote branch (`origin/main`) is never taken for
- * it; a bare name keeps the name-only lookup.
+ * Finds a command payload's branch in a fresh branch list, by name and kind. A payload that does not
+ * say its kind, and a bare name, mean a local branch, as the delete handlers read them: a remote
+ * branch of the same name (`origin/main`) is never taken for it.
  */
 export function findPayloadBranch(
     branches: readonly Branch[],
-    branchesByName: ReadonlyMap<string, Branch>,
     value: (Pick<Branch, "name"> & Partial<Pick<Branch, "isRemote">>) | string,
 ): Branch | undefined {
-    if (typeof value === "string") return branchesByName.get(value);
-    if (typeof value?.isRemote !== "boolean") return branchesByName.get(value?.name);
-    return branches.find(
-        (candidate) => candidate.name === value.name && candidate.isRemote === value.isRemote,
-    );
+    const name = typeof value === "string" ? value : value?.name;
+    const isRemote = typeof value === "string" ? false : value?.isRemote === true;
+    return branches.find((candidate) => candidate.name === name && candidate.isRemote === isRemote);
 }
 
 /**
@@ -793,12 +758,41 @@ function readSeenCurrentBranch(item: object): { seenCurrentBranch?: string } {
     return seen === undefined ? {} : { seenCurrentBranch: assertString(seen, "seenCurrentBranch") };
 }
 
+/**
+ * Reads the repository's branches from Git, each marked with the worktree it is checked out in.
+ * Without `canUseUndecorated`, a failure to list the worktrees fails the read.
+ */
+async function readBranchesFromGit(
+    executor: GitExecutor,
+    gitOps: GitOps,
+    repositoryRoot: string,
+    canUseUndecorated: boolean,
+): Promise<Branch[]> {
+    const worktrees = new WorktreeService(executor, () => repositoryRoot);
+    try {
+        const [branches, hasWorktreeMetadata] = await Promise.all([
+            gitOps.getBranches(),
+            worktrees.listWorktrees().then(
+                () => true,
+                (error: unknown) => {
+                    if (!canUseUndecorated) throw error;
+                    return false;
+                },
+            ),
+        ]);
+        return hasWorktreeMetadata ? worktrees.decorateBranches(branches) : branches;
+    } finally {
+        worktrees.dispose();
+    }
+}
+
 /** Resolves the originating panel's trusted root before any prompt, gate or Git mutation. */
 async function runScopedBranchCommand(
     deps: RepositoryCommandsDeps,
     commandId: string,
     repositoryRoot: string,
     item: object,
+    inClickOrder: (run: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
     const executor = deps.executor.deriveFor(repositoryRoot);
     const gitOps = deps.gitOps.deriveFor(repositoryRoot);
@@ -811,27 +805,36 @@ async function runScopedBranchCommand(
             return;
         const canUseUndecoratedBranches =
             commandId === "intelligit.mergeIntoCurrent" || commandId === "intelligit.updateBranch";
-        const [branches, hasWorktreeMetadata] = await Promise.all([
-            gitOps.getBranches(),
-            worktrees.listWorktrees().then(
-                () => true,
-                (error: unknown) => {
-                    if (!canUseUndecoratedBranches) throw error;
-                    return false;
-                },
-            ),
-        ]);
-        const currentBranches = hasWorktreeMetadata
-            ? worktrees.decorateBranches(branches)
-            : branches;
-        const branchesByName = new Map(currentBranches.map((branch) => [branch.name, branch]));
+        const readBranches = () =>
+            readBranchesFromGit(executor, gitOps, repositoryRoot, canUseUndecoratedBranches);
+        let currentBranches = await readBranches();
+        let failedRead: { error: unknown } | undefined;
+        /** The branches of the latest read; a failed read is thrown to whatever asks for them. */
+        const branchesNow = (): Branch[] => {
+            if (failedRead) throw failedRead.error;
+            return currentBranches;
+        };
+        // A follow-up the user accepts later, such as Checkout Only or Restore, takes its own turn
+        // and reads the repository again then: an earlier click may have changed it (#548). A failed
+        // read stops only the follow-ups that ask for the branches; Restore needs only the commit it
+        // saved, so it still runs.
+        const inFreshTurn = (run: () => Promise<void>): Promise<void> =>
+            inClickOrder(async () => {
+                try {
+                    currentBranches = await readBranches();
+                    failedRead = undefined;
+                } catch (error) {
+                    failedRead = { error };
+                }
+                await run();
+            });
         const payload = item as {
             branch?: Branch;
             branches?: Array<Branch | string>;
             branchNames?: string[];
         };
         const resolveBranch = (value: Branch | string): Branch => {
-            const branch = findPayloadBranch(currentBranches, branchesByName, value);
+            const branch = findPayloadBranch(currentBranches, value);
             if (!branch)
                 throw new Error(
                     vscode.l10n.t(
@@ -840,11 +843,16 @@ async function runScopedBranchCommand(
                 );
             return typeof value === "string" ? branch : { ...branch, seenHash: value.seenHash };
         };
+        // One selection list, or the handler would act on one and drop the other unchecked.
+        if (payload.branches && payload.branchNames)
+            throw new Error("Expected 'branches' or 'branchNames', not both");
+        // Names are local branches; they resolve to the branches themselves, so the handler sees
+        // which are checked out.
+        const names = payload.branchNames && assertStringArray(payload.branchNames, "branchNames");
         const validated = {
             ...(payload.branch ? { branch: resolveBranch(payload.branch) } : {}),
-            ...(payload.branches ? { branches: payload.branches.map(resolveBranch) } : {}),
-            ...(payload.branchNames
-                ? { branchNames: payload.branchNames.map((name) => resolveBranch(name).name) }
+            ...(payload.branches || names
+                ? { branches: (payload.branches ?? names ?? []).map(resolveBranch) }
                 : {}),
             ...readSeenCurrentBranch(item),
         };
@@ -857,8 +865,8 @@ async function runScopedBranchCommand(
         const commands: BranchCommandEntry[] = createBranchCommands({
             executor,
             gitOps,
-            getCurrentBranchName: () => currentBranches.find((branch) => branch.isCurrent)?.name,
-            getCurrentBranches: () => currentBranches,
+            getCurrentBranchName: () => branchesNow().find((branch) => branch.isCurrent)?.name,
+            getCurrentBranches: branchesNow,
             createWorktree: (options) => worktrees.createWorktree(options).then(() => undefined),
             openConflictSession: (labels = {}) =>
                 deps.openConflictSessionForRepository(gitOps, repositoryRoot, labels),
@@ -871,6 +879,7 @@ async function runScopedBranchCommand(
             showDiffWithWorkingTree: (branch) =>
                 openBranchWorkingTreeDiff(deps.context.extensionUri, repositoryRoot, branch),
             changelists: ChangelistStore.forStorage(deps.context.workspaceState),
+            inClickOrder: inFreshTurn,
         });
         await commands.find((command) => command.id === commandId)?.handler(validated);
     } finally {
