@@ -724,13 +724,15 @@ export async function deleteOnServer(
  * displayed to the user, and successful mutations request an IntelliGit refresh.
  * `config` must be read before the local branch was deleted, as Git deletes its tracking settings
  * with it. `getCurrentBranches` is read when the offer is shown and again when a choice takes its
- * turn.
+ * turn. `refresh` is the repository refresh of the click that offered them, which ends the choice's
+ * turn in that queue.
  */
 export async function showDeletedBranchActions(
     branch: Branch,
     getCurrentBranches: () => Branch[],
     executor: GitExecutor,
     config: BranchMappingConfig,
+    refresh: () => Promise<void>,
     inClickOrder: (run: () => Promise<void>) => Promise<void> = (run) => run(),
 ): Promise<void> {
     const restoreLabel = vscode.l10n.t("Restore");
@@ -778,7 +780,7 @@ export async function showDeletedBranchActions(
                 showTimedInformationMessage(
                     vscode.l10n.t("Restored {branch}", { branch: branch.name }),
                 );
-                await vscode.commands.executeCommand("intelligit.refresh");
+                await refresh();
             } catch (error) {
                 const msg = getErrorMessage(error);
                 detach(
@@ -841,7 +843,7 @@ export async function showDeletedBranchActions(
                         remoteBranch: server.remoteBranch,
                     }),
                 );
-                await vscode.commands.executeCommand("intelligit.refresh");
+                await refresh();
             } catch (error) {
                 const msg = getErrorMessage(error);
                 detach(
