@@ -502,6 +502,8 @@ export type CommitGraphInbound =
           type: "loadError";
           /** User-visible error text normalized by the host. */
           message: string;
+          /** True when a page of more rows failed, which leaves the rows shown in place. */
+          append: boolean;
       }
     | {
           /** General host error event for graph-side commands and theme refresh work. */

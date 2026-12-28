@@ -509,6 +509,19 @@ describe("log filter model", () => {
         expect(localDayStart("yesterday")).toBeUndefined();
     });
 
+    it("starts a range no earlier than the host accepts, in a zone ahead of UTC", () => {
+        const savedTimezone = process.env.TZ;
+        process.env.TZ = "Asia/Kolkata";
+        try {
+            expect(new Date(1970, 0, 1).getTime(), "the zone is set").toBe(-19_800_000);
+            expect(localDayStart("1970-01-01")).toBe(0);
+            expect(localDayStart("1970-01-02")).toBe(86_400_000 - 19_800_000);
+        } finally {
+            if (savedTimezone === undefined) delete process.env.TZ;
+            else process.env.TZ = savedTimezone;
+        }
+    });
+
     it("names a chosen range by its days", () => {
         const since = localDayStart("2026-12-01")!;
         const until = localDayEnd("2026-12-24")!;

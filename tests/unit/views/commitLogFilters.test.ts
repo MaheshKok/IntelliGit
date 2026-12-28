@@ -120,7 +120,6 @@ describe("CommitLogFilterController", () => {
                 type: "logFilters",
                 epoch: 0,
                 filters: filters({ authors: ["Bob"], paths: ["src"] }),
-                reloads: true,
             },
         ]);
         expect(invalidateDemand).toHaveBeenCalledTimes(1);
@@ -169,7 +168,6 @@ describe("CommitLogFilterController", () => {
                 type: "logFilters",
                 epoch: 0,
                 filters: filters({ date: { kind: "preset", preset: "last24Hours" } }),
-                reloads: true,
             },
             {
                 type: "logFilters",
@@ -303,9 +301,7 @@ describe("CommitLogFilterController", () => {
         });
         answer({ name: "Jane", email: "jane@example.test" });
         await choosingMe;
-        expect(posted).toEqual([
-            { type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS, reloads: true },
-        ]);
+        expect(posted).toEqual([{ type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS }]);
         expect(reload).toHaveBeenCalledTimes(1);
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
@@ -326,7 +322,6 @@ describe("CommitLogFilterController", () => {
             type: "logFilters",
             epoch: 0,
             filters: filters({ authors: ["Bob"], paths: ["docs"] }),
-            reloads: true,
         });
         expect(reload).toHaveBeenCalledTimes(1);
     });
@@ -343,9 +338,7 @@ describe("CommitLogFilterController", () => {
         expect(vscodeMock.showWarningMessage).toHaveBeenCalledWith(
             "Set user.name or user.email in your Git config to show your own commits.",
         );
-        expect(posted).toEqual([
-            { type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS, reloads: true },
-        ]);
+        expect(posted).toEqual([{ type: "logFilters", epoch: 0, filters: EMPTY_LOG_FILTERS }]);
         expect(await queryOfNextPage(controller, git)).toBeUndefined();
     });
 
@@ -469,7 +462,6 @@ describe("CommitLogFilterController", () => {
                 type: "logFilters",
                 epoch: 0,
                 filters: filters({ paths: ["src", "src/views"] }),
-                reloads: true,
             });
             expect(reload).toHaveBeenCalledTimes(2);
             expect(vscodeMock.showWarningMessage).not.toHaveBeenCalled();
@@ -506,7 +498,6 @@ describe("CommitLogFilterController", () => {
                     type: "logFilters",
                     epoch: 0,
                     filters: filters({ paths: ["src/views"] }),
-                    reloads: true,
                 });
             });
         }
@@ -570,7 +561,6 @@ describe("CommitLogFilterController", () => {
                 type: "logFilters",
                 epoch: 0,
                 filters: filters({ paths: ["src"] }),
-                reloads: true,
             });
             expect(reload).toHaveBeenCalledTimes(1);
         });

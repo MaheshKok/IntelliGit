@@ -1971,7 +1971,7 @@ export class UndockedViewProvider {
             if (requestId !== this.requestSeq || !shouldContinue()) return;
             const message = getErrorMessage(err);
             vscode.window.showErrorMessage(vscode.l10n.t("Git log error: {message}", { message }));
-            this.postToWebview({ type: "loadError", message });
+            this.postToWebview({ type: "loadError", message, append: false });
         }
     }
     /**
@@ -2005,7 +2005,7 @@ export class UndockedViewProvider {
             if (requestId !== this.requestSeq) return;
             const message = getErrorMessage(err);
             vscode.window.showErrorMessage(vscode.l10n.t("Git log error: {message}", { message }));
-            this.postToWebview({ type: "loadError", message });
+            this.postToWebview({ type: "loadError", message, append: true });
         } finally {
             if (requestId === this.requestSeq) {
                 this.loadingMore = false;

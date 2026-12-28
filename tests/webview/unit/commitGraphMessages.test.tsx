@@ -148,7 +148,7 @@ describe("useCommitGraphMessages", () => {
         }
     });
 
-    it("treats a failed read after new filters as a first page, not as more of the old list", async () => {
+    it("clears the rows when the host says a first page failed, with more rows still loading", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
         const root = createRoot(host);
@@ -165,13 +165,7 @@ describe("useCommitGraphMessages", () => {
                     />,
                 );
             });
-            post({
-                type: "logFilters",
-                filters: { authors: [], me: false, date: null, paths: ["src"] },
-                epoch: 0,
-                reloads: true,
-            });
-            post({ type: "loadError", message: "boom" });
+            post({ type: "loadError", message: "boom", append: false });
             expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: true });
         } finally {
             await act(async () => {
@@ -181,13 +175,12 @@ describe("useCommitGraphMessages", () => {
         }
     });
 
-    it("keeps more of the list on a failed read when the filter post reloads nothing", async () => {
+    it("keeps the rows when the host says more rows failed, after a filter post", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
         const root = createRoot(host);
         const dispatch = vi.fn();
-        // A page of more rows is loading, as after a scroll while "me" was still being read.
-        const pagination = { current: true };
+        const pagination = { current: false };
         try {
             await act(async () => {
                 root.render(
@@ -199,13 +192,13 @@ describe("useCommitGraphMessages", () => {
                     />,
                 );
             });
-            // "Me" could not be read: the host posts what still holds, and reads nothing new.
+            // A refused filter request: the host posts what still holds and reads nothing new.
             post({
                 type: "logFilters",
                 filters: { authors: [], me: false, date: null, paths: [] },
                 epoch: 0,
             });
-            post({ type: "loadError", message: "boom" });
+            post({ type: "loadError", message: "boom", append: true });
             expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: false });
         } finally {
             await act(async () => {

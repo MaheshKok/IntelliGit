@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 // The IntelliGit tab keeps the host's filter epoch across a repository switch: the epoch belongs to
-// the host's view, which posts it before it names the new repository.
+// the host's view, which posts it before it names the new repository. On a failed read it keeps or
+// clears its rows by the page the host says failed.
 
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,8 @@ import { installWebviewI18n } from "../../helpers/webviewI18nTestUtils";
 initReactDomTestEnvironment();
 
 interface ListProps {
+    commits?: { hash: string }[];
+    onLoadMore?: () => void;
     logFiltersEpoch?: number;
     logFiltersDisabled?: boolean;
     onLogFiltersChange?: (filters: unknown) => void;
@@ -103,5 +106,54 @@ describe("IntelliGit tab log filters", () => {
             filters: { ...none, me: true },
             epoch: 1,
         });
+    });
+
+    function row(hash: string) {
+        return {
+            hash,
+            shortHash: hash,
+            message: `subject ${hash}`,
+            author: "A",
+            email: "a@example.test",
+            date: "2026-01-01T00:00:00Z",
+            parentHashes: [],
+            refs: [],
+        };
+    }
+
+    async function listed() {
+        await mountUndocked();
+        send({ type: "repositories", repositories, selectedRepositoryRoot: "/repo-a" });
+        send({ type: "logFilters", filters: none, epoch: 0 });
+        send({
+            type: "loadCommits",
+            append: false,
+            hasMore: true,
+            commits: [row("c1"), row("c2")],
+        });
+    }
+
+    const shown = () => list.props?.commits?.map((commit) => commit.hash);
+    const authors = Array.from({ length: 21 }, (_, index) => `author ${index}`);
+
+    it("keep the rows when more rows fail after a filter the host refused", async () => {
+        await listed();
+        act(() => list.props!.onLoadMore!());
+        act(() => list.props!.onLogFiltersChange!({ ...none, authors }));
+        // Too many authors: the host refuses and posts what still holds; nothing is reloaded.
+        send({ type: "logFilters", filters: none, epoch: 0 });
+        send({ type: "loadError", message: "boom", append: true });
+        expect(shown()).toEqual(["c1", "c2"]);
+    });
+
+    it("clear the unfiltered rows when the filtered first page fails after a scroll", async () => {
+        await listed();
+        const lastWeek = { ...none, date: { kind: "preset", preset: "last7Days" } };
+        act(() => list.props!.onLogFiltersChange!(lastWeek));
+        send({ type: "logFilters", filters: lastWeek, epoch: 0 });
+        // A scroll to the bottom before the first page: the host ignores it.
+        act(() => list.props!.onLoadMore!());
+        send({ type: "loadError", message: "boom", append: false });
+        expect(shown(), "rows listed without the filter that is set").toEqual([]);
     });
 });

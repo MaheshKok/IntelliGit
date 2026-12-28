@@ -140,10 +140,15 @@ function parseLocalDay(day: string): { year: number; month: number; date: number
     return { year, month, date };
 }
 
-/** The first millisecond of a calendar day here, or `undefined` for anything but a valid day. */
+/**
+ * The first millisecond of a calendar day here, or `undefined` for anything but a valid day. It is
+ * never before 1970, which the host refuses: 1 January 1970 starts before it east of UTC.
+ */
 export function localDayStart(day: string): number | undefined {
     const parts = parseLocalDay(day);
-    return parts ? new Date(parts.year, parts.month - 1, parts.date).getTime() : undefined;
+    return parts
+        ? Math.max(0, new Date(parts.year, parts.month - 1, parts.date).getTime())
+        : undefined;
 }
 
 /** The last millisecond of a calendar day here, so a range that ends on it includes all of it. */

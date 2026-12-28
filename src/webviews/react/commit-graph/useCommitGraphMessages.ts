@@ -162,8 +162,6 @@ export function useCommitGraphMessages(params: {
                     dispatch({ type: "setFilterText", text: data.text });
                     break;
                 case "logFilters":
-                    // New filters start a first page, which replaces a page still loading.
-                    if (data.reloads) loadingMore.current = false;
                     dispatch({ type: "setLogFilters", filters: data.filters, epoch: data.epoch });
                     break;
                 case "setCompare":
@@ -226,7 +224,7 @@ export function useCommitGraphMessages(params: {
                     break;
                 case "loadError":
                     selectFirstOnNextLoadRef.current = false;
-                    dispatch({ type: "loadError", clearCommits: !loadingMore.current });
+                    dispatch({ type: "loadError", clearCommits: !data.append });
                     loadingMore.current = false;
                     console.error("[IntelliGit] Load error:", data.message);
                     break;

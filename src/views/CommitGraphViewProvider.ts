@@ -1060,7 +1060,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 );
                 // On this error the page keeps its rows while it waits for more of them.
                 this.clearCommitsOfOtherRepository();
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: false });
             }
         }
     }
@@ -1120,7 +1120,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Git log error: {message}", { message }),
                 );
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: true });
             }
         } finally {
             if (requestId === this.requestSeq) {

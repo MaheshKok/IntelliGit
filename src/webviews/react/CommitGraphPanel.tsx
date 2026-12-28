@@ -493,7 +493,6 @@ export function CommitGraphPanel({
         (filters: CommitLogFilters) => {
             if (logFiltersEpoch === undefined) return;
             dispatch({ type: "setLogFilters", filters });
-            loadingMore.current = false;
             vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
         },
         [vscode, logFiltersEpoch],

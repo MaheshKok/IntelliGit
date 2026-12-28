@@ -241,8 +241,6 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
             });
             return;
         case "logFilters":
-            // New filters start a first page, which replaces a page still loading.
-            if (data.reloads) context.loadingMore.current = false;
             context.graphDispatch({
                 type: "setLogFilters",
                 filters: data.filters,
@@ -252,7 +250,7 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
         case "loadError":
             context.graphDispatch({
                 type: "loadError",
-                clearCommits: !context.loadingMore.current,
+                clearCommits: !data.append,
             });
             context.loadingMore.current = false;
             console.error("[IntelliGit] Load error:", data.message);

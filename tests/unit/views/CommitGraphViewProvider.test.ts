@@ -1907,7 +1907,6 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
-                reloads: true,
             });
             const expected = gitLogHashes(["--all", "--", "conflict.txt"]);
             expect(expected.length).toBeGreaterThan(0);
@@ -2017,7 +2016,6 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
-                reloads: true,
             });
 
             // What repositoryMode.ts does on a switch, before B's first page arrives.
@@ -2034,6 +2032,80 @@ describe("CommitGraphViewProvider log filters", () => {
             const held = { type: "logFilters", filters: none, epoch: 1 };
             expect(posted.slice(before)).toEqual([held, held]);
         } finally {
+            provider.dispose();
+        }
+    });
+
+    const loadErrors = (messages: readonly unknown[]) =>
+        messages.filter((message) => isRecord(message) && message.type === "loadError");
+
+    it("names the page a failed read was for, in the bottom log", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            getLog.mockRejectedValue(new Error("git log failed"));
+            await receiveMessage({ type: "loadMore" });
+            expect(loadErrors(posted)).toEqual([
+                { type: "loadError", message: "git log failed", append: true },
+            ]);
+            await receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            expect(loadErrors(posted).at(-1)).toEqual({
+                type: "loadError",
+                message: "git log failed",
+                append: false,
+            });
+        } finally {
+            getLog.mockRestore();
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("names the page a failed read was for, in the IntelliGit tab", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await panel.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(loadedCommitHashes(posted()).length).toBeGreaterThan(0);
+            getLog.mockRejectedValue(new Error("git log failed"));
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(loadErrors(posted())).toEqual([
+                { type: "loadError", message: "git log failed", append: true },
+            ]);
+            await panel.receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            expect(loadErrors(posted()).at(-1)).toEqual({
+                type: "loadError",
+                message: "git log failed",
+                append: false,
+            });
+        } finally {
+            getLog.mockRestore();
+            showErrorMessage.mockRestore();
             provider.dispose();
         }
     });
@@ -2097,7 +2169,6 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
-                reloads: true,
             });
             expect(loadedCommitHashes(view.posted)).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),
@@ -2153,7 +2224,6 @@ describe("CommitGraphViewProvider log filters", () => {
                 type: "logFilters",
                 filters,
                 epoch: 0,
-                reloads: true,
             });
             expect(loadedCommitHashes(posted())).toEqual(
                 gitLogHashes(["--all", "--", "conflict.txt"]),

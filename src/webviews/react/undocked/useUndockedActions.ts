@@ -141,10 +141,9 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
             // The epoch refuses a stale request; a repository is still needed to filter at all.
             if (!selectedRepositoryRoot || logFiltersEpoch === undefined) return;
             graphDispatch({ type: "setLogFilters", filters });
-            loadingMore.current = false;
             vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
         },
-        [graphDispatch, loadingMore, selectedRepositoryRoot, logFiltersEpoch],
+        [graphDispatch, selectedRepositoryRoot, logFiltersEpoch],
     );
 
     const handlePickLogPaths = useCallback(() => {

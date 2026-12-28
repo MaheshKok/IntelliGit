@@ -154,21 +154,20 @@ describe("undocked log filters", () => {
         }
     });
 
-    it("keeps more of the list on a failed read when the post reloads nothing", async () => {
+    it("keeps the rows when the host says more rows failed, after a filter post", async () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
         const root = createRoot(host);
         const graphDispatch = vi.fn();
-        // A page of more rows is loading, as after a scroll.
-        const loadingMore = { current: true };
+        const loadingMore = { current: false };
         const filters = { authors: [], me: false, date: null, paths: [] };
         try {
             await act(async () => {
                 root.render(<Harness graphDispatch={graphDispatch} loadingMore={loadingMore} />);
             });
-            // The host refusing a request, or failing to read "me", re-posts what holds.
+            // A refused filter request: the host posts what still holds and reads nothing new.
             post({ type: "logFilters", filters, epoch: 0 });
-            post({ type: "loadError", message: "boom" });
+            post({ type: "loadError", message: "boom", append: true });
             expect(graphDispatch).toHaveBeenLastCalledWith({
                 type: "loadError",
                 clearCommits: false,
