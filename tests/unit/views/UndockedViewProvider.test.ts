@@ -288,6 +288,41 @@ describe("UndockedViewProvider addressed mutations", () => {
             provider.dispose();
         }
     });
+
+    it.each([
+        { type: "setLogFilters", filters: { authors: [], me: false, date: null, paths: ["src"] } },
+        { type: "pickLogPaths" },
+    ])(
+        "refuses a $type request sent before a repository switch, without an error",
+        async (message) => {
+            const { provider } = createBridgeProvider("/repo-a", [
+                { root: "/repo-a", label: "A", kind: "repository" },
+                { root: "/repo-b", label: "B", kind: "repository" },
+            ]);
+            const panel = openTestPanel(provider);
+            const post = vi.spyOn(
+                provider as unknown as { postToWebview(message: unknown): void },
+                "postToWebview",
+            );
+            try {
+                // The filters reset before the reload, which these made-up roots cannot read.
+                await provider.setActiveRepositoryRoot("/repo-b").catch(() => undefined);
+                const held = post.mock.calls
+                    .map(([sent]) => sent as { type?: string })
+                    .filter((sent) => sent.type === "logFilters")
+                    .at(-1);
+                expect(held, "the switch posts its new epoch").toMatchObject({ epoch: 1 });
+                // The order undocked-log-filters.test.tsx replays into the webview.
+                const types = post.mock.calls.map(([sent]) => (sent as { type?: string }).type);
+                expect(types.indexOf("logFilters")).toBeLessThan(types.indexOf("repositories"));
+                post.mockClear();
+                await panel.receiveMessage({ ...message, epoch: 0 });
+                expect(post.mock.calls.map(([sent]) => sent)).toEqual([held]);
+            } finally {
+                provider.dispose();
+            }
+        },
+    );
 });
 
 describe("UndockedViewProvider commit-detail re-post on webview reload", () => {

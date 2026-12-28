@@ -62,7 +62,8 @@ type GraphInboundMessage = Extract<
             | "setViewVisibility"
             | "showRebaseDialog"
             | "loadError"
-            | "setCompare";
+            | "setCompare"
+            | "logFilters";
     }
 >;
 
@@ -96,6 +97,7 @@ function isGraphMessage(data: UnifiedInbound): data is GraphInboundMessage {
         "showRebaseDialog",
         "loadError",
         "setCompare",
+        "logFilters",
     ].includes(data.type);
 }
 
@@ -238,10 +240,17 @@ function handleGraphMessage(data: GraphInboundMessage, context: MessageContext):
                 reloads: data.reloads,
             });
             return;
+        case "logFilters":
+            context.graphDispatch({
+                type: "setLogFilters",
+                filters: data.filters,
+                epoch: data.epoch,
+            });
+            return;
         case "loadError":
             context.graphDispatch({
                 type: "loadError",
-                clearCommits: !context.loadingMore.current,
+                clearCommits: !data.append,
             });
             context.loadingMore.current = false;
             console.error("[IntelliGit] Load error:", data.message);

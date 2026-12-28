@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-28
+
+### Added
+
+- The Git log in the bottom panel and the IntelliGit tab now has **User**, **Date** and **Paths** filters beside the commit search, as in JetBrains IDEs. Show only your own commits ("me") or a recent author's, the commits of the last 24 hours, 7 days, 30 days or a range of days you pick, or the commits that changed the files and folders you choose. On Windows and Linux you first say whether you want to pick files or folders, because their file picker cannot show both at once. If your Git name and email can't be read, "me" is left out with a message and the other filters still apply. The filters work together with the search, the branch filter and Compare with Current.
+
+### Changed
+
+- When you search the commit list, the lines to commits the search hides now end in short stubs instead of running to the bottom of the graph.
+
 ## [0.44.22] - 2026-12-28
 
 ### Fixed

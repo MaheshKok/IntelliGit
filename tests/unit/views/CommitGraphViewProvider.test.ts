@@ -1565,7 +1565,17 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         const pages = posted()
             .slice(before)
             .filter((message) => isRecord(message) && message.type === "loadCommits");
-        expect(pages).toEqual([expect.objectContaining({ append: false })]);
+        // A refused scroll may be answered with no rows; only the search's own first page has any.
+        expect(
+            pages.filter(
+                (page) =>
+                    isRecord(page) &&
+                    page.append &&
+                    Array.isArray(page.commits) &&
+                    page.commits.length > 0,
+            ),
+        ).toEqual([]);
+        expect(pages.at(-1)).toMatchObject({ append: false });
     }
 
     /** A Git log over the seeded repository; `repoKey` names it, as the active repository does. */
@@ -1847,6 +1857,446 @@ describe("CommitGraphViewProvider Compare with Current", () => {
             expect(compareMessages(posted)).toEqual([]);
         } finally {
             showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+});
+
+describe("CommitGraphViewProvider log filters", () => {
+    /** The hashes `git log` itself lists for these arguments over the seeded repository. */
+    function gitLogHashes(args: string[]): string[] {
+        return execFileSync("git", ["log", "--format=%H", ...args], {
+            cwd: workspace.root,
+            env: { ...process.env, ...toGitEnvironment(workspace.env) },
+            encoding: "utf8",
+        })
+            .split("\n")
+            .filter(Boolean);
+    }
+
+    function filterMessages(posted: readonly unknown[]): Record<string, unknown>[] {
+        return posted.filter(
+            (message): message is Record<string, unknown> =>
+                isRecord(message) && message.type === "logFilters",
+        );
+    }
+
+    const none = { authors: [], me: false, date: null, paths: [] };
+
+    /** `root`, when given, is the repository the host names as active, as repositoryMode.ts does. */
+    async function resolveCardGraph(root?: { current: string }) {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            {
+                ...buildProviderOptions("card"),
+                ...(root && { relayRepoKey: () => root.current }),
+            },
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches(), []);
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await view.receiveMessage({ type: "ready" });
+        return { provider, gitOps, ...view };
+    }
+
+    it("lists only the commits that changed a path, keeps the filter for a reloaded webview and clears it with the repository", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            // A webview learns the filters and their epoch on "ready", even with none set.
+            expect(filterMessages(posted)).toEqual([
+                { type: "logFilters", filters: none, epoch: 0 },
+            ]);
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
+            const expected = gitLogHashes(["--all", "--", "conflict.txt"]);
+            expect(expected.length).toBeGreaterThan(0);
+            expect(loadedCommitHashes(posted)).toEqual(expected);
+
+            // A webview that VS Code reloaded learns the filters before its first page.
+            const before = posted.length;
+            await receiveMessage({ type: "ready" });
+            const afterReady = posted.slice(before);
+            const filtersAt = afterReady.findIndex(
+                (message) => isRecord(message) && message.type === "logFilters",
+            );
+            const pageAt = afterReady.findIndex(
+                (message) => isRecord(message) && message.type === "loadCommits",
+            );
+            expect(afterReady[filtersAt]).toEqual({ type: "logFilters", filters, epoch: 0 });
+            expect(filtersAt).toBeLessThan(pageAt);
+            expect(loadedCommitHashes(posted)).toEqual(expected);
+
+            provider.resetFilters();
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters: none,
+                epoch: 1,
+            });
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("combines authors and dates with the branch filter", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, authors: ["intelligit FIXTURE"] },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(gitLogHashes(["--all"]));
+
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, authors: ["someone else"] },
+            });
+            expect(loadedCommitHashes(posted)).toEqual([]);
+
+            // The fixture's commits are dated in 2000.
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, date: { kind: "preset", preset: "last24Hours" } },
+            });
+            expect(loadedCommitHashes(posted)).toEqual([]);
+
+            await receiveMessage({ type: "filterBranch", branch: FIXTURE_REFS.feature });
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, date: { kind: "range", until: Date.UTC(2001, 0, 1) } },
+            });
+            expect(loadedCommitHashes(posted)).toEqual(
+                gitLogHashes([`refs/heads/${FIXTURE_REFS.feature}`]),
+            );
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("refuses a path outside the repository before reading the log", async () => {
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        try {
+            await receiveMessage({
+                type: "setLogFilters",
+                epoch: 0,
+                filters: { ...none, paths: ["../x"] },
+            });
+            expect(getLog).not.toHaveBeenCalled();
+            expect(posted.at(-1)).toMatchObject({ type: "error" });
+            // The webview showed the refused filter; it is told that none holds.
+            expect(filterMessages(posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters: none,
+                epoch: 0,
+            });
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("refuses a filter request sent before a repository switch, without an error", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        // The picker starts by reading the repository it opens in.
+        const getRepositoryRoot = vi.spyOn(gitOps, "getRepositoryRoot");
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            const inA = { type: "setLogFilters", filters, epoch: 0 };
+            await receiveMessage(inA);
+            expect(filterMessages(posted).at(-1), "the control: A's rows filter A").toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
+
+            // What repositoryMode.ts does on a switch, before B's first page arrives.
+            root.current = "/B";
+            provider.resetFilters();
+            getLog.mockClear();
+            getRepositoryRoot.mockClear();
+            const before = posted.length;
+            await receiveMessage(inA);
+            await receiveMessage({ type: "pickLogPaths", epoch: 0 });
+            expect(getLog, "A's filter must not filter B").not.toHaveBeenCalled();
+            expect(getRepositoryRoot, "nor open a picker for B").not.toHaveBeenCalled();
+            // The refusals post what holds; the recording fails on any error toast.
+            const held = { type: "logFilters", filters: none, epoch: 1 };
+            expect(posted.slice(before)).toEqual([held, held]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    const loadErrors = (messages: readonly unknown[]) =>
+        messages.filter((message) => isRecord(message) && message.type === "loadError");
+    const loadCommitsPosts = (messages: readonly unknown[]) =>
+        messages.filter((message) => isRecord(message) && message.type === "loadCommits");
+
+    it("answers a scroll in the IntelliGit tab that comes before any first page", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        try {
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(getLog).not.toHaveBeenCalled();
+            expect(loadCommitsPosts(posted()), "the scroll is answered").toEqual([
+                {
+                    type: "loadCommits",
+                    commits: [],
+                    hasMore: false,
+                    append: true,
+                    unpushedHashes: [],
+                },
+            ]);
+
+            await panel.receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            const loaded = posted().length;
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(loadCommitsPosts(posted().slice(loaded))).toEqual([
+                expect.objectContaining({ type: "loadCommits", append: true }),
+            ]);
+        } finally {
+            getLog.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("names the page a failed read was for, in the bottom log", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            getLog.mockRejectedValue(new Error("git log failed"));
+            await receiveMessage({ type: "loadMore" });
+            expect(loadErrors(posted)).toEqual([
+                { type: "loadError", message: "git log failed", append: true },
+            ]);
+            await receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            expect(loadErrors(posted).at(-1)).toEqual({
+                type: "loadError",
+                message: "git log failed",
+                append: false,
+            });
+        } finally {
+            getLog.mockRestore();
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("names the page a failed read was for, in the IntelliGit tab", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        const getLog = vi.spyOn(gitOps, "getLog");
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await panel.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(loadedCommitHashes(posted()).length).toBeGreaterThan(0);
+            getLog.mockRejectedValue(new Error("git log failed"));
+            await panel.receiveMessage({ type: "loadMore" });
+            expect(loadErrors(posted())).toEqual([
+                { type: "loadError", message: "git log failed", append: true },
+            ]);
+            await panel.receiveMessage({ type: "setLogFilters", filters: none, epoch: 0 });
+            expect(loadErrors(posted()).at(-1)).toEqual({
+                type: "loadError",
+                message: "git log failed",
+                append: false,
+            });
+        } finally {
+            getLog.mockRestore();
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("adds no unfiltered page to a filtered list after A -> B -> A", async () => {
+        const root = { current: workspace.root };
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph(root);
+        try {
+            const filters = { ...none, authors: ["intelligit FIXTURE"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(loadedCommitHashes(posted).length).toBeGreaterThan(0);
+            // Both switches happen before either repository's first page is read again.
+            root.current = "/B";
+            provider.resetFilters();
+            root.current = workspace.root;
+            provider.resetFilters();
+            // A's branch read fails, so no first page follows (repositoryMode.ts).
+            const failed = posted.length;
+            provider.clearCommitsOfOtherRepository();
+            // The rows listed with the old filters go, which also ends the wait for more of them.
+            expect(loadCommitsPosts(posted.slice(failed)), "stale rows kept").toEqual([
+                expect.objectContaining({ commits: [], hasMore: false, append: false }),
+            ]);
+            const getLog = vi.spyOn(gitOps, "getLog");
+            const before = posted.length;
+            await receiveMessage({ type: "loadMore" });
+            expect(
+                getLog,
+                "a page read without the filters it was listed with",
+            ).not.toHaveBeenCalled();
+            expect(loadCommitsPosts(posted.slice(before))).toEqual([]);
+
+            // The next first page lets paging go on.
+            // Two switches: the host's epoch is 2.
+            await receiveMessage({ type: "setLogFilters", filters: none, epoch: 2 });
+            const reloaded = posted.length;
+            await receiveMessage({ type: "loadMore" });
+            expect(getLog).toHaveBeenCalled();
+            expect(loadCommitsPosts(posted.slice(reloaded))).toEqual([
+                expect.objectContaining({ type: "loadCommits", append: true }),
+            ]);
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("posts the filters before its first read, which may never finish", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches(), []);
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        const getLog = vi.spyOn(gitOps, "getLog").mockReturnValueOnce(new Promise(() => {}));
+        try {
+            void view.receiveMessage({ type: "ready" });
+            await vi.waitFor(() => expect(getLog).toHaveBeenCalled());
+            expect(filterMessages(view.posted)).toEqual([
+                { type: "logFilters", filters: none, epoch: 0 },
+            ]);
+            expect(
+                view.posted.some((message) => isRecord(message) && message.type === "loadCommits"),
+            ).toBe(false);
+
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await view.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(view.posted).at(-1)).toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
+            expect(loadedCommitHashes(view.posted)).toEqual(
+                gitLogHashes(["--all", "--", "conflict.txt"]),
+            );
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("tells a reloaded webview the filters it holds even when the first read fails", async () => {
+        const { provider, posted, receiveMessage, gitOps } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            vi.spyOn(gitOps, "getLog").mockRejectedValueOnce(new Error("index.lock busy"));
+            const before = posted.length;
+            await receiveMessage({ type: "ready" }).catch(() => undefined);
+            const afterReady = posted.slice(before);
+            expect(filterMessages(afterReady)).toEqual([{ type: "logFilters", filters, epoch: 0 }]);
+            expect(
+                afterReady.some((message) => isRecord(message) && message.type === "loadCommits"),
+            ).toBe(false);
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("filters the IntelliGit tab's log too", async () => {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const args: ConstructorParameters<typeof UndockedViewProvider> = [
+            ...buildUndockedProviderConstructorArguments({ repoRoot: workspace.root, gitOps }),
+        ];
+        args[7] = { ...args[7], nativeCommitInputBridgeFactory: createNoopNativeCommitInputBridge };
+        const provider = new UndockedViewProvider(...args);
+        resetCreatedWebviewPanelsForTests();
+        provider.open();
+        const panel = getCreatedWebviewPanels().at(-1)!;
+        const post = vi.spyOn(
+            provider as unknown as { postToWebview(message: unknown): void },
+            "postToWebview",
+        );
+        const posted = () => post.mock.calls.map(([message]) => message);
+        try {
+            const filters = { ...none, paths: ["conflict.txt"] };
+            await panel.receiveMessage({ type: "setLogFilters", filters, epoch: 0 });
+            expect(filterMessages(posted()).at(-1)).toEqual({
+                type: "logFilters",
+                filters,
+                epoch: 0,
+            });
+            expect(loadedCommitHashes(posted())).toEqual(
+                gitLogHashes(["--all", "--", "conflict.txt"]),
+            );
+        } finally {
             provider.dispose();
         }
     });
