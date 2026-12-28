@@ -75,7 +75,8 @@ test("the Git log filters by user, date and paths, alone and together", async ({
         await page.waitForLoadState("domcontentloaded");
         await dismissFirstRunDialogs(page);
         await waitForE2eChannelReady(fixtureWorkspace.channelDir);
-        await new Workbench(page).runCommand("IntelliGit: Show Git Log");
+        const workbench = new Workbench(page);
+        await workbench.runCommand("IntelliGit: Show Git Log");
         const frame = await new IntelliGitView(page).revealPanel();
 
         const viewport = frame.getByTestId("commit-list-viewport");
@@ -118,6 +119,8 @@ test("the Git log filters by user, date and paths, alone and together", async ({
         // Paths, picked with VS Code's picker, combine with the date filter.
         await openFilter("paths");
         await menuItem("Select Files or Folders…").click();
+        // Where VS Code's picker takes either files or folders, IntelliGit asks which first.
+        if (process.platform !== "darwin") await workbench.pickQuickPick("Folders");
         const picker = page.getByText("Show the commits that changed these files or folders");
         await expect(picker).toBeVisible();
         await page
