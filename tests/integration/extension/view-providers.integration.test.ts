@@ -8253,6 +8253,64 @@ describe("view providers integration", () => {
         expect(listIgnoredFiles).toHaveBeenCalledTimes(1);
     });
 
+    it("CommitPanelViewProvider keeps a retained repository's ignored listing across an active-repository change", async () => {
+        const { provider, webview } = await setupCommitPanelProvider();
+        const repositories = [
+            { root: "/repo", label: "Repo A" },
+            { root: "/repo-b", label: "Repo B" },
+        ];
+        provider.setRepositories(repositories, "/repo");
+        const finishes: Array<() => void> = [];
+        const listIgnoredFiles = vi.fn(
+            (signal: AbortSignal) =>
+                new Promise<{
+                    entries: { path: string; directory: boolean }[];
+                    truncated: boolean;
+                }>((resolve, reject) => {
+                    finishes.push(() =>
+                        resolve({ entries: [{ path: "dist", directory: true }], truncated: false }),
+                    );
+                    signal.addEventListener("abort", () => reject(new Error("aborted")));
+                }),
+        );
+        const runtimeA = (
+            provider as unknown as {
+                runtimes: Map<string, { gitOps: ReturnType<typeof makeGitOpsMock> }>;
+            }
+        ).runtimes.get("/repo");
+        runtimeA!.gitOps = Object.assign(makeGitOpsMock(), { listIgnoredFiles });
+        postMessageSpy.mockClear();
+
+        const kept = webview.send({
+            type: "loadIgnoredFiles",
+            repositoryRoot: "/repo",
+            requestId: 7,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(1));
+        provider.setRepositories(repositories, "/repo-b");
+        finishes[0]!();
+        await kept;
+        expect(postMessageSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "ignoredFiles",
+                repositoryRoot: "/repo",
+                requestId: 7,
+            }),
+        );
+
+        // A repository that leaves the panel stops its listing without a reply.
+        const stopped = webview.send({
+            type: "loadIgnoredFiles",
+            repositoryRoot: "/repo",
+            requestId: 8,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(2));
+        provider.setRepositories([{ root: "/repo-b", label: "Repo B" }], "/repo-b");
+        await stopped;
+        expect(postMessageSpy).not.toHaveBeenCalledWith(expect.objectContaining({ requestId: 8 }));
+        provider.dispose();
+    });
+
     it("CommitPanelViewProvider repository runtimes skip graph refresh for non-active scoped actions", async () => {
         vi.useFakeTimers();
         const { provider, gitOps, webview } = await setupCommitPanelProvider();

@@ -5,7 +5,7 @@ import { appendIgnorePatterns, gitignorePattern } from "../git/ignoreRules";
 import type { GitOps } from "../git/operations";
 import { getErrorMessage } from "../utils/errors";
 import { showTimedInformationMessage } from "../utils/notifications";
-import { assertRepoRelativePath } from "../utils/repoRelativePath";
+import { assertListedRepoRelativePath, assertRepoRelativePath } from "../utils/repoRelativePath";
 import { resolveFileCommandContext } from "./fileContextCommands";
 
 /** One selected path and whether it is a real folder on disk (a symlink counts as a file). */
@@ -138,12 +138,21 @@ async function pickTarget(
     return picked?.target;
 }
 
+async function isSymbolicLink(filePath: string): Promise<boolean> {
+    try {
+        return (await lstat(filePath)).isSymbolicLink();
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+    }
+}
+
 /**
- * A working-tree ignore file must not be a symlink (Git does not read those) and must resolve
- * inside the repository, so a rule is never written outside it.
+ * An ignore file must not be a symlink (Git does not read those for `.gitignore`), and a
+ * working-tree one must resolve inside the repository. `info/exclude` and its `info` folder must
+ * not be links either, so the rule stays in this clone's Git directory. Checked before writing.
  */
 async function assertWritableTarget(repoRoot: string, target: IgnoreTarget): Promise<void> {
-    if (!target.inWorkTree) return;
     const notWritable = () =>
         new Error(
             vscode.l10n.t(
@@ -151,11 +160,11 @@ async function assertWritableTarget(repoRoot: string, target: IgnoreTarget): Pro
                 { file: target.label },
             ),
         );
-    const entry = await lstat(target.filePath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-    });
-    if (entry?.isSymbolicLink()) throw notWritable();
+    if (await isSymbolicLink(target.filePath)) throw notWritable();
+    if (!target.inWorkTree) {
+        if (await isSymbolicLink(path.dirname(target.filePath))) throw notWritable();
+        return;
+    }
     const [root, folder] = await Promise.all([
         realpath(repoRoot),
         realpath(path.dirname(target.filePath)),
@@ -165,14 +174,27 @@ async function assertWritableTarget(repoRoot: string, target: IgnoreTarget): Pro
         throw notWritable();
 }
 
-function hasDirtyDocument(filePath: string): boolean {
-    const target = path.normalize(filePath);
-    return vscode.workspace.textDocuments.some(
-        (document) =>
-            document.isDirty &&
-            document.uri.scheme === "file" &&
-            path.normalize(document.uri.fsPath) === target,
+/** The real path of a file, or its normalized path while it does not exist. */
+async function realOrNormalPath(filePath: string): Promise<string> {
+    try {
+        return await realpath(filePath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return path.normalize(filePath);
+        throw error;
+    }
+}
+
+/** Compares real paths, so a buffer opened through a symlinked folder still counts. */
+async function hasDirtyDocument(filePath: string): Promise<boolean> {
+    const dirty = vscode.workspace.textDocuments.filter(
+        (document) => document.isDirty && document.uri.scheme === "file",
     );
+    if (dirty.length === 0) return false;
+    const [target, ...open] = await Promise.all([
+        realOrNormalPath(filePath),
+        ...dirty.map((document) => realOrNormalPath(document.uri.fsPath)),
+    ]);
+    return open.includes(target);
 }
 
 /** Explains that an ignore rule leaves tracked files tracked; true means add the rule anyway. */
@@ -271,7 +293,7 @@ async function addPathsToGitignore(
     const target = await pickTarget(await ignoreTargets(repoRoot, gitOps, pending), pending);
     if (!target) return;
     await assertWritableTarget(repoRoot, target);
-    if (hasDirtyDocument(target.filePath)) {
+    if (await hasDirtyDocument(target.filePath)) {
         throw new Error(
             vscode.l10n.t("Save or revert {file} first; it has unsaved changes.", {
                 file: target.label,
@@ -368,8 +390,13 @@ export async function openIgnoredPath(
     action: "open" | "reveal",
 ): Promise<void> {
     if (typeof value !== "string") throw new Error("Invalid ignored path received from webview.");
-    const relative = assertRepoRelativePath(value);
-    const uri = vscode.Uri.file(path.join(repoRoot, relative));
+    // Git lists names with line breaks too. A Windows name can't hold a backslash, which
+    // path.join would read as a separator.
+    const relative = assertListedRepoRelativePath(value);
+    if (process.platform === "win32" && relative.includes("\\")) {
+        throw new Error(`Rejected path Git never lists: ${relative}`);
+    }
+    const uri = vscode.Uri.file(path.join(repoRoot, ...relative.split("/")));
     const { directory } = await readSelection(repoRoot, relative);
     if (action === "open" && !directory) {
         await vscode.commands.executeCommand("vscode.open", uri);

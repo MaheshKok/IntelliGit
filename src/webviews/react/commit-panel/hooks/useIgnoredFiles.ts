@@ -6,9 +6,10 @@ import type {
 } from "../../../protocol/ignoredFiles";
 import { getVsCodeApi } from "../../shared/vscodeApi";
 
-/** The last answered listing and the request key it answered. */
+/** The last answered listing, the request key it answered and the repository it lists. */
 interface IgnoredFilesAnswer {
     key: string;
+    repositoryRoot: string | undefined;
     files: IgnoredFileView[];
     truncated: boolean;
     error?: string;
@@ -16,9 +17,12 @@ interface IgnoredFilesAnswer {
 
 /** What the Ignored Files group renders from the latest listing. */
 export interface IgnoredFilesView {
-    /** A listing for the current key is on its way; earlier rows stay visible meanwhile. */
+    /**
+     * A listing for the current key is on its way; earlier rows of the same repository stay
+     * visible meanwhile.
+     */
     loading: boolean;
-    /** Undefined until the first listing answers. */
+    /** Undefined until a listing of this repository answers without an error. */
     files?: IgnoredFileView[];
     truncated: boolean;
     error?: string;
@@ -63,6 +67,7 @@ export function useIgnoredFiles(
             answered = true;
             setAnswer({
                 key,
+                repositoryRoot,
                 files: reply.files,
                 truncated: reply.truncated === true,
                 error: typeof reply.error === "string" ? reply.error : undefined,
@@ -76,10 +81,15 @@ export function useIgnoredFiles(
         };
     }, [key, open, repositoryRoot]);
     const current = answer?.key === key;
+    // Another repository's rows would open the same paths in this one.
+    const usable =
+        answer !== undefined &&
+        answer.repositoryRoot === repositoryRoot &&
+        answer.error === undefined;
     return {
         loading: open && !current,
-        files: answer?.files,
-        truncated: answer?.truncated === true,
+        files: usable ? answer.files : undefined,
+        truncated: usable && answer.truncated,
         error: current ? answer?.error : undefined,
     };
 }

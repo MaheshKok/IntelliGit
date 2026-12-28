@@ -123,7 +123,8 @@ export interface AppendedIgnorePatterns {
  * (and its folder, for `info/exclude`) when needed.
  *
  * An existing file keeps its bytes: a missing final newline is supplied first, and CRLF files get
- * CRLF lines. A pattern counts as present when a line equals it exactly.
+ * CRLF lines. A pattern counts as present when a line after the file's last `!` line equals it
+ * exactly: a negation can re-include what an earlier line ignored, so the rule is added again.
  */
 export async function appendIgnorePatterns(
     filePath: string,
@@ -135,7 +136,12 @@ export async function appendIgnorePatterns(
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    const lines = new Set(content.split("\n").map((line) => line.replace(/\r$/, "")));
+    const allLines = content.split("\n").map((line) => line.replace(/\r$/, ""));
+    let afterNegation = 0;
+    allLines.forEach((line, index) => {
+        if (line.startsWith("!")) afterNegation = index + 1;
+    });
+    const lines = new Set(allLines.slice(afterNegation));
     const added: string[] = [];
     const present: string[] = [];
     for (const pattern of new Set(patterns)) {

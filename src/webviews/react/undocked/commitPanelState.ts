@@ -118,6 +118,11 @@ export interface CommitPanelState {
     wholeIndexOperationInProgress: boolean;
     activeOperation: "none" | "merge" | "cherry-pick" | "revert" | "rebase";
     rebaseControl: "owned" | "unowned" | "foreign" | undefined;
+    /**
+     * Counts repository selections, also of the selected one: the host stops an Ignored Files
+     * listing on each, so an open group must ask again.
+     */
+    repositorySelection: number;
 }
 
 /** Reducer actions emitted by unified undocked messages and local commit-panel controls. */
@@ -213,6 +218,7 @@ export const initialCommitPanelState: CommitPanelState = {
     wholeIndexOperationInProgress: false,
     activeOperation: "none",
     rebaseControl: undefined,
+    repositorySelection: 0,
 };
 
 /**
@@ -270,7 +276,10 @@ export function commitPanelReducer(
         case "SET_WORKING_FILE_STATS":
             return { ...state, files: mergeWorkingFileStats(state.files, action.reply) };
         case "RESET_REPOSITORY":
-            return initialCommitPanelState;
+            return {
+                ...initialCommitPanelState,
+                repositorySelection: state.repositorySelection + 1,
+            };
         case "SET_FILES_AND_STASHES":
             return {
                 ...state,

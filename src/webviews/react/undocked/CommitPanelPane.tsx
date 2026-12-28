@@ -135,6 +135,7 @@ export function CommitPanelPane({
                             folderIconsByName={cpState.folderIconsByName}
                             groupByDir={groupByDir}
                             showIgnoredFiles={showIgnoredFiles}
+                            repositorySelection={cpState.repositorySelection}
                             onToggleGroupBy={onToggleGroupBy}
                             onToggleShowIgnoredFiles={onToggleShowIgnoredFiles}
                             catalogGeneration={cpState.catalogGeneration}

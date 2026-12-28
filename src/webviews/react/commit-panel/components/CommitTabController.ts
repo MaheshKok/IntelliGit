@@ -61,6 +61,8 @@ export interface CommitTabProps {
     rebaseControl?: CommitPanelRebaseControl;
     groupByDir: boolean;
     showIgnoredFiles: boolean;
+    /** Changes on each repository selection, so an open Ignored Files group lists again. */
+    repositorySelection?: number;
     onToggleGroupBy: () => void;
     onToggleShowIgnoredFiles: () => void;
     catalogGeneration: number;

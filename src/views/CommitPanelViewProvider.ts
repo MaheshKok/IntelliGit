@@ -393,7 +393,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 this.commitMessageGenerationHost,
                 runtime.repository.root,
             );
-            this.invalidateRuntime(runtime);
+            this.retireRuntime(runtime);
         }
         this.disposeAllRuntimeWatchers();
         this.expandedRepositoryRoots.clear();
@@ -443,7 +443,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
             );
             this.expandedRepositoryRoots.delete(root);
             this.disposeRuntimeWatcher(root);
-            this.invalidateRuntime(runtime);
+            this.retireRuntime(runtime);
             this.nativeCommitInputBridge.detach(root);
             this.runtimes.delete(root);
             this.disposeChangeWorkflow(root);
@@ -603,12 +603,21 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    /**
+     * Drops a runtime's pending replies. Its Ignored Files listing keeps running: a repository that
+     * stays in the panel keeps its group open, and that group waits for the reply.
+     */
     private invalidateRuntime(runtime: CommitPanelRepositoryRuntime): void {
         runtime.fileStats.dispose();
-        runtime.ignoredFiles.cancel();
         runtime.requestSeq += 1;
         runtime.dataRefreshSeq += 1;
         runtime.countRefreshSeq += 1;
+    }
+
+    /** Invalidates a runtime that leaves the panel and stops its Ignored Files listing. */
+    private retireRuntime(runtime: CommitPanelRepositoryRuntime): void {
+        runtime.ignoredFiles.cancel();
+        this.invalidateRuntime(runtime);
     }
 
     private countChangedFiles(runtime: CommitPanelRepositoryRuntime | undefined): number {
@@ -2617,7 +2626,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
      * Releases theme listeners, icon resources, and event emitters owned by the Changes provider.
      */
     dispose(): void {
-        for (const runtime of this.runtimes.values()) this.invalidateRuntime(runtime);
+        for (const runtime of this.runtimes.values()) this.retireRuntime(runtime);
         for (const workflow of this.changeWorkflows.values()) workflow.dispose();
         this.changeWorkflows.clear();
         this.commitMessageGenerationCoordinator?.dropHost(this.commitMessageGenerationHost);

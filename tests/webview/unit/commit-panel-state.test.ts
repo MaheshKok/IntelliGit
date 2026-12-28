@@ -5,6 +5,15 @@ import {
 } from "../../../src/webviews/react/undocked/commitPanelState";
 
 describe("commitPanelReducer", () => {
+    it("counts each repository selection through the reset, so an open Ignored Files group asks again", () => {
+        const state = { ...initialCommitPanelState, commitMessage: "draft" };
+        const once = commitPanelReducer(state, { type: "RESET_REPOSITORY" });
+        const twice = commitPanelReducer(once, { type: "RESET_REPOSITORY" });
+
+        expect(once).toEqual({ ...initialCommitPanelState, repositorySelection: 1 });
+        expect(twice.repositorySelection).toBe(2);
+    });
+
     it.each([
         [true, ""],
         [undefined, ""],

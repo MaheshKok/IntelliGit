@@ -28,9 +28,10 @@ name containing one is refused.
 The rule is appended on its own line, after a newline if the file did not end
 with one (CRLF files get CRLF); the file and its folder are created when
 needed. A rule the file already has is not added again, and a path an existing
-rule already ignores is reported instead. IntelliGit does not write through a
-symlinked ignore file or outside the repository, and asks you to save or revert
-an ignore file that has unsaved edits first.
+rule already ignores is reported instead; a rule a later `!` line overrides is
+added again after it. Before writing, IntelliGit refuses a symlinked ignore file
+(or `info` folder for `info/exclude`) and a `.gitignore` outside the repository,
+and asks you to save or revert an ignore file that has unsaved edits first.
 
 A tracked path stays tracked when it is ignored. As in JetBrains IDEs,
 IntelliGit says so before adding a rule for a tracked file (or a folder holding

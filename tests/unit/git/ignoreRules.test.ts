@@ -221,4 +221,16 @@ describe("appendIgnorePatterns", () => {
         expect(await readFile(plain, "utf8")).toBe("# keep\n/a\n/b\n");
         expect(await readFile(crlf, "utf8")).toBe("/a\r\n/c\r\n");
     });
+
+    it("adds a rule again after a negation that overrides it", async () => {
+        const directory = await scratch();
+        const file = path.join(directory, ".gitignore");
+        await writeFile(file, "/foo\n!/foo\n/bar\n");
+
+        await expect(appendIgnorePatterns(file, ["/foo", "/bar"])).resolves.toEqual({
+            added: ["/foo"],
+            present: ["/bar"],
+        });
+        expect(await readFile(file, "utf8")).toBe("/foo\n!/foo\n/bar\n/foo\n");
+    });
 });

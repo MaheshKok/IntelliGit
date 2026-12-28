@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import {
+    mkdir,
+    mkdtemp,
+    readFile,
+    realpath,
+    rename,
+    rm,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -341,6 +350,64 @@ describe("Add to .gitignore", () => {
     });
 });
 
+describe("Add to .gitignore through links", () => {
+    it.skipIf(!posix)(
+        "refuses an ignore file with unsaved edits opened through a linked folder",
+        async () => {
+            const root = await repository();
+            await touch(root, "y.txt", ".gitignore");
+            const linkParent = await realpath(
+                await mkdtemp(path.join(tmpdir(), "intelligit-link-")),
+            );
+            directories.push(linkParent);
+            const linked = path.join(linkParent, "project");
+            await symlink(root, linked);
+            const { value } = deps(root);
+            mocks.textDocuments = [
+                { isDirty: true, uri: new mocks.FileUri(path.join(linked, ".gitignore")) },
+            ];
+
+            pickLabel(".gitignore");
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "y.txt")), value);
+
+            expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain(
+                "Save or revert .gitignore",
+            );
+            expect(await read(path.join(root, ".gitignore"))).toBe(".gitignore\n");
+        },
+    );
+
+    it.skipIf(!posix)("never writes through a linked info/exclude or info folder", async () => {
+        const root = await repository();
+        await touch(root, "y.txt");
+        const outside = await realpath(await mkdtemp(path.join(tmpdir(), "intelligit-outside-")));
+        directories.push(outside);
+        await writeFile(path.join(outside, "exclude"), "");
+        const exclude = path.join(root, ".git", "info", "exclude");
+        await mkdir(path.dirname(exclude), { recursive: true });
+        await rm(exclude, { force: true });
+        await symlink(path.join(outside, "exclude"), exclude);
+        const { value } = deps(root);
+
+        pickLabel(".git/info/exclude");
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "y.txt")), value);
+        expect(mocks.showErrorMessage.mock.calls[0]?.[0]).toContain(
+            "won't write to .git/info/exclude because it is a symbolic link",
+        );
+
+        await rename(exclude, path.join(outside, "unlinked"));
+        await rename(path.join(root, ".git", "info"), path.join(outside, "info"));
+        await symlink(path.join(outside, "info"), path.join(root, ".git", "info"));
+        pickLabel(".git/info/exclude");
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "y.txt")), value);
+        expect(mocks.showErrorMessage.mock.calls[1]?.[0]).toContain(
+            "won't write to .git/info/exclude because it is a symbolic link",
+        );
+        expect(await read(path.join(outside, "exclude"))).toBe("");
+        expect(existsSync(path.join(outside, "info", "exclude"))).toBe(false);
+    });
+});
+
 describe("Ignored Files row actions", () => {
     it("opens a file in its default editor and reveals a folder", async () => {
         const root = await repository();
@@ -368,5 +435,16 @@ describe("Ignored Files row actions", () => {
             "gone.txt no longer exists.",
         );
         expect(mocks.executeCommand).not.toHaveBeenCalled();
+    });
+
+    it.skipIf(!posix)("opens a listed name that holds a line break", async () => {
+        const root = await repository();
+        await touch(root, "line\nbreak.log");
+
+        await openIgnoredPath(root, "line\nbreak.log", "open");
+
+        expect(
+            mocks.executeCommand.mock.calls.map(([command, uri]) => [command, uri.fsPath]),
+        ).toEqual([["vscode.open", path.join(root, "line\nbreak.log")]]);
     });
 });

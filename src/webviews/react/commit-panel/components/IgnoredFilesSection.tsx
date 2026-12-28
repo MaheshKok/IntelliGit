@@ -24,6 +24,8 @@ interface Props {
     folderExpandedIcon?: ThemeTreeIcon;
     folderIconsByName?: ThemeFolderIconMap;
     refreshSignal: number;
+    /** Changes on each repository selection, even of the same one, so an open group lists again. */
+    repositorySelection?: number;
     collapseAllSignal: number;
 }
 
@@ -92,9 +94,12 @@ function IgnoredFilesGroup({
     folderExpandedIcon,
     folderIconsByName,
     refreshSignal,
+    repositorySelection = 0,
     collapseAllSignal,
 }: Omit<Props, "shown">): React.ReactElement {
     const [open, setOpen] = useState(false);
+    // Each opening is a new request, so a retry shows progress instead of the last answer.
+    const [openings, setOpenings] = useState(0);
     const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(new Set());
     const lastCollapseSignal = useRef(collapseAllSignal);
     useEffect(() => {
@@ -106,7 +111,11 @@ function IgnoredFilesGroup({
         setOpen(false);
     }, [collapseAllSignal]);
     const signature = useMemo(() => (open ? statusSignature(files) : ""), [files, open]);
-    const listing = useIgnoredFiles(repositoryRoot, open, `${refreshSignal}\0${signature}`);
+    const listing = useIgnoredFiles(
+        repositoryRoot,
+        open,
+        `${refreshSignal}\0${repositorySelection}\0${openings}\0${signature}`,
+    );
     const directories = useMemo(() => {
         const paths = new Set<string>();
         for (const entry of listing.files ?? []) if (entry.directory) paths.add(entry.path);
@@ -191,7 +200,10 @@ function IgnoredFilesGroup({
                 label={t("commitPanel.ignoredFiles")}
                 count={listing.files?.length}
                 isOpen={open}
-                onToggleOpen={() => setOpen((value) => !value)}
+                onToggleOpen={() => {
+                    if (!open) setOpenings((count) => count + 1);
+                    setOpen(!open);
+                }}
                 checkbox={HIDDEN_HEADER_CHECKBOX}
             />
             {open ? (

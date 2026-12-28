@@ -224,6 +224,37 @@ describe("Ignored Files group", () => {
         expect(posted("loadIgnoredFiles")).toHaveLength(3);
     });
 
+    it("shows progress instead of the last failure when reopened to retry", () => {
+        mounted = mount(section());
+        act(() => header().click());
+        reply({ error: "fatal: bad" });
+        act(() => header().click());
+        act(() => header().click());
+
+        expect(posted("loadIgnoredFiles")).toHaveLength(2);
+        expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
+        expect(mounted.container.textContent).toContain("Loading ignored files…");
+    });
+
+    it("drops the previous repository's rows and lists again on each repository selection", () => {
+        mounted = mount(section());
+        act(() => header().click());
+        reply({ files: [{ path: "a.log", directory: false }] });
+        expect(rowContexts()).toHaveLength(1);
+
+        act(() => mounted!.root.render(section({ repositoryRoot: "/other" })));
+        expect(rowContexts()).toEqual([]);
+        expect(mounted.container.textContent).toContain("Loading ignored files…");
+        reply({ repositoryRoot: "/other", files: [] });
+        expect(posted("loadIgnoredFiles")).toHaveLength(2);
+
+        // Selecting the same repository again stops its listing on the host, so it is asked again.
+        act(() =>
+            mounted!.root.render(section({ repositoryRoot: "/other", repositorySelection: 1 })),
+        );
+        expect(posted("loadIgnoredFiles")).toHaveLength(3);
+    });
+
     it("cancels a running listing when collapsed, by Collapse All or on unmount", () => {
         mounted = mount(section());
         act(() => header().click());

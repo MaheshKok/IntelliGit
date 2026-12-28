@@ -169,6 +169,7 @@ function CommitTabLayout({
                     folderExpandedIcon={props.folderExpandedIcon}
                     folderIconsByName={props.folderIconsByName}
                     refreshSignal={controller.refreshSignal}
+                    repositorySelection={props.repositorySelection}
                     collapseAllSignal={controller.collapseAllSignal}
                 />
             </Box>
