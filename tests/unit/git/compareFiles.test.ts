@@ -110,6 +110,56 @@ describe("compare file reads", () => {
         );
     });
 
+    it("runs one Git line count at a time, and none after the read is stopped", async () => {
+        const git = executor();
+        let inFlight = 0;
+        let mostInFlight = 0;
+        const controller = new AbortController();
+        let stopAfter = Infinity;
+        git.runBinary.mockImplementation(async (args: string[]) => {
+            inFlight += 1;
+            mostInFlight = Math.max(mostInFlight, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            inFlight -= 1;
+            if (git.runBinary.mock.calls.length >= stopAfter) controller.abort();
+            const renamed = args[0] === "diff" ? args[6].slice(TIP.length + 1) : undefined;
+            return {
+                stdout: Buffer.from(
+                    renamed === undefined
+                        ? "1\t1\tplain.txt\0"
+                        : `2\t0\t\0old-${renamed}\0${renamed}\0`,
+                ),
+                stderr: Buffer.alloc(0),
+                truncated: false,
+                exitCode: 0,
+            };
+        });
+        const entries = [
+            { path: "plain.txt", status: "M" as const },
+            ...["a.txt", "b.txt", "c.txt"].map((path) => ({
+                path,
+                oldPath: `old-${path}`,
+                status: "R" as const,
+            })),
+        ];
+        const stats = await readCompareFileStats(git, BASE, TIP, entries, controller.signal);
+        expect(mostInFlight, "most Git runs at once").toBe(1);
+        expect(git.runBinary).toHaveBeenCalledTimes(4);
+        expect(Object.fromEntries(stats)).toEqual({
+            "plain.txt": { additions: 1, deletions: 1 },
+            "a.txt": { additions: 2, deletions: 0 },
+            "b.txt": { additions: 2, deletions: 0 },
+            "c.txt": { additions: 2, deletions: 0 },
+        });
+
+        git.runBinary.mockClear();
+        stopAfter = 1;
+        await expect(
+            readCompareFileStats(git, BASE, TIP, entries, controller.signal),
+        ).rejects.toThrow();
+        expect(git.runBinary, "Git runs once stopped").toHaveBeenCalledTimes(1);
+    });
+
     it("refuses an oversized line-count request before running Git", async () => {
         const git = executor();
         const many = Array.from({ length: MAX_COMPARE_FILE_STATS_PATHS + 1 }, (_, index) => ({

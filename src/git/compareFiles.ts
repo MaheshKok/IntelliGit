@@ -130,6 +130,7 @@ export async function readCompareFileStats(
     if (bytes > MAX_COMPARE_FILE_STATS_PATH_BYTES && entries.length > 1)
         throw new Error("Too many path bytes in one line-count request.");
     const numstat = async (args: string[]): Promise<Map<string, CompareFileStat>> => {
+        signal?.throwIfAborted();
         const result = await executor.runBinary(args, {
             signal,
             maxOutputBytes: COMPARE_FILE_STATS_MAX_BYTES,
@@ -137,36 +138,36 @@ export async function readCompareFileStats(
         if (result.truncated) throw new Error("Git line counts exceeded their output budget.");
         return parseNulNumstat(result.stdout.toString("utf8"));
     };
+    // One Git run at a time: `runBinary` does not pass through the executor's process limit.
     const plainEntries = entries.filter((entry) => entry.oldPath === undefined);
-    const [plain, ...renames] = await Promise.all([
-        plainEntries.length
-            ? numstat([
-                  "--literal-pathspecs",
-                  "diff-tree",
-                  "-r",
-                  "--numstat",
-                  "-z",
-                  base,
-                  tip,
-                  "--",
-                  ...plainEntries.map((entry) => entry.path),
-              ])
-            : new Map<string, CompareFileStat>(),
-        ...entries
-            .filter((entry) => entry.oldPath !== undefined)
-            .map((entry) =>
-                numstat([
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--numstat",
-                    "-z",
-                    `${base}:${entry.oldPath}`,
-                    `${tip}:${entry.path}`,
-                ]),
-            ),
-    ]);
-    const renamed = new Map(renames.flatMap((counts) => [...counts]));
+    const plain = plainEntries.length
+        ? await numstat([
+              "--literal-pathspecs",
+              "diff-tree",
+              "-r",
+              "--numstat",
+              "-z",
+              base,
+              tip,
+              "--",
+              ...plainEntries.map((entry) => entry.path),
+          ])
+        : new Map<string, CompareFileStat>();
+    const renamed = new Map<string, CompareFileStat>();
+    for (const entry of entries) {
+        if (entry.oldPath === undefined) continue;
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop
+        const counts = await numstat([
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--numstat",
+            "-z",
+            `${base}:${entry.oldPath}`,
+            `${tip}:${entry.path}`,
+        ]);
+        for (const [path, counted] of counts) renamed.set(path, counted);
+    }
     const stats = new Map<string, CompareFileStat>();
     for (const entry of entries) {
         const counted = (entry.oldPath === undefined ? plain : renamed).get(entry.path);

@@ -290,6 +290,41 @@ describe("comparison Files view", () => {
         unmount(root, container);
     });
 
+    it("keeps a deleted file apart from the added folder of the same name, grouped and flat", () => {
+        const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const { container, root } = renderList(view());
+        const files = listed([
+            { path: "foo", status: "D" },
+            { path: "foo/bar", status: "A" },
+        ]);
+        const shown = () => ({
+            folders: container.querySelectorAll('[role="treeitem"][aria-expanded]').length,
+            files: [...container.querySelectorAll("[data-compare-file-path]")]
+                .map((element) => element.getAttribute("data-compare-file-path"))
+                .sort(),
+        });
+        const toggle = (label: string) =>
+            act(() =>
+                container
+                    .querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+                    .click(),
+            );
+        receive({ type: "setCompareFiles", generation: 1, direction: "selected", files });
+        expect(shown(), "grouped").toEqual({ folders: 1, files: ["foo", "foo/bar"] });
+        toggle("Ungroup Files");
+        expect(shown(), "flat").toEqual({ folders: 0, files: ["foo", "foo/bar"] });
+        toggle("Group by Directory");
+        expect(shown(), "regrouped").toEqual({ folders: 1, files: ["foo", "foo/bar"] });
+        receive({ type: "setCompareFiles", generation: 2, direction: "selected", files });
+        expect(shown(), "listed again").toEqual({ folders: 1, files: ["foo", "foo/bar"] });
+        const duplicateKeys = errors.mock.calls.filter((call) =>
+            call.some((part) => String(part).includes("same key")),
+        );
+        expect(duplicateKeys, "duplicate React keys").toEqual([]);
+        errors.mockRestore();
+        unmount(root, container);
+    });
+
     it("shows the other side's list only once the host answered the swap", () => {
         const { container, root } = renderList(view({ direction: "current" }));
         receive({

@@ -269,7 +269,9 @@ export function CompareFilesView({ compare, onRequest, idPrefix }: Props): React
                         isDirectoryExpanded={isDirectoryExpanded}
                         onToggleDirectory={onToggleDirectory}
                         fileWiring={fileWiring}
-                        fileRowKey={(row) => row.id}
+                        // Folder rows are keyed by their path, so a deleted file `foo` beside an
+                        // added `foo/bar` would share the key "foo"; no folder path starts with "/".
+                        fileRowKey={(row) => `/${row.id}`}
                         // One tab stop and arrow keys, whatever the length of the list.
                         virtualize
                         testId="commit-compare-files-tree"

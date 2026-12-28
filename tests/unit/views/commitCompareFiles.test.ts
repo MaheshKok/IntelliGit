@@ -528,6 +528,27 @@ describe("CommitCompareFiles", () => {
             expect(openDiff).toHaveBeenCalledTimes(1);
         });
 
+        it("opens nothing for a file clicked before Files gave way to the Log and came back", async () => {
+            const { files, git, openDiff, last } = setup();
+            files.setOpen(true);
+            files.request();
+            await flush();
+            const { generation } = last();
+            const lookup = deferred<{ root: string; gitDir: string; commonDir: string }>();
+            git.getGitDirectories.mockImplementation(() => lookup.promise);
+
+            const clicked = files.openFile(generation, "src/a.ts");
+            files.setOpen(false);
+            files.setOpen(true);
+            files.request();
+            await flush();
+            // The cached list comes back as it was, so only the click itself can be stale.
+            expect(last().generation).toBe(generation);
+            lookup.resolve({ root: "/repo", gitDir: "/repo/.git", commonDir: "/repo/.git" });
+            await clicked;
+            expect(openDiff).not.toHaveBeenCalled();
+        });
+
         it("refuses a replaced list and a file it does not hold", async () => {
             const { files, openDiff, last } = setup();
             files.setOpen(true);

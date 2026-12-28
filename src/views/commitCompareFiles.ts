@@ -162,11 +162,17 @@ export class CommitCompareFiles {
         return this.open;
     }
 
-    /** The Files view opened or closed; closing stops its reads, and finished lists stay cached. */
+    /**
+     * The Files view opened or closed; closing stops its reads and any file still opening, and
+     * finished lists stay cached.
+     */
     setOpen(open: boolean): void {
         if (this.open === open) return;
         this.open = open;
-        if (!open) this.stopReads();
+        if (open) return;
+        this.stopReads();
+        // A cached list comes back with its generation, so only this tells an old click apart.
+        this.openRequests += 1;
     }
 
     /** The Files view asks for its list: what was shown is posted again, a missing list is read. */
