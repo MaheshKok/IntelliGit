@@ -605,6 +605,47 @@ describe("selection history window", () => {
         expect(mocks.lineHistory).toHaveBeenCalledTimes(reads + 1);
     });
 
+    it("keeps a running read in the reselected range's encoding", async () => {
+        mocks.lineHistory.mockResolvedValueOnce({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map(),
+            truncated: false,
+        });
+        await openLoaded(selectionOptions);
+        let signal: AbortSignal | undefined;
+        let finish!: () => void;
+        mocks.lineHistory.mockImplementationOnce(
+            (_executor: unknown, request: { signal: AbortSignal }) =>
+                new Promise((resolve) => {
+                    signal = request.signal;
+                    finish = () =>
+                        resolve({
+                            entries: [entry],
+                            hasMore: false,
+                            patches: new Map(),
+                            truncated: false,
+                        });
+                }),
+        );
+        const encoded = {
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, encoding: "windows1252" },
+        };
+        const reading = FileHistoryPanel.open(encoded);
+        await vi.waitFor(() => expect(signal).toBeDefined());
+        const reads = mocks.lineHistory.mock.calls.length;
+        await FileHistoryPanel.open({
+            ...encoded,
+            selection: { ...encoded.selection, notices: [] },
+        });
+
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads);
+        expect(signal?.aborted).toBe(false);
+        finish();
+        await reading;
+    });
+
     it("keeps one window per selected range of a commit", async () => {
         await FileHistoryPanel.open(selectionOptions);
         await FileHistoryPanel.open(selectionOptions);
@@ -703,6 +744,43 @@ describe("folder history window", () => {
             local: true,
         });
         expect(mocks.folderChanges).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps a commit comparison across a reload and lists a working-tree one again for a file click", async () => {
+        mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+        mocks.folderChanges.mockResolvedValue([
+            { path: "src/a.ts", status: "modified" },
+            { path: "src/b.ts", status: "modified" },
+        ]);
+        mocks.load.mockResolvedValue(loaded);
+        const panel = await openLoaded(folderOptions);
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
+        await panel.receive({ type: "historyRefresh" });
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 2,
+            file: "src/b.ts",
+        });
+        expect(mocks.folderChanges).toHaveBeenCalledTimes(1);
+        expect(panel.messages.at(-1)).toMatchObject({ requestId: 2, file: "src/b.ts" });
+
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 3,
+            local: true,
+        });
+        await panel.receive({ type: "historyRefresh" });
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 4,
+            local: true,
+            file: "src/b.ts",
+        });
+        expect(mocks.folderChanges).toHaveBeenCalledTimes(3);
+        expect(panel.messages.at(-1)).toMatchObject({ requestId: 4, file: "src/b.ts" });
     });
 
     it("reports a comparison without files under the folder", async () => {

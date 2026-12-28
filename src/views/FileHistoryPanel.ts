@@ -154,6 +154,8 @@ export class FileHistoryPanel {
     private shownState: FileHistoryState | undefined;
     /** The encoding the shown range patches were read in; undefined for UTF-8. */
     private loadedEncoding: string | undefined;
+    /** The encoding of the range read in progress, while `loadController` is set. */
+    private readingEncoding: string | undefined;
     private generation = 0;
     private previewGeneration = 0;
     private closed = false;
@@ -230,14 +232,14 @@ export class FileHistoryPanel {
     /**
      * The same lines of a commit selected again can come with other local changes, so the notices
      * of the newer selection replace the shown ones at once, without touching a running read.
-     * The history is read again only when its patches were not read in this encoding, also after
-     * such a read failed or was cancelled.
+     * The history is read again only when neither the running read nor, without one, the shown
+     * patches use this encoding, so also after such a read failed or was cancelled.
      */
     private async updateSelection(selection: SelectionHistoryRange): Promise<void> {
         if (this.options.kind !== "selection") return;
         const shown = this.options.selection;
-        const reload =
-            selection.encoding !== shown.encoding || selection.encoding !== this.loadedEncoding;
+        const current = this.loadController ? this.readingEncoding : this.loadedEncoding;
+        const reload = selection.encoding !== current;
         const sameNotices = JSON.stringify(shown.notices) === JSON.stringify(selection.notices);
         if (!reload && sameNotices) return;
         this.options = { ...this.options, selection };
@@ -323,6 +325,8 @@ export class FileHistoryPanel {
         const controller = new AbortController();
         this.loadController = controller;
         const { options } = this;
+        this.readingEncoding =
+            options.kind === "selection" ? options.selection.encoding : undefined;
         const limit = this.limit;
         try {
             if (options.kind === "selection" || options.kind === "folder") {
@@ -370,7 +374,9 @@ export class FileHistoryPanel {
             this.shownRef = this.ref;
             this.entries = result.entries;
             this.patches = result.patches ?? new Map<string, string>();
-            this.folderComparison = undefined;
+            // A comparison of two commits never changes, and keeps its merge parent; one with the
+            // working tree may have, so it is listed again.
+            if (this.folderComparison?.target === undefined) this.folderComparison = undefined;
             this.shownLimit = limit;
             const state: FileHistoryState = {
                 path: historyPath(options),
@@ -601,8 +607,9 @@ export class FileHistoryPanel {
     /**
      * Lists the files a commit (against its parent), a pair of commits, or a commit and the
      * working tree changed under the folder, then previews one of them. Switching files reuses
-     * the listed comparison, so a merge asks for its parent only once; a file the host did not
-     * list for the current comparison is ignored.
+     * the listed comparison, so a merge asks for its parent only once; a file of a commit
+     * comparison the host did not list is ignored, and one of a working-tree comparison lists
+     * that comparison again.
      */
     private async selectFolder(
         message: Extract<HistoryOutbound, { type: "historySelect" }>,
@@ -619,7 +626,7 @@ export class FileHistoryPanel {
         const reuse = message.file !== undefined || message.local !== true;
         const cached =
             reuse && this.folderComparison?.selection === key ? this.folderComparison : undefined;
-        if (!cached && message.file !== undefined) return;
+        if (!cached && message.file !== undefined && !message.local) return;
         let comparison: FolderComparison | undefined;
         try {
             comparison =
