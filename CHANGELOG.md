@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The branch tree has a **Tags** section: local tags newest first, grouped by prefix and filtered by the branch search, read only while the section is open and shown 200 at a time. Clicking a tag shows its history; its menu checks it out, creates a branch from it, shows its diff with the working tree, merges it, pushes it, and deletes it locally or on the server. After a local delete, **Restore** brings back exactly the deleted tag.
 
+## [0.44.20] - 2026-12-27
+
+### Fixed
+
+- Checking out a remote branch that your repository is not set up to fetch, for example in a clone made with `--single-branch`, no longer leaves that branch's files staged on the branch you are still on. IntelliGit now stops before anything is staged and shows you Git's reason. Your own staged changes stay as they were, and no half-made branch is left behind. New Branch From still creates a branch from it.
+
 ## [0.44.19] - 2026-12-27
 
 ### Fixed
