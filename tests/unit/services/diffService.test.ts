@@ -1049,6 +1049,7 @@ describe("diffService", () => {
             "src/a.ts",
             "Cherry-pick Selected Change",
             executor,
+            undefined,
         );
         expect(executor.run).toHaveBeenNthCalledWith(
             1,
@@ -1064,6 +1065,24 @@ describe("diffService", () => {
         );
         expect(mocks.showInformationMessage).toHaveBeenCalledWith(
             "Reverted selected change from abcdef12 for src/a.ts.",
+        );
+    });
+
+    it("applies a merge commit's change against the parent its list shows", async () => {
+        const executor = makeExecutor();
+        mocks.showWarningMessage.mockResolvedValueOnce("Apply Change");
+        await applySelectedCommitFileChange(
+            { filePath: "src/a.ts", commitHash: "abcdef1234567890", parentNumber: 2 },
+            "cherry-pick",
+            executor,
+            vi.fn(async () => undefined),
+        );
+        expect(mocks.buildCommitFilePatch).toHaveBeenCalledWith(
+            "abcdef1234567890",
+            "src/a.ts",
+            "Cherry-pick Selected Change",
+            executor,
+            2,
         );
     });
 

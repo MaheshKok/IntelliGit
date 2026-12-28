@@ -161,6 +161,11 @@ describe("Changes to Parents", () => {
             next.container.querySelector<HTMLSelectElement>('[data-testid="commit-parent-select"]')
                 ?.value,
         ).toBe("2");
+        // Cherry-pick and Revert Selected Change read the parent the list shows from the row.
+        const context = JSON.parse(
+            fileRow(next.container, "src/core.ts").getAttribute("data-vscode-context") ?? "{}",
+        ) as { webviewSection?: string; parentNumber?: number };
+        expect(context).toMatchObject({ webviewSection: "commitInfoFile", parentNumber: 2 });
         act(() => {
             fileRow(next.container, "src/core.ts").dispatchEvent(
                 new MouseEvent("dblclick", { bubbles: true }),

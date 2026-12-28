@@ -26,6 +26,7 @@ import {
     ComparedCommitsBody,
     commitsScope,
     fileDiffRequest,
+    shownParentNumber,
 } from "./ChangesScope";
 import { useCommitFileStats } from "./useCommitFileStats";
 import {
@@ -552,6 +553,7 @@ function CommitChangedFilesPanel({
         : undefined;
     // Cherry-pick, revert and compare actions act on one commit, which a comparison is not.
     const comparesCommits = commitsScope(detail) !== undefined;
+    const parentNumber = shownParentNumber(detail);
 
     return (
         <>
@@ -599,6 +601,9 @@ function CommitChangedFilesPanel({
                                           filePath: file.path,
                                           commitHash: detail.hash,
                                           commitShortHash: detail.shortHash,
+                                          // Cherry-pick and Revert Selected Change apply the
+                                          // change against the parent the list shows.
+                                          ...(parentNumber === undefined ? {} : { parentNumber }),
                                           ...(repositoryRoot ? { repositoryRoot } : {}),
                                           preventDefaultContextMenuItems: true,
                                       },

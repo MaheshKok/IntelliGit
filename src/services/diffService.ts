@@ -738,6 +738,8 @@ interface CommitInfoFileContext {
     filePath: string;
     commitHash: string;
     commitShortHash?: string;
+    /** The parent of a merge commit the row's list compares with. */
+    parentNumber?: number;
 }
 
 /**
@@ -752,6 +754,7 @@ function getCommitInfoFileContext(value: unknown): CommitInfoFileContext | null 
         filePath?: unknown;
         commitHash?: unknown;
         commitShortHash?: unknown;
+        parentNumber?: unknown;
     };
     if (typeof maybe.filePath !== "string" || typeof maybe.commitHash !== "string") return null;
     const filePath = maybe.filePath.trim();
@@ -759,7 +762,18 @@ function getCommitInfoFileContext(value: unknown): CommitInfoFileContext | null 
     const commitShortHash =
         typeof maybe.commitShortHash === "string" ? maybe.commitShortHash.trim() : undefined;
     if (!filePath || !commitHash) return null;
-    return { filePath, commitHash, commitShortHash };
+    const parentNumber =
+        typeof maybe.parentNumber === "number" &&
+        Number.isSafeInteger(maybe.parentNumber) &&
+        maybe.parentNumber >= 1
+            ? maybe.parentNumber
+            : undefined;
+    return {
+        filePath,
+        commitHash,
+        commitShortHash,
+        ...(parentNumber === undefined ? {} : { parentNumber }),
+    };
 }
 
 /**
@@ -1384,8 +1398,8 @@ export async function compareCommitInfoFileWithLocal(
  * Applies or reverts the selected commit's change for a single file.
  *
  * This workflow mutates both the working tree and index through `git apply --index --3way`
- * after a modal confirmation. Merge commits may prompt for a
- * mainline parent, empty patches notify without mutation, errors are shown to
+ * after a modal confirmation. A merge commit uses the parent the row's list compares with, or
+ * prompts for a mainline parent without one; empty patches notify without mutation, errors are shown to
  * the user, and conflict UI refresh runs best-effort in `finally`.
  */
 export async function applySelectedCommitFileChange(
@@ -1414,6 +1428,7 @@ export async function applySelectedCommitFileChange(
             fileCtx.filePath,
             labels.actionTitle(),
             executor,
+            fileCtx.parentNumber,
         );
         if (patchText === null) return; // merge parent selection cancelled
         if (!patchText.trim()) {

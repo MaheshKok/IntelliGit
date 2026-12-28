@@ -29,6 +29,15 @@ export function changesListId(detail: CommitDetail): string {
     return scope ? `${detail.hash}\0${scope.kind}\0${scope.from}\0${scope.to}` : detail.hash;
 }
 
+/**
+ * The parent a merge commit's list compares with, which its diffs and file actions use so they
+ * never ask for one; undefined for a commit with one parent.
+ */
+export function shownParentNumber(detail: CommitDetail): number | undefined {
+    if (detail.scope?.kind === "parent") return detail.scope.parent;
+    return detail.parentHashes.length > 1 ? 1 : undefined;
+}
+
 /** The diff a row opens: between the two sides the list compares. */
 export function fileDiffRequest(detail: CommitDetail, file: CommitFile): OpenCommitFileDiffMessage {
     const oldPath = file.oldPath === undefined ? {} : { oldPath: file.oldPath };
@@ -42,10 +51,7 @@ export function fileDiffRequest(detail: CommitDetail, file: CommitFile): OpenCom
             ...oldPath,
         };
     }
-    const scope = detail.scope;
-    // A merge commit always names its parent, so the diff opens without asking for one.
-    const parentNumber =
-        scope?.kind === "parent" ? scope.parent : detail.parentHashes.length > 1 ? 1 : undefined;
+    const parentNumber = shownParentNumber(detail);
     return {
         type: "openCommitFileDiff",
         commitHash: detail.hash,
