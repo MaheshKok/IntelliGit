@@ -3,7 +3,15 @@
 // Includes a filter bar: text search and the User, Date and Paths filters. Branch filtering is
 // handled by the sidebar.
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+    useCallback,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import type { Commit, CommitChecksSnapshot } from "../../types";
 import { computeGraph, LANE_WIDTH, ROW_HEIGHT } from "./graph";
 import { ContextMenu } from "./shared/components/ContextMenu";
@@ -12,7 +20,7 @@ import { FIND_CI_BREAK_ACTION, getCommitMenuItems } from "./commit-list/commitMe
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
-import { CompareBanner } from "./commit-list/CompareBanner";
+import { CompareBanner, compareViewIds } from "./commit-list/CompareBanner";
 import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
 import { CompareFilesView } from "./commit-list/CompareFilesView";
 import type { CommitLogFilters } from "../protocol/logFilters";
@@ -185,11 +193,13 @@ function CompareRow({
     onSwapCompare,
     onCloseCompare,
     onCompareRequest,
+    idPrefix,
 }: {
     compare: CommitCompareView | null | undefined;
     onSwapCompare: (() => void) | undefined;
     onCloseCompare: (() => void) | undefined;
     onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    idPrefix: string;
 }): React.ReactElement | null {
     if (!compare || !onSwapCompare || !onCloseCompare) return null;
     return (
@@ -202,6 +212,7 @@ function CompareRow({
                     ? (view) => onCompareRequest({ type: "showCompareView", view })
                     : undefined
             }
+            idPrefix={idPrefix}
         />
     );
 }
@@ -218,32 +229,52 @@ function whileRowsShow<T>(callback: T | undefined, rowsVisible: boolean): T | un
 interface CompareFiles {
     compare: CommitCompareView;
     onRequest: (request: CommitCompareFilesRequest) => void;
+    /** Ties the view to its tab; absent when the banner shows no tabs. */
+    idPrefix: string | undefined;
 }
 
 /**
  * How the comparison's Files view changes the list: it covers the rows, which stay mounted so the
- * Log keeps its place but no longer count as shown, and hides the Log's filter bar.
+ * Log keeps its place but no longer count as shown, and hides the Log's filter bar. While the
+ * banner shows the Log and Files tabs, the list body is the Log's tab panel.
  */
-function compareFilesLayout(
-    compare: CommitCompareView | null | undefined,
-    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined,
-    isViewVisible: boolean,
-    showSearch: boolean,
-): {
+function compareFilesLayout({
+    compare,
+    onCompareRequest,
+    onSwapCompare,
+    onCloseCompare,
+    isViewVisible,
+    showSearch,
+    tabsIdPrefix,
+}: {
+    compare: CommitCompareView | null | undefined;
+    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    onSwapCompare: (() => void) | undefined;
+    onCloseCompare: (() => void) | undefined;
+    isViewVisible: boolean;
+    showSearch: boolean;
+    tabsIdPrefix: string;
+}): {
     files: CompareFiles | undefined;
     rowsVisible: boolean;
     showFilterBar: boolean;
     bodyStyle: React.CSSProperties;
+    logPanel: React.HTMLAttributes<HTMLDivElement>;
 } {
+    // The banner shows its tabs only with both of its buttons, as `CompareRow` does.
+    const idPrefix =
+        compare && onCompareRequest && onSwapCompare && onCloseCompare ? tabsIdPrefix : undefined;
     const files =
         compare?.view === "files" && onCompareRequest
-            ? { compare, onRequest: onCompareRequest }
+            ? { compare, onRequest: onCompareRequest, idPrefix }
             : undefined;
+    const log = idPrefix === undefined ? undefined : compareViewIds(idPrefix, "log");
     return {
         files,
         rowsVisible: isViewVisible && !files,
         showFilterBar: showSearch && !files,
         bodyStyle: files ? HIDDEN_LIST_BODY_STYLE : LIST_BODY_STYLE,
+        logPanel: log ? { role: "tabpanel", id: log.panel, "aria-labelledby": log.tab } : {},
     };
 }
 
@@ -254,7 +285,13 @@ function CompareFilesLayer({
     files: CompareFiles | undefined;
 }): React.ReactElement | null {
     if (!files) return null;
-    return <CompareFilesView compare={files.compare} onRequest={files.onRequest} />;
+    return (
+        <CompareFilesView
+            compare={files.compare}
+            onRequest={files.onRequest}
+            idPrefix={files.idPrefix}
+        />
+    );
 }
 
 interface Props {
@@ -461,12 +498,16 @@ export function CommitList({
     const onRequestCommitChecksRef = useRef(onRequestCommitChecks);
     // react-doctor-disable-next-line react-doctor/rerender-lazy-ref-init
     const checkRetryAttempts = useRef(new Map<string, RetryAttempt>());
-    const { files, rowsVisible, showFilterBar, bodyStyle } = compareFilesLayout(
+    const compareTabsId = useId();
+    const { files, rowsVisible, showFilterBar, bodyStyle, logPanel } = compareFilesLayout({
         compare,
         onCompareRequest,
+        onSwapCompare,
+        onCloseCompare,
         isViewVisible,
         showSearch,
-    );
+        tabsIdPrefix: compareTabsId,
+    });
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
@@ -961,9 +1002,10 @@ export function CommitList({
                 onSwapCompare={onSwapCompare}
                 onCloseCompare={onCloseCompare}
                 onCompareRequest={onCompareRequest}
+                idPrefix={compareTabsId}
             />
 
-            <div style={bodyStyle}>
+            <div style={bodyStyle} {...logPanel}>
                 {resizingColumn !== null && resizeGuideRight !== null ? (
                     <div
                         className="commit-column-guide"

@@ -161,6 +161,26 @@ describe("comparison Log and Files tabs", () => {
         expect(document.activeElement).toBe(files);
         unmount(root, container);
     });
+
+    it("ties the shown tab to its panel, and no tab to a panel that is not there", () => {
+        for (const shown of ["log", "files"] as const) {
+            const { container, root } = renderList(view({ view: shown }));
+            const tab = container.querySelector<HTMLElement>(
+                `[data-testid="commit-compare-view-${shown}"]`,
+            )!;
+            const panelId = tab.getAttribute("aria-controls");
+            expect(panelId, `${shown} tab aria-controls`).toBeTruthy();
+            const panel = document.getElementById(panelId!);
+            expect(panel?.getAttribute("role"), `${shown} panel role`).toBe("tabpanel");
+            expect(tab.id, `${shown} tab id`).toBeTruthy();
+            expect(panel?.getAttribute("aria-labelledby"), `${shown} panel label`).toBe(tab.id);
+            for (const other of container.querySelectorAll<HTMLElement>('[role="tab"]')) {
+                const controls = other.getAttribute("aria-controls");
+                if (controls) expect(document.getElementById(controls), controls).not.toBeNull();
+            }
+            unmount(root, container);
+        }
+    });
 });
 
 describe("comparison Files view", () => {

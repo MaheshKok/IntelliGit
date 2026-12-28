@@ -17,6 +17,7 @@ import { t } from "../shared/i18n";
 import { isMacWebview } from "../shared/platform";
 import { JETBRAINS_UI, TOOLBAR_ICON_ACCENTS } from "../shared/tokens";
 import { getVsCodeApi } from "../shared/vscodeApi";
+import { compareViewIds } from "./CompareBanner";
 import {
     compareFilesReducer,
     INITIAL_COMPARE_FILES_STATE,
@@ -28,6 +29,8 @@ interface Props {
     compare: CommitCompareView;
     /** Posts a request to the host, which adds the comparison's repository. */
     onRequest: (request: CommitCompareFilesRequest) => void;
+    /** Ties this view, as a tab panel, to the banner's Files tab; unset without tabs. */
+    idPrefix?: string;
 }
 
 interface CompareFilesWebviewState {
@@ -113,7 +116,7 @@ function useVisibleStats(
 }
 
 /** Renders the Files view and asks the host for its list once it is shown. */
-export function CompareFilesView({ compare, onRequest }: Props): React.ReactElement {
+export function CompareFilesView({ compare, onRequest, idPrefix }: Props): React.ReactElement {
     const [state, dispatch] = useReducer(compareFilesReducer, INITIAL_COMPARE_FILES_STATE);
     const [groupByDir, setGroupByDir] = useState(readGroupByDir);
     const request = useRef(onRequest);
@@ -183,9 +186,11 @@ export function CompareFilesView({ compare, onRequest }: Props): React.ReactElem
         compare.direction === "selected"
             ? [compare.selected, compare.current]
             : [compare.current, compare.selected];
+    const ids = idPrefix === undefined ? undefined : compareViewIds(idPrefix, "files");
     return (
         <Flex
             data-testid="commit-compare-files"
+            {...(ids && { role: "tabpanel", id: ids.panel, "aria-labelledby": ids.tab })}
             direction="column"
             position="absolute"
             inset={0}

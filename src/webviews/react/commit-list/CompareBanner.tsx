@@ -28,12 +28,22 @@ interface Props {
     onClose: () => void;
     /** Switches between the Log and Files views; the tabs show only when set. */
     onShowView?: (view: CommitCompareViewMode) => void;
+    /** Prefix of the ids that tie each tab to its panel, from {@link compareViewIds}. */
+    idPrefix?: string;
 }
 
 const VIEWS: readonly { view: CommitCompareViewMode; labelKey: string }[] = [
     { view: "log", labelKey: "commit.compare.view.log" },
     { view: "files", labelKey: "commit.compare.view.files" },
 ];
+
+/** The ids of one view's tab and of the panel it shows, so each can name the other. */
+export function compareViewIds(
+    prefix: string,
+    view: CommitCompareViewMode,
+): { tab: string; panel: string } {
+    return { tab: `${prefix}-tab-${view}`, panel: `${prefix}-panel-${view}` };
+}
 
 function quoted(name: string): string {
     return `'${name}'`;
@@ -63,9 +73,11 @@ function countText(compare: CommitCompareView): string {
 function CompareViewTabs({
     view,
     onShowView,
+    idPrefix,
 }: {
     view: CommitCompareViewMode;
     onShowView: (view: CommitCompareViewMode) => void;
+    idPrefix: string | undefined;
 }): React.ReactElement {
     const tabs = useRef<Array<HTMLButtonElement | null>>([]);
     const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -80,9 +92,13 @@ function CompareViewTabs({
         <div role="tablist" aria-label={t("commit.compare.view")} style={COMPARE_VIEW_TABS_STYLE}>
             {VIEWS.map((tab, index) => {
                 const selected = tab.view === view;
+                const ids = idPrefix === undefined ? undefined : compareViewIds(idPrefix, tab.view);
                 return (
                     <button
                         key={tab.view}
+                        id={ids?.tab}
+                        // The Log stays mounted under Files, but Files is only there while shown.
+                        aria-controls={tab.view === "log" || selected ? ids?.panel : undefined}
                         ref={(element) => {
                             tabs.current[index] = element;
                         }}
@@ -107,7 +123,13 @@ function CompareViewTabs({
 }
 
 /** Renders the comparison banner; the names follow the listed direction. */
-export function CompareBanner({ compare, onSwap, onClose, onShowView }: Props): React.ReactElement {
+export function CompareBanner({
+    compare,
+    onSwap,
+    onClose,
+    onShowView,
+    idPrefix,
+}: Props): React.ReactElement {
     const [has, lacks] =
         compare.direction === "selected"
             ? [compare.selected, compare.current]
@@ -127,7 +149,9 @@ export function CompareBanner({ compare, onSwap, onClose, onShowView }: Props): 
                 aria-hidden="true"
                 style={{ flexShrink: 0, color: "var(--vscode-icon-foreground)" }}
             />
-            {onShowView ? <CompareViewTabs view={compare.view} onShowView={onShowView} /> : null}
+            {onShowView ? (
+                <CompareViewTabs view={compare.view} onShowView={onShowView} idPrefix={idPrefix} />
+            ) : null}
             {/* One live region, so a swap announces the new branch names, not only the count. */}
             <span
                 aria-live="polite"
