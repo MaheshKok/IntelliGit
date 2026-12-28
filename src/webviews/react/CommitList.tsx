@@ -134,6 +134,14 @@ function CompareRow({
     );
 }
 
+/**
+ * A row callback only while the rows show. Rows the Files view covers drop their check badges,
+ * and with them an open check popover, which is portaled over whatever shows instead.
+ */
+function whileRowsShow<T>(callback: T | undefined, rowsVisible: boolean): T | undefined {
+    return rowsVisible ? callback : undefined;
+}
+
 /** The comparison and request channel the Files view is shown for. */
 interface CompareFiles {
     compare: CommitCompareView;
@@ -932,13 +940,10 @@ export function CommitList({
                     showCiColumn={showCiCell}
                     commitChecks={commitChecks}
                     onSelectCommit={handleRowSelect}
-                    // Rows the Files view covers drop their check badges, and with them an open
-                    // check popover, which is portaled over whatever shows instead.
-                    onRequestCommitChecks={
-                        onRequestCommitChecks && rowsVisible
-                            ? handleRequestCommitChecksFromRow
-                            : undefined
-                    }
+                    onRequestCommitChecks={whileRowsShow(
+                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined,
+                        rowsVisible,
+                    )}
                     onOpenCommitCheckUrl={onOpenCommitCheckUrl}
                     onSignInForCommitChecks={onSignInForCommitChecks}
                     onOpenCommitInChecks={onOpenCommitInChecks}

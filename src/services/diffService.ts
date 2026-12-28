@@ -986,7 +986,7 @@ export async function openRevisionPairFileDiff(
                   kind: "provider",
                   label: rev.slice(0, 8),
                   identity: JSON.stringify(["absent", rev, filePath]),
-                  load: async () => ({ status: "missing" }),
+                  load: () => Promise.resolve({ status: "missing" as const }),
               };
     await openUnifiedDiff(
         {
