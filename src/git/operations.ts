@@ -57,6 +57,15 @@ import {
     type CompareFileStat,
 } from "./compareFiles";
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
+import {
+    logQueryOptions,
+    logQueryPathspecs,
+    readRecentAuthors,
+    readUserIdentity,
+    type GitUserIdentity,
+    type LogQuery,
+    type RecentAuthor,
+} from "./logQuery";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
 import {
@@ -916,16 +925,19 @@ export class GitOps {
             });
     }
     /**
-     * Loads commit summaries from all refs or a validated branch, optionally using a literal grep filter.
+     * Loads commit summaries from all refs or a validated branch, optionally using a literal grep
+     * filter and the Git log's User, Date and Paths filters.
      *
-     * Branch names are passed after `--end-of-options`; filter text uses fixed-string grep to avoid
-     * treating user input as a regular expression.
+     * Branch names are passed after `--end-of-options`; filter text and authors use fixed strings to
+     * avoid treating user input as a regular expression, and paths follow `--` as literal
+     * pathspecs. A `signal` stops the Git process of a read that a newer one replaced.
      */
     async getLog(
         maxCount: number = 500,
         branch?: string,
         filterText?: string,
         skip: number = 0,
+        options: { query?: LogQuery; signal?: AbortSignal } = {},
     ): Promise<Commit[]> {
         const args = [
             "log",
@@ -936,11 +948,7 @@ export class GitOps {
         if (skip > 0) {
             args.push(`--skip=${skip}`);
         }
-        if (filterText) {
-            // Use --fixed-strings to treat the filter as a literal string,
-            // preventing ReDoS via git's regex engine on user input.
-            args.push(`--grep=${filterText}`, "-i", "--fixed-strings");
-        }
+        args.push(...logQueryOptions(filterText, options.query));
         if (branch) {
             // A branch may come as its full ref; the namespace does not count against its name.
             if (!isValidBranchName(branch.replace(/^refs\/(?:heads|remotes)\//, ""))) {
@@ -951,8 +959,25 @@ export class GitOps {
         } else {
             args.push("--all");
         }
-        const result = await this.executor.run(args);
+        const pathspecs = logQueryPathspecs(options.query);
+        if (pathspecs.length > 0) {
+            if (!branch) args.push("--");
+            args.push(...pathspecs);
+        }
+        const result = options.signal
+            ? (await this.executor.runBinary(args, { signal: options.signal })).stdout.toString(
+                  "utf8",
+              )
+            : await this.executor.run(args);
         return parseCommitLog(result);
+    }
+    /** Lists the authors of the newest commits for the User filter; a bounded read. */
+    getRecentAuthors(signal?: AbortSignal): Promise<RecentAuthor[]> {
+        return readRecentAuthors(this.executor, signal);
+    }
+    /** Reads the repository's own `user.name` and `user.email`, or `null` when neither is set. */
+    getUserIdentity(signal?: AbortSignal): Promise<GitUserIdentity | null> {
+        return readUserIdentity(this.executor, signal);
     }
     /** Resolves a full ref name or `HEAD` to its commit, or `undefined` when the ref is gone. */
     resolveCommitObjectId(ref: string): Promise<string | undefined> {

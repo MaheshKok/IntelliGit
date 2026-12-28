@@ -452,9 +452,26 @@ export async function pickMainlineParent(
     return { kind: "selected", parentNumber: pick.parentNumber };
 }
 
-/** Result of resolving a branch checkout request against current worktree state. */
+/**
+ * Result of resolving a branch checkout request against current worktree state. `untrackedRemote`
+ * names the remote branch that was picked when the checkout landed on a same-name local branch
+ * that does not track it.
+ */
 export type CheckoutBranchResult =
-    { kind: "checkedOut"; branch: string } | { kind: "openWorktree"; branch: string; path: string };
+    | { kind: "checkedOut"; branch: string; untrackedRemote?: string }
+    | { kind: "openWorktree"; branch: string; path: string };
+
+/** The message for a finished checkout; it says when the branch does not track the remote branch. */
+export function checkedOutMessage(
+    result: Extract<CheckoutBranchResult, { kind: "checkedOut" }>,
+): string {
+    return result.untrackedRemote
+        ? vscode.l10n.t(
+              "Checked out {branch}. It does not track {remote}, so it may hold other commits.",
+              { branch: result.branch, remote: result.untrackedRemote },
+          )
+        : vscode.l10n.t("Checked out {branch}", { branch: result.branch });
+}
 
 /** Returns an open-folder checkout result when Git would reject checking out a branch already in a worktree. */
 function getOpenWorktreeCheckoutResult(branch: Branch): CheckoutBranchResult | undefined {
@@ -494,7 +511,10 @@ export async function checkoutBranch(
         const openWorktreeResult = getOpenWorktreeCheckoutResult(existingLocal);
         if (openWorktreeResult) return openWorktreeResult;
         await executor.run(["checkout", existingLocal.name, "--"]);
-        return { kind: "checkedOut", branch: existingLocal.name };
+        // The branch is never moved or re-pointed; the user is only told it may differ.
+        return existingLocal.upstream === branch.name
+            ? { kind: "checkedOut", branch: existingLocal.name }
+            : { kind: "checkedOut", branch: existingLocal.name, untrackedRemote: branch.name };
     }
 
     // `checkout --track` stages the branch's files before Git finds that it cannot track the ref,

@@ -1690,7 +1690,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Git log error: {message}", { message }),
                 );
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: false });
             }
         }
     }
@@ -1730,7 +1730,7 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Git log error: {message}", { message }),
                 );
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: true });
             }
         } finally {
             if (requestId === runtime.requestSeq) {

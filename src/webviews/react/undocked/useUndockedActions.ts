@@ -15,7 +15,9 @@ import type {
     CommitAction,
     WorktreeAction,
 } from "../../protocol/commitGraphTypes";
+import type { CommitLogFilters } from "../../protocol/logFilters";
 import type { UnifiedOutbound } from "../../protocol/undockedMessages";
+import { isAppliedSearchText } from "../commit-list/logFilterModel";
 import { getVsCodeApi } from "../shared/vscodeApi";
 import type {
     CommitMessageGenerationState,
@@ -50,6 +52,8 @@ export interface UseUndockedActionsParams {
     checkedPaths: Set<string>;
     selectedRepositoryRoot: string | null;
     shouldPublishBranch: boolean;
+    /** The host's filter epoch, unset until the host posts one. */
+    logFiltersEpoch: number | undefined;
 }
 
 /** Callback set consumed by the undocked layout and child panes. */
@@ -57,6 +61,8 @@ export interface UndockedActions {
     handleSelectRepository: (repositoryRoot: string) => void;
     handleSelectCommit: (hash: string) => void;
     handleFilterText: (text: string) => void;
+    handleLogFilters: (filters: CommitLogFilters) => void;
+    handlePickLogPaths: () => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (
@@ -107,6 +113,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         checkedPaths,
         selectedRepositoryRoot,
         shouldPublishBranch,
+        logFiltersEpoch,
     } = params;
     const handleSelectRepository = useCallback((repositoryRoot: string) => {
         loadingMore.current = false;
@@ -124,12 +131,27 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
 
     const handleFilterText = useCallback((text: string) => {
         graphDispatch({ type: "setFilterText", text });
-        if (text.length >= 3 || text.length === 0) {
+        if (isAppliedSearchText(text)) {
             loadingMore.current = false;
             vscode.postMessage({ type: "filterText", text });
         }
         // react-doctor-disable-next-line react-doctor/exhaustive-deps
     }, []);
+
+    const handleLogFilters = useCallback(
+        (filters: CommitLogFilters) => {
+            // The epoch refuses a stale request; a repository is still needed to filter at all.
+            if (!selectedRepositoryRoot || logFiltersEpoch === undefined) return;
+            graphDispatch({ type: "setLogFilters", filters });
+            vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
+        },
+        [graphDispatch, selectedRepositoryRoot, logFiltersEpoch],
+    );
+
+    const handlePickLogPaths = useCallback(() => {
+        if (!selectedRepositoryRoot || logFiltersEpoch === undefined) return;
+        vscode.postMessage({ type: "pickLogPaths", epoch: logFiltersEpoch });
+    }, [selectedRepositoryRoot, logFiltersEpoch]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;
@@ -393,6 +415,8 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleSelectRepository,
         handleSelectCommit,
         handleFilterText,
+        handleLogFilters,
+        handlePickLogPaths,
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,

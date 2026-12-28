@@ -10,6 +10,7 @@
 import * as vscode from "vscode";
 import { COMMIT_RANGE_LIST_LIMIT, type SymmetricDifference } from "../git/commitRange";
 import type { SymmetricDifferenceRead } from "../git/commitRange";
+import { isEmptyLogQuery, type LogQuery } from "../git/logQuery";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
 import type { Branch, Commit } from "../types";
@@ -117,6 +118,7 @@ interface Cursor {
     readonly exclude: string;
     readonly direction: CommitCompareDirection;
     readonly filterText: string;
+    readonly query?: LogQuery;
     readonly controller: AbortController;
     mode: CursorMode;
     firstPage: readonly string[];
@@ -248,18 +250,28 @@ export class CommitCompareSession {
     }
 
     /**
-     * Reads the page starting at `offset`; offset 0 starts a new cursor for the current tips.
+     * Reads the page starting at `offset`; offset 0 starts a new cursor for the current tips. The
+     * search and the User, Date and Paths filters of a first page hold for the pages after it.
      *
      * @throws `CompareTargetMissingError` on a first page whose branch no longer exists.
      * @throws An `AbortError` when a newer first page, a swap or a close superseded this read.
      */
-    page(offset: number, pageSize: number, filterText: string): Promise<CommitComparePage> {
+    page(
+        offset: number,
+        pageSize: number,
+        filterText: string,
+        query?: LogQuery,
+    ): Promise<CommitComparePage> {
         return offset === 0
-            ? this.firstPage(pageSize, filterText)
+            ? this.firstPage(pageSize, filterText, isEmptyLogQuery(query) ? undefined : query)
             : this.nextPage(offset, pageSize);
     }
 
-    private async firstPage(pageSize: number, filterText: string): Promise<CommitComparePage> {
+    private async firstPage(
+        pageSize: number,
+        filterText: string,
+        query: LogQuery | undefined,
+    ): Promise<CommitComparePage> {
         const target = this.target;
         if (!target) throw new Error("No comparison is open.");
         this.stopCursor();
@@ -286,6 +298,7 @@ export class CommitCompareSession {
             exclude,
             direction: this.direction,
             filterText,
+            query,
             controller: new AbortController(),
             mode: "walk",
             firstPage: [],
@@ -294,7 +307,9 @@ export class CommitCompareSession {
         if (tipsChanged) this.options.onViewChanged();
         this.options.onTipsResolved?.();
 
-        if (!filterText && listing.outcome?.kind === "listed") {
+        // The listing holds every commit of a side, so a search or a filter walks with `git log`.
+        const filtered = Boolean(filterText) || query !== undefined;
+        if (!filtered && listing.outcome?.kind === "listed") {
             cursor.mode = "list";
             cursor.difference = listing.outcome.difference;
             return this.readListed(git, cursor, cursor.difference, 0, pageSize);
@@ -305,14 +320,15 @@ export class CommitCompareSession {
             maxCount: pageSize,
             skip: 0,
             filterText: filterText || undefined,
+            query,
             signal: cursor.controller.signal,
         });
         const elapsed = now() - started;
-        if (!filterText && (!listing.outcome || listing.outcome.kind === "listed")) {
+        if (!filtered && (!listing.outcome || listing.outcome.kind === "listed")) {
             cursor.mode = "verify";
             cursor.firstPage = commits.map((commit) => commit.hash);
         }
-        if (!filterText && elapsed >= SLOW_FIRST_PAGE_MS) this.options.onSlowFirstPage?.(elapsed);
+        if (!filtered && elapsed >= SLOW_FIRST_PAGE_MS) this.options.onSlowFirstPage?.(elapsed);
         return { commits, hasMore: commits.length >= pageSize };
     }
 
@@ -347,6 +363,7 @@ export class CommitCompareSession {
             maxCount: pageSize,
             skip: offset,
             filterText: cursor.filterText || undefined,
+            query: cursor.query,
             signal: cursor.controller.signal,
         });
         return { commits, hasMore: commits.length >= pageSize };
@@ -574,17 +591,19 @@ export class CommitCompareController {
 
     /**
      * Reads the graph page at `offset`: the compared commits while comparing, otherwise
-     * `readLog`'s. A comparison whose branch is gone ends here and the normal page is read.
+     * `readLog`'s. A comparison whose branch is gone ends here and the normal page is read. The
+     * comparison applies the same search and User, Date and Paths filters as the normal page.
      */
     async readPage(
         offset: number,
         pageSize: number,
         filterText: string,
         readLog: () => Promise<Commit[]>,
+        query?: LogQuery,
     ): Promise<CommitComparePage> {
         if (this.session.isActive) {
             try {
-                return await this.session.page(offset, pageSize, filterText);
+                return await this.session.page(offset, pageSize, filterText, query);
             } catch (error) {
                 if (!(error instanceof CompareTargetMissingError)) throw error;
                 this.leave();

@@ -226,6 +226,42 @@ describe("checkoutBranch", () => {
         expect(executor.run).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["has no upstream", undefined],
+        ["tracks another branch", "origin/main"],
+    ])(
+        "names the remote branch an existing local branch that %s does not track, and only switches to it (#549)",
+        async (_state, upstream) => {
+            const executor = { run: vi.fn(async () => "") } as unknown as GitExecutor;
+
+            await expect(
+                checkoutBranch(
+                    makeBranch({ name: "origin/other", isRemote: true }),
+                    [makeBranch({ name: "other", upstream })],
+                    executor,
+                ),
+            ).resolves.toEqual({
+                kind: "checkedOut",
+                branch: "other",
+                untrackedRemote: "origin/other",
+            });
+
+            expect(executor.run).toHaveBeenCalledExactlyOnceWith(["checkout", "other", "--"]);
+        },
+    );
+
+    it("reports a plain checkout when the existing local branch tracks the remote branch (#549)", async () => {
+        const executor = { run: vi.fn(async () => "") } as unknown as GitExecutor;
+
+        await expect(
+            checkoutBranch(
+                makeBranch({ name: "origin/other", isRemote: true }),
+                [makeBranch({ name: "other", upstream: "origin/other" })],
+                executor,
+            ),
+        ).resolves.toStrictEqual({ kind: "checkedOut", branch: "other" });
+    });
+
     it("rejects option-like local branch names before invoking git", async () => {
         const executor = { run: vi.fn(async () => "") } as unknown as GitExecutor;
 
