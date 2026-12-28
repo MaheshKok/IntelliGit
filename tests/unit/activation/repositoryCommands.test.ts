@@ -192,6 +192,7 @@ import {
 import { BRANCH_COMMAND_FENCE_DECISIONS } from "../../../src/commands/operationFence";
 import type { GitOps } from "../../../src/git/operations";
 import type { Branch } from "../../../src/types";
+import { getErrorMessage } from "../../../src/utils/errors";
 
 // Derived from the production decision map rather than restated: a branch command added later lands
 // in whichever matrix its own declared decision puts it in, instead of quietly in neither. The
@@ -1455,10 +1456,15 @@ describe("registerRepositoryCommands", () => {
             handlers?: Waits;
             /** The repository's current branch, as Git reports it when a click's turn comes. */
             activeBranch?: () => string;
+            /** Labels whose handler asks for a refresh after its Git work, and what it does then. */
+            refreshing?: Record<string, (refresh: () => Promise<void>) => Promise<void>>;
+            /** Stands for the views' refresh of a repository. */
+            refreshRepository?: (root: string) => Promise<void>;
         }) => {
             const gitOps = makeGitOps();
             const deps = makeDeps(gitOps);
             deps.isKnownRepositoryRoot = () => true;
+            if (options.refreshRepository) deps.refreshRepository = options.refreshRepository;
             const { activeBranch } = options;
             const scopedByRoot = new Map<string, GitOps>();
             vi.mocked(gitOps.deriveFor).mockImplementation((root: string) => {
@@ -1505,6 +1511,10 @@ describe("registerRepositoryCommands", () => {
                             ).getCurrentBranchName();
                             await options.handlers?.[label]?.[0]?.();
                             finished.push(label);
+                            await options.refreshing?.[label]?.(
+                                (factoryDeps as { refreshRepository: () => Promise<void> })
+                                    .refreshRepository,
+                            );
                         },
                     ),
                 })),
@@ -1626,6 +1636,89 @@ describe("registerRepositoryCommands", () => {
             await Promise.all([clickA, clickB]);
 
             expect(finished).toEqual(["a", "b"]);
+        });
+
+        // #643: the turn lasted through the views' refresh, which on a busy Windows runner took
+        // over 30 s, and every later click in the repository waited for all of it.
+        it("starts the next click while the earlier click's refresh is still running", async () => {
+            const refreshA = gate();
+            const { checkout, started, finished } = setUp({
+                refreshing: { a: (refresh) => refresh() },
+                refreshRepository: refreshA.wait,
+            });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must not wait for A's refresh").toEqual(["a", "b"]);
+            expect(finished).toEqual(["a", "b"]);
+            refreshA.open();
+            await Promise.all([clickA, clickB]);
+        });
+
+        it("starts the next click only once the earlier click's Git work has ended, even when it refreshes", async () => {
+            const handlerA = gate();
+            const { checkout, started } = setUp({
+                handlers: { a: [handlerA.wait] },
+                refreshing: { a: (refresh) => refresh() },
+                refreshRepository: async () => undefined,
+            });
+
+            const clickA = checkout("a", { repositoryRoot: repoA });
+            const clickB = checkout("b", { repositoryRoot: repoA });
+            await settle();
+            expect(started, "B must wait while A's Git work is still running").toEqual(["a"]);
+            handlerA.open();
+            await Promise.all([clickA, clickB]);
+
+            expect(started).toEqual(["a", "b"]);
+        });
+
+        it("finishes a click only after the refresh it asked for", async () => {
+            const refreshA = gate();
+            let refreshed = false;
+            const { checkout } = setUp({
+                refreshing: { a: (refresh) => refresh() },
+                refreshRepository: async () => {
+                    await refreshA.wait();
+                    refreshed = true;
+                },
+            });
+
+            let clicked = false;
+            const clickA = checkout("a", { repositoryRoot: repoA }).then(() => {
+                clicked = true;
+            });
+            await settle();
+            expect(clicked, "the click must still wait for its refresh").toBe(false);
+            refreshA.open();
+            await clickA;
+
+            expect(refreshed).toBe(true);
+        });
+
+        it("hands a failed refresh to the handler that asked for it, as before", async () => {
+            const seen: string[] = [];
+            const { checkout } = setUp({
+                refreshing: {
+                    a: async (refresh) => {
+                        try {
+                            await refresh();
+                        } catch (error) {
+                            seen.push(getErrorMessage(error));
+                        }
+                    },
+                },
+                refreshRepository: async () => {
+                    throw new Error("views could not be read");
+                },
+            });
+
+            await checkout("a", { repositoryRoot: repoA });
+
+            expect(seen, "the handler shows the refresh failure the way it did").toEqual([
+                "views could not be read",
+            ]);
         });
 
         it("runs a double click on one branch twice, in click order", async () => {
