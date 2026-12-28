@@ -12,6 +12,7 @@ import type { GitOps } from "../git/operations";
 import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { PullUpdateStrategy } from "../git/updateWithLocalChanges";
 import type { Branch } from "../types";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import {
@@ -43,6 +44,8 @@ export interface BranchSyncDeps {
     refreshConflictUi: () => Promise<void>;
     refreshRepository: () => Promise<void>;
     openWorktree: (branchName: string, worktreePath: string) => Promise<void>;
+    /** Runs an accepted follow-up in the repository's branch-click queue; absent, it runs at once. */
+    inClickOrder?: (run: () => Promise<void>) => Promise<void>;
 }
 
 /** A remote branch named by its remote and its branch name on that remote. */
@@ -165,39 +168,63 @@ function pullDeps(deps: BranchSyncDeps, sourceLabel?: string): PanelPullDeps {
 }
 
 /**
- * Offers a plain checkout after the fetch failed. The offer is not awaited by the command, so the
- * operation fence is checked again when the user accepts it.
+ * Offers a plain checkout after the fetch failed. The offer is not awaited by the command, so an
+ * accepted checkout takes its turn in the repository's branch-click queue then, and the operation
+ * fence is checked again.
  */
 function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknown): void {
     const checkoutOnly = vscode.l10n.t("Checkout Only");
-    void vscode.window
-        .showErrorMessage(
-            vscode.l10n.t("Could not fetch {branch}, so nothing was changed: {message}", {
-                branch: selected.isRemote ? selected.name : (selected.upstream ?? selected.name),
-                message: getErrorMessage(error),
+    const inClickOrder = deps.inClickOrder ?? ((run) => run());
+    detach(
+        vscode.window
+            .showErrorMessage(
+                vscode.l10n.t("Could not fetch {branch}, so nothing was changed: {message}", {
+                    branch: selected.isRemote
+                        ? selected.name
+                        : (selected.upstream ?? selected.name),
+                    message: getErrorMessage(error),
+                }),
+                checkoutOnly,
+            )
+            .then(async (choice) => {
+                if (choice !== checkoutOnly) return;
+                await inClickOrder(async () => {
+                    // A failed refusal toast would otherwise reject with nothing handling it.
+                    const refused = await rejectWhenOperationInProgress(deps.gitOps, (message) =>
+                        detach(vscode.window.showErrorMessage(message)),
+                    );
+                    if (refused) return;
+                    // The branch as Git lists it now: a worktree may have been made for it since.
+                    const branches = deps.getCurrentBranches();
+                    const branch = branches.find(
+                        (candidate) =>
+                            candidate.name === selected.name &&
+                            candidate.isRemote === selected.isRemote,
+                    );
+                    if (!branch)
+                        throw new Error(
+                            vscode.l10n.t(
+                                "The selected branch is no longer available. Refresh the repository and try again.",
+                            ),
+                        );
+                    const result = await checkoutBranch(branch, branches, deps.executor);
+                    if (result.kind === "openWorktree") {
+                        await deps.openWorktree(result.branch, result.path);
+                        return;
+                    }
+                    showTimedInformationMessage(
+                        vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
+                    );
+                    await deps.refreshRepository();
+                });
             }),
-            checkoutOnly,
-        )
-        .then(async (choice) => {
-            if (choice !== checkoutOnly) return;
-            if (await rejectWhenOperationInProgress(deps.gitOps)) return;
-            const result = await checkoutBranch(selected, deps.getCurrentBranches(), deps.executor);
-            if (result.kind === "openWorktree") {
-                await deps.openWorktree(result.branch, result.path);
-                return;
-            }
-            showTimedInformationMessage(
-                vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-            );
-            await deps.refreshRepository();
-        })
-        .then(undefined, (checkoutError: unknown) => {
-            void vscode.window.showErrorMessage(
+        (checkoutError) =>
+            vscode.window.showErrorMessage(
                 vscode.l10n.t("Checkout failed: {message}", {
                     message: getErrorMessage(checkoutError),
                 }),
-            );
-        });
+            ),
+    );
 }
 
 /** Fetches one remote branch into a private ref and returns the fetched commit. */

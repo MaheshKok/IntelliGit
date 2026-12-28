@@ -692,6 +692,102 @@ describe("Checkout on a remote branch in the undocked tab (#480)", () => {
             "error: The selected worktree is no longer available. Refresh the repository and try again.",
         );
     });
+
+    // #548: a worktree row names its folder. A detached one has no branch, and the tab may show
+    // another repository than the active one, so the row's own folder is what opens.
+    describe("Open on a worktree row (#548)", () => {
+        /** The folders VS Code was asked to open, written alike on every platform. */
+        const openedFolders = () =>
+            host.ran
+                .filter((command) => command.startsWith("vscode.openFolder "))
+                .map((command) => folderName(command.slice("vscode.openFolder file://".length)));
+        const folderName = (folder: string) => folder.replaceAll("\\", "/").toLowerCase();
+
+        it("opens a detached worktree from the tab", async () => {
+            const { mine } = repositories();
+            await start(mine);
+            await openTab();
+            const loose = path.join(path.dirname(mine), "loose");
+            git(mine, "worktree", "add", "-q", "--detach", loose);
+            refsChanged(mine);
+            host.ran.length = 0;
+            const open = { type: "worktreeAction", action: "open", repositoryRoot: mine };
+
+            await vi.waitFor(
+                async () =>
+                    expect(await click({ ...open, path: loose })).toBe(
+                        `pick: Open worktree for ${loose}`,
+                    ),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            expect(openedFolders()).toEqual([folderName(loose)]);
+        });
+
+        it("opens a detached worktree from a docked view", async () => {
+            const {
+                mine,
+                views: [graph],
+            } = await viewsOnMine("intelligit.commitGraph");
+            onTestFinished(() => {
+                host.agree = false;
+            });
+            const loose = path.join(path.dirname(mine), "loose");
+            git(mine, "worktree", "add", "-q", "--detach", loose);
+            refsChanged(mine);
+            const repositoryRoot = newest(graph, "setBranches")?.repoKey;
+
+            await vi.waitFor(
+                async () => {
+                    host.notices.length = 0;
+                    host.ran.length = 0;
+                    await graph.send({
+                        type: "worktreeAction",
+                        action: "open",
+                        repositoryRoot,
+                        path: loose,
+                    });
+                    await vi.waitFor(() =>
+                        expect(host.notices).toContain(`pick: Open worktree for ${loose}`),
+                    );
+                },
+                { timeout: LONGEST_WAIT_MS },
+            );
+            await vi.waitFor(() => expect(openedFolders()).toEqual([folderName(loose)]));
+        });
+
+        it("opens the worktree of the repository the tab shows, not of the active one", async () => {
+            const { mine, theirs } = twins();
+            await start(mine, theirs);
+            await openTab();
+            await host.receive?.({ type: "selectRepository", repositoryRoot: theirs });
+            await vi.waitFor(
+                () =>
+                    expect(
+                        (
+                            host.posted.findLast((row) => row.type === "setBranches")?.worktrees as
+                                { path: string }[] | undefined
+                        )?.map((worktree) => folderName(worktree.path)),
+                        "control: the tab shows the second repository's worktrees",
+                    ).toContain(folderName(`${theirs}-tree`)),
+                { timeout: LONGEST_WAIT_MS },
+            );
+            host.ran.length = 0;
+
+            expect(
+                await click({
+                    type: "worktreeAction",
+                    action: "open",
+                    repositoryRoot: theirs,
+                    path: `${theirs}-tree`,
+                }),
+            ).toBe("pick: Open worktree for treed");
+            await vi.waitFor(() =>
+                expect(openedFolders(), "the shown repository's worktree must open").toEqual([
+                    folderName(`${theirs}-tree`),
+                ]),
+            );
+        });
+    });
 });
 
 describe("The activity bar count with the undocked tab open (#610)", () => {
@@ -2321,19 +2417,33 @@ describe("Deleting a branch on the server (#563)", () => {
         },
     );
 
-    it.each([
-        ["Delete Tracked Branch", `error: Delete tracked branch failed: ${MISSING}`],
-        ["Restore", "info: Restored develop"],
-    ])("after a local delete without the commit its row showed: %s", async (button, answer) => {
+    it("after a local delete without the commit its row showed: Restore", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         const before = onServer(mine, "develop");
-        press(button);
+        press("Restore");
         await views[0].send({
             ...rowClick(views[0], "branchAction", "deleteBranch", mine),
             seenHash: undefined,
         });
 
-        expect(await told()).toBe(answer);
+        expect(await told()).toBe("info: Restored develop");
+        expect(onServer(mine, "develop")).toBe(before);
+    });
+
+    // Delete Tracked Branch leases on the commit the row showed, so it is not offered without one (#548).
+    it("offers no Delete Tracked Branch after a local delete without the commit its row showed", async () => {
+        const { mine, views } = await viewsOnMine("intelligit.commitGraph");
+        const before = onServer(mine, "develop");
+        const offered: string[][] = [];
+        host.reply = async (_message, buttons) => (offered.push(buttons), "");
+        await views[0].send({
+            ...rowClick(views[0], "branchAction", "deleteBranch", mine),
+            seenHash: undefined,
+        });
+
+        await vi.waitFor(() => expect(offered).toEqual([["Restore"]]), {
+            timeout: LONGEST_WAIT_MS,
+        });
         expect(onServer(mine, "develop")).toBe(before);
     });
 
@@ -3531,16 +3641,15 @@ describe("A repository that cannot be read when it becomes active (#552)", () =>
         await focusFileOf(theirs);
         await untilTold(theirs);
         const repositoryRoot = newest(graph, "setBranches")?.repoKey;
-        const opened = vi.fn();
-        host.commands.set("intelligit.openWorktree", opened);
         host.notices.length = 0;
+        host.ran.length = 0;
         await graph.send({ ...branch, repositoryRoot });
         await graph.send({ ...worktree, repositoryRoot });
 
         expect(host.notices).toEqual([
             "error: Branch action error: Unknown branch name(s) for 'branches': develop",
         ]);
-        expect(opened).not.toHaveBeenCalled();
+        expect(host.ran.filter((command) => command.startsWith("vscode.openFolder"))).toEqual([]);
     });
 
     it("loads no more commits into the emptied list when the first one fails as well", async () => {
