@@ -292,8 +292,12 @@ describe("A remote whose fetch setting renames its branches, with real Git (#592
 
         await run("intelligit.deleteBranch", { branch: row("topic", false) });
 
+        // Delete no longer waits for its "Deleted" offer (#548), so the server delete ends later.
+        await vi.waitFor(
+            () => expect(ui.infos).toContain("Deleted tracked branch origin/team/topic"),
+            { timeout: 15_000 },
+        );
         expect(ui.errors).toEqual([]);
-        expect(ui.infos).toContain("Deleted tracked branch origin/team/topic");
         expect(git(mine, "branch", "--list", "topic")).toBe("");
         expect(onServer("team/topic")).toBe("");
         expect(onServer("topic")).toBe(plain);
