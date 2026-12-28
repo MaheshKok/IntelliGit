@@ -1032,6 +1032,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         ...(branch.isCurrent
                             ? {
                                   publish: async () => {
+                                      // Publish works on the checked-out branch, which must still
+                                      // be the one this menu was opened for.
+                                      if (
+                                          await rejectWhenCurrentBranchChanged(
+                                              executor,
+                                              branch.name,
+                                          )
+                                      )
+                                          return;
                                       await (deps.publishBranch?.() ??
                                           vscode.commands.executeCommand(
                                               "intelligit.publishBranch",

@@ -612,6 +612,17 @@ describe("runGitOperationFromPanel", () => {
         expect(deps.postCommitted).toHaveBeenCalledOnce();
     });
 
+    it("Commit and Push still opens the Push dialog when the views cannot refresh", async () => {
+        const gitOps = makeGitOps("origin/main");
+        const deps = makeDeps(gitOps);
+        vi.mocked(deps.refreshGraphData!).mockRejectedValueOnce(new Error("icon theme failed"));
+
+        await commitAndPushFromPanel(deps, "feat: review", false);
+
+        expect(pushDialog.open).toHaveBeenCalledOnce();
+        expect(deps.postCommitted).toHaveBeenCalledOnce();
+    });
+
     describe("with commitAndPush.showPushDialog off", () => {
         beforeEach(() => {
             settings.showPushDialog = false;

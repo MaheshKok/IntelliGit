@@ -34,7 +34,7 @@ import type {
     ShelfMutationStatus,
 } from "../webviews/protocol/commitPanelMessages";
 import { assertRepoRelativePath } from "../utils/fileOps";
-import { assertStashIndex } from "../git/operationSupport";
+import { assertStashIndex, logGitOpsWarning } from "../git/operationSupport";
 import {
     assertNumber,
     assertBoolean,
@@ -1209,7 +1209,12 @@ export async function pushAfterCommitFromPanel(
         await runRemoteOperationFromPanel(deps, "push");
         return;
     }
-    if (!committedViewsRefreshed) await refreshAfterRemoteOperation(deps);
+    if (!committedViewsRefreshed) {
+        // The commit landed; a view that cannot refresh must not cost the Push dialog.
+        await refreshAfterRemoteOperation(deps).catch((error: unknown) =>
+            logGitOpsWarning("Refreshing the views after Commit failed", error),
+        );
+    }
     await openPushDialogFromPanel(deps, false);
 }
 
