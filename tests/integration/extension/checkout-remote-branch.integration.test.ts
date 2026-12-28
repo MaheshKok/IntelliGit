@@ -1754,7 +1754,10 @@ describe("A docked action after another repository became active (#544)", () => 
             ...asked
         ) {
             if (asked[0][0] === "version") await slotsFree;
-            const late = unread.delete(asked[0].slice(0, 2).join(" "));
+            // The command's first two words, after any `-c` settings it starts with.
+            let at = 0;
+            while (asked[0][at] === "-c") at += 2;
+            const late = unread.delete(asked[0].slice(at, at + 2).join(" "));
             const result = await runBinary.apply(this, asked);
             if (late) await answered;
             return result;
