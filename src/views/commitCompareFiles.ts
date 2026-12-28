@@ -287,6 +287,9 @@ export class CommitCompareFiles {
             if (this.pending && !reading) {
                 this.pending.controller.abort();
                 this.pending = undefined;
+                // That read stopped this list's line counts; posted again, its rows ask anew.
+                this.repost();
+                return;
             }
             if (repost) this.repost();
             return;

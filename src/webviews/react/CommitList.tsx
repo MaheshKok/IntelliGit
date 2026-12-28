@@ -508,6 +508,11 @@ export function CommitList({
         showSearch,
         tabsIdPrefix: compareTabsId,
     });
+    const filesShown = files !== undefined;
+    // A commit's menu belongs to the Log; it must not stay open over the Files view.
+    useEffect(() => {
+        if (filesShown) setContextMenu(null);
+    }, [filesShown]);
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);

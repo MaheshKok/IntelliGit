@@ -289,6 +289,35 @@ describe("CommitCompareFiles", () => {
         expect(paths).not.toContain("stale.txt");
     });
 
+    it("posts the listed pair again when the tips come back, so its stopped line counts are asked for again", async () => {
+        const { files, git, posted, last, setSubject } = setup({
+            [SELECTED]: listOf(entry("a.txt")),
+            [MOVED]: listOf(entry("stale.txt")),
+        });
+        files.setOpen(true);
+        files.request();
+        await flush();
+        const shown = last();
+        git.getCompareFileStats.mockImplementationOnce(
+            async () => deferred<Map<string, { additions: number; deletions: number }>>().promise,
+        );
+        files.requestStats(shown.generation, ["a.txt"]);
+        await flush();
+        const counting = git.getCompareFileStats.mock.calls.at(-1)?.[3];
+        git.getCompareFiles.mockImplementationOnce(async () => deferred<CompareFileList>().promise);
+        setSubject({ tips: { selected: MOVED, current: CURRENT } });
+        files.update();
+        await flush();
+        expect(counting?.aborted).toBe(true);
+        const count = posted.length;
+
+        setSubject({ tips: { selected: SELECTED, current: CURRENT } });
+        files.update();
+        expect(posted.slice(count)).toEqual([
+            expect.objectContaining({ type: "setCompareFiles", generation: shown.generation }),
+        ]);
+    });
+
     it("stops a superseded read and never posts its answer", async () => {
         const { files, git, posted, setSubject } = setup();
         const slow = deferred<CompareFileList>();

@@ -90,7 +90,15 @@ function receive(data: unknown): void {
 }
 
 function renderList(compare: CommitCompareView, onCompareRequest = vi.fn()) {
-    const mounted = mount(
+    const mounted = mount(listElement(compare, onCompareRequest));
+    return { ...mounted, onCompareRequest };
+}
+
+function listElement(
+    compare: CommitCompareView,
+    onCompareRequest: ReturnType<typeof vi.fn>,
+): React.ReactElement {
+    return (
         <CommitList
             commits={[commit("c1")]}
             selectedHash={null}
@@ -106,9 +114,8 @@ function renderList(compare: CommitCompareView, onCompareRequest = vi.fn()) {
             onSwapCompare={vi.fn()}
             onCloseCompare={vi.fn()}
             onCompareRequest={onCompareRequest}
-        />,
+        />
     );
-    return { ...mounted, onCompareRequest };
 }
 
 function requests(spy: ReturnType<typeof vi.fn>): CommitCompareFilesRequest[] {
@@ -210,6 +217,26 @@ describe("comparison Files view", () => {
         expect(
             container.querySelector('[data-testid="commit-compare-files-summary"]')?.textContent,
         ).toBe("Listing changed files…");
+        unmount(root, container);
+    });
+
+    it("closes a commit's menu once Files covers the Log", () => {
+        const { container, root, onCompareRequest } = renderList(view({ view: "log" }));
+        const commitRow = Array.from(container.querySelectorAll<HTMLElement>("*")).findLast(
+            (element) => element.textContent?.includes("subject c1"),
+        );
+        expect(commitRow, "commit row").toBeDefined();
+        act(() => {
+            commitRow!.dispatchEvent(
+                new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+            );
+        });
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+        act(() => {
+            root.render(listElement(view(), onCompareRequest));
+        });
+        expect(document.querySelector('[role="menu"]')).toBeNull();
         unmount(root, container);
     });
 
