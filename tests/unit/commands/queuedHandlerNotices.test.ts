@@ -1,0 +1,412 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Branch } from "../../../src/types";
+
+const mocks = vi.hoisted(() => ({
+    showErrorMessage: vi.fn(),
+    showInformationMessage: vi.fn(),
+    showWarningMessage: vi.fn(),
+    executeCommand: vi.fn(),
+    openPushDialog: vi.fn(async (_options: unknown) => undefined),
+}));
+
+vi.mock("vscode", () => {
+    // A vi.fn handles every promise it returns, to record how it settled, so a toast call nothing
+    // catches could never reject unhandled here. Hand out a copy, as VS Code's own Thenable would be.
+    const untracked =
+        (show: (...args: unknown[]) => unknown) =>
+        (...args: unknown[]) => {
+            const shown = show(...args);
+            return shown instanceof Promise ? shown.then((choice) => choice) : shown;
+        };
+    return {
+        l10n: {
+            t: (message: string, args?: Record<string, unknown>) =>
+                args
+                    ? message.replace(/\{(\w+)\}/g, (_match, key: string) =>
+                          String(args[key] ?? ""),
+                      )
+                    : message,
+        },
+        window: {
+            showErrorMessage: untracked(mocks.showErrorMessage),
+            showWarningMessage: untracked(mocks.showWarningMessage),
+            showInformationMessage: untracked(mocks.showInformationMessage),
+        },
+        commands: { executeCommand: mocks.executeCommand },
+        ProgressLocation: { Notification: 15 },
+    };
+});
+
+vi.mock("../../../src/utils/notifications", () => ({
+    runWithNotificationProgress: async (_label: string, task: () => Promise<void>) => task(),
+    showTimedInformationMessage: vi.fn(),
+    showTimedWarningMessage: vi.fn(),
+}));
+
+vi.mock("../../../src/views/PushDialogPanel", () => ({ openPushDialog: mocks.openPushDialog }));
+
+import { createBranchCommands } from "../../../src/commands/branchCommands";
+import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
+
+const TOPIC: Branch = {
+    name: "topic",
+    hash: "a".repeat(40),
+    isRemote: false,
+    isCurrent: false,
+    ahead: 0,
+    behind: 0,
+};
+const DELETE_PAYLOADS = {
+    "intelligit.deleteBranch": { branch: TOPIC },
+    "intelligit.deleteBranches": { branches: [TOPIC] },
+};
+
+const git = async (args: string[]) => (args[0] === "rev-parse" ? `${TOPIC.hash}\n` : "");
+const nextTimerTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** Starts one real branch handler on fake Git and tells whether it has settled. */
+function startHandler(
+    id: string,
+    options: {
+        git?: (args: string[]) => Promise<string>;
+        refresh?: () => Promise<void>;
+        payload?: unknown;
+        inClickOrder?: (run: () => Promise<void>) => Promise<void>;
+        gitOps?: Record<string, unknown>;
+        /** The branch list the handler reads; a function reads it again on each call. */
+        branches?: Branch[] | (() => Branch[]);
+        /** The repository lock; by default the gated work runs at once. */
+        gate?: RepositoryMutationCoordinator;
+    } = {},
+): {
+    done: () => boolean;
+    settled: Promise<void>;
+    run: ReturnType<typeof vi.fn>;
+} {
+    const run = vi.fn(options.git ?? git);
+    const { gate } = options;
+    const executor = {
+        // Outside a gated task, the changes these tests make wait for the lock, as in
+        // GitExecutor.run; reads such as `branch --show-current` do not.
+        run: gate
+            ? (args: string[]) =>
+                  ["push", "pull", "checkout"].includes(args[0])
+                      ? gate.run("gate", () => run(args))
+                      : run(args)
+            : run,
+        // Git's own default fetch setting, so origin/topic names the server's topic.
+        runBinary: vi.fn(async () => ({
+            stdout: Buffer.from("remote.origin.fetch\n+refs/heads/*:refs/remotes/origin/*\0"),
+            exitCode: 0,
+        })),
+        runWithinMutationGate: async <T>(task: (gated: typeof run) => Promise<T>) =>
+            gate ? gate.run("gate", () => task(run)) : task(run),
+    };
+    const entry = createBranchCommands({
+        executor,
+        gitOps: {
+            getConflictFilesDetailed: vi.fn(async () => []),
+            getGitDirectories: async () => ({ root: "/repo", gitDir: "/repo/.git" }),
+            ...options.gitOps,
+        },
+        changelists: { connect: async () => undefined, get: () => ({}) },
+        getCurrentBranchName: () => "main",
+        getCurrentBranches: () =>
+            typeof options.branches === "function"
+                ? options.branches()
+                : (options.branches ?? [TOPIC]),
+        createWorktree: vi.fn(async () => undefined),
+        openConflictSession: vi.fn(async () => undefined),
+        refreshConflictUi: vi.fn(async () => undefined),
+        refreshRepository: vi.fn(options.refresh ?? (async () => undefined)),
+        inClickOrder: options.inClickOrder,
+    } as any).find((candidate) => candidate.id === id);
+    if (!entry) throw new Error(`${id} is no longer registered`);
+    let finished = false;
+    const settled = entry.handler((options.payload ?? { branch: TOPIC }) as any).then(() => {
+        finished = true;
+    });
+    return { done: () => finished, settled, run };
+}
+
+/** Collects the rejections nothing handled while `task` and one more timer turn run. */
+async function unhandledRejectionsDuring(task: () => Promise<void>): Promise<unknown[]> {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+        await task();
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    } finally {
+        process.off("unhandledRejection", record);
+    }
+    return unhandled;
+}
+
+let consoleError: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.showWarningMessage.mockImplementation(async (_message: string, ...rest: unknown[]) =>
+        rest.find((item) => typeof item === "string"),
+    );
+    consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => consoleError.mockRestore());
+
+// The branch-click queue (#548) holds every later click in the repository until this handler
+// returns, and an unanswered "Deleted" offer can wait in the notification center forever.
+describe("Delete Branch's Deleted offer", () => {
+    it("finishes the delete while the Deleted offer is still open", async () => {
+        mocks.showInformationMessage.mockReturnValue(new Promise(() => undefined));
+        const { done, settled, run } = startHandler("intelligit.deleteBranch");
+
+        await vi.waitFor(() =>
+            expect(mocks.showInformationMessage).toHaveBeenCalledWith("Deleted: topic", "Restore"),
+        );
+        await nextTimerTurn();
+
+        expect(run, "control: Git deleted the branch").toHaveBeenCalledWith([
+            "branch",
+            "-d",
+            "topic",
+        ]);
+        expect(done(), "Delete must not wait for the Deleted offer").toBe(true);
+        await settled;
+    });
+
+    it.each(Object.entries(DELETE_PAYLOADS))(
+        "%s reports a failed Deleted offer, and leaves no rejection unhandled",
+        async (id, payload) => {
+            mocks.showInformationMessage.mockRejectedValue(new Error("offer broke"));
+            mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+
+            const unhandled = await unhandledRejectionsDuring(async () => {
+                await startHandler(id, { payload }).settled;
+                await vi.waitFor(() =>
+                    expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                        "Delete tracked branch failed: offer broke",
+                    ),
+                );
+            });
+
+            expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+            expect(consoleError).toHaveBeenCalledWith(
+                "[IntelliGit] A step that runs in the background failed:",
+                expect.objectContaining({ message: "toast broke" }),
+            );
+        },
+    );
+
+    it("leaves no rejection unhandled when Restore fails and its toast fails too", async () => {
+        mocks.showInformationMessage.mockResolvedValue("Restore");
+        mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+        const restoreGit = async (args: string[]) => {
+            if (args[0] === "branch" && args[1] === "topic") throw new Error("ref locked");
+            return git(args);
+        };
+
+        const unhandled = await unhandledRejectionsDuring(async () => {
+            await startHandler("intelligit.deleteBranch", { git: restoreGit }).settled;
+            await vi.waitFor(() =>
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith("Restore failed: ref locked"),
+            );
+        });
+
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+    });
+
+    it.each(Object.entries(DELETE_PAYLOADS))(
+        "%s's Restore waits for its turn in the repository's click queue",
+        async (id, payload) => {
+            const queue = new RepositoryMutationCoordinator();
+            const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
+            let pick!: (choice: string) => void;
+            mocks.showInformationMessage.mockReturnValue(
+                new Promise((resolve) => {
+                    pick = resolve;
+                }),
+            );
+            const { settled, run } = startHandler(id, { payload, inClickOrder });
+            await settled;
+            const restores = () =>
+                run.mock.calls.filter(([args]) => args[0] === "branch" && args[1] === "topic");
+            let releaseLaterClick!: () => void;
+            const laterClick = queue.run(
+                "repo",
+                () =>
+                    new Promise<void>((resolve) => {
+                        releaseLaterClick = resolve;
+                    }),
+            );
+
+            pick("Restore");
+            await nextTimerTurn();
+            expect(restores(), "Restore must wait for the click ahead of it").toEqual([]);
+            releaseLaterClick();
+            await laterClick;
+
+            await vi.waitFor(() =>
+                expect(restores()).toEqual([[["branch", "topic", `${TOPIC.hash}^{commit}`]]]),
+            );
+        },
+    );
+
+    it.each(Object.keys(DELETE_PAYLOADS))(
+        "%s's Delete Tracked Branch waits for its turn, confirmation included",
+        async (id) => {
+            const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+            const payload =
+                id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+            const queue = new RepositoryMutationCoordinator();
+            const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
+            let pick!: (choice: string) => void;
+            mocks.showInformationMessage.mockReturnValue(
+                new Promise((resolve) => {
+                    pick = resolve;
+                }),
+            );
+            const branches = [TOPIC, { ...TOPIC, name: "origin/topic", isRemote: true }];
+            const { settled, run } = startHandler(id, { payload, inClickOrder, branches });
+            await settled;
+            const confirmation = () =>
+                mocks.showWarningMessage.mock.calls.filter(([message]) =>
+                    String(message).startsWith("Delete tracked branch 'origin/topic'?"),
+                );
+            const serverDeletes = () =>
+                run.mock.calls.filter(([args]) => args[0] === "push" && args.includes("--delete"));
+            let releaseLaterClick!: () => void;
+            const laterClick = queue.run(
+                "repo",
+                () =>
+                    new Promise<void>((resolve) => {
+                        releaseLaterClick = resolve;
+                    }),
+            );
+
+            pick("Delete Tracked Branch");
+            await nextTimerTurn();
+            expect(confirmation(), "the confirmation must wait for the click ahead").toEqual([]);
+            expect(serverDeletes(), "the server delete must wait for the click ahead").toEqual([]);
+            releaseLaterClick();
+            await laterClick;
+
+            await vi.waitFor(() => expect(serverDeletes()).toHaveLength(1));
+            expect(confirmation()).toHaveLength(1);
+        },
+    );
+
+    it.each(Object.keys(DELETE_PAYLOADS))(
+        "%s's Delete Tracked Branch reads the server branch's tip when its turn comes",
+        async (id) => {
+            const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+            const payload =
+                id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+            let pick!: (choice: string) => void;
+            mocks.showInformationMessage.mockReturnValue(
+                new Promise((resolve) => {
+                    pick = resolve;
+                }),
+            );
+            let serverTip = TOPIC.hash;
+            // Each read is a new list, as each read of Git is.
+            const branches = () => [
+                TOPIC,
+                { ...TOPIC, name: "origin/topic", isRemote: true, hash: serverTip },
+            ];
+            const { settled, run } = startHandler(id, { payload, branches });
+            await settled;
+            // The click that offered it read the list before a fetch moved origin/topic.
+            const fetchedTip = "b".repeat(40);
+            serverTip = fetchedTip;
+
+            pick("Delete Tracked Branch");
+
+            await vi.waitFor(() =>
+                expect(
+                    run.mock.calls.filter(([args]) => args[0] === "push"),
+                    "the server delete must be leased at the tip read at its turn",
+                ).toEqual([[expect.arrayContaining([expect.stringContaining(fetchedTip)])]]),
+            );
+        },
+    );
+});
+
+// Push stays out of the click queue (#548): it opens the Push dialog. The Rebase and Push the dialog
+// offers after a rejected push changes the repository, so it takes a turn there; the dialog checks
+// the branch under the same lock as the rebase.
+describe("Push's Rebase and Push", () => {
+    it("opens the Push dialog with the repository's click turn for its Rebase and Push", async () => {
+        const order: string[] = [];
+        const inClickOrder = vi.fn(async (run: () => Promise<void>) => {
+            order.push("turn");
+            await run();
+        });
+        await startHandler("intelligit.pushBranch", {
+            payload: { branch: { ...TOPIC, isCurrent: true, upstream: "origin/topic" } },
+            inClickOrder,
+        }).settled;
+
+        expect(inClickOrder, "Push itself does not wait for a turn").not.toHaveBeenCalled();
+        const [options] = mocks.openPushDialog.mock.calls[0] as [
+            { branch: string; inTurn: (run: () => Promise<void>) => Promise<void> },
+        ];
+        expect(options.branch).toBe("topic");
+        await options.inTurn(async () => {
+            order.push("rebase and push");
+        });
+        expect(order).toEqual(["turn", "rebase and push"]);
+    });
+});
+
+// The same holds for Merge into Current's error toasts: a toast the user never dismisses stays
+// pending, so awaiting it would hold every later branch click in the repository.
+describe("Merge into Current's error toasts", () => {
+    const toasts = [
+        [
+            "Merge failed: local changes would be overwritten",
+            {
+                git: async (args: string[]) => {
+                    if (args[0] === "merge") throw new Error("local changes would be overwritten");
+                    return git(args);
+                },
+            },
+        ],
+        [
+            "Merge succeeded, but refresh failed: panel gone",
+            {
+                refresh: async () => {
+                    throw new Error("panel gone");
+                },
+            },
+        ],
+    ] as const;
+
+    it.each(toasts)("finishes while the toast %j is still open", async (toast, options) => {
+        mocks.showErrorMessage.mockReturnValue(new Promise(() => undefined));
+        const { done, settled } = startHandler("intelligit.mergeIntoCurrent", options);
+
+        await vi.waitFor(() => expect(mocks.showErrorMessage).toHaveBeenCalledWith(toast));
+        await nextTimerTurn();
+
+        expect(done(), "Merge must not wait for its error toast").toBe(true);
+        await settled;
+    });
+
+    it.each(toasts)(
+        "finishes and leaves no rejection unhandled when the toast %j fails",
+        async (toast, options) => {
+            mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+
+            const unhandled = await unhandledRejectionsDuring(async () => {
+                await startHandler("intelligit.mergeIntoCurrent", options).settled;
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith(toast);
+            });
+
+            expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+            expect(consoleError).toHaveBeenCalledWith(
+                "[IntelliGit] A step that runs in the background failed:",
+                expect.objectContaining({ message: "toast broke" }),
+            );
+        },
+    );
+});

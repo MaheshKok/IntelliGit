@@ -112,6 +112,7 @@ function fixture(state: PushBranchState = branchState()) {
     const commits = [commitRow(1), commitRow(2), commitRow(3)];
     const gitOps = {
         readCheckedOutBranch: vi.fn(async () => "main"),
+        pullRebaseCheckedOut: vi.fn(async (_branch: string) => true),
         readPushBranchState: vi.fn(async (): Promise<PushBranchState | undefined> => state),
         getRepositoryRoot: vi.fn(async () => "/repo-a"),
         readPushTarget: vi.fn(
@@ -425,17 +426,23 @@ describe("Push dialog host boundary", () => {
         expect(panel.disposed).toBe(true);
     });
 
-    it("checks the checkout again before Rebase and Push rebases", async () => {
+    it("checks the checkout again with the rebase, in the turn the caller gave it", async () => {
         const f = fixture();
         f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
-        const panel = await openReady(f);
+        const inTurn = vi.fn(async (run: () => Promise<void>) => run());
+        await openPushDialog({ gitOps: f.ops, refresh: f.refresh, inTurn });
+        const panel = mocks.panels.at(-1)!;
+        await panel.receive({ type: "ready" });
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
         const options = mocks.rebaseOffer.mock.calls[0]?.[3] as {
-            beforeRebase: () => Promise<string | undefined>;
+            inTurn: typeof inTurn;
+            rebase: () => Promise<void>;
         };
-        await expect(options.beforeRebase()).resolves.toBeUndefined();
-        f.gitOps.readCheckedOutBranch.mockResolvedValueOnce("other");
-        await expect(options.beforeRebase()).resolves.toMatch(/changed since the dialog read/);
+        expect(options.inTurn).toBe(inTurn);
+        await options.rebase();
+        expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledWith("main");
+        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
+        await expect(options.rebase()).rejects.toThrow(/changed since the dialog read/);
     });
 
     it("names the commits a force push removes in its question", async () => {

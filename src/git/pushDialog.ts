@@ -121,6 +121,22 @@ export async function readCheckedOutBranch(
 }
 
 /**
+ * Rebases `branch` onto its upstream while it is still the checked-out branch. The check and the
+ * rebase share one turn of the repository lock, so nothing can check another branch out between
+ * them. False, with nothing changed, when another branch or a detached HEAD is checked out.
+ */
+export async function pullRebaseCheckedOut(
+    executor: Pick<GitExecutor, "runWithinMutationGate">,
+    branch: string,
+): Promise<boolean> {
+    return executor.runWithinMutationGate(async (run) => {
+        if ((await run(["branch", "--show-current"])).trim() !== branch) return false;
+        await run(["pull", "--rebase"]);
+        return true;
+    });
+}
+
+/**
  * Reads the branch tip, its upstream, Git's push remote and the remotes in three Git calls, or
  * `undefined` when the branch has no commit (unborn or deleted).
  *

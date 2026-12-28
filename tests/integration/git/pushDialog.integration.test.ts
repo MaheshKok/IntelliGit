@@ -221,6 +221,22 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(state?.defaultTarget).toEqual({ remote: "fork", remoteBranch: "main" });
     });
 
+    it("rebases a branch for Rebase and Push only while it is still checked out", async () => {
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "theirs.txt", "their work");
+        git(collaborator, "push", "-q");
+        const mineTip = commit(mine, "mine.txt", "my work");
+        git(mine, "fetch", "-q");
+        git(mine, "checkout", "-q", "-b", "other");
+
+        await expect(gitOps.pullRebaseCheckedOut("main")).resolves.toBe(false);
+        expect(git(mine, "rev-parse", "main")).toBe(mineTip);
+
+        git(mine, "checkout", "-q", "main");
+        await expect(gitOps.pullRebaseCheckedOut("main")).resolves.toBe(true);
+        expect(git(mine, "rev-parse", "main^")).toBe(git(mine, "rev-parse", "origin/main"));
+    });
+
     it("reads no state for a branch without a commit", async () => {
         expect(await gitOps.readPushBranchState("missing")).toBeUndefined();
         git(mine, "checkout", "-q", "--detach");

@@ -39,6 +39,7 @@ import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
 import {
     pushToTarget,
+    pullRebaseCheckedOut,
     readCheckedOutBranch,
     readOutgoingCommits,
     readRemovedCommits,
@@ -978,6 +979,10 @@ export class GitOps {
     /** Reads the checked-out local branch, `undefined` for a detached HEAD. */
     readCheckedOutBranch(): Promise<string | undefined> {
         return readCheckedOutBranch(this.executor);
+    }
+    /** Rebases `branch` onto its upstream only while it is checked out, checked under the same lock. */
+    pullRebaseCheckedOut(branch: string): Promise<boolean> {
+        return pullRebaseCheckedOut(this.executor, branch);
     }
     /** Reads what the Push dialog shows about a local branch; `undefined` when it has no commit. */
     readPushBranchState(branch: string): Promise<PushBranchState | undefined> {

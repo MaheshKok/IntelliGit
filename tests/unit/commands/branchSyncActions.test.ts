@@ -27,7 +27,12 @@ vi.mock("vscode", () => ({
                 : message,
     },
     window: {
-        showErrorMessage: mocks.showErrorMessage,
+        // A vi.fn handles every promise it returns, to record how it settled, so a toast call
+        // nothing catches could never reject unhandled here. Hand out a copy, as VS Code would.
+        showErrorMessage: (...args: unknown[]) => {
+            const shown: unknown = mocks.showErrorMessage(...args);
+            return shown instanceof Promise ? shown.then((choice) => choice) : shown;
+        },
         showWarningMessage: mocks.showWarningMessage,
         showInformationMessage: vi.fn(),
     },
@@ -51,6 +56,7 @@ import {
     type BranchSyncDeps,
 } from "../../../src/commands/branchSyncActions";
 import { parseBranchMappingConfig } from "../../../src/git/serverBranchMapping";
+import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
 
 const FETCHED = "f".repeat(40);
 
@@ -404,6 +410,83 @@ describe("runCheckoutAndUpdate", () => {
         await settle();
         expect(executor.run).not.toHaveBeenCalled();
         expect(deps.refreshRepository).not.toHaveBeenCalled();
+    });
+
+    it("runs an accepted Checkout Only in the repository's click order (#548)", async () => {
+        const { executor, gitOps, deps } = makeDeps({ fetchError: new Error("offline") });
+        const queue = new RepositoryMutationCoordinator();
+        const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
+        let releaseProbe!: () => void;
+        gitOps.getActiveOperation.mockImplementationOnce(
+            () =>
+                new Promise<"none">((resolve) => {
+                    releaseProbe = () => resolve("none");
+                }),
+        );
+        mocks.showErrorMessage.mockResolvedValueOnce("Checkout Only");
+
+        await runCheckoutAndUpdate({ ...deps, inClickOrder }, FEATURE);
+        await vi.waitFor(() => expect(gitOps.getActiveOperation).toHaveBeenCalledOnce());
+        const clickB = inClickOrder(async () => {
+            await executor.run(["checkout", "b", "--"]);
+        });
+        await settle();
+        releaseProbe();
+        await clickB;
+
+        expect(
+            executor.run.mock.calls.map(([args]) => args[1]),
+            "Checkout B must wait for the Checkout Only the user accepted first",
+        ).toEqual(["feature", "b"]);
+    });
+
+    it("leaves no rejection unhandled when the Checkout Only offer fails", async () => {
+        const { executor, deps } = makeDeps({ fetchError: new Error("offline") });
+        mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const unhandled: unknown[] = [];
+        const record = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", record);
+        try {
+            await runCheckoutAndUpdate(deps, FEATURE);
+            await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        } finally {
+            process.off("unhandledRejection", record);
+        }
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith("Checkout failed: toast broke");
+        expect(consoleError).toHaveBeenCalledWith(
+            "[IntelliGit] A step that runs in the background failed:",
+            expect.objectContaining({ message: "toast broke" }),
+        );
+        expect(executor.run).not.toHaveBeenCalled();
+        consoleError.mockRestore();
+    });
+
+    it("leaves no rejection unhandled when an accepted Checkout Only's refusal toast fails", async () => {
+        const { executor, gitOps, deps } = makeDeps({ fetchError: new Error("offline") });
+        gitOps.getActiveOperation.mockResolvedValue("rebase" as never);
+        mocks.showErrorMessage
+            .mockResolvedValueOnce("Checkout Only")
+            .mockRejectedValueOnce(new Error("toast broke"));
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const unhandled: unknown[] = [];
+        const record = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", record);
+        try {
+            await runCheckoutAndUpdate(deps, FEATURE);
+            await vi.waitFor(() =>
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                    "A rebase is in progress — continue or abort it first.",
+                ),
+            );
+            await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        } finally {
+            process.off("unhandledRejection", record);
+            consoleError.mockRestore();
+        }
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+        expect(executor.run, "nothing is checked out during a rebase").not.toHaveBeenCalled();
     });
 
     it("refuses a symbolic branch with its own message", async () => {

@@ -13,6 +13,7 @@ import { branchRevision } from "../git/branchRefs";
 import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { Branch } from "../types";
 import type { CreateWorktreeOptions } from "../services/worktreeService";
+import { detach } from "../utils/detach";
 import { getErrorMessage, isBranchNotFullyMergedError } from "../utils/errors";
 import {
     runWithNotificationProgress,
@@ -33,7 +34,7 @@ import {
     unclearTrackingRefusal,
 } from "../services/gitHelpers";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
-import { runGitOperationFromPanel } from "../views/commitPanelActions";
+import { pullFromPanel } from "../views/commitPanelActions";
 import { openPushDialog } from "../views/PushDialogPanel";
 import type { ChangelistStore } from "../changes/changelistStore";
 import { rejectWhenChangelistOperationUnfinished } from "./operationFence";
@@ -63,7 +64,14 @@ export interface BranchCommandDeps {
     showDiffWithWorkingTree: (branch: Branch) => Promise<void>;
     /** Commands that move the current branch wait while an operation into a list is unfinished. */
     changelists: ChangelistStore;
+    /**
+     * Runs a follow-up that changes the repository, such as one a notice offers, in the repository's
+     * branch-click queue when the user picks it. Absent, it runs at once.
+     */
+    inClickOrder?: (run: () => Promise<void>) => Promise<void>;
 }
+
+type InClickOrder = NonNullable<BranchCommandDeps["inClickOrder"]>;
 
 /**
  * VS Code command contribution paired with the branch tree item payload it expects.
@@ -141,7 +149,10 @@ async function promptCreateWorktreeOptions(
 }
 
 /** Prompts for the target VS Code window before opening an existing worktree folder. */
-async function promptAndOpenWorktree(branchName: string, worktreePath: string): Promise<void> {
+export async function promptAndOpenWorktree(
+    branchName: string,
+    worktreePath: string,
+): Promise<void> {
     const picked = await vscode.window.showQuickPick(
         [
             {
@@ -559,6 +570,7 @@ async function deleteLocalBranch(
     getCurrentBranches: () => Branch[],
     forceDelete: boolean,
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     // Git deletes a branch's tracking settings with it, and Delete Tracked Branch needs them, so they
     // are read first. Delete must complete before refresh/actions observe the new branch state.
@@ -566,7 +578,36 @@ async function deleteLocalBranch(
     // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
     const hash = await deleteLocalRef(executor, branch.name, forceDelete);
     await refresh();
-    await showDeletedBranchActions({ ...branch, hash }, getCurrentBranches(), executor, config);
+    offerDeletedBranchActions(
+        { ...branch, hash },
+        getCurrentBranches,
+        executor,
+        config,
+        inClickOrder,
+    );
+}
+
+/**
+ * Shows the "Deleted" offer without waiting for it: it can stay in the notification center forever,
+ * and the delete runs in the repository's branch-click queue, which it would hold (#548). What the
+ * user picks from it takes its own turn in that queue.
+ */
+function offerDeletedBranchActions(
+    branch: Branch,
+    getCurrentBranches: () => Branch[],
+    executor: GitExecutor,
+    config: BranchMappingConfig,
+    inClickOrder: InClickOrder,
+): void {
+    detach(
+        showDeletedBranchActions(branch, getCurrentBranches, executor, config, inClickOrder),
+        (error) =>
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Delete tracked branch failed: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            ),
+    );
 }
 
 /** Offers the force-delete fallback only for Git's unmerged-branch failure and handles its final error. */
@@ -576,6 +617,7 @@ async function handleUnmergedBranchDelete(
     getCurrentBranches: () => Branch[],
     deleteAnywayLabel: string,
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     const forceConfirm = await vscode.window.showWarningMessage(
         vscode.l10n.t(
@@ -588,7 +630,7 @@ async function handleUnmergedBranchDelete(
     if (forceConfirm !== deleteAnywayLabel) return;
 
     try {
-        await deleteLocalBranch(branch, executor, getCurrentBranches, true, refresh);
+        await deleteLocalBranch(branch, executor, getCurrentBranches, true, refresh, inClickOrder);
     } catch (forceErr) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(forceErr) }),
@@ -602,6 +644,7 @@ async function deleteSingleBranch(
     executor: GitExecutor,
     getCurrentBranches: () => Branch[],
     refresh: () => Promise<void>,
+    inClickOrder: InClickOrder,
 ): Promise<void> {
     if (!branch.name) return;
     const target = branch.isRemote ? await readDeleteTarget(branch, executor) : undefined;
@@ -625,6 +668,7 @@ async function deleteSingleBranch(
             getCurrentBranches,
             confirmation.forceDelete,
             refresh,
+            inClickOrder,
         );
     } catch (err) {
         if (!confirmation.isRemote && isBranchNotFullyMergedError(err)) {
@@ -634,6 +678,7 @@ async function deleteSingleBranch(
                 getCurrentBranches,
                 confirmation.deleteAnywayLabel,
                 refresh,
+                inClickOrder,
             );
             return;
         }
@@ -677,8 +722,10 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
     };
     const changelistOperationUnfinished = (): Promise<boolean> =>
         rejectWhenChangelistOperationUnfinished(gitOps, deps.changelists);
+    const inClickOrder: InClickOrder = deps.inClickOrder ?? ((run) => run());
 
     const syncDeps: BranchSyncDeps = {
+        inClickOrder,
         executor,
         gitOps,
         getCurrentBranchName,
@@ -801,7 +848,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
-                const onto = getCurrentBranchName();
+                const seen = item.seenCurrentBranch;
+                // The menu named the branch to rebase onto; after the checkout, HEAD no longer says it.
+                const onto = seen ?? getCurrentBranchName();
                 if (!onto) {
                     vscode.window.showErrorMessage(vscode.l10n.t("No current branch found."));
                     return;
@@ -809,6 +858,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 if (!validateBranchArg(onto, "current branch name")) return;
                 if (await changelistOperationUnfinished()) return;
                 try {
+                    // Read under the repository lock, after any change still holding it. The gate is
+                    // not re-entrant, so the checkout, which takes it itself, follows the turn.
+                    const refusal = await executor.runWithinMutationGate((run) =>
+                        currentBranchRefusal(run, seen),
+                    );
+                    if (refusal) {
+                        showTimedWarningMessage(refusal);
+                        return;
+                    }
                     const result = await checkoutBranch(branch, getCurrentBranches(), executor);
                     if (result.kind === "openWorktree") {
                         await promptAndOpenWorktree(result.branch, result.path);
@@ -959,7 +1017,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         if (await changelistOperationUnfinished()) return;
                         // Registration captures this repository before the operation fence;
                         // consent, restoration and conflict UI use that same captured scope.
-                        await runGitOperationFromPanel(
+                        // Bound to the branch, so Pull refuses under its lock if another one was
+                        // checked out since the branch list was read (#548).
+                        await pullFromPanel(
                             {
                                 gitOps,
                                 refreshData: deps.refreshRepository ?? refreshRepository,
@@ -972,7 +1032,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                                 },
                                 fireWorkingTreeChanged: () => undefined,
                             },
-                            "pull",
+                            { source: { kind: "upstream", branch: name } },
                         );
                         return;
                     }
@@ -1029,6 +1089,9 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         gitOps,
                         branch: branch.name,
                         refresh: refreshRepository,
+                        // Push itself stays out of the click queue; its Rebase and Push waits
+                        // for its turn there (#548).
+                        inTurn: inClickOrder,
                         ...(branch.isCurrent
                             ? {
                                   publish: async () => {
@@ -1050,10 +1113,12 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             : {}),
                     });
                 } catch (err) {
-                    vscode.window.showErrorMessage(
-                        vscode.l10n.t("Push failed: {message}", {
-                            message: getErrorMessage(err),
-                        }),
+                    detach(
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t("Push failed: {message}", {
+                                message: getErrorMessage(err),
+                            }),
+                        ),
                     );
                 }
             },
@@ -1112,7 +1177,13 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
-                await deleteSingleBranch(branch, executor, getCurrentBranches, refreshRepository);
+                await deleteSingleBranch(
+                    branch,
+                    executor,
+                    getCurrentBranches,
+                    refreshRepository,
+                    inClickOrder,
+                );
             },
         },
         {
@@ -1203,11 +1274,12 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                             );
                             deleted.push(branch.name);
                             if (!branch.isRemote) {
-                                void showDeletedBranchActions(
+                                offerDeletedBranchActions(
                                     { ...branch, hash },
-                                    getCurrentBranches(),
+                                    getCurrentBranches,
                                     executor,
                                     config,
+                                    inClickOrder,
                                 );
                             }
                         } catch (err) {

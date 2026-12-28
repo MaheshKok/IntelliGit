@@ -52,6 +52,11 @@ export interface OpenPushDialogOptions {
     readonly refresh: () => Promise<void>;
     /** Publishes the branch when the repository has no remote to push to. */
     readonly publish?: () => Promise<void>;
+    /**
+     * Takes a turn in the repository's branch-click queue for Rebase and Push, as the branch
+     * panel's own actions do (#548); runs it at once when omitted.
+     */
+    readonly inTurn?: (rebaseAndPush: () => Promise<void>) => Promise<void>;
 }
 
 /**
@@ -105,6 +110,7 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
         target: state.defaultTarget,
         force: options.force === true,
         refresh: options.refresh,
+        ...(options.inTurn ? { inTurn: options.inTurn } : {}),
     });
 }
 
@@ -174,6 +180,7 @@ interface PushDialogSession {
     readonly target: PushServerBranch;
     readonly force: boolean;
     readonly refresh: () => Promise<void>;
+    readonly inTurn?: (rebaseAndPush: () => Promise<void>) => Promise<void>;
 }
 
 /** The ways a push from the dialog ends. */
@@ -497,7 +504,7 @@ class PushDialogPanel {
                 target !== this.target;
             outcome = replaced
                 ? { kind: "moved" }
-                : await runDialogPush(gitOps, state, target, request.tags, lease);
+                : await runDialogPush(gitOps, state, target, request.tags, lease, session.inTurn);
         } finally {
             this.pushing = false;
             if (outcome === "cancelled" || outcome.kind !== "pushed") {
@@ -645,6 +652,7 @@ async function runDialogPush(
     target: PushServerBranch,
     tags: PushTagMode,
     lease: string | undefined,
+    inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome> {
     const { branch } = state;
     const push = (expectedOid: string): Promise<string> =>
@@ -686,11 +694,14 @@ async function runDialogPush(
                     await push(tip);
                 },
                 {
-                    // The question may have stood open while another branch was checked out.
-                    beforeRebase: async () =>
-                        (await gitOps.readCheckedOutBranch()) === branch
-                            ? undefined
-                            : targetChangedMessage(),
+                    ...(inTurn ? { inTurn } : {}),
+                    // The question may have stood open while another branch was checked out;
+                    // the check and the rebase share one lock turn (#548).
+                    rebase: async () => {
+                        if (!(await gitOps.pullRebaseCheckedOut(branch))) {
+                            throw new Error(targetChangedMessage());
+                        }
+                    },
                 },
             ))
         ) {
