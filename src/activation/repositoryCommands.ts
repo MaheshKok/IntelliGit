@@ -4,6 +4,7 @@ import { ChangelistStore } from "../changes/changelistStore";
 import { createBranchCommands, type BranchCommandEntry } from "../commands/branchCommands";
 import {
     BRANCH_COMMAND_FENCE_DECISIONS,
+    rejectWhenChangelistOperationUnfinished,
     rejectWhenOperationInProgress,
     TAG_ACTION_FENCE_DECISIONS,
 } from "../commands/operationFence";
@@ -897,9 +898,11 @@ function registerTagCommands(deps: RepositoryCommandsDeps): void {
             }
             const executor = deps.executor.deriveFor(root);
             const gitOps = deps.gitOps.deriveFor(root);
+            const changelists = ChangelistStore.forStorage(deps.context.workspaceState);
             if (
                 TAG_ACTION_FENCE_DECISIONS[request.action] &&
-                (await rejectWhenOperationInProgress(gitOps))
+                ((await rejectWhenOperationInProgress(gitOps)) ||
+                    (await rejectWhenChangelistOperationUnfinished(gitOps, changelists)))
             ) {
                 return;
             }
@@ -907,6 +910,7 @@ function registerTagCommands(deps: RepositoryCommandsDeps): void {
                 {
                     executor,
                     gitOps,
+                    changelists,
                     refresh: async () => {
                         if (deps.refreshRepository) await deps.refreshRepository(root);
                         else if (areSameRepositoryRoot(root, deps.getRepoRoot()))

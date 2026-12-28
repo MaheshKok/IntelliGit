@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../src/services/updateStrategy", () => ({
     readPullUpdateStrategy: vi.fn(async () => "rebase"),
@@ -194,6 +194,7 @@ import {
     findPayloadBranch,
     registerRepositoryCommands,
 } from "../../../src/activation/repositoryCommands";
+import { ChangelistStore } from "../../../src/changes/changelistStore";
 import {
     BRANCH_COMMAND_FENCE_DECISIONS,
     TAG_ACTION_FENCE_DECISIONS,
@@ -224,6 +225,7 @@ const makeGitOps = (): GitOps => {
             { name: "feature/publish", isCurrent: true, isRemote: false },
         ]),
         rollbackFiles: vi.fn(async () => undefined),
+        getGitDirectories: vi.fn(async () => ({ root: "/repo", gitDir: "/repo/.git" })),
         deriveFor: vi.fn((_root: string) => gitOps),
     } as unknown as GitOps;
     return gitOps;
@@ -1425,6 +1427,19 @@ describe("registerRepositoryCommands", () => {
         const UNFENCED_TAG_ACTIONS = TAG_ACTION_VALUES.filter(
             (action) => !TAG_ACTION_FENCE_DECISIONS[action],
         );
+        const changelists = { pending: false };
+
+        beforeEach(() => {
+            changelists.pending = false;
+            vi.spyOn(ChangelistStore, "forStorage").mockReturnValue({
+                connect: async () => undefined,
+                get: () => (changelists.pending ? { pendingTargetOperation: {} } : {}),
+            } as never);
+        });
+
+        afterEach(() => {
+            vi.mocked(ChangelistStore.forStorage).mockRestore();
+        });
 
         it("fences exactly the tag actions that move HEAD", () => {
             expect(FENCED_TAG_ACTIONS).toEqual([
@@ -1515,6 +1530,27 @@ describe("registerRepositoryCommands", () => {
                 "xx:A rebase is in progress — continue or abort it first.",
             );
         });
+
+        it.each(FENCED_TAG_ACTIONS)(
+            "refuses %s while an operation into a changelist is unfinished",
+            async (action) => {
+                const gitOps = makeGitOps();
+                gitOps.getActiveOperation = vi.fn(async () => "none");
+                changelists.pending = true;
+                registerRepositoryCommands(makeDeps(gitOps));
+
+                await mocks.commands.get("intelligit.tagAction")?.({
+                    action,
+                    tagName: "v1",
+                    repositoryRoot: "/repo",
+                });
+
+                expect(mocks.runTagAction).not.toHaveBeenCalled();
+                expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                    expect.stringContaining("xx:An Undo Commit, Cherry-pick, Revert or Unshelve"),
+                );
+            },
+        );
 
         it.each(UNFENCED_TAG_ACTIONS)(
             "keeps %s available while a rebase is active",

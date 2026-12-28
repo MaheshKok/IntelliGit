@@ -3,6 +3,7 @@
 // ref, so a branch or file with the same name is never taken instead.
 
 import * as vscode from "vscode";
+import type { ChangelistStore } from "../changes/changelistStore";
 import type { GitExecutor } from "../git/executor";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
@@ -12,7 +13,10 @@ import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
 import type { TagActionRequest } from "../webviews/protocol/tags";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
-import { rejectWhenOperationInProgress } from "./operationFence";
+import {
+    rejectWhenChangelistOperationUnfinished,
+    rejectWhenOperationInProgress,
+} from "./operationFence";
 import { currentBranchRefusal, rejectWhenCurrentBranchChanged } from "./seenCurrentBranch";
 
 /**
@@ -26,8 +30,14 @@ export interface TagCommandDeps {
     executor: Pick<GitExecutor, "run" | "runWithinMutationGate">;
     gitOps: Pick<
         GitOps,
-        "readTagRef" | "getRemoteNames" | "getConflictFilesDetailed" | "getActiveOperation"
+        | "readTagRef"
+        | "getRemoteNames"
+        | "getConflictFilesDetailed"
+        | "getActiveOperation"
+        | "getGitDirectories"
     >;
+    /** Changelists of the repository, whose unfinished operations Git keeps no marker for. */
+    changelists: Pick<ChangelistStore, "connect" | "get">;
     /** Refreshes the views of the repository the tag belongs to. */
     refresh: () => Promise<void>;
     openConflictSession: (labels: MergeLabels) => Promise<void>;
@@ -73,6 +83,17 @@ export async function runTagAction(deps: TagCommandDeps, request: TagActionReque
     }
 }
 
+/**
+ * Refuses while a Git operation or an operation into a changelist is unfinished. The dispatcher
+ * checks both before the question; this checks again after it.
+ */
+async function rejectWhenHeadBusy(deps: TagCommandDeps): Promise<boolean> {
+    return (
+        (await rejectWhenOperationInProgress(deps.gitOps)) ||
+        (await rejectWhenChangelistOperationUnfinished(deps.gitOps, deps.changelists))
+    );
+}
+
 /** Checks the tag out as a detached HEAD after the same question Checkout Revision asks. */
 async function checkoutTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     const checkoutLabel = vscode.l10n.t("Checkout");
@@ -83,7 +104,7 @@ async function checkoutTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> 
     );
     if (confirm !== checkoutLabel) return;
     // Again after the question: an operation may have begun while it was open.
-    if (await rejectWhenOperationInProgress(deps.gitOps)) return;
+    if (await rejectWhenHeadBusy(deps)) return;
     try {
         const refused = await deps.executor.runWithinMutationGate(async (run) => {
             const moved = await tagMovedRefusal(run, tag);
@@ -121,7 +142,7 @@ async function newBranchFromTag(deps: TagCommandDeps, tag: GitTagRef): Promise<v
         return;
     }
     // Again after the question: an operation may have begun while it was open.
-    if (await rejectWhenOperationInProgress(deps.gitOps)) return;
+    if (await rejectWhenHeadBusy(deps)) return;
     try {
         const refused = await deps.executor.runWithinMutationGate(async (run) => {
             const moved = await tagMovedRefusal(run, tag);
@@ -157,7 +178,7 @@ async function mergeTagIntoCurrent(
     await runMergeCommand(tag.name, deps.gitOps, {
         targetBranch: seen || undefined,
         // Again after the question: an operation may have begun while it was open.
-        beforeMerge: async () => !(await rejectWhenOperationInProgress(deps.gitOps)),
+        beforeMerge: async () => !(await rejectWhenHeadBusy(deps)),
         merge: () =>
             deps.executor.runWithinMutationGate(async (run) => {
                 const refused =

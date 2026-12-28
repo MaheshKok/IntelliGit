@@ -40,8 +40,10 @@ Every action names the tag by its full ref, `refs/tags/<name>`, so a branch or a
 file with the same name is never used instead. The host checks each request
 from the webview: a known action, a valid tag name, and a tag that still exists
 when the action runs. A tag that is moved while the Delete question is open is
-not deleted. Checkout and Merge are refused while a rebase or merge is in
-progress.
+not deleted, and Checkout, New Branch from and Merge refuse a tag moved while
+their question is open. Those three are refused while a rebase or merge is in
+progress or an Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is
+unfinished, checked again after their question.
 
 Compare with Current is not offered for tags yet: the comparison view takes
 branches only.

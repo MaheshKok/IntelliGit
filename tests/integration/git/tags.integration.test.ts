@@ -145,12 +145,18 @@ let second: string;
 let third: string;
 const diffs: string[] = [];
 const refreshes = { count: 0, fail: false };
+/** Whether an Undo Commit or similar into a changelist is left unfinished. */
+const changelists = { pending: false };
 
 function deps(): TagCommandDeps {
     const executor = new GitExecutor(mine, undefined, gitEnv);
     return {
         executor,
         gitOps,
+        changelists: {
+            connect: async () => undefined,
+            get: () => (changelists.pending ? { pendingTargetOperation: {} } : {}) as never,
+        },
         refresh: async () => {
             refreshes.count += 1;
             if (refreshes.fail) throw new Error("refresh failed");
@@ -202,6 +208,7 @@ beforeEach(() => {
     diffs.length = 0;
     refreshes.count = 0;
     refreshes.fail = false;
+    changelists.pending = false;
 });
 
 afterEach(() => {
@@ -394,6 +401,17 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(git(mine, "symbolic-ref", "--short", "HEAD")).toBe("main");
         expect(ui.errors).toEqual([
             "Tag v2.0 moved since you chose it. Refresh the repository and try again.",
+        ]);
+    });
+
+    it("does not merge a tag once an operation into a changelist was left unfinished during the question", async () => {
+        const head = git(mine, "rev-parse", "HEAD");
+        ui.answers = ["Merge"];
+        ui.whileAsking = () => void (changelists.pending = true);
+        await run("mergeTagIntoCurrent", "release/side", "main");
+        expect(git(mine, "rev-parse", "HEAD")).toBe(head);
+        expect(ui.errors).toEqual([
+            'An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command "Complete Uncommitted History Action".',
         ]);
     });
 
