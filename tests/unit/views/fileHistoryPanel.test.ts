@@ -512,7 +512,7 @@ describe("selection history window", () => {
         expect(signal?.aborted).toBe(true);
     });
 
-    it("shows the notices of the same lines selected again, and reads a non-UTF-8 range in its encoding", async () => {
+    it("shows the notices of the same lines selected again without reading the history again", async () => {
         mocks.lineHistory.mockResolvedValue({
             entries: [entry],
             hasMore: false,
@@ -520,20 +520,40 @@ describe("selection history window", () => {
             truncated: false,
         });
         const panel = await openLoaded(selectionOptions);
-        const reloads = mocks.lineHistory.mock.calls.length;
+        const reads = mocks.lineHistory.mock.calls.length;
         await FileHistoryPanel.open(selectionOptions);
-        expect(mocks.lineHistory).toHaveBeenCalledTimes(reloads);
+        await FileHistoryPanel.open({
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, notices: [] },
+        });
 
+        expect(mocks.panels).toHaveLength(1);
+        expect(mocks.lineHistory).toHaveBeenCalledTimes(reads);
+        expect(panel.messages.filter((m: any) => m.type === "historyState").at(-1)).toMatchObject({
+            state: { entries: [entry], scope: { kind: "selection", notices: [] } },
+        });
+    });
+
+    it("keeps a reselected range's notices when the reload for its encoding fails", async () => {
+        mocks.lineHistory.mockResolvedValueOnce({
+            entries: [entry],
+            hasMore: false,
+            patches: new Map(),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        mocks.lineHistory.mockRejectedValueOnce(new Error("fatal: gone"));
         await FileHistoryPanel.open({
             ...selectionOptions,
             selection: { ...selectionOptions.selection, notices: [], encoding: "windows1252" },
         });
-        expect(mocks.panels).toHaveLength(1);
+
+        const [, request] = mocks.lineHistory.mock.calls.at(-1) as [unknown, { decode?: unknown }];
+        expect(request.decode).toEqual(expect.any(Function));
+        expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
         expect(panel.messages.filter((m: any) => m.type === "historyState").at(-1)).toMatchObject({
             state: { scope: { kind: "selection", notices: [] } },
         });
-        const [, request] = mocks.lineHistory.mock.calls.at(-1) as [unknown, { decode?: unknown }];
-        expect(request.decode).toEqual(expect.any(Function));
     });
 
     it("keeps one window per selected range of a commit", async () => {

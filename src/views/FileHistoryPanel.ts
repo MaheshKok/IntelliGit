@@ -150,6 +150,8 @@ export class FileHistoryPanel {
     private snapshotRef = "HEAD";
     private limit = HISTORY_PAGE_SIZE;
     private shownLimit = HISTORY_PAGE_SIZE;
+    /** The history the webview shows, so a reselected range can update its notices alone. */
+    private shownState: FileHistoryState | undefined;
     private generation = 0;
     private previewGeneration = 0;
     private closed = false;
@@ -225,18 +227,24 @@ export class FileHistoryPanel {
 
     /**
      * The same lines of a commit selected again can come with other local changes, so the notices
-     * (and the encoding) of the newer selection replace the shown ones.
+     * of the newer selection replace the shown ones at once, whatever becomes of a reload. Only
+     * another encoding reads the history again, since its patches decode differently.
      */
     private async updateSelection(selection: SelectionHistoryRange): Promise<void> {
         if (this.options.kind !== "selection") return;
         const shown = this.options.selection;
-        if (
-            shown.encoding === selection.encoding &&
-            JSON.stringify(shown.notices) === JSON.stringify(selection.notices)
-        )
-            return;
+        const reload = shown.encoding !== selection.encoding;
+        if (!reload && JSON.stringify(shown.notices) === JSON.stringify(selection.notices)) return;
         this.options = { ...this.options, selection };
-        await this.refresh();
+        if (this.shownState) {
+            const { startLine, endLine, notices } = selection;
+            this.shownState = {
+                ...this.shownState,
+                scope: { kind: "selection", startLine, endLine, notices },
+            };
+            await this.post({ type: "historyState", state: this.shownState });
+        }
+        if (reload) await this.refresh();
     }
 
     /** Validates webview commands against host-owned history before executing them. */
@@ -370,10 +378,13 @@ export class FileHistoryPanel {
                 hasMore: result.hasMore,
                 labels: historyLabels(options),
             };
-            if (options.kind === "selection") {
-                const { startLine, endLine, notices } = options.selection;
+            // The current options: a reselected range may have replaced the notices meanwhile.
+            const current = this.options;
+            if (current.kind === "selection") {
+                const { startLine, endLine, notices } = current.selection;
                 state.scope = { kind: "selection", startLine, endLine, notices };
-            } else if (options.kind === "folder") state.scope = { kind: "folder" };
+            } else if (current.kind === "folder") state.scope = { kind: "folder" };
+            this.shownState = state;
             await this.post({ type: "historyState", state });
             if (result.truncated) {
                 await this.post({
