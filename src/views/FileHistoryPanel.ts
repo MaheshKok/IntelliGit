@@ -110,7 +110,7 @@ function rangeLabel(revision: string | undefined, file: string, range: LineRange
 }
 
 /** Window identity: one window per file, per selected range of a commit, and per folder. */
-function historyKey(options: FileHistoryPanelOptions): string {
+export function historyKey(options: FileHistoryPanelOptions): string {
     if (options.kind === "folder")
         return JSON.stringify([options.repoRoot, options.folderPath, "folder"]);
     if (options.kind === "selection") {
@@ -298,6 +298,9 @@ export class FileHistoryPanel {
                 this.limit += HISTORY_PAGE_SIZE;
                 await this.refresh(false);
             } else if (message.type === "historyCancel") {
+                // Back to what is shown at once, so a reload before the read settles reads that.
+                this.ref = this.shownRef;
+                this.limit = this.shownLimit;
                 this.loadController?.abort();
             } else if (isHistorySelection(message)) {
                 await this.select(message);
@@ -369,9 +372,12 @@ export class FileHistoryPanel {
                     cancellable: true,
                 });
             }
+            // Each Git call starts only while this read is still wanted.
+            if (this.replaced(generation)) return;
             const snapshot = await this.snapshotOf(options, ref, reused);
-            if (generation !== this.generation || this.closed) return;
+            if (this.replaced(generation)) return;
             const result = await this.loadPage(options, snapshot, limit, controller.signal);
+            if (this.replaced(generation)) return;
             // Selection history has no branch picker, so it skips the branch listing.
             const branches =
                 options.kind === "selection"
@@ -387,7 +393,7 @@ export class FileHistoryPanel {
                           .trim()
                           .split("\n")
                           .filter(Boolean);
-            if (generation !== this.generation || this.closed) return;
+            if (this.replaced(generation)) return;
             // A Cancel during the reads that take no signal still wins over their page.
             controller.signal.throwIfAborted();
             this.snapshotRef = snapshot;
@@ -436,6 +442,11 @@ export class FileHistoryPanel {
         }
         // Decided and no longer running, so a reopen meanwhile sees what is shown.
         if (reply) await this.post(reply);
+    }
+
+    /** Whether a newer read or closing the window replaced the read of `generation`. */
+    private replaced(generation: number): boolean {
+        return generation !== this.generation || this.closed;
     }
 
     /** The commit a page is read from: a selection's own, a reused one, or the one `ref` names now. */
@@ -588,6 +599,8 @@ export class FileHistoryPanel {
                 parent = await vscode.window.showQuickPick(newer.parents, {
                     title: vscode.l10n.t("Choose merge parent"),
                 });
+                // A reloaded document reuses request ids, so a stale answer must not reach it.
+                if (generation !== this.previewGeneration || this.closed) return;
                 if (!parent) {
                     await this.post({
                         type: "historyDiff",
@@ -751,6 +764,8 @@ export class FileHistoryPanel {
                 base = await vscode.window.showQuickPick(newer.parents, {
                     title: vscode.l10n.t("Choose merge parent"),
                 });
+                // A reloaded document reuses request ids, so a stale answer must not reach it.
+                if (signal.aborted) return undefined;
                 if (!base) {
                     await this.post({
                         type: "historyDiff",

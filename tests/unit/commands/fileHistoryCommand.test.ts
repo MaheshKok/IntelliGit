@@ -39,7 +39,11 @@ vi.mock("../../../src/git/executor", () => ({
         run = mocks.run;
     },
 }));
-vi.mock("../../../src/views/FileHistoryPanel", () => ({ FileHistoryPanel: { open: mocks.open } }));
+// The real window key, so commands are matched to windows as the panel matches them.
+vi.mock("../../../src/views/FileHistoryPanel", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../../src/views/FileHistoryPanel")>()),
+    FileHistoryPanel: { open: mocks.open },
+}));
 vi.mock("../../../src/git/lineHistory", () => ({ resolveCommittedLineRange: mocks.committed }));
 import {
     showFileHistory,
@@ -260,6 +264,88 @@ describe("selection history command", () => {
             }),
         );
     });
+
+    it.each([
+        { second: "the same lines", line: 0, file: "file.ts", oneWindow: false, opens: 1 },
+        {
+            second: "other lines that map to the same window",
+            line: 1,
+            file: "file.ts",
+            oneWindow: true,
+            opens: 1,
+        },
+        { second: "other lines", line: 1, file: "file.ts", oneWindow: false, opens: 2 },
+        {
+            second: "the same lines of another file",
+            line: 0,
+            file: "b.ts",
+            oneWindow: false,
+            opens: 2,
+        },
+    ])(
+        "keeps the newer command when it finishes before an older one on $second",
+        async ({ line, file, oneWindow, opens }) => {
+            mocks.run.mockResolvedValue("/repo\n");
+            mocks.committed.mockImplementation(
+                async (
+                    _executor: unknown,
+                    _path: string,
+                    range: { startLine: number },
+                    _s,
+                    request,
+                ) => {
+                    const startLine = oneWindow ? 1 : range.startLine;
+                    return {
+                        status: "found",
+                        ref: commit,
+                        range: { startLine, endLine: startLine },
+                        moved: false,
+                        encoding: (request as { encoding: string }).encoding,
+                    };
+                },
+            );
+            // The older command, on a dirty Windows-1252 document, is held at its first await.
+            let release!: () => void;
+            mocks.realpath.mockImplementationOnce(
+                (value: string) => new Promise((resolve) => (release = () => resolve(value))),
+            );
+            mocks.readFile.mockResolvedValueOnce(Buffer.from("cafe\nx\n"));
+            mocks.active = {
+                uri: fileUri,
+                isDirty: true,
+                encoding: "windows1252",
+                getText: () => "cafe\nx\n",
+            };
+            mocks.selection = {
+                start: { line: 0, character: 0 },
+                end: { line: 0, character: 0 },
+                isEmpty: true,
+            };
+            const older = showSelectionHistory({} as never, fileUri as never);
+            await vi.waitFor(() => expect(release).toBeDefined());
+            editor("caf\u00e9\nx\n", [line, 0]);
+            const uri = {
+                scheme: "file",
+                fsPath: `/repo/src/${file}`,
+                toString: () => `file:///repo/src/${file}`,
+            };
+            mocks.active = { ...mocks.active, uri };
+            await showSelectionHistory({} as never, uri as never);
+            release();
+            await older;
+            expect(
+                mocks.open,
+                "the older command opens nothing over the newer",
+            ).toHaveBeenCalledTimes(opens);
+            const newerLine = oneWindow ? 1 : line + 1;
+            expect(mocks.open.mock.calls[0][0]).toMatchObject({
+                filePath: `src/${file}`,
+                selection: { ref: commit, startLine: newerLine, endLine: newerLine, notices: [] },
+            });
+            expect(mocks.open.mock.calls[0][0].selection.encoding).toBeUndefined();
+            expect(mocks.error).not.toHaveBeenCalled();
+        },
+    );
 
     it("rejects a resource that is not the active editor's document", async () => {
         editor("a\n", [0, 0]);

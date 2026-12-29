@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
     folderChanges: vi.fn(),
     load: vi.fn(),
     openDocument: vi.fn(),
+    quickPick: vi.fn(),
+    // Each branch names its own commit, so a page shows which branch it was read from.
+    git: vi.fn(async (args: string[]) =>
+        args.at(-1)?.startsWith("topic") ? "d".repeat(40) : "a".repeat(40),
+    ),
 }));
 vi.mock("vscode", () => ({
     ViewColumn: { Active: -1 },
@@ -61,16 +66,14 @@ vi.mock("vscode", () => ({
             };
         },
         showWarningMessage: mocks.warning,
+        showQuickPick: mocks.quickPick,
     },
 }));
 vi.mock("../../../src/views/webviewHtml", () => ({ buildWebviewShellHtml: mocks.html }));
 vi.mock("../../../src/e2e/webviewCapture", () => ({ captureWebview: (p: unknown) => p }));
 vi.mock("../../../src/git/executor", () => ({
     GitExecutor: class {
-        // Each branch names its own commit, so a page shows which branch it was read from.
-        run = vi.fn(async (args: string[]) =>
-            args.at(-1)?.startsWith("topic") ? "d".repeat(40) : "a".repeat(40),
-        );
+        run = mocks.git;
     },
 }));
 vi.mock("../../../src/git/fileHistory", async (importOriginal) => ({
@@ -255,6 +258,69 @@ describe("standalone file history", () => {
             "new.txt",
             expect.objectContaining({ limit: 200 }),
         );
+    });
+
+    it.each(["before", "after"])(
+        "goes back to the shown branch when the document reloads %s a cancelled branch change settles",
+        async (when) => {
+            mocks.history.mockResolvedValue({ entries: [entry], hasMore: true });
+            const panel = await openLoaded(options);
+            let finish!: () => void;
+            mocks.history.mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = () => resolve({ entries: [entry], hasMore: false });
+                    }),
+            );
+            const change = panel.receive({ type: "historyRefresh", ref: "topic" });
+            await vi.waitFor(() => expect(finish).toBeDefined());
+            await panel.receive({ type: "historyCancel" });
+            if (when === "after") {
+                finish();
+                await change;
+            }
+            await panel.receive({ type: "historyReady" });
+            if (when === "before") {
+                finish();
+                await change;
+            }
+            expect(
+                mocks.history,
+                "the reloaded document reads the shown branch",
+            ).toHaveBeenLastCalledWith(
+                expect.anything(),
+                "new.txt",
+                expect.objectContaining({ ref: "a".repeat(40), limit: 100 }),
+            );
+            expect(
+                panel.messages.filter((m: any) => m.type === "historyState").at(-1),
+            ).toMatchObject({ state: { ref: "HEAD" } });
+        },
+    );
+
+    it("previews only the newest document's request after a merge parent question outlives a reload", async () => {
+        const merge = { ...entry, hash: "e".repeat(40), parents: ["b".repeat(40), "f".repeat(40)] };
+        mocks.history.mockResolvedValue({ entries: [merge, entry], hasMore: false });
+        mocks.load.mockResolvedValue(loaded);
+        let dismiss!: () => void;
+        mocks.quickPick.mockImplementationOnce(
+            () => new Promise((resolve) => (dismiss = () => resolve(undefined))),
+        );
+        const panel = await openLoaded(options);
+        const asked = panel.receive({ type: "historySelect", hashes: [merge.hash], requestId: 1 });
+        await vi.waitFor(() => expect(dismiss).toBeDefined());
+        // The reloaded document numbers its requests from the start again.
+        await panel.receive({ type: "historyReady" });
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
+        const shownAt = panel.messages.length;
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyDiff",
+            requestId: 1,
+            data: {},
+        });
+        dismiss();
+        await asked;
+        expect(panel.messages.slice(shownAt), "the old question posts nothing").toEqual([]);
     });
 
     it("reads more of a branch being picked from that branch's own commit", async () => {
@@ -820,6 +886,69 @@ describe("selection history window", () => {
 });
 
 describe("folder history window", () => {
+    it("previews only the newest document's comparison after a merge parent question outlives a reload", async () => {
+        const merge = {
+            ...folderEntry,
+            hash: "e".repeat(40),
+            parents: ["b".repeat(40), "f".repeat(40)],
+        };
+        mocks.folderHistory.mockResolvedValue({ entries: [merge, folderEntry], hasMore: false });
+        mocks.folderChanges.mockResolvedValue({
+            files: [{ path: "src/a.ts", status: "modified" }],
+            truncated: false,
+        });
+        mocks.load.mockResolvedValue(loaded);
+        let dismiss!: () => void;
+        mocks.quickPick.mockImplementationOnce(
+            () => new Promise((resolve) => (dismiss = () => resolve(undefined))),
+        );
+        const panel = await openLoaded(folderOptions);
+        const asked = panel.receive({ type: "historySelect", hashes: [merge.hash], requestId: 1 });
+        await vi.waitFor(() => expect(dismiss).toBeDefined());
+        await panel.receive({ type: "historyReady" });
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
+        const shownAt = panel.messages.length;
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyDiff",
+            requestId: 1,
+            data: {},
+        });
+        dismiss();
+        await asked;
+        expect(panel.messages.slice(shownAt), "the old question posts nothing").toEqual([]);
+    });
+
+    it.each(["its Searching post is held", "its page is being read"])(
+        "starts no Git call once the window closes while %s",
+        async (point) => {
+            mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+            const panel = (await openLoaded(folderOptions)) as (typeof mocks.panels)[number] & {
+                gate: (v: any) => Promise<void>;
+            };
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => (release = resolve));
+            if (point === "its Searching post is held")
+                panel.gate = (v: any) => (v.type === "historyLoading" ? held : Promise.resolve());
+            else
+                mocks.folderHistory.mockImplementationOnce(async () => {
+                    await held;
+                    return { entries: [folderEntry], hasMore: false };
+                });
+            const before = mocks.git.mock.calls.length;
+            const reading = panel.receive({ type: "historyRefresh" });
+            if (point === "its Searching post is held")
+                await vi.waitFor(() =>
+                    expect(panel.messages.at(-1)).toMatchObject({ type: "historyLoading" }),
+                );
+            else await vi.waitFor(() => expect(mocks.folderHistory).toHaveBeenCalledTimes(2));
+            const started = mocks.git.mock.calls.slice(before);
+            panel.close();
+            release();
+            await reading;
+            expect(mocks.git.mock.calls.slice(before), "no Git call after close").toEqual(started);
+        },
+    );
+
     it("lists commits, then a commit's files under the folder, and previews only listed files", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
         mocks.folderChanges.mockResolvedValue({
@@ -1299,6 +1428,21 @@ describe("selection reads interleaved with reopens, reloads and held posts", () 
         await drain(reads, posts);
         await Promise.all([reading, back]);
         expect(reads).toHaveLength(2);
+    });
+
+    it("reads the page size on screen when a reopen in another encoding follows a cancelled Load More", async () => {
+        const { panel, reads, posts } = await openWindow();
+        const more = panel.receive({ type: "historyMore" });
+        await vi.waitFor(() => expect(reads).toHaveLength(2));
+        await panel.receive({ type: "historyCancel" });
+        const reopen = FileHistoryPanel.open(selected({ encoding: "windows1252" }));
+        await vi.waitFor(() => expect(reads).toHaveLength(3));
+        const [first, , last] = mocks.lineHistory.mock.calls.map(
+            ([, request]) => (request as { limit: number }).limit,
+        );
+        expect(last, "the reopen reads as many rows as are shown").toBe(first);
+        await drain(reads, posts);
+        await Promise.all([more, reopen]);
     });
 
     it.each(["cancel", "failure"])(

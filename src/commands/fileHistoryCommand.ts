@@ -4,7 +4,11 @@ import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { resolveCommittedLineRange } from "../git/lineHistory";
 import { diffLineHunks, mapLineRangeToOlder, splitTextLines } from "../git/lineRangeMapping";
-import { FileHistoryPanel } from "../views/FileHistoryPanel";
+import {
+    FileHistoryPanel,
+    historyKey,
+    type FileHistoryPanelOptions,
+} from "../views/FileHistoryPanel";
 import { getErrorMessage } from "../utils/errors";
 
 /**
@@ -78,6 +82,21 @@ export async function showFileHistory(extensionUri: vscode.Uri, uri?: vscode.Uri
 }
 
 /**
+ * The newest selection command that opened each history window. Keeps one small entry per window
+ * opened in the session.
+ */
+const openedBy = new Map<string, number>();
+let selectionCommands = 0;
+
+/** Records `command` as the newest to open `options`' window; false when a newer one did. */
+function claimWindow(options: FileHistoryPanelOptions, command: number): boolean {
+    const key = historyKey(options);
+    if ((openedBy.get(key) ?? 0) > command) return false;
+    openedBy.set(key, command);
+    return true;
+}
+
+/**
  * Opens the history of the selected lines, or of the caret's line without a selection.
  *
  * The selection, text and dirty state are captured before any await. Git only sees the saved
@@ -124,6 +143,8 @@ export async function showSelectionHistory(
             "The selected lines are not committed yet, so they have no history.",
         );
         if (startLine < 1) throw new Error(notCommitted);
+        // Numbered before the first await, so commands keep the order they were given in.
+        const command = ++selectionCommands;
         const located = await locateFile(fsPath);
         if (!located) {
             throw new Error(vscode.l10n.t("The selected file is outside its Git repository."));
@@ -190,7 +211,7 @@ export async function showSelectionHistory(
                 ),
             );
         }
-        await FileHistoryPanel.open({
+        const options: FileHistoryPanelOptions = {
             kind: "selection",
             extensionUri,
             repoRoot: located.repoRoot,
@@ -204,7 +225,11 @@ export async function showSelectionHistory(
                     ? {}
                     : { encoding: committed.encoding }),
             },
-        });
+        };
+        // Other lines can map to the same window, so an older command whose Git work ended last
+        // gives way to a newer one that already opened it.
+        if (!claimWindow(options, command)) return;
+        await FileHistoryPanel.open(options);
     } catch (error) {
         await showHistoryError(error);
     }
