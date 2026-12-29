@@ -136,6 +136,7 @@ describe("readRevisionFileStats", () => {
                 "--",
                 "mode-only.sh",
             ],
+            ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", B, "--", "new.ts"],
             [
                 "diff",
                 "--no-ext-diff",

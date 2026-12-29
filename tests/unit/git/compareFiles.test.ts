@@ -144,7 +144,8 @@ describe("compare file reads", () => {
         ];
         const stats = await readCompareFileStats(git, BASE, TIP, entries, controller.signal);
         expect(mostInFlight, "most Git runs at once").toBe(1);
-        expect(git.runBinary).toHaveBeenCalledTimes(4);
+        // The plain files, the renames' tree entries, then one count per rename.
+        expect(git.runBinary).toHaveBeenCalledTimes(5);
         expect(Object.fromEntries(stats)).toEqual({
             "plain.txt": { additions: 1, deletions: 1 },
             "a.txt": { additions: 2, deletions: 0 },

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
 - A renamed file's diff in a commit now shows its old content on the left.
+- Compare with Current's Files tab no longer loses its line counts when a submodule was renamed.
 
 ## [0.46.0] - 2026-12-29
 

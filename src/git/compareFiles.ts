@@ -154,8 +154,36 @@ export async function readCompareFileStats(
           ])
         : new Map<string, CompareFileStat>();
     const renamed = new Map<string, CompareFileStat>();
-    for (const entry of entries) {
-        if (entry.oldPath === undefined) continue;
+    const renamedEntries = entries.filter((entry) => entry.oldPath !== undefined);
+    // A submodule has no file content to diff (Git refuses the blob read), so it counts 0/0. Git
+    // pairs a rename only between two entries of one kind, so the listed side alone tells.
+    const submodules = new Set<string>();
+    if (renamedEntries.length) {
+        signal?.throwIfAborted();
+        const listed = await executor.runBinary(
+            [
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                "--full-tree",
+                tip,
+                "--",
+                ...renamedEntries.map((entry) => entry.path),
+            ],
+            { signal, maxOutputBytes: COMPARE_FILE_STATS_MAX_BYTES },
+        );
+        if (listed.truncated) throw new Error("Git tree entries exceeded their output budget.");
+        for (const record of listed.stdout.toString("utf8").split("\0")) {
+            const tab = record.indexOf("\t");
+            if (tab > 0 && record.startsWith("160000 commit "))
+                submodules.add(record.slice(tab + 1));
+        }
+    }
+    for (const entry of renamedEntries) {
+        if (submodules.has(entry.path)) {
+            renamed.set(entry.path, { additions: 0, deletions: 0 });
+            continue;
+        }
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
         const counts = await numstat([
             "diff",

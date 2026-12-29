@@ -167,6 +167,39 @@ describe("compare files with real Git", () => {
         expect(stats.get("foo")).toEqual({ additions: 2, deletions: 1 });
     });
 
+    it("counts a renamed submodule as 0/0 without losing the other renames' counts", async () => {
+        const shared = Array.from({ length: 20 }, (_, index) => `shared ${index}`).join("\n");
+        // A submodule is only a gitlink entry here; its commit is not in this repository.
+        const gitlink = "1".repeat(40);
+        await git.run(["checkout", "-q", "-b", "submodule-rename", tips.base]);
+        await write({ "reg-old": `${shared}\n` });
+        await git.run(["add", "reg-old"]);
+        await git.run(["update-index", "--add", "--cacheinfo", `160000,${gitlink},sub`]);
+        await git.run(["commit", "-qm", "a submodule and a file"]);
+        const before = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["rm", "-q", "--cached", "sub"]);
+        await git.run(["update-index", "--add", "--cacheinfo", `160000,${gitlink},sub2`]);
+        await git.run(["mv", "reg-old", "reg-new"]);
+        await write({ "reg-new": `${shared}\nadded\n` });
+        await git.run(["add", "reg-new"]);
+        await git.run(["commit", "-qm", "rename both"]);
+        const after = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["checkout", "-q", "main"]);
+
+        const list = await readCompareFiles(git, before, after);
+        expect(
+            list.files.map(({ path: file, oldPath, status }) => [file, oldPath, status]),
+        ).toEqual([
+            ["reg-new", "reg-old", "R"],
+            ["sub2", "sub", "R"],
+        ]);
+        const stats = await readCompareFileStats(git, before, after, list.files);
+        expect(Object.fromEntries(stats)).toEqual({
+            "reg-new": { additions: 1, deletions: 0 },
+            sub2: { additions: 0, deletions: 0 },
+        });
+    });
+
     it("cuts a list off at its file limit and at its output budget, never mid-record", async () => {
         const limited = await readCompareFiles(git, tips.base, tips.feature, { limit: 2 });
         expect(limited.files.map((file) => file.path)).toEqual(["a.txt", "added.txt"]);

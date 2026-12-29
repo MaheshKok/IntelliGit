@@ -399,6 +399,8 @@ export async function activateRepositoryMode(
     let currentBranches: Branch[] = [];
     let currentWorktrees: GitWorktree[] = [];
     let undockedCommitDetailRequestSeq = 0;
+    // Stops the Git reads of a detail that a newer selection or repository in the tab replaced.
+    let undockedDetailReads = new AbortController();
     let repoRootUri = vscode.Uri.file(repoRoot);
     let undocked: UndockedViewProvider | undefined;
     let undockedSelectedRepositoryRoot =
@@ -424,7 +426,10 @@ export async function activateRepositoryMode(
      * state or, with a shared Git runner, another repository.
      */
     const setUndockedRepositoryRoot = (root: string): void => {
-        if (root !== undockedSelectedRepositoryRoot) undockedCommitDetailRequestSeq++;
+        if (root !== undockedSelectedRepositoryRoot) {
+            undockedCommitDetailRequestSeq++;
+            undockedDetailReads.abort();
+        }
         undockedSelectedRepositoryRoot = root;
         undockedStoredRead = ++listReadSeq;
         undockedListsLoaded = false;
@@ -1139,8 +1144,6 @@ export async function activateRepositoryMode(
         setUndockedRepositoryRoot(initialUndockedRepository.root);
         const undockedExecutor = new GitExecutor(initialUndockedRepository.root, mutationGate);
         const undockedGitOps = new GitOps(undockedExecutor);
-        // Stops the Git reads of a detail that a newer selection in the tab replaced.
-        let undockedDetailReads = new AbortController();
         /** Reads one detail for the tab's repository; a stale reply is dropped. */
         const loadUndockedCommitDetail = async (
             read: (
