@@ -94,8 +94,10 @@ export interface PushToTargetRequest extends PushServerBranch {
     readonly branch: string;
     /** The branch tip the user reviewed; the push is refused once the branch points elsewhere. */
     readonly expectedOid: string;
-    /** Makes the server branch the local branch's upstream (`--set-upstream`). */
+    /** Makes the server branch the local branch's upstream, once the push landed there. */
     readonly setUpstream: boolean;
+    /** The server branch's remote-tracking ref, which shows whether the push landed there. */
+    readonly trackingRef?: string;
     readonly tags: PushTagMode;
     /**
      * Overwrites the server branch, but only while it is still at `expectedOid`: the
@@ -141,7 +143,8 @@ export async function pullRebaseCheckedOut(
     return executor.runWithinMutationGate(async (run) => {
         if ((await run(["branch", "--show-current"])).trim() !== branch) return false;
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
-        await run(["pull", "--rebase", target.remote, target.remoteBranch]);
+        // The full ref: a branch may be named like `refs/heads/other` itself.
+        await run(["pull", "--rebase", target.remote, `${HEADS}${target.remoteBranch}`]);
         return true;
     });
 }
@@ -401,6 +404,9 @@ export async function pushToTarget(
     assertValidBranchName(request.remoteBranch, "remote branch name");
     assertFullObjectId(request.expectedOid);
     if (request.forceWithLease) assertFullObjectId(request.forceWithLease.expectedOid);
+    if (request.trackingRef !== undefined && !/^refs\/[^\s\0]+$/.test(request.trackingRef)) {
+        throw new Error("Invalid remote-tracking ref for a push.");
+    }
     const args = buildPushArguments(request);
     return executor.runWithinMutationGate(async (run) => {
         const tip = await run(
@@ -408,9 +414,18 @@ export async function pushToTarget(
             { expectedExitCodes: [0, 1] },
         );
         if (tip.trim() !== request.expectedOid) throw new PushBranchMovedError(request.branch);
-        const output = await run(args);
+        // Whether the server branch now has the reviewed commit. A push can fail for a rejected
+        // tag after the branch landed, or succeed without it under push.recurseSubmodules=only.
+        const landed = async (pushed: boolean): Promise<boolean> => {
+            if (!request.trackingRef) return pushed;
+            const tracked = await run(
+                ["rev-parse", "--verify", "--quiet", `${request.trackingRef}^{commit}`],
+                { expectedExitCodes: [0, 1] },
+            );
+            return tracked.trim() === request.expectedOid;
+        };
         // What `--set-upstream` would configure; an object ID source does not set it.
-        if (request.setUpstream) {
+        const setUpstream = async (): Promise<void> => {
             try {
                 await run(["config", `branch.${request.branch}.remote`, request.remote]);
                 await run([
@@ -421,7 +436,15 @@ export async function pushToTarget(
             } catch (error) {
                 throw new PushUpstreamNotSetError(request.branch, error);
             }
+        };
+        let output: string;
+        try {
+            output = await run(args);
+        } catch (error) {
+            if (request.setUpstream && (await landed(false))) await setUpstream();
+            throw error;
         }
+        if (request.setUpstream && (await landed(true))) await setUpstream();
         return output;
     });
 }

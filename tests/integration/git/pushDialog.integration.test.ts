@@ -250,6 +250,28 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "--abbrev-ref", "feature@{upstream}")).toBe("origin/feature");
     });
 
+    it("sets a new branch's upstream when the branch landed but a tag was rejected", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        const tip = commit(mine, "feature.txt", "feature work");
+        git(mine, "tag", "v1", tip);
+        git(mine, "push", "-q", "origin", `${git(mine, "rev-parse", "main")}:refs/tags/v1`);
+        const state = await gitOps.readPushBranchState("feature");
+        const target = await gitOps.readPushTarget(state!.mapping, state!.defaultTarget!);
+        await expect(
+            gitOps.pushToTarget({
+                branch: "feature",
+                expectedOid: tip,
+                remote: "origin",
+                remoteBranch: "feature",
+                setUpstream: true,
+                tags: "all",
+                ...(target.trackingRef ? { trackingRef: target.trackingRef } : {}),
+            }),
+        ).rejects.toThrow();
+        expect(onServer("refs/heads/feature")).toBe(tip);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "feature@{upstream}")).toBe("origin/feature");
+    });
+
     it("defaults to a push remote configured apart from the upstream, as git push does", async () => {
         git(base, "init", "-q", "--bare", "-b", "main", "fork.git");
         git(mine, "remote", "add", "fork", path.join(base, "fork.git"));

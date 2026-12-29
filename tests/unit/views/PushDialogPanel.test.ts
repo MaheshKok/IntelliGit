@@ -326,6 +326,7 @@ describe("Push dialog host boundary", () => {
             remote: "origin",
             remoteBranch: "main",
             setUpstream: false,
+            trackingRef: "refs/remotes/origin/main",
             tags: "follow",
         });
         expect(panel.disposed).toBe(true);
@@ -427,6 +428,50 @@ describe("Push dialog host boundary", () => {
         expect(panel.disposed).toBe(true);
     });
 
+    it("reloads the review, with no second failure, when the checkout changed before Rebase and Push", async () => {
+        const f = fixture();
+        f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
+        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
+        mocks.rebaseOffer.mockImplementationOnce(
+            async (
+                _error: unknown,
+                _gitOps: unknown,
+                _retry: unknown,
+                options: { rebase: () => Promise<void> },
+            ) => {
+                try {
+                    await options.rebase();
+                    return true;
+                } catch {
+                    return false;
+                }
+            },
+        );
+        const panel = await openReady(f);
+        const reads = f.gitOps.readPushBranchState.mock.calls.length;
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        expect(mocks.error).not.toHaveBeenCalled();
+        expect(panel.disposed).toBe(false);
+        expect(f.gitOps.readPushBranchState.mock.calls.length).toBeGreaterThan(reads);
+    });
+
+    it("keeps the latest Push of a repository when an earlier one's root read ends last", async () => {
+        const f = fixture();
+        let finishRoot!: (root: string) => void;
+        f.gitOps.getRepositoryRoot.mockImplementationOnce(
+            () => new Promise<string>((resolve) => (finishRoot = resolve)),
+        );
+        const older = openPushDialog({ gitOps: f.ops, branch: "main", refresh: f.refresh });
+        f.gitOps.readPushBranchState.mockResolvedValueOnce(branchState({ branch: "feature" }));
+        await openPushDialog({ gitOps: f.ops, branch: "feature", refresh: f.refresh });
+        finishRoot("/repo-a");
+        await older;
+
+        expect(mocks.panels).toHaveLength(1);
+        await mocks.panels[0]!.receive({ type: "ready" });
+        expect(states(mocks.panels[0]!).at(-1)?.branch).toBe("feature");
+    });
+
     it("shows nothing for an opening a later Push of the repository overtook", async () => {
         const f = fixture();
         let finishMain!: (state: PushBranchState) => void;
@@ -478,7 +523,7 @@ describe("Push dialog host boundary", () => {
             expect.objectContaining({ remote: "origin", remoteBranch: "main" }),
         );
         f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
-        await expect(options.rebase()).rejects.toThrow(/changed since the dialog read/);
+        await expect(options.rebase()).rejects.toThrow("Branch main moved");
     });
 
     it("names the commits a force push removes in its question", async () => {

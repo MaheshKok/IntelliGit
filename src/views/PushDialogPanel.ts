@@ -62,6 +62,7 @@ export interface OpenPushDialogOptions {
 
 /** The latest Push dialog opening per repository root; an older one shows nothing. */
 const pushDialogOpenings = new Map<string, number>();
+let pushDialogOpeningSequence = 0;
 
 /**
  * Opens the Push dialog for a local branch, or explains why there is nothing to review: a
@@ -73,9 +74,11 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
     if (!extensionUri) throw new Error("Push dialog extension URI has not been initialized.");
     // Bound to the repository the push was asked for: every read and the push stay there, even
     // when the caller's Git operations follow a repository switch while the dialog is open.
+    // Taken before the first read: a later Push for this repository wins over this one, whichever
+    // read finishes first.
+    const opening = ++pushDialogOpeningSequence;
     const repoRoot = (await options.gitOps.getRepositoryRoot()).trim();
-    // A later Push for this repository wins over this one if its reads finish first.
-    const opening = (pushDialogOpenings.get(repoRoot) ?? 0) + 1;
+    if (opening < (pushDialogOpenings.get(repoRoot) ?? 0)) return;
     pushDialogOpenings.set(repoRoot, opening);
     const superseded = (): boolean => pushDialogOpenings.get(repoRoot) !== opening;
     const gitOps = options.gitOps.deriveFor(repoRoot);
@@ -662,7 +665,7 @@ async function confirmForcePush(
 async function runDialogPush(
     gitOps: GitOps,
     state: PushBranchState,
-    target: PushServerBranch,
+    target: PushTargetState,
     tags: PushTagMode,
     lease: string | undefined,
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
@@ -675,6 +678,7 @@ async function runDialogPush(
             remote: target.remote,
             remoteBranch: target.remoteBranch,
             setUpstream: state.upstream === undefined,
+            ...(target.trackingRef ? { trackingRef: target.trackingRef } : {}),
             tags,
             ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
         });
@@ -704,31 +708,53 @@ async function runDialogPush(
             vscode.window.showErrorMessage(message);
             return { kind: "failed", message };
         }
+        // The helper reports a failed rebase or retry itself; the dialog only needs to know it.
+        let rebaseFailure: unknown;
+        const recorded = async (work: () => Promise<void>): Promise<void> => {
+            try {
+                await work();
+            } catch (failure) {
+                rebaseFailure = failure;
+                throw failure;
+            }
+        };
         if (
             lease === undefined &&
             isRebaseablePushRejection(error) &&
-            (await pullRebaseIntegratesTarget(gitOps, state, target)) &&
-            (await promptRebaseAfterPushRejection(
+            (await pullRebaseIntegratesTarget(gitOps, state, target))
+        ) {
+            const rebased = await promptRebaseAfterPushRejection(
                 error,
                 gitOps,
-                async () => {
-                    const tip = await gitOps.resolveCommitObjectId(`refs/heads/${branch}`);
-                    if (!tip) throw new PushBranchMovedError(branch);
-                    await push(tip);
-                },
+                () =>
+                    recorded(async () => {
+                        const tip = await gitOps.resolveCommitObjectId(`refs/heads/${branch}`);
+                        if (!tip) throw new PushBranchMovedError(branch);
+                        await push(tip);
+                    }),
                 {
                     ...(inTurn ? { inTurn } : {}),
                     // The question may have stood open while another branch was checked out;
                     // the check and the rebase share one lock turn (#548).
-                    rebase: async () => {
-                        if (!(await gitOps.pullRebaseCheckedOut(branch, target))) {
-                            throw new Error(targetChangedMessage());
-                        }
-                    },
+                    rebase: () =>
+                        recorded(async () => {
+                            if (!(await gitOps.pullRebaseCheckedOut(branch, target))) {
+                                throw new PushBranchMovedError(branch);
+                            }
+                        }),
                 },
-            ))
-        ) {
-            return { kind: "pushed" };
+            );
+            if (rebased) return { kind: "pushed" };
+            // A moved branch reloads the review; another failure was shown already.
+            if (rebaseFailure instanceof PushBranchMovedError) return { kind: "moved" };
+            if (rebaseFailure !== undefined) {
+                return {
+                    kind: "failed",
+                    message: vscode.l10n.t("Rebase and push failed: {message}", {
+                        message: getErrorMessage(rebaseFailure),
+                    }),
+                };
+            }
         }
         const message = vscode.l10n.t("Push failed: {message}", {
             message: getErrorMessage(error),

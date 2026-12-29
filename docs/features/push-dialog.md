@@ -20,8 +20,9 @@ The dialog shows:
   remote. A push remote configured apart from the upstream's remote wins, as it
   does for `git push`. The remote branch is editable; **New** marks a branch the
   remote is not known to have. A branch without an upstream starts tracking its
-  target: after the push, IntelliGit sets `branch.<name>.remote` and
-  `branch.<name>.merge`, as `--set-upstream` would.
+  target: once its remote-tracking ref shows the pushed commit, even when a tag
+  was rejected, IntelliGit sets `branch.<name>.remote` and `branch.<name>.merge`,
+  as `--set-upstream` would.
 - **Commits**: what the target's remote-tracking branch lacks
   (`<tracking tip>..<branch>`), or for a target without one the commits on no
   remote-tracking branch (the Git log's unpushed rule), against the
