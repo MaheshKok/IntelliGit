@@ -1,4 +1,3 @@
-import { LISTED_NAMES } from "./compareFiles";
 import type { GitExecutor } from "./executor";
 import {
     HISTORY_COMMIT_FIELDS,
@@ -34,8 +33,6 @@ export async function getFolderHistory(
     assertHistoryLimit(options.limit);
     const result = await executor.runBinary(
         [
-            // The Explorer's folder name is the one on disk, which Git wrote as the tree stores it.
-            ...LISTED_NAMES,
             "--literal-pathspecs",
             "log",
             "-z",
@@ -82,7 +79,6 @@ export async function getFolderChanges(
     let args: string[];
     if (target) {
         args = [
-            ...LISTED_NAMES,
             "--literal-pathspecs",
             "diff-tree",
             "-r",
@@ -93,16 +89,7 @@ export async function getFolderChanges(
             ...pathspec,
         ];
     } else if (base) {
-        args = [
-            ...LISTED_NAMES,
-            "--literal-pathspecs",
-            "diff",
-            "--no-ext-diff",
-            ...common,
-            base,
-            "--",
-            ...pathspec,
-        ];
+        args = ["--literal-pathspecs", "diff", "--no-ext-diff", ...common, base, "--", ...pathspec];
     } else {
         throw new Error("A folder comparison needs at least one revision.");
     }

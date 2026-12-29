@@ -410,66 +410,6 @@ describe("line history with real Git", () => {
     });
 });
 
-describe("decomposed names with real Git", () => {
-    it("passes a file and folder name stored decomposed to Git byte for byte", async () => {
-        // Red only on macOS: Git there composes path arguments unless told not to; elsewhere it
-        // never rewrites them, so this passes either way.
-        const raw = ["-c", "core.precomposeUnicode=false"];
-        const e = "e\u0301";
-        const folder = `caf${e}`;
-        const file = `${folder}/r${e}sum${e}.txt`;
-        const stage = async (text: string): Promise<void> => {
-            const oid = (
-                await git.runBinary(["hash-object", "-w", "--stdin"], { input: Buffer.from(text) })
-            ).stdout
-                .toString("utf8")
-                .trim();
-            await git.run([
-                ...raw,
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                `100644,${oid},${file}`,
-            ]);
-        };
-        await stage(lines(3));
-        await git.run([...raw, "commit", "-qm", "add"]);
-        const first = (await git.run(["rev-parse", "HEAD"])).trim();
-        await stage(lines(3, { 2: "changed" }));
-        await git.run([...raw, "commit", "-qm", "change line 2"]);
-        const head = (await git.run(["rev-parse", "HEAD"])).trim();
-
-        await expect(
-            resolveCommittedLineRange(
-                git,
-                file,
-                { startLine: 2, endLine: 2 },
-                splitTextLines(lines(3, { 2: "changed" })),
-                utf8,
-            ),
-        ).resolves.toMatchObject({ status: "found", range: { startLine: 2, endLine: 2 } });
-        const range = await getLineHistory(git, {
-            filePath: file,
-            range: { startLine: 2, endLine: 2 },
-            ref: head,
-            limit: 10,
-        });
-        expect(range.entries.map((entry) => [entry.subject, entry.pathAtRevision])).toEqual([
-            ["change line 2", file],
-            ["add", file],
-        ]);
-        const page = await getFolderHistory(git, folder, { ref: head, limit: 10 });
-        expect(page.entries.map((entry) => entry.hash)).toEqual([head, first]);
-        await expect(
-            getFolderChanges(git, { folderPath: folder, base: first, target: head }),
-        ).resolves.toEqual([{ path: file, previousPath: undefined, status: "modified" }]);
-        // The file was only staged, never written, so the working tree has it deleted.
-        await expect(getFolderChanges(git, { folderPath: folder, base: head })).resolves.toEqual([
-            { path: file, previousPath: undefined, status: "deleted" },
-        ]);
-    });
-});
-
 describe("folder history with real Git", () => {
     it("lists only commits touching the folder and its changed files per comparison", async () => {
         await write("app/a.txt", lines(2));

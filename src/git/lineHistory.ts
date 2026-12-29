@@ -1,4 +1,3 @@
-import { LISTED_NAMES } from "./compareFiles";
 import type { GitExecutor } from "./executor";
 import {
     HISTORY_COMMIT_FIELDS,
@@ -107,9 +106,7 @@ export async function resolveCommittedLineRange(
     );
     if (head.exitCode !== 0) return { status: "uncommitted-file" };
     const ref = assertHistoryObjectId(head.stdout.toString("utf8").trim());
-    // The editor's name is the one on disk, which Git wrote as the tree stores it.
     const tree = await executor.run([
-        ...LISTED_NAMES,
         "--literal-pathspecs",
         "ls-tree",
         "-z",
@@ -126,7 +123,6 @@ export async function resolveCommittedLineRange(
     const [mode, , id] = blob.slice(0, blob.indexOf("\t")).split(" ");
     if (mode === "120000") return { status: "symlink" };
     const attributes = await executor.run([
-        ...LISTED_NAMES,
         "check-attr",
         "-z",
         "filter",
@@ -182,7 +178,6 @@ export async function getLineHistory(
     const ref = assertHistoryObjectId(options.ref);
     const result = await executor.runBinary(
         [
-            ...LISTED_NAMES,
             "log",
             `-L${range.startLine},${range.endLine}:${filePath}`,
             "--find-renames",
