@@ -280,6 +280,7 @@
     "commit.menu.cherryPick": "Cherry-Pick",
     "commit.menu.cherryPickToChangelist": "Cherry-Pick to Changelist (Uncommitted)…",
     "commit.menu.checkoutRevision": "Checkout Revision",
+    "commit.menu.compareVersions": "Compare Versions",
     "commit.menu.resetCurrentToHere": "Reset Current Branch to Here…",
     "commit.menu.revertCommit": "Revert Commit",
     "commit.menu.revertToChangelist": "Revert to Changelist (Uncommitted)…",
@@ -305,6 +306,17 @@
     "commit.compare.unavailable": "Count unavailable",
     "commit.compare.swap": "Swap Branches",
     "commit.compare.close": "Close Comparison",
+    "commit.compare.view": "Comparison view",
+    "commit.compare.view.log": "Log",
+    "commit.compare.view.files": "Files",
+    "commit.compare.files.loading": "Listing changed files…",
+    "commit.compare.files.none": "No files changed",
+    "commit.compare.files.base": "since merge base {base}",
+    "commit.compare.files.description": "Files changed on {listed} since it diverged from {other} at {base}",
+    "commit.compare.files.truncated": "More files changed than are shown. The first {limit} by path are listed.",
+    "commit.compare.files.unrelated": "{selected} and {current} have no commit in common, so there is no merge base to list changes from.",
+    "commit.compare.files.noBase": "No merge base",
+    "commit.compare.files.failed": "Could not list the changed files",
     "commit.filter.group": "Log filters",
     "commit.filter.select": "Select…",
     "commit.filter.user": "User",
@@ -412,6 +424,22 @@
     "commitInfo.filesChanged": {
         "one": "{count} file changed",
         "other": "{count} files changed"
+    },
+    "commitInfo.scope.changesTo": "Changes to",
+    "commitInfo.scope.parent": "Parent {number} ({hash})",
+    "commitInfo.scope.versions": "Changes between {older} and {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Combined changes of {count} commit ({oldest}..{newest})",
+        "other": "Combined changes of {count} commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Only the first {count} file is listed.",
+        "other": "Only the first {count} files are listed."
+    },
+    "commitInfo.scope.versionsTitle": "Compare Versions",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} selected commit",
+        "other": "{count} selected commits"
     },
     "commitPanel.noChanges": "No changes",
     "commitPanel.noChanges.hint": "Edit a file in the workspace and it will appear here.",

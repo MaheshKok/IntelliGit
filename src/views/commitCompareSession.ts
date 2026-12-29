@@ -23,7 +23,15 @@ import type {
     CommitCompareInbound,
     CommitCompareOutbound,
     CommitCompareView,
+    CommitCompareViewMode,
 } from "../webviews/protocol/commitCompare";
+import {
+    CommitCompareFiles,
+    type CommitCompareFilesGit,
+    type CompareFilesIconTheme,
+    type CompareFilesSubject,
+    type CompareTips,
+} from "./commitCompareFiles";
 
 /** Git reads a comparison makes; a provider's `GitOps` satisfies it. */
 export type CommitCompareGit = Pick<
@@ -53,6 +61,8 @@ export interface CommitCompareSessionOptions {
     readonly onViewChanged: () => void;
     /** A first page read through a full `git log` walk took at least {@link SLOW_FIRST_PAGE_MS}. */
     readonly onSlowFirstPage?: (elapsedMs: number) => void;
+    /** A first page resolved both tips, which may differ from the last ones. */
+    readonly onTipsResolved?: () => void;
     readonly now?: () => number;
     readonly log?: (context: string, error: unknown) => void;
     readonly listLimit?: number;
@@ -61,6 +71,12 @@ export interface CommitCompareSessionOptions {
 /** The banner's name for the current side: the current local branch, or `HEAD` when detached. */
 function currentBranchLabel(branches: readonly Branch[]): string {
     return branches.find((branch) => branch.isCurrent && !branch.isRemote)?.name ?? "HEAD";
+}
+
+/** Validates the view a webview asks the comparison to show. */
+function readViewMode(value: unknown): CommitCompareViewMode {
+    if (value === "log" || value === "files") return value;
+    throw new Error("Invalid comparison view received from webview.");
 }
 
 /** A first page this slow offers to write a commit-graph, which makes the walk about 10x faster. */
@@ -144,7 +160,9 @@ function samePrefix(listed: readonly string[], read: readonly string[]): boolean
 export class CommitCompareSession {
     private target?: CommitCompareTarget;
     private direction: CommitCompareDirection = "selected";
+    private mode: CommitCompareViewMode = "log";
     private resolvedKey?: string;
+    private resolvedTips?: CompareTips;
     private readonly listings = new Map<string, Listing>();
     private cursor?: Cursor;
     private cursorSeq = 0;
@@ -162,7 +180,9 @@ export class CommitCompareSession {
         this.stopCursor();
         this.target = target;
         this.direction = "selected";
+        this.mode = "log";
         this.resolvedKey = undefined;
+        this.resolvedTips = undefined;
     }
 
     /** Shows the other side's own commits; the listing already covers both. */
@@ -172,11 +192,30 @@ export class CommitCompareSession {
         this.direction = this.direction === "selected" ? "current" : "selected";
     }
 
+    /** Shows the listed side's commits or the files they changed; paging is not affected. */
+    setMode(mode: CommitCompareViewMode): void {
+        if (this.target) this.mode = mode;
+    }
+
+    /** What the Files view lists, or `undefined` when not comparing. */
+    filesSubject(currentLabel: string): CompareFilesSubject | undefined {
+        const target = this.target;
+        if (!target) return undefined;
+        return {
+            selectedRef: fullRefName(target),
+            selectedLabel: target.name,
+            currentLabel,
+            direction: this.direction,
+            ...(this.resolvedTips && { tips: this.resolvedTips }),
+        };
+    }
+
     /** Leaves the comparison and stops its Git reads; finished listings stay cached. */
     close(): void {
         this.stopReads();
         this.target = undefined;
         this.resolvedKey = undefined;
+        this.resolvedTips = undefined;
     }
 
     /**
@@ -204,6 +243,7 @@ export class CommitCompareSession {
             selectedIsRemote: target.isRemote,
             current: this.options.currentLabel(),
             direction: this.direction,
+            view: this.mode,
             count: countOf(outcome, this.listLimit()),
             boundary: outcome?.kind === "listed" ? outcome.difference.boundary : [],
         };
@@ -248,6 +288,7 @@ export class CommitCompareSession {
         const key = listingKey(selected, current);
         const tipsChanged = key !== this.resolvedKey;
         this.resolvedKey = key;
+        this.resolvedTips = { selected, current };
         const listing = this.ensureListing(git, key, selected, current);
         const [include, exclude] =
             this.direction === "selected" ? [selected, current] : [current, selected];
@@ -264,6 +305,7 @@ export class CommitCompareSession {
         };
         this.cursor = cursor;
         if (tipsChanged) this.options.onViewChanged();
+        this.options.onTipsResolved?.();
 
         // The listing holds every commit of a side, so a search or a filter walks with `git log`.
         const filtered = Boolean(filterText) || query !== undefined;
@@ -453,8 +495,8 @@ type CommitGraphOfferGit = Pick<GitOps, "getGitDirectories"> & {
     deriveFor(repoRoot: string): CommitGraphGit;
 };
 
-/** Git reads a host's comparison needs, including the commit-graph offer. */
-export type CommitCompareHostGit = CommitCompareGit & CommitGraphOfferGit;
+/** Git reads a host's comparison needs, including the commit-graph offer and the Files view. */
+export type CommitCompareHostGit = CommitCompareGit & CommitGraphOfferGit & CommitCompareFilesGit;
 
 /** What a graph host lends its comparison controller. */
 export interface CommitCompareHost {
@@ -468,6 +510,8 @@ export interface CommitCompareHost {
     readonly invalidateDemand: () => void;
     /** The repository requests are checked against, posted with the comparison's state. */
     readonly repoKey?: () => string | undefined;
+    /** The webview's icon theme, for the Files view's rows. */
+    readonly iconTheme?: () => CompareFilesIconTheme | undefined;
 }
 
 /**
@@ -477,17 +521,26 @@ export interface CommitCompareHost {
  */
 export class CommitCompareController {
     private readonly session: CommitCompareSession;
+    private readonly files: CommitCompareFiles;
     /** The current-side label the webview last received. */
     private postedCurrent?: string;
 
     /** Creates the controller for one graph host; it posts and reloads through `host`. */
     constructor(private readonly host: CommitCompareHost) {
+        const currentLabel = () => currentBranchLabel(host.branches());
         this.session = new CommitCompareSession({
             git: host.git,
-            currentLabel: () => currentBranchLabel(host.branches()),
+            currentLabel,
             onViewChanged: () => this.post(false),
             onSlowFirstPage: (elapsedMs) =>
                 void offerCommitGraphAfterSlowCompare(host.git(), elapsedMs),
+            onTipsResolved: () => this.files.update(),
+        });
+        this.files = new CommitCompareFiles({
+            git: host.git,
+            post: host.post,
+            subject: () => this.session.filesSubject(currentLabel()),
+            ...(host.iconTheme && { iconTheme: host.iconTheme }),
         });
     }
 
@@ -507,6 +560,7 @@ export class CommitCompareController {
                 this.host.invalidateDemand();
                 this.session.swap();
                 this.post(true);
+                this.files.update();
                 await this.host.reload();
                 return;
             case "closeCompare":
@@ -514,6 +568,23 @@ export class CommitCompareController {
                 this.host.invalidateDemand();
                 this.leave();
                 await this.host.reload();
+                return;
+            case "showCompareView": {
+                if (!this.session.isActive) return;
+                const view = readViewMode(message.view);
+                this.session.setMode(view);
+                this.files.setOpen(view === "files");
+                this.post(false);
+                return;
+            }
+            case "requestCompareFiles":
+                if (this.session.isActive) this.files.request();
+                return;
+            case "requestCompareFileStats":
+                this.files.requestStats(message.generation, message.paths);
+                return;
+            case "openCompareFile":
+                await this.files.openFile(message.generation, message.path);
                 return;
         }
     }
@@ -551,6 +622,7 @@ export class CommitCompareController {
     leave(): void {
         if (!this.session.isActive) return;
         this.session.close();
+        this.files.close();
         this.host.post({ type: "setCompare", compare: null, reloads: true });
     }
 
@@ -560,11 +632,13 @@ export class CommitCompareController {
             this.host.post({ type: "setCompare", compare: null, reloads: false });
         }
         this.session.reset();
+        this.files.reset();
     }
 
     /** Stops the comparison's Git reads when its view closes; a view shown again reads anew. */
     stopReads(): void {
         this.session.stopReads();
+        this.files.stopReads();
     }
 
     /** Re-posts an open comparison to a webview that just reloaded. */
@@ -599,6 +673,7 @@ export class CommitCompareController {
             throw new Error(vscode.l10n.t("Cannot compare the current branch with itself."));
         }
         this.host.invalidateDemand();
+        this.files.close();
         this.session.start({ name: branch.name, isRemote: branch.isRemote });
         this.post(true);
         await this.host.reload();

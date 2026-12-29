@@ -42,6 +42,11 @@ import type {
     RequestCommitCiDetailMessage,
 } from "./commitCiMessages";
 import type { CommitCompareInbound, CommitCompareOutbound } from "./commitCompare";
+import type {
+    CommitChangesPaneOutbound,
+    CommitFileStatsMessage,
+    CompareVersionsOutbound,
+} from "./commitChanges";
 import type { LogFiltersInbound, LogFiltersOutbound } from "./logFilters";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
@@ -195,6 +200,11 @@ export type CommitGraphOutbound =
           repositoryRoot?: string;
           /** Full Git object ID from `Commit.hash`; stable across graph refreshes. */
           hash: string;
+          /**
+           * Every selected row, top to bottom, when more than one is selected. The panes show
+           * their changes together when they are one line of history, else `hash` alone.
+           */
+          selection?: string[];
       }
     | {
           /** Search request that resets graph pagination and re-runs `git log`. */
@@ -276,14 +286,6 @@ export type CommitGraphOutbound =
           requestId: string;
       }
     | {
-          /** Command asking the host to open a committed file diff. */
-          type: "openCommitFileDiff";
-          /** Full Git object ID from the rendered commit detail. */
-          commitHash: string;
-          /** Repository-relative file path from Git diff output; host validates before use. */
-          filePath: string;
-      }
-    | {
           /** Replaces this graph surface's current exact-viewport commit-check demand. */
           type: "requestVisibleCommitChecks";
           /** Deduplicated full Git object IDs intersecting the exact viewport. */
@@ -344,6 +346,8 @@ export type CommitGraphOutbound =
     | OpenCommitInChecksMessage
     | FindCiBreakInChecksMessage
     | CommitCompareOutbound
+    | CompareVersionsOutbound
+    | CommitChangesPaneOutbound
     | LogFiltersOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
@@ -540,4 +544,5 @@ export type CommitGraphInbound =
     | CiBisectResultMessage
     | OpenChecksTabMessage
     | CommitCompareInbound
+    | CommitFileStatsMessage
     | LogFiltersInbound;

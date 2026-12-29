@@ -47,6 +47,10 @@ vi.mock("../../../src/utils/notifications", () => ({
 }));
 import { mergeFileFromContext } from "../../../src/commands/fileContextCommands";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const execFileAsync = promisify(execFile);
 const directories: string[] = [];
 const callbacks = {
@@ -101,6 +105,7 @@ describe("native Merge with real Git", () => {
         await mergeFileFromContext(
             new mocks.Uri(path.join(b, "selected.txt")),
             new GitOps(executor),
+            idleLists,
             callbacks,
         );
         expect(await git(b, ["rev-parse", "HEAD"]), "B receives the incoming history").toBe(
@@ -126,6 +131,7 @@ describe("native Merge with real Git", () => {
         await mergeFileFromContext(
             new mocks.Uri(path.join(repo, "selected.txt")),
             new GitOps(new GitExecutor(repo)),
+            idleLists,
             callbacks,
         );
         expect(mocks.error).toHaveBeenCalledWith(
@@ -139,6 +145,7 @@ describe("native Merge with real Git", () => {
         await mergeFileFromContext(
             new mocks.Uri(path.join(repo, "selected.txt")),
             new GitOps(new GitExecutor(repo)),
+            idleLists,
             callbacks,
         );
         expect(await git(repo, ["rev-parse", "HEAD"])).toBe(

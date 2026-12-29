@@ -1,4 +1,4 @@
-import { GitExecutor } from "./executor";
+import type { GitExecutor } from "./executor";
 
 /**
  * Reads the empty-tree object ID for the repository's configured object format.
@@ -7,7 +7,7 @@ import { GitExecutor } from "./executor";
  * without embedding a format-specific constant in callers.
  */
 export async function readEmptyTreeOid(
-    executor: GitExecutor,
+    executor: Pick<GitExecutor, "runBinary">,
     invalidOidError: (message: string) => Error = (message) => new Error(message),
 ): Promise<string> {
     const result = await executor.runBinary(["hash-object", "-t", "tree", "--stdin"], {

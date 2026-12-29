@@ -20,6 +20,7 @@ import { assertRepoRelativePath } from "../utils/fileOps";
 import { editorUriFor } from "../utils/openTextDocuments";
 import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { EMPTY_TREE_HASH } from "../utils/constants";
+import { isCommitId } from "../git/commitChanges";
 import type { CiRangeDiffFile } from "../types";
 import { rangeDiffSides } from "./commitChecks/changedSinceGreen";
 import { exceedsDiffBudget } from "../diff/diffBudgets";
@@ -737,6 +738,8 @@ interface CommitInfoFileContext {
     filePath: string;
     commitHash: string;
     commitShortHash?: string;
+    /** The parent of a merge commit the row's list compares with. */
+    parentNumber?: number;
 }
 
 /**
@@ -751,6 +754,7 @@ function getCommitInfoFileContext(value: unknown): CommitInfoFileContext | null 
         filePath?: unknown;
         commitHash?: unknown;
         commitShortHash?: unknown;
+        parentNumber?: unknown;
     };
     if (typeof maybe.filePath !== "string" || typeof maybe.commitHash !== "string") return null;
     const filePath = maybe.filePath.trim();
@@ -758,7 +762,18 @@ function getCommitInfoFileContext(value: unknown): CommitInfoFileContext | null 
     const commitShortHash =
         typeof maybe.commitShortHash === "string" ? maybe.commitShortHash.trim() : undefined;
     if (!filePath || !commitHash) return null;
-    return { filePath, commitHash, commitShortHash };
+    const parentNumber =
+        typeof maybe.parentNumber === "number" &&
+        Number.isSafeInteger(maybe.parentNumber) &&
+        maybe.parentNumber >= 1
+            ? maybe.parentNumber
+            : undefined;
+    return {
+        filePath,
+        commitHash,
+        commitShortHash,
+        ...(parentNumber === undefined ? {} : { parentNumber }),
+    };
 }
 
 /**
@@ -933,6 +948,90 @@ async function fileExists(uri: vscode.Uri): Promise<boolean> {
     }
 }
 
+/** One listed file of a comparison between two commits, as the comparison's Files view opens it. */
+export interface RevisionPairFileDiff {
+    readonly repoRoot: string;
+    /** Full object ID of the left side, the merge base the list was read against. */
+    readonly leftOid: string;
+    /** Full object ID of the right side, the listed branch's tip the list was read at. */
+    readonly rightOid: string;
+    /** Names the sides in the title, such as `merge base 1a2b3c4` and `feature`. */
+    readonly leftLabel: string;
+    readonly rightLabel: string;
+    /** The file as Git listed it; a rename's left side is read at its old path. */
+    readonly file: CiRangeDiffFile;
+}
+
+/**
+ * Opens one listed file of a two-commit comparison read-only: the left commit's content against
+ * the right one's, an added file with an empty left side and a deleted one with an empty right
+ * side. Content the viewer refuses falls back to VS Code's diff.
+ *
+ * @throws When a revision or path is unsafe.
+ */
+export async function openRevisionPairFileDiff(
+    request: RevisionPairFileDiff,
+    gitOps: Pick<GitOps, "getFileContentAtRef">,
+): Promise<void> {
+    const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+    if (!objectId.test(request.leftOid) || !objectId.test(request.rightOid))
+        throw new Error("Invalid revision for a comparison diff.");
+    const filePath = assertListedRepoRelativePath(request.file.path);
+    const oldPath =
+        request.file.oldPath === undefined
+            ? undefined
+            : assertListedRepoRelativePath(request.file.oldPath);
+    const { left, right } = rangeDiffSides(
+        {
+            status: request.file.status,
+            path: filePath,
+            ...(oldPath === undefined ? {} : { oldPath }),
+        },
+        request.leftOid,
+        request.rightOid,
+    );
+    const leftPath = left?.path ?? filePath;
+    const title = `${filePath} (${request.leftLabel} ↔ ${request.rightLabel})`;
+    // Each side names the path exactly as Git listed it, and a side the file does not exist on
+    // is empty, even where the other commit has a folder of that name.
+    const sideSpec = (side: { path: string; rev: string } | null, rev: string): SideSpec =>
+        side
+            ? { kind: "ref", ref: side.rev, path: side.path }
+            : {
+                  kind: "provider",
+                  label: rev.slice(0, 8),
+                  identity: JSON.stringify(["absent", rev, filePath]),
+                  load: () => Promise.resolve({ status: "missing" as const }),
+              };
+    await openUnifiedDiff(
+        {
+            repoRoot: request.repoRoot,
+            path: filePath,
+            left: sideSpec(left, request.leftOid),
+            right: sideSpec(right, request.rightOid),
+            languageId: "",
+            title,
+        },
+        async (cancellationToken) => {
+            const read = (side: { path: string; rev: string } | null): Promise<string> =>
+                side ? readFileAtRefOrEmpty(gitOps, side.path, side.rev) : Promise.resolve("");
+            const [leftContent, rightContent] = await Promise.all([read(left), read(right)]);
+            if (cancellationToken.isCancellationRequested) return;
+            const leftUri = createReadonlyDiffUri(
+                leftPath,
+                leftContent,
+                request.leftOid.slice(0, 8),
+            );
+            const rightUri = createReadonlyDiffUri(
+                filePath,
+                rightContent,
+                request.rightOid.slice(0, 8),
+            );
+            await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title);
+        },
+    );
+}
+
 /**
  * Opens the selected working document against its content at `HEAD`.
  *
@@ -981,16 +1080,28 @@ export async function showEditorFileDiff(
     );
 }
 
+/** Which revision and path a commit file diff shows on its left side. */
+export interface CommitFileDiffSides {
+    /** Path on the left side of a rename or copy. */
+    oldPath?: string;
+    /** 1-based parent of a merge commit; without it a merge commit asks for one. */
+    parentNumber?: number;
+    /** Left revision of a comparison, instead of the commit's parent. */
+    fromHash?: string;
+}
+
 /**
  * Opens a read-only diff for the selected file as changed by a specific commit.
  *
  * The commit hash is validated before Git is called and `filePath` must be a
- * repository-relative path. Merge commits prompt for the mainline parent; files
- * missing on either side are represented as empty virtual documents so deletes
- * and adds still open in the diff editor.
+ * repository-relative path. The left side is `sides.fromHash` when a comparison names one, else
+ * the commit's parent: `sides.parentNumber` of a merge commit, or the parent the user picks when
+ * a merge names none. A renamed file shows `sides.oldPath` on the left. Files missing on either
+ * side are represented as empty virtual documents so deletes and adds still open in the diff
+ * editor.
  *
- * @throws When the commit hash or file path is unsafe, or when parent discovery
- * fails before the user can choose a merge mainline.
+ * @throws When a hash, parent number or path is unsafe, or when parent discovery fails before
+ * the user can choose a merge mainline.
  */
 export async function openCommitFileDiff(
     commitHash: string,
@@ -998,31 +1109,20 @@ export async function openCommitFileDiff(
     repoRoot: string,
     gitOps: GitOps,
     executor: GitExecutor,
+    sides: CommitFileDiffSides = {},
 ): Promise<void> {
     const validatedHash = commitHash.trim();
-    if (!isValidGitHash(validatedHash)) {
+    if (!isCommitId(validatedHash)) {
         throw new Error("Invalid commit hash received for file diff action.");
     }
     const safePath = assertRepoRelativePath(filePath);
-    const parents = await getCommitParentHashes(validatedHash, executor);
-
-    let parentRef: string;
-    let parentDisplayHash: string;
-    if (parents.length > 1) {
-        const result = await pickMainlineParent(
-            validatedHash,
-            "Open Commit File Diff",
-            executor,
-            parents,
-        );
-        if (result.kind === "cancelled") return;
-        if (result.kind === "notMerge") return;
-        parentRef = `${validatedHash}^${result.parentNumber}`;
-        parentDisplayHash = parents[result.parentNumber! - 1] ?? parentRef;
-    } else {
-        parentRef = parents.length === 0 ? EMPTY_TREE_HASH : parents[0];
-        parentDisplayHash = parentRef;
-    }
+    // A rename's source is a name Git listed, which may hold any byte but NUL.
+    const oldPath =
+        sides.oldPath === undefined ? undefined : assertListedRepoRelativePath(sides.oldPath);
+    const parent = await resolveCommitFileDiffParent(validatedHash, sides, executor);
+    if (!parent) return;
+    const { ref: parentRef, displayHash: parentDisplayHash } = parent;
+    const leftPath = oldPath ?? safePath;
 
     const shortParent = parentDisplayHash.slice(0, 8);
     const shortCommit = validatedHash.slice(0, 8);
@@ -1032,7 +1132,11 @@ export async function openCommitFileDiff(
         {
             repoRoot,
             path: safePath,
-            left: { kind: "ref", ref: parentRef },
+            left: {
+                kind: "ref",
+                ref: parentRef,
+                ...(oldPath === undefined ? {} : { path: oldPath }),
+            },
             right: { kind: "ref", ref: validatedHash },
             languageId: "",
             title,
@@ -1040,7 +1144,12 @@ export async function openCommitFileDiff(
         async (cancellationToken) => {
             let leftContent: string;
             try {
-                leftContent = await gitOps.getFileContentAtRef(safePath, parentRef);
+                leftContent =
+                    oldPath === undefined
+                        ? await gitOps.getFileContentAtRef(leftPath, parentRef)
+                        : await gitOps.getFileContentAtRef(oldPath, parentRef, {
+                              listedName: true,
+                          });
             } catch {
                 leftContent = "";
             }
@@ -1053,11 +1162,48 @@ export async function openCommitFileDiff(
             }
 
             if (cancellationToken.isCancellationRequested) return;
-            const leftUri = createReadonlyDiffUri(safePath, leftContent, shortParent);
+            const leftUri = createReadonlyDiffUri(leftPath, leftContent, shortParent);
             const rightUri = createReadonlyDiffUri(safePath, rightContent, shortCommit);
             await vscode.commands.executeCommand("vscode.diff", leftUri, rightUri, title);
         },
     );
+}
+
+/**
+ * The left revision of a commit file diff, or `undefined` when the user dismissed the merge
+ * parent prompt.
+ */
+async function resolveCommitFileDiffParent(
+    hash: string,
+    sides: CommitFileDiffSides,
+    executor: GitExecutor,
+): Promise<{ ref: string; displayHash: string } | undefined> {
+    if (sides.fromHash !== undefined) {
+        const fromHash = sides.fromHash.trim();
+        if (!isCommitId(fromHash)) {
+            throw new Error("Invalid commit hash received for file diff action.");
+        }
+        return { ref: fromHash, displayHash: fromHash };
+    }
+    const parents = await getCommitParentHashes(hash, executor);
+    if (parents.length <= 1) {
+        if (sides.parentNumber !== undefined && sides.parentNumber > Math.max(1, parents.length)) {
+            throw new Error(`Commit ${hash.slice(0, 8)} has no parent ${sides.parentNumber}.`);
+        }
+        const ref = parents.length === 0 ? EMPTY_TREE_HASH : parents[0];
+        return { ref, displayHash: ref };
+    }
+    let parentNumber = sides.parentNumber;
+    if (parentNumber === undefined) {
+        const result = await pickMainlineParent(hash, "Open Commit File Diff", executor, parents);
+        if (result.kind !== "selected" || result.parentNumber === undefined) return undefined;
+        parentNumber = result.parentNumber;
+    }
+    const displayHash = parents[parentNumber - 1];
+    if (displayHash === undefined) {
+        throw new Error(`Commit ${hash.slice(0, 8)} has no parent ${parentNumber}.`);
+    }
+    return { ref: `${hash}^${parentNumber}`, displayHash };
 }
 
 /**
@@ -1336,8 +1482,8 @@ export async function compareCommitInfoFileWithLocal(
  * Applies or reverts the selected commit's change for a single file.
  *
  * This workflow mutates both the working tree and index through `git apply --index --3way`
- * after a modal confirmation. Merge commits may prompt for a
- * mainline parent, empty patches notify without mutation, errors are shown to
+ * after a modal confirmation. A merge commit uses the parent the row's list compares with, or
+ * prompts for a mainline parent without one; empty patches notify without mutation, errors are shown to
  * the user, and conflict UI refresh runs best-effort in `finally`.
  */
 export async function applySelectedCommitFileChange(
@@ -1366,6 +1512,7 @@ export async function applySelectedCommitFileChange(
             fileCtx.filePath,
             labels.actionTitle(),
             executor,
+            fileCtx.parentNumber,
         );
         if (patchText === null) return; // merge parent selection cancelled
         if (!patchText.trim()) {
