@@ -681,6 +681,7 @@ describe("folder history window", () => {
             folderPath: "src",
             base: "b".repeat(40),
             target: entry.hash,
+            signal: expect.any(AbortSignal),
         });
         expect(panel.messages.at(-1)).toMatchObject({
             type: "historyDiff",
@@ -734,6 +735,7 @@ describe("folder history window", () => {
             folderPath: "src",
             base: entry.hash,
             target: undefined,
+            signal: expect.any(AbortSignal),
         });
 
         // Asking again compares with the working tree as it is now, not the list read before.
@@ -789,6 +791,33 @@ describe("folder history window", () => {
         const panel = await openLoaded(folderOptions);
         await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 6 });
         expect(panel.messages.at(-1)).toEqual({ type: "historyDiff", requestId: 6, files: [] });
+    });
+
+    it("stops a comparison's Git read when a newer selection or closing the window replaces it", async () => {
+        mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
+        const signals: Array<AbortSignal | undefined> = [];
+        const pending = (_executor: unknown, options: { signal?: AbortSignal }) => {
+            signals.push(options.signal);
+            return new Promise((_resolve, reject) => {
+                options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+            });
+        };
+        mocks.folderChanges.mockImplementationOnce(pending).mockImplementationOnce(pending);
+        const panel = await openLoaded(folderOptions);
+        const first = panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
+        await vi.waitFor(() => expect(signals).toHaveLength(1));
+        const second = panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 2,
+            local: true,
+        });
+        await vi.waitFor(() => expect(signals).toHaveLength(2));
+        expect(signals[0]?.aborted, "a newer selection stops the older listing").toBe(true);
+        expect(signals[1]?.aborted).toBe(false);
+        panel.close();
+        expect(signals[1]?.aborted, "closing the window stops the listing").toBe(true);
+        await Promise.all([first, second]);
     });
 
     it("neither opens a revision nor its diff for a folder row", async () => {

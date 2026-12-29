@@ -144,6 +144,8 @@ export class FileHistoryPanel {
     private patches = new Map<string, string>();
     private folderComparison: FolderComparison | undefined;
     private loadController: AbortController | undefined;
+    /** Stops the Git listing of a folder comparison that a newer selection replaced. */
+    private folderController: AbortController | undefined;
     private ref = "HEAD";
     /** The ref of the rows on screen, which a cancelled branch change goes back to. */
     private shownRef = "HEAD";
@@ -181,6 +183,7 @@ export class FileHistoryPanel {
             this.previewGeneration++;
             // Stops a slow line-level or folder walk instead of letting it finish unseen.
             this.loadController?.abort();
+            this.folderController?.abort();
             this.disposables.forEach((d) => {
                 d.dispose();
             });
@@ -617,6 +620,9 @@ export class FileHistoryPanel {
     ): Promise<void> {
         if (this.options.kind !== "folder") return;
         const generation = ++this.previewGeneration;
+        this.folderController?.abort();
+        const controller = new AbortController();
+        this.folderController = controller;
         const key = JSON.stringify([
             selected[0].hash,
             selected.length > 1 ? selected[selected.length - 1].hash : null,
@@ -631,7 +637,13 @@ export class FileHistoryPanel {
         try {
             comparison =
                 cached ??
-                (await this.compareFolder(this.options.folderPath, message, selected, key));
+                (await this.compareFolder(
+                    this.options.folderPath,
+                    message,
+                    selected,
+                    key,
+                    controller.signal,
+                ));
         } catch (error) {
             if (generation === this.previewGeneration)
                 await this.post({
@@ -684,6 +696,7 @@ export class FileHistoryPanel {
         message: Extract<HistoryOutbound, { type: "historySelect" }>,
         selected: HistoryListEntry[],
         key: string,
+        signal: AbortSignal,
     ): Promise<FolderComparison | undefined> {
         const newer = selected[0];
         const older = selected.length > 1 ? selected[selected.length - 1] : undefined;
@@ -705,7 +718,7 @@ export class FileHistoryPanel {
                 }
             }
         }
-        const files = await getFolderChanges(this.executor, { folderPath, base, target });
+        const files = await getFolderChanges(this.executor, { folderPath, base, target, signal });
         return { selection: key, base, target, files };
     }
 
