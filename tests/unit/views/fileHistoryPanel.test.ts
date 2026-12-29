@@ -902,6 +902,33 @@ describe("folder history window", () => {
         },
     );
 
+    it("reads once when the selection command reopens a window without a page in another encoding", async () => {
+        mocks.lineHistory.mockImplementationOnce(
+            (_executor: unknown, options: { signal: AbortSignal }) =>
+                new Promise((_resolve, reject) => {
+                    options.signal.addEventListener("abort", () => reject(options.signal.reason));
+                }),
+        );
+        await FileHistoryPanel.open(selectionOptions);
+        const panel = mocks.panels.at(-1)!;
+        await panel.receive({ type: "historyReady" });
+        const searching = panel.receive({ type: "historyReady" });
+        await vi.waitFor(() => expect(mocks.lineHistory).toHaveBeenCalledTimes(1));
+        await panel.receive({ type: "historyCancel" });
+        await searching;
+
+        mocks.lineHistory.mockRejectedValueOnce(new Error("Unreadable range"));
+        await FileHistoryPanel.open({
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, encoding: "windows1252" },
+        });
+        expect(mocks.lineHistory, "one reopen reads once").toHaveBeenCalledTimes(2);
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyError",
+            message: "Unreadable range",
+        });
+    });
+
     it("neither opens a revision nor its diff for a folder row", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
         const panel = await openLoaded(folderOptions);

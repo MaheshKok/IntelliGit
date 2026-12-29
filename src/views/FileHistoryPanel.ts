@@ -212,10 +212,12 @@ export class FileHistoryPanel {
         const existing = this.windows.get(key);
         if (existing) {
             existing.panel.reveal();
+            const started = existing.generation;
             if (options.kind === "selection") await existing.updateSelection(options.selection);
-            // A first search that was cancelled or failed left nothing to show, so search again.
-            const searched = existing.generation > 0;
-            if (searched && !existing.shownState && !existing.loadController) {
+            // A first search that was cancelled or failed left nothing to show, so search again,
+            // unless the reselection above already did.
+            const searchAgain = started > 0 && existing.generation === started && !existing.closed;
+            if (searchAgain && !existing.shownState && !existing.loadController) {
                 await existing.refresh();
             }
             return;
