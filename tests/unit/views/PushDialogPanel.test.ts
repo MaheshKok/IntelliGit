@@ -82,6 +82,7 @@ import { PushUpstreamNotSetError } from "../../../src/git/pushDialog";
 
 const OID = "a".repeat(40);
 const TRACKING = "b".repeat(40);
+const REBASED = "e".repeat(40);
 
 function commitRow(index: number): Commit {
     const hash = index.toString(16).padStart(40, "c");
@@ -113,7 +114,9 @@ function fixture(state: PushBranchState = branchState()) {
     const commits = [commitRow(1), commitRow(2), commitRow(3)];
     const gitOps = {
         readCheckedOutBranch: vi.fn(async () => "main"),
-        pullRebaseCheckedOut: vi.fn(async (_branch: string, _target: unknown) => true),
+        pullRebaseCheckedOut: vi.fn(
+            async (_branch: string, _target: unknown): Promise<string | undefined> => REBASED,
+        ),
         readPushBranchState: vi.fn(async (): Promise<PushBranchState | undefined> => state),
         getRepositoryRoot: vi.fn(async () => "/repo-a"),
         readPushTarget: vi.fn(
@@ -431,7 +434,7 @@ describe("Push dialog host boundary", () => {
     it("reloads the review, with no second failure, when the checkout changed before Rebase and Push", async () => {
         const f = fixture();
         f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
-        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
+        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(undefined);
         mocks.rebaseOffer.mockImplementationOnce(
             async (
                 _error: unknown,
@@ -453,6 +456,57 @@ describe("Push dialog host boundary", () => {
         expect(mocks.error).not.toHaveBeenCalled();
         expect(panel.disposed).toBe(false);
         expect(f.gitOps.readPushBranchState.mock.calls.length).toBeGreaterThan(reads);
+    });
+
+    it("retries with the tip the rebase made, and reloads when that retry fails", async () => {
+        const f = fixture();
+        f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
+        mocks.rebaseOffer.mockImplementationOnce(
+            async (
+                _error: unknown,
+                _gitOps: unknown,
+                retry: () => Promise<void>,
+                options: { rebase: () => Promise<void> },
+            ) => {
+                try {
+                    await options.rebase();
+                    await retry();
+                    return true;
+                } catch {
+                    return false;
+                }
+            },
+        );
+        const panel = await openReady(f);
+        const reads = f.gitOps.readPushBranchState.mock.calls.length;
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        expect(f.gitOps.pushToTarget).toHaveBeenLastCalledWith(
+            expect.objectContaining({ expectedOid: REBASED }),
+        );
+        expect(f.gitOps.resolveCommitObjectId).not.toHaveBeenCalled();
+        expect(mocks.error).not.toHaveBeenCalled();
+        expect(panel.disposed).toBe(false);
+        expect(f.gitOps.readPushBranchState.mock.calls.length).toBeGreaterThan(reads);
+    });
+
+    it("still reports a push that failed for a tag when its upstream could not be set either", async () => {
+        const f = fixture(branchState({ upstream: undefined }));
+        f.gitOps.pushToTarget.mockRejectedValueOnce(
+            new PushUpstreamNotSetError(
+                "main",
+                new Error("config locked"),
+                new Error("! [rejected] v1 -> v1 (already exists)"),
+            ),
+        );
+        const panel = await openReady(f);
+        await panel.receive(pushRequest(states(panel).at(-1)!.revision));
+        expect(mocks.warning).toHaveBeenCalledWith(
+            "Pushed main, but setting its upstream failed: config locked",
+        );
+        expect(mocks.error).toHaveBeenCalledWith(
+            "Push failed: ! [rejected] v1 -> v1 (already exists)",
+        );
+        expect(panel.disposed).toBe(false);
     });
 
     it("keeps the latest Push of a repository when an earlier one's root read ends last", async () => {
@@ -522,7 +576,7 @@ describe("Push dialog host boundary", () => {
             "main",
             expect.objectContaining({ remote: "origin", remoteBranch: "main" }),
         );
-        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(false);
+        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(undefined);
         await expect(options.rebase()).rejects.toThrow("Branch main moved");
     });
 

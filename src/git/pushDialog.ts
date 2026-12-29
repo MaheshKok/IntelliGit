@@ -130,22 +130,25 @@ export async function readCheckedOutBranch(
 /**
  * Rebases `branch` onto the server branch `target` while it is still the checked-out branch. The
  * check and the rebase share one turn of the repository lock, so nothing can check another branch
- * out between them. False, with nothing changed, when another branch or a detached HEAD is
- * checked out.
+ * out between them. Returns the rebased tip, or undefined, with nothing changed, when another
+ * branch or a detached HEAD is checked out.
  */
 export async function pullRebaseCheckedOut(
     executor: Pick<GitExecutor, "runWithinMutationGate">,
     branch: string,
     target: PushServerBranch,
-): Promise<boolean> {
+): Promise<string | undefined> {
     assertValidRemoteName(target.remote);
     assertValidBranchName(target.remoteBranch, "remote branch name");
     return executor.runWithinMutationGate(async (run) => {
-        if ((await run(["branch", "--show-current"])).trim() !== branch) return false;
+        if ((await run(["branch", "--show-current"])).trim() !== branch) return undefined;
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
         // The full ref: a branch may be named like `refs/heads/other` itself.
         await run(["pull", "--rebase", target.remote, `${HEADS}${target.remoteBranch}`]);
-        return true;
+        // The rebased tip, read under the same lock: a commit made afterwards is not pushed.
+        const tip = (await run(["rev-parse", "--verify", `${HEADS}${branch}^{commit}`])).trim();
+        assertFullObjectId(tip);
+        return tip;
     });
 }
 
@@ -380,8 +383,15 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
 
 /** The push landed, but the branch could not be set to track the server branch. */
 export class PushUpstreamNotSetError extends Error {
-    /** Names the pushed branch and keeps Git's error as the cause. */
-    constructor(branch: string, cause: unknown) {
+    /**
+     * Names the pushed branch and keeps Git's error as the cause. `pushError` is the push's own
+     * failure, such as a rejected tag, when the branch landed anyway; it stays the main failure.
+     */
+    constructor(
+        branch: string,
+        cause: unknown,
+        readonly pushError?: unknown,
+    ) {
         super(`Pushed ${branch}, but its upstream could not be set: ${getErrorMessage(cause)}`, {
             cause,
         });
@@ -425,7 +435,7 @@ export async function pushToTarget(
             return tracked.trim() === request.expectedOid;
         };
         // What `--set-upstream` would configure; an object ID source does not set it.
-        const setUpstream = async (): Promise<void> => {
+        const setUpstream = async (pushError?: unknown): Promise<void> => {
             try {
                 await run(["config", `branch.${request.branch}.remote`, request.remote]);
                 await run([
@@ -434,14 +444,14 @@ export async function pushToTarget(
                     `${HEADS}${request.remoteBranch}`,
                 ]);
             } catch (error) {
-                throw new PushUpstreamNotSetError(request.branch, error);
+                throw new PushUpstreamNotSetError(request.branch, error, pushError);
             }
         };
         let output: string;
         try {
             output = await run(args);
         } catch (error) {
-            if (request.setUpstream && (await landed(false))) await setUpstream();
+            if (request.setUpstream && (await landed(false))) await setUpstream(error);
             throw error;
         }
         if (request.setUpstream && (await landed(true))) await setUpstream();

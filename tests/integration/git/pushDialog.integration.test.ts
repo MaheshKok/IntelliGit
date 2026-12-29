@@ -290,13 +290,14 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         git(mine, "checkout", "-q", "-b", "other");
 
         const target = { remote: "origin", remoteBranch: "main" };
-        await expect(gitOps.pullRebaseCheckedOut("main", target)).resolves.toBe(false);
+        await expect(gitOps.pullRebaseCheckedOut("main", target)).resolves.toBeUndefined();
         expect(git(mine, "rev-parse", "main")).toBe(mineTip);
 
         // The reviewed server branch, not whatever the branch tracks by now.
         git(mine, "checkout", "-q", "main");
         git(mine, "config", "branch.main.merge", "refs/heads/elsewhere");
-        await expect(gitOps.pullRebaseCheckedOut("main", target)).resolves.toBe(true);
+        const rebased = await gitOps.pullRebaseCheckedOut("main", target);
+        expect(rebased).toBe(git(mine, "rev-parse", "main"));
         expect(git(mine, "rev-parse", "main^")).toBe(git(mine, "rev-parse", "origin/main"));
     });
 
