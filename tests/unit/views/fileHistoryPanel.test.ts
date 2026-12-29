@@ -35,6 +35,8 @@ vi.mock("vscode", () => ({
                 receive: async (_v: unknown) => {},
                 close: () => {},
                 reveal: vi.fn(),
+                /** Lets a test hold a post's delivery. */
+                gate: async (_v: any): Promise<void> => {},
             };
             mocks.panels.push(state);
             return {
@@ -52,6 +54,7 @@ vi.mock("vscode", () => ({
                     },
                     postMessage: async (v: unknown) => {
                         state.messages.push(v);
+                        await state.gate(v);
                         return true;
                     },
                 },
@@ -651,6 +654,55 @@ describe("selection history window", () => {
                 ? await request.decode(bytes)
                 : Buffer.from(bytes).toString("utf8");
             expect(text, "the retry decodes in the reopened encoding").toBe("café");
+        },
+    );
+
+    it.each([
+        { meanwhile: "the same range is reopened again", encoding: "windows1252", reads: 2 },
+        { meanwhile: "the range is reopened in the shown encoding", encoding: undefined, reads: 1 },
+        { meanwhile: "the window reloads", encoding: null, reads: 2 },
+    ])(
+        "reads only what is current when $meanwhile while a reopen's notices post",
+        async ({ encoding, reads }) => {
+            mocks.lineHistory.mockResolvedValue({
+                entries: [entry],
+                hasMore: false,
+                patches: new Map(),
+                truncated: false,
+            });
+            const panel = await openLoaded(selectionOptions);
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => (release = resolve));
+            let holding = true;
+            panel.gate = (v: { type?: string }) => {
+                if (!holding || v.type !== "historyScope") return Promise.resolve();
+                holding = false;
+                return held;
+            };
+            const changed = {
+                ...selectionOptions,
+                selection: {
+                    ...selectionOptions.selection,
+                    notices: ["Newer notice"],
+                    encoding: "windows1252",
+                },
+            };
+            const first = FileHistoryPanel.open(changed);
+            await vi.waitFor(() => expect(holding).toBe(false));
+            if (encoding === null) await panel.receive({ type: "historyRefresh" });
+            else
+                await FileHistoryPanel.open({
+                    ...changed,
+                    selection: { ...changed.selection, encoding },
+                });
+            release();
+            await first;
+            expect(mocks.lineHistory, "the held reopen reads nothing stale").toHaveBeenCalledTimes(
+                reads,
+            );
+            expect(panel.messages.filter((m: any) => m.type === "historyState")).toHaveLength(
+                reads,
+            );
         },
     );
 

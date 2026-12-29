@@ -254,13 +254,20 @@ export class FileHistoryPanel {
         // Stored even when nothing is read now: a later retry reads in this selection's encoding.
         this.options = { ...this.options, selection };
         if (!reload && sameNotices) return;
+        const generation = this.generation;
         if (this.shownState && !sameNotices) {
             const { startLine, endLine, notices } = selection;
             const scope = { kind: "selection" as const, startLine, endLine, notices };
             this.shownState = { ...this.shownState, scope };
             await this.post({ type: "historyScope", scope });
         }
-        if (reload) await this.refresh();
+        // A newer reselection during the post has read, or will read, the history itself.
+        const stillCurrent =
+            !this.closed &&
+            this.generation === generation &&
+            this.options.kind === "selection" &&
+            this.options.selection === selection;
+        if (reload && stillCurrent) await this.refresh();
     }
 
     /** Validates webview commands against host-owned history before executing them. */
