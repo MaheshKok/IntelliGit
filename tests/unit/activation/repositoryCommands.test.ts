@@ -1787,6 +1787,64 @@ describe("registerRepositoryCommands", () => {
             expect(started).toEqual(["a", "b"]);
         });
 
+        describe("tag clicks share the branch clicks' queue", () => {
+            beforeEach(() => {
+                vi.spyOn(ChangelistStore, "forStorage").mockReturnValue({
+                    connect: async () => undefined,
+                    get: () => ({}),
+                } as never);
+            });
+
+            afterEach(() => {
+                vi.mocked(ChangelistStore.forStorage).mockRestore();
+            });
+
+            /** Runs one tag action whose Git work waits on `work`, recorded as `tag <name>`. */
+            const tagClick = (started: string[], tagName: string, work?: () => Promise<void>) => {
+                mocks.runTagAction.mockImplementationOnce(async () => {
+                    started.push(`tag ${tagName}`);
+                    await work?.();
+                });
+                return mocks.commands.get("intelligit.tagAction")?.({
+                    action: "checkoutTag",
+                    tagName,
+                    repositoryRoot: repoA,
+                }) as Promise<void>;
+            };
+
+            it("keeps a branch Checkout behind an earlier tag Checkout", async () => {
+                const tagWork = gate();
+                const { checkout, started } = setUp({});
+
+                const first = tagClick(started, "v1", tagWork.wait);
+                const second = checkout("b", { repositoryRoot: repoA });
+                await settle();
+                expect(started, "the branch Checkout must wait for the tag Checkout").toEqual([
+                    "tag v1",
+                ]);
+                tagWork.open();
+                await Promise.all([first, second]);
+
+                expect(started).toEqual(["tag v1", "b"]);
+            });
+
+            it("keeps a tag Checkout behind an earlier branch Checkout", async () => {
+                const handlerA = gate();
+                const { checkout, started } = setUp({ handlers: { a: [handlerA.wait] } });
+
+                const first = checkout("a", { repositoryRoot: repoA });
+                const second = tagClick(started, "v1");
+                await settle();
+                expect(started, "the tag Checkout must wait for the branch Checkout").toEqual([
+                    "a",
+                ]);
+                handlerA.open();
+                await Promise.all([first, second]);
+
+                expect(started).toEqual(["a", "tag v1"]);
+            });
+        });
+
         it.each(BRANCH_COMMAND_IDS.filter((id) => id !== "intelligit.pushBranch"))(
             "keeps a later Checkout behind an earlier %s whose look-up is slow",
             async (id) => {

@@ -20,6 +20,9 @@ const ui = vi.hoisted(() => ({
     whileAsking: undefined as (() => void) | undefined,
     /** The button pressed on the note after a delete. */
     noteAnswer: undefined as string | undefined,
+    /** Keeps the note after a delete open until `releaseNote` is called, as an unread note stays. */
+    holdNote: false,
+    releaseNote: undefined as ((answer?: string) => void) | undefined,
     /** Buttons each note offered. */
     notes: [] as Array<{ message: string; buttons: string[] }>,
     input: undefined as string | undefined,
@@ -47,6 +50,7 @@ vi.mock("vscode", () => ({
         },
         showInformationMessage: async (message: string, ...buttons: string[]) => {
             ui.notes.push({ message, buttons });
+            if (ui.holdNote) return new Promise((resolve) => (ui.releaseNote = resolve));
             return ui.noteAnswer;
         },
         showInputBox: async () => ui.input,
@@ -147,6 +151,18 @@ const diffs: string[] = [];
 const refreshes = { count: 0, fail: false };
 /** Whether an Undo Commit or similar into a changelist is left unfinished. */
 const changelists = { pending: false };
+/** The follow-up turns a note's choice took in the repository's click queue. */
+const turns: Promise<void>[] = [];
+
+/** Waits for the one follow-up the note after a delete started; the delete returns before it. */
+async function followUp(): Promise<void> {
+    await vi.waitFor(() =>
+        expect(turns, "the note's choice must take its own turn in the click queue").toHaveLength(
+            1,
+        ),
+    );
+    await Promise.all(turns);
+}
 
 function deps(): TagCommandDeps {
     const executor = new GitExecutor(mine, undefined, gitEnv);
@@ -164,6 +180,11 @@ function deps(): TagCommandDeps {
         openConflictSession: async () => undefined,
         refreshConflictUi: async () => undefined,
         showDiffWithWorkingTree: async (tagName) => void diffs.push(tagName),
+        inClickOrder: (work) => {
+            const turn = work();
+            turns.push(turn);
+            return turn;
+        },
     };
 }
 
@@ -203,6 +224,9 @@ beforeEach(() => {
     ui.answers = [];
     ui.whileAsking = undefined;
     ui.noteAnswer = undefined;
+    ui.holdNote = false;
+    ui.releaseNote = undefined;
+    turns.length = 0;
     ui.input = undefined;
     ui.pick = undefined;
     diffs.length = 0;
@@ -293,6 +317,7 @@ describe("tag actions, with real Git and a bare origin", () => {
         ui.answers = ["Delete"];
         ui.noteAnswer = "Restore";
         await run("deleteTag", "v2.0");
+        await followUp();
 
         expect(ui.questions).toEqual([
             "Delete tag v2.0?\nOnly the local tag is deleted. A remote that has the tag keeps it until you delete it on the server.",
@@ -307,10 +332,32 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ui.infos).toEqual(["Restored v2.0"]);
     });
 
+    // The delete runs in the repository's click queue (#548), which an unread note would hold.
+    it("returns from Delete while its note is still open, and Restore then takes its own turn", async () => {
+        ui.answers = ["Delete"];
+        ui.holdNote = true;
+        let returned = false;
+        const action = run("deleteTag", "v1.0").then(() => {
+            returned = true;
+        });
+        await vi.waitFor(() => expect(ui.notes).toHaveLength(1));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(returned, "Delete must not wait for its note").toBe(true);
+        expect(turns, "nothing runs in the queue before a choice").toEqual([]);
+
+        ui.releaseNote?.("Restore");
+        await action;
+        await followUp();
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+        expect(ui.infos).toEqual(["Restored v1.0"]);
+    });
+
     it("deletes a symbolic tag itself, never the branch it names", async () => {
         git(mine, "symbolic-ref", "refs/tags/symbolic", "refs/heads/side");
         ui.answers = ["Delete"];
         await run("deleteTag", "symbolic");
+        // The note reads the remotes after the delete returns; it must be done before cleanup.
+        await vi.waitFor(() => expect(ui.notes).toHaveLength(1));
         expect(refIn(mine, "refs/tags/symbolic")).toBe("");
         expect(refIn(mine, "refs/heads/side")).toBe(third);
         expect(ui.errors).toEqual([]);
@@ -321,6 +368,7 @@ describe("tag actions, with real Git and a bare origin", () => {
         ui.answers = ["Delete", "Delete on Server"];
         ui.noteAnswer = "Delete on Server";
         await run("deleteTag", "v1.0");
+        await followUp();
 
         expect(ui.questions[1]).toBe(
             `Delete tag v1.0 on origin?\nIntelliGit deletes refs/tags/v1.0 on origin only while it still points at ${first.slice(0, 8)}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.`,
@@ -346,6 +394,7 @@ describe("tag actions, with real Git and a bare origin", () => {
         git(mine, "remote", "remove", "origin");
         ui.answers = ["Delete"];
         await run("deleteTag", "v1.0");
+        await vi.waitFor(() => expect(ui.notes).toHaveLength(1));
         expect(ui.notes).toEqual([{ message: "Deleted tag v1.0", buttons: ["Restore"] }]);
         expect(refIn(mine, "refs/tags/v1.0")).toBe("");
     });
@@ -355,6 +404,7 @@ describe("tag actions, with real Git and a bare origin", () => {
         ui.answers = ["Delete"];
         ui.noteAnswer = "Restore";
         await run("deleteTag", "v1.0");
+        await followUp();
         expect(ui.notes).toEqual([
             { message: "Deleted tag v1.0", buttons: ["Restore", "Delete on Server"] },
         ]);

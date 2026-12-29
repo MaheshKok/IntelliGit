@@ -251,8 +251,10 @@ export function registerRepositoryCommands(deps: RepositoryCommandsDeps): void {
     );
     registerWindowAndRepositoryCommands(deps);
     registerMergeCommands(deps);
-    registerBranchCommands(deps);
-    registerTagCommands(deps);
+    // Branch and tag clicks share one queue per repository, so they run in click order together.
+    const queueFor = createClickQueue();
+    registerBranchCommands(deps, queueFor);
+    registerTagCommands(deps, queueFor);
     registerCommitFileCommands(deps);
 }
 
@@ -666,6 +668,35 @@ async function acceptConflictSide(
     }
 }
 
+/** Queues one click's work, or a follow-up's, in its repository's turn; see {@link createClickQueue}. */
+type ClickQueue = (root: string) => (run: (endTurn: () => void) => Promise<void>) => Promise<void>;
+
+/**
+ * Branch and tag clicks run one at a time per repository, in click order, look-ups included (#548).
+ * Its own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
+ * must not await a non-modal notification: one left in the notification center holds the queue.
+ *
+ * The queue for a root takes clicks and the follow-ups they offer. A turn ends when the work
+ * settles or calls `endTurn`, whichever comes first; the returned promise waits for the work.
+ */
+function createClickQueue(): ClickQueue {
+    const clickOrder = new RepositoryMutationCoordinator();
+    return (root) => (run) => {
+        let work!: Promise<void>;
+        return clickOrder
+            .run(
+                path.resolve(root),
+                () =>
+                    new Promise<void>((endTurn) => {
+                        work = run(endTurn);
+                        const finish = () => endTurn();
+                        void work.then(finish, finish);
+                    }),
+            )
+            .then(() => work);
+    };
+}
+
 /**
  * Registers branch action commands created by the branch command factory.
  *
@@ -674,7 +705,7 @@ async function acceptConflictSide(
  * state, merge-conflict refreshes, and repository roots follow the active
  * repository.
  */
-function registerBranchCommands(deps: RepositoryCommandsDeps): void {
+function registerBranchCommands(deps: RepositoryCommandsDeps, queueFor: ClickQueue): void {
     const branchCommands = createBranchCommands({
         executor: deps.executor,
         gitOps: deps.gitOps,
@@ -687,30 +718,6 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
             openBranchWorkingTreeDiff(deps.context.extensionUri, deps.getRepoRoot(), branch),
         changelists: ChangelistStore.forStorage(deps.context.workspaceState),
     });
-    // Branch clicks run one at a time per repository, in click order, look-ups included (#548). Its
-    // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
-    // must not await a non-modal notification: one left in the notification center holds the queue.
-    const clickOrder = new RepositoryMutationCoordinator();
-    /**
-     * Queues work for `root`, both clicks and the follow-ups they offer. Its turn ends when the work
-     * settles or calls `endTurn`, whichever comes first; the returned promise waits for the work.
-     */
-    const queueFor =
-        (root: string) =>
-        (run: (endTurn: () => void) => Promise<void>): Promise<void> => {
-            let work!: Promise<void>;
-            return clickOrder
-                .run(
-                    path.resolve(root),
-                    () =>
-                        new Promise<void>((endTurn) => {
-                            work = run(endTurn);
-                            const finish = () => endTurn();
-                            void work.then(finish, finish);
-                        }),
-                )
-                .then(() => work);
-        };
     // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
     const isUnordered = (commandId: string) => commandId === "intelligit.pushBranch";
 
@@ -920,9 +927,10 @@ async function runScopedBranchCommand(
 /**
  * Registers the internal command that runs one tag action for the repository the clicked row came
  * from. The payload is validated again here, the operation fence applies to the actions that touch
- * HEAD, and every callback stays bound to that repository across prompts.
+ * HEAD, and every callback stays bound to that repository across prompts. Each click takes its
+ * turn in the repository's click queue with the branch clicks (#548), all but Push, as for branches.
  */
-function registerTagCommands(deps: RepositoryCommandsDeps): void {
+function registerTagCommands(deps: RepositoryCommandsDeps, queueFor: ClickQueue): void {
     deps.context.subscriptions.push(
         vscode.commands.registerCommand(TAG_ACTION_COMMAND, async (item: unknown) => {
             if (!item || typeof item !== "object") {
@@ -941,35 +949,51 @@ function registerTagCommands(deps: RepositoryCommandsDeps): void {
             const executor = deps.executor.deriveFor(root);
             const gitOps = deps.gitOps.deriveFor(root);
             const changelists = ChangelistStore.forStorage(deps.context.workspaceState);
-            if (
-                TAG_ACTION_FENCE_DECISIONS[request.action] &&
-                ((await rejectWhenOperationInProgress(gitOps)) ||
-                    (await rejectWhenChangelistOperationUnfinished(gitOps, changelists)))
-            ) {
-                return;
-            }
-            await runTagAction(
-                {
-                    executor,
-                    gitOps,
-                    changelists,
-                    refresh: async () => {
-                        if (deps.refreshRepository) await deps.refreshRepository(root);
-                        else if (areSameRepositoryRoot(root, deps.getRepoRoot()))
-                            await deps.refreshActiveRepository();
-                        else await deps.refreshService().refreshCommitPanels();
+            const inClickOrder = queueFor(root);
+            /** Ends the turn now running for this click: the click's own, or a follow-up's. */
+            let endTurn = (): void => undefined;
+            const run = async (endClickTurn: () => void): Promise<void> => {
+                endTurn = endClickTurn;
+                // In the turn, so an earlier click's Git work is seen.
+                if (
+                    TAG_ACTION_FENCE_DECISIONS[request.action] &&
+                    ((await rejectWhenOperationInProgress(gitOps)) ||
+                        (await rejectWhenChangelistOperationUnfinished(gitOps, changelists)))
+                ) {
+                    return;
+                }
+                await runTagAction(
+                    {
+                        executor,
+                        gitOps,
+                        changelists,
+                        refresh: async () => {
+                            // The next click reads Git itself, so it does not wait for the views (#643).
+                            endTurn();
+                            if (deps.refreshRepository) await deps.refreshRepository(root);
+                            else if (areSameRepositoryRoot(root, deps.getRepoRoot()))
+                                await deps.refreshActiveRepository();
+                            else await deps.refreshService().refreshCommitPanels();
+                        },
+                        openConflictSession: (labels) =>
+                            deps.openConflictSessionForRepository(gitOps, root, labels),
+                        refreshConflictUi: async () => {
+                            if (areSameRepositoryRoot(root, deps.getRepoRoot()))
+                                await deps.refreshService().refreshConflictUi();
+                        },
+                        showDiffWithWorkingTree: (tagName) =>
+                            openTagWorkingTreeDiff(deps.context.extensionUri, root, tagName),
+                        inClickOrder: (work) =>
+                            inClickOrder(async (endFollowUpTurn) => {
+                                endTurn = endFollowUpTurn;
+                                await work();
+                            }),
                     },
-                    openConflictSession: (labels) =>
-                        deps.openConflictSessionForRepository(gitOps, root, labels),
-                    refreshConflictUi: async () => {
-                        if (areSameRepositoryRoot(root, deps.getRepoRoot()))
-                            await deps.refreshService().refreshConflictUi();
-                    },
-                    showDiffWithWorkingTree: (tagName) =>
-                        openTagWorkingTreeDiff(deps.context.extensionUri, root, tagName),
-                },
-                request,
-            );
+                    request,
+                );
+            };
+            // Push can wait on a sign-in before it pushes, and checks nothing out.
+            return request.action === "pushTag" ? run(() => undefined) : inClickOrder(run);
         }),
     );
 }

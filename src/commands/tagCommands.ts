@@ -8,6 +8,7 @@ import type { GitExecutor } from "../git/executor";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
 import { tagRef, type GitTagRef } from "../git/tags";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../utils/gitRefs";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
@@ -44,6 +45,11 @@ export interface TagCommandDeps {
     refreshConflictUi: () => Promise<void>;
     /** Opens the tag ↔ working-tree comparison. */
     showDiffWithWorkingTree: (tagName: string) => Promise<void>;
+    /**
+     * Runs what the user picks later from the note after a delete in its own turn of the
+     * repository's click queue (#548); without it, the choice runs at once.
+     */
+    inClickOrder?: (run: () => Promise<void>) => Promise<void>;
 }
 
 /**
@@ -262,7 +268,8 @@ async function deleteTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     }
     // The tag is gone already, so a failed refresh must not cost the Restore offer.
     await refreshAfterTagChange(deps);
-    await offerAfterDelete(deps, tag);
+    // Not awaited: an unread note would hold every later click in the repository's queue (#548).
+    detach(offerAfterDelete(deps, tag));
 }
 
 /** Refreshes the views after a tag ref changed; a failure is logged, as the change itself held. */
@@ -309,28 +316,25 @@ async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<v
         vscode.l10n.t("Deleted tag {tag}", { tag: tag.name }),
         ...(hasRemote ? [restoreLabel, deleteOnServerLabel] : [restoreLabel]),
     );
-    if (action === restoreLabel) {
-        try {
-            // An empty old value makes Git refuse when a tag of that name exists again, also a
-            // symbolic one, which --no-deref keeps from writing the ref it names.
-            await deps.executor.run([
-                "update-ref",
-                "--no-deref",
-                tagRef(tag.name),
-                tag.objectHash,
-                "",
-            ]);
-        } catch (err) {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
-            );
-            return;
-        }
-        showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
-        await refreshAfterTagChange(deps);
+    const inTurn = deps.inClickOrder ?? ((run) => run());
+    if (action === restoreLabel) await inTurn(() => restoreTag(deps, tag));
+    else if (action === deleteOnServerLabel) await inTurn(() => deleteTagOnServer(deps, tag));
+}
+
+/** Puts back exactly the tag object a local delete removed, unless a tag of that name exists again. */
+async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+    try {
+        // An empty old value makes Git refuse when a tag of that name exists again, also a
+        // symbolic one, which --no-deref keeps from writing the ref it names.
+        await deps.executor.run(["update-ref", "--no-deref", tagRef(tag.name), tag.objectHash, ""]);
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
+        );
         return;
     }
-    if (action === deleteOnServerLabel) await deleteTagOnServer(deps, tag);
+    showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
+    await refreshAfterTagChange(deps);
 }
 
 /**
