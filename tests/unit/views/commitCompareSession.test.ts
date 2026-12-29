@@ -336,6 +336,40 @@ describe("CommitCompareSession", () => {
         expect(fake.mocks.getCommitsByObjectId).not.toHaveBeenCalled();
     });
 
+    it("applies the User, Date and Paths filters with git log, never the listing", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        await session.page(0, 3, "");
+        fake.finishListing();
+        await flush();
+        const query = { authors: ["Jane <"], since: 1_000, paths: ["src"] };
+        await session.page(0, 3, "", query);
+        await session.page(3, 3, "");
+        expect(fake.mocks.getRangeLog).toHaveBeenNthCalledWith(
+            2,
+            SELECTED,
+            CURRENT,
+            expect.objectContaining({ skip: 0, query }),
+        );
+        // The pages after the first keep its filters, whatever the later call passes.
+        expect(fake.mocks.getRangeLog).toHaveBeenLastCalledWith(
+            SELECTED,
+            CURRENT,
+            expect.objectContaining({ skip: 3, query }),
+        );
+        expect(fake.mocks.getCommitsByObjectId).not.toHaveBeenCalled();
+    });
+
+    it("reads an empty query like no filter, from the listing", async () => {
+        const fake = createGit({ left: LEFT, right: RIGHT });
+        const { session } = createSession(fake);
+        await session.page(0, 3, "");
+        fake.finishListing();
+        await flush();
+        await session.page(0, 3, "", { authors: [], paths: [] });
+        expect(fake.mocks.getCommitsByObjectId).toHaveBeenCalled();
+    });
+
     it("falls back to --skip without a total when the listing is over its limit", async () => {
         const fake = createGit({ left: LEFT, right: RIGHT });
         const { session } = createSession(fake, { listLimit: 1234 });

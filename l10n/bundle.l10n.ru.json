@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Не удалось опубликовать ветку: {message}",
     "Failed to refresh conflict UI: {message}": "Не удалось обновить интерфейс разрешения конфликтов: {message}",
     "Git log error: {message}": "Ошибка в журнале Git: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Задайте user.name или user.email в настройках Git, чтобы показать свои коммиты.",
+    "Filter by Paths": "Фильтровать по путям",
+    "Show the commits that changed these files or folders": "Показать коммиты, изменившие эти файлы или папки",
+    "Only files and folders inside the repository can filter its log.": "Фильтровать журнал репозитория могут только файлы и папки внутри него.",
+    "Paths with line breaks can't filter the log.": "Пути с переводами строк не могут фильтровать журнал.",
+    "Filter the log by files or by folders?": "Фильтровать журнал по файлам или по папкам?",
+    "Files": "Файлы",
+    "Folders": "Папки",
+    "The Paths filter can hold at most {count} files or folders.": "Фильтр путей может содержать не более {count} файлов или папок.",
     "GitHub authentication failed: {message}": "Ошибка аутентификации GitHub: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "Ошибка аутентификации GitHub: {message}\n\nУбедитесь, что расширение GitHub Authentication установлено и включено.",
     "GitHub clone failed": "Клонирование GitHub не удалось.",
@@ -1107,5 +1116,7 @@
     "A repository root can't be ignored.": "Корень репозитория нельзя игнорировать.",
     "The requested repository is no longer available. Select it again and retry.": "Запрошенный репозиторий больше недоступен. Выберите его снова и повторите попытку.",
     "Add to .gitignore is only available for local files and folders.": "Добавление в .gitignore доступно только для локальных файлов и папок.",
-    "Add to .gitignore failed: {message}": "Не удалось добавить в .gitignore: {message}"
+    "Add to .gitignore failed: {message}": "Не удалось добавить в .gitignore: {message}",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch}. Эта ветка не отслеживает {remote}, поэтому может содержать другие коммиты.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch} и перебазирование на {onto}. {branch} не отслеживает {remote}, поэтому может содержать другие коммиты."
 }

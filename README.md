@@ -159,6 +159,9 @@ The graph view combines branch search, branch lanes, commit search, changed
 files, commit metadata, and CI/CD checks. Commit check badges show provider
 status directly in history, and the popover exposes individual GitHub, GitLab,
 Bitbucket Cloud, or Bitbucket Server checks with links back to the provider.
+User, Date and Paths filters beside the commit search narrow the history to
+your own commits or anyone else's, a time range, or the files and folders you
+pick, as in JetBrains IDEs. See [Git Log Filters](docs/features/git-log-filters.md).
 
 ### Branch Actions
 
@@ -242,7 +245,7 @@ add the remote, and push the selected branch through one guided flow.
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Commit workflow   | Staging by section, folder, or file; rollback; delete; jump to source; amend; commit; push                                                                         |
 | Shelf/Stash       | Git-native stash plus separate patch-based Shelve; preview files, show diff, apply, pop, drop, import/export                                                       |
-| Graph and history | Branch lanes, branch search, commit search, branch filter, pagination, changed files, commit metadata                                                              |
+| Graph and history | Branch lanes, branch search, commit search, branch, user, date and paths filters, pagination, changed files, commit metadata                                      |
 | Branches          | Checkout, new branch, checkout-and-rebase, checkout-and-update, compare with current, rebase, merge, update, pull into current, push, rename, delete               |
 | Commits           | Copy hash, create patch, cherry-pick, checkout revision, reset, revert, push up to here, undo, edit message, squash, drop, interactive rebase, new branch, new tag |
 | Worktrees         | Create, create from branch, delete, lock, unlock, move, prune, repair                                                                                              |

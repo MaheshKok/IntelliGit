@@ -21,6 +21,7 @@ import {
     showTimedWarningMessage,
 } from "../utils/notifications";
 import {
+    checkedOutMessage,
     checkoutBranch,
     getLocalNameFromRemote,
     resolveServerBranch,
@@ -212,9 +213,7 @@ function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknow
                         await deps.openWorktree(result.branch, result.path);
                         return;
                     }
-                    showTimedInformationMessage(
-                        vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-                    );
+                    showTimedInformationMessage(checkedOutMessage(result));
                     await deps.refreshRepository();
                 });
             }),

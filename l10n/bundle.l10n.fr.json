@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Échec de la publication de la branche : {message}",
     "Failed to refresh conflict UI: {message}": "Échec de l'actualisation de l'interface utilisateur de conflit : {message}",
     "Git log error: {message}": "Erreur de log Git : {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Définissez user.name ou user.email dans votre configuration Git pour afficher vos propres commits.",
+    "Filter by Paths": "Filtrer par chemins",
+    "Show the commits that changed these files or folders": "Afficher les commits qui ont modifié ces fichiers ou dossiers",
+    "Only files and folders inside the repository can filter its log.": "Seuls les fichiers et dossiers du dépôt peuvent filtrer son log.",
+    "Paths with line breaks can't filter the log.": "Les chemins contenant des sauts de ligne ne peuvent pas filtrer le journal.",
+    "Filter the log by files or by folders?": "Filtrer le journal par fichiers ou par dossiers ?",
+    "Files": "Fichiers",
+    "Folders": "Dossiers",
+    "The Paths filter can hold at most {count} files or folders.": "Le filtre Chemins peut contenir au plus {count} fichiers ou dossiers.",
     "GitHub authentication failed: {message}": "L'authentification GitHub a échoué : {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "L'authentification GitHub a échoué : {message}\n\nAssurez-vous que l'extension d'authentification GitHub est installée et activée.",
     "GitHub clone failed": "Échec du clonage GitHub",
@@ -1107,5 +1116,7 @@
     "A repository root can't be ignored.": "La racine d’un dépôt ne peut pas être ignorée.",
     "The requested repository is no longer available. Select it again and retry.": "Le dépôt demandé n’est plus disponible. Sélectionnez-le de nouveau et réessayez.",
     "Add to .gitignore is only available for local files and folders.": "Ajouter à .gitignore n’est disponible que pour les fichiers et dossiers locaux.",
-    "Add to .gitignore failed: {message}": "Échec de l’ajout à .gitignore : {message}"
+    "Add to .gitignore failed: {message}": "Échec de l’ajout à .gitignore : {message}",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} extrait. Cette branche ne suit pas {remote} et peut donc contenir d'autres commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} extrait et rebasé sur {onto}. {branch} ne suit pas {remote} et peut donc contenir d'autres commits."
 }

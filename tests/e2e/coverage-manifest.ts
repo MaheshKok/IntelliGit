@@ -669,6 +669,10 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "compareWithCurrent", mutating: false },
     { kind: "webview", id: "swapCompare", mutating: false },
     { kind: "webview", id: "closeCompare", mutating: false },
+    // Read-only history view. Runtime scenario: tests/e2e/gitLogFilters.spec.ts.
+    { kind: "webview", id: "setLogFilters", mutating: false },
+    { kind: "webview", id: "requestLogAuthors", mutating: false },
+    { kind: "webview", id: "pickLogPaths", mutating: false },
     { kind: "webview", id: "branchAction", mutating: true, coveredBy: "branch-checkout" },
     { kind: "webview", id: "deleteBranches", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },

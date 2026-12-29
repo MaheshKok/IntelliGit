@@ -33,6 +33,7 @@ function Harness({
     selectedHash,
     ciRepoKey,
     onShowRebaseDialog,
+    pagination,
 }: {
     dispatch: React.Dispatch<CommitGraphPanelAction>;
     postMessage: (message: unknown) => void;
@@ -44,8 +45,10 @@ function Harness({
         branch: string;
         hasPushed: boolean;
     }) => void;
+    pagination?: React.MutableRefObject<boolean>;
 }): React.ReactElement | null {
-    const loadingMore = useRef(false);
+    const ownLoadingMore = useRef(false);
+    const loadingMore = pagination ?? ownLoadingMore;
     // Stable across re-renders: `vscode` is an effect dependency, so a fresh object literal here
     // would tear down and re-subscribe the message listener on every render and mask whether the
     // hook itself keeps a fixed subscription lifetime.
@@ -115,6 +118,88 @@ describe("useCommitGraphMessages", () => {
             expect(postMessage).not.toHaveBeenCalledWith(
                 expect.objectContaining({ type: "selectCommit" }),
             );
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("takes the log filters the host applies", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        const filters = { authors: ["Bob"], me: true, date: null, paths: ["src"] };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness dispatch={dispatch} postMessage={vi.fn()} selectedHash={null} />,
+                );
+            });
+            post({ type: "logFilters", filters });
+            expect(dispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("clears the rows when the host says a first page failed, with more rows still loading", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        const pagination = { current: true };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness
+                        dispatch={dispatch}
+                        postMessage={vi.fn()}
+                        selectedHash={null}
+                        pagination={pagination}
+                    />,
+                );
+            });
+            post({ type: "loadError", message: "boom", append: false });
+            expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: true });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("keeps the rows when the host says more rows failed, after a filter post", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const dispatch = vi.fn();
+        const pagination = { current: false };
+        try {
+            await act(async () => {
+                root.render(
+                    <Harness
+                        dispatch={dispatch}
+                        postMessage={vi.fn()}
+                        selectedHash={null}
+                        pagination={pagination}
+                    />,
+                );
+            });
+            // A refused filter request: the host posts what still holds and reads nothing new.
+            post({
+                type: "logFilters",
+                filters: { authors: [], me: false, date: null, paths: [] },
+                epoch: 0,
+            });
+            post({ type: "loadError", message: "boom", append: true });
+            expect(dispatch).toHaveBeenLastCalledWith({ type: "loadError", clearCommits: false });
         } finally {
             await act(async () => {
                 root.unmount();

@@ -54,6 +54,7 @@ import type {
 } from "../protocol/undockedMessages";
 import { useRebaseDialogController } from "./shared/hooks/useRebaseDialogController";
 import type { CommitCompareView } from "../protocol/commitCompare";
+import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
 
 // --- Helpers ----------------------------------------------------------------
 
@@ -86,6 +87,10 @@ interface GraphState {
     showCiColumn: boolean;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
+    /** The User, Date and Paths filters, as the host last applied them. */
+    logFilters: CommitLogFilters;
+    /** The host's filter epoch, echoed in each filter request; unset until the host posts one. */
+    logFiltersEpoch?: number;
 }
 
 const initialGraphState: GraphState = {
@@ -104,19 +109,29 @@ const initialGraphState: GraphState = {
     commitChecksEnabled: true,
     showCiColumn: false,
     compare: null,
+    logFilters: EMPTY_LOG_FILTERS,
 };
 
 function graphReducer(state: GraphState, action: GraphAction): GraphState {
     switch (action.type) {
         case "resetRepository":
-            return { ...initialGraphState, iconFonts: state.iconFonts };
+            // The epoch is the host view's, not the repository's: the host posts the new one first.
+            return {
+                ...initialGraphState,
+                iconFonts: state.iconFonts,
+                logFiltersEpoch: state.logFiltersEpoch,
+            };
         case "loadCommits":
             return {
                 ...state,
                 commits: action.append ? [...state.commits, ...action.commits] : action.commits,
                 selectedHash: action.selectedHash,
                 hasMore: action.hasMore,
-                unpushedHashes: new Set(action.unpushedHashes ?? []),
+                // A page that adds no rows says nothing about the shown ones, such as which are unpushed.
+                unpushedHashes:
+                    action.append && action.commits.length === 0
+                        ? state.unpushedHashes
+                        : new Set(action.unpushedHashes ?? []),
             };
         case "setBranches":
             return {
@@ -175,6 +190,12 @@ function graphReducer(state: GraphState, action: GraphAction): GraphState {
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
+        case "setLogFilters":
+            return {
+                ...state,
+                logFilters: action.filters,
+                logFiltersEpoch: action.epoch ?? state.logFiltersEpoch,
+            };
         case "setCompare":
             // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
             // shown, paged or cherry-picked under the new banner; a count update keeps them.
@@ -253,6 +274,8 @@ function App(): React.ReactElement {
         commitChecksEnabled,
         showCiColumn,
         compare,
+        logFilters,
+        logFiltersEpoch,
     } = graphState;
     const loadingMore = useRef(false);
     const currentBranch = useMemo(
@@ -565,6 +588,7 @@ function App(): React.ReactElement {
         checkedPaths,
         selectedRepositoryRoot,
         shouldPublishBranch,
+        logFiltersEpoch,
     });
 
     const onToggleGroupBy = useCallback(() => {
@@ -640,6 +664,10 @@ function App(): React.ReactElement {
                 handleSelectBranch={actions.handleSelectBranch}
                 handleBranchAction={actions.handleBranchAction}
                 compare={compare}
+                logFilters={logFilters}
+                logFiltersEpoch={logFiltersEpoch}
+                handleLogFilters={actions.handleLogFilters}
+                handlePickLogPaths={actions.handlePickLogPaths}
                 handleCompareWithCurrent={actions.handleCompareWithCurrent}
                 handleSwapCompare={actions.handleSwapCompare}
                 handleCloseCompare={actions.handleCloseCompare}

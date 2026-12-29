@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "ブランチの公開に失敗しました: {message}",
     "Failed to refresh conflict UI: {message}": "競合UIの更新に失敗しました: {message}",
     "Git log error: {message}": "Gitログエラー: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "自分のコミットを表示するには、Git の設定で user.name または user.email を設定してください。",
+    "Filter by Paths": "パスで絞り込む",
+    "Show the commits that changed these files or folders": "これらのファイルまたはフォルダーを変更したコミットを表示",
+    "Only files and folders inside the repository can filter its log.": "リポジトリ内のファイルとフォルダーだけがそのログを絞り込めます。",
+    "Paths with line breaks can't filter the log.": "改行を含むパスではログを絞り込めません。",
+    "Filter the log by files or by folders?": "ログをファイルで絞り込みますか、フォルダーで絞り込みますか?",
+    "Files": "ファイル",
+    "Folders": "フォルダー",
+    "The Paths filter can hold at most {count} files or folders.": "パスフィルターに指定できるファイルまたはフォルダーは最大 {count} 個です。",
     "GitHub authentication failed: {message}": "GitHub認証に失敗しました: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub認証に失敗しました：{message}\n\nGitHub認証拡張機能がインストールされ、有効になっていることを確認してください。",
     "GitHub clone failed": "GitHubクローンに失敗しました",
@@ -1107,5 +1116,7 @@
     "A repository root can't be ignored.": "リポジトリのルートは無視できません。",
     "The requested repository is no longer available. Select it again and retry.": "要求されたリポジトリは使用できなくなりました。もう一度選択してから再試行してください。",
     "Add to .gitignore is only available for local files and folders.": ".gitignore への追加は、ローカルのファイルとフォルダーでのみ使用できます。",
-    "Add to .gitignore failed: {message}": ".gitignore への追加に失敗しました: {message}"
+    "Add to .gitignore failed: {message}": ".gitignore への追加に失敗しました: {message}",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。"
 }

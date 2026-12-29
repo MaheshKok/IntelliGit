@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "發布分支失敗：{message}",
     "Failed to refresh conflict UI: {message}": "刷新衝突介面失敗：{message}",
     "Git log error: {message}": "Git 日誌錯誤：{message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "請在 Git 設定中設定 user.name 或 user.email，以顯示你自己的提交。",
+    "Filter by Paths": "依路徑篩選",
+    "Show the commits that changed these files or folders": "顯示變更了這些檔案或資料夾的提交",
+    "Only files and folders inside the repository can filter its log.": "只有存放庫內的檔案和資料夾才能篩選其日誌。",
+    "Paths with line breaks can't filter the log.": "包含換行字元的路徑無法用於篩選記錄。",
+    "Filter the log by files or by folders?": "依檔案還是依資料夾篩選記錄？",
+    "Files": "檔案",
+    "Folders": "資料夾",
+    "The Paths filter can hold at most {count} files or folders.": "路徑篩選最多可包含 {count} 個檔案或資料夾。",
     "GitHub authentication failed: {message}": "GitHub 驗證失敗：{message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub 驗證失敗：{message}\n\n請確保已安裝並啟用 GitHub 身份驗證擴充功能。",
     "GitHub clone failed": "GitHub 複製失敗",
@@ -1107,5 +1116,7 @@
     "A repository root can't be ignored.": "無法忽略儲存庫根目錄。",
     "The requested repository is no longer available. Select it again and retry.": "要求的儲存庫已無法使用。請重新選擇後再試一次。",
     "Add to .gitignore is only available for local files and folders.": "「新增至 .gitignore」僅適用於本機檔案和資料夾。",
-    "Add to .gitignore failed: {message}": "新增至 .gitignore 失敗：{message}"
+    "Add to .gitignore failed: {message}": "新增至 .gitignore 失敗：{message}",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已檢出 {branch}。它沒有追蹤 {remote}，因此可能包含其他提交。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已檢出 {branch} 並變基到 {onto}。{branch} 沒有追蹤 {remote}，因此可能包含其他提交。"
 }
