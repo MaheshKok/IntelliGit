@@ -23,7 +23,7 @@ const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * Passes listed names back exactly as Git listed them: on macOS Git otherwise composes each path
  * argument, which then misses a name a tree stores decomposed.
  */
-const LISTED_NAMES = ["-c", "core.precomposeUnicode=false"];
+export const LISTED_NAMES = ["-c", "core.precomposeUnicode=false"];
 const RENAME_SKIPPED = /rename detection was skipped/i;
 
 /** One file the listed side changed since the merge base. */

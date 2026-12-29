@@ -169,6 +169,8 @@ describe("line history Git arguments", () => {
             ]),
         );
         expect(args.slice(-3)).toEqual(["--end-of-options", C, "--"]);
+        // The file name goes to Git as stored: macOS Git would otherwise compose it.
+        expect(args.slice(0, 3)).toEqual(["-c", "core.precomposeUnicode=false", "log"]);
         expect(options.maxOutputBytes).toBeGreaterThan(0);
         expect(page).toMatchObject({ hasMore: true, truncated: false, entries: [{ hash: A }] });
     });

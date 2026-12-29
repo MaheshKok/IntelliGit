@@ -24,7 +24,12 @@ describe("folder history Git arguments", () => {
         const [folderArgs] = runBinary.mock.calls[1];
         expect(rootArgs.at(-1)).toBe("--");
         expect(rootArgs).toContain("--max-count=101");
-        expect(folderArgs[0]).toBe("--literal-pathspecs");
+        // The folder name goes to Git as stored: macOS Git would otherwise compose it.
+        expect(folderArgs.slice(0, 3)).toEqual([
+            "-c",
+            "core.precomposeUnicode=false",
+            "--literal-pathspecs",
+        ]);
         expect(folderArgs.slice(-3)).toEqual([A, "--", "src/[x]"]);
         expect(run, "no ref decoration for an empty page").not.toHaveBeenCalled();
     });
@@ -56,6 +61,7 @@ describe("folder history Git arguments", () => {
         expect(args).toEqual(
             expect.arrayContaining(["diff", "--no-ext-diff", "--name-status", B, "--", "src"]),
         );
+        expect(args.slice(0, 2)).toEqual(["-c", "core.precomposeUnicode=false"]);
     });
 
     it("compares a root commit with the empty tree", async () => {
@@ -63,5 +69,6 @@ describe("folder history Git arguments", () => {
         await getFolderChanges({ runBinary }, { folderPath: "src", target: A });
         const [args] = runBinary.mock.calls[0];
         expect(args).toEqual(expect.arrayContaining(["diff-tree", "--root", A, "--", "src"]));
+        expect(args.slice(0, 2)).toEqual(["-c", "core.precomposeUnicode=false"]);
     });
 });
