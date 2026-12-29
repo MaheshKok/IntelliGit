@@ -572,8 +572,9 @@ describe("selection and folder history in the shared window", () => {
             truncated: true,
             data: { leftLabel: "a-preview", segments: [] },
         });
+        // Git's diff.orderFile can reorder a working-tree comparison, so no path order is claimed.
         expect(notice()?.textContent, "a cut list says so").toBe(
-            "More files changed than are shown. The first 2 by path are listed.",
+            "Only the first 2 files are listed.",
         );
         message({
             type: "historyDiff",

@@ -73,7 +73,7 @@ export function FolderChanges({
         <div className="file-history-folder">
             {truncated ? (
                 <div className="file-history-notice" role="note">
-                    {t("commit.compare.files.truncated", { limit: files.length.toLocaleString() })}
+                    {t("commitInfo.scope.truncated", { count: files.length })}
                 </div>
             ) : null}
             <div
