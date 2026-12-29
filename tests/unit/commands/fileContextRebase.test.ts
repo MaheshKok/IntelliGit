@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../src/commands/operationFence", async (original) => ({
+    ...(await original<typeof import("../../../src/commands/operationFence")>()),
+    rejectWhenChangelistOperationUnfinished: async () => false,
+}));
 import type { GitOps } from "../../../src/git/operations";
 
 const mocks = vi.hoisted(() => {
@@ -63,6 +68,10 @@ vi.mock("../../../src/utils/notifications", () => ({
 
 import { rebaseFileFromContext } from "../../../src/commands/fileContextCommands";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const scoped = {
     getBranches: mocks.branches,
     getMergeTarget: mocks.target,
@@ -102,7 +111,7 @@ describe("native Rebase repository contract", () => {
     it.each([new mocks.Uri("/repo-b/selected.txt", "git"), { fsPath: "/repo-b/selected.txt" }])(
         "rejects an explicit non-file or invalid context without using the active repository: %j",
         async (context) => {
-            await rebaseFileFromContext(context, gitOps, callbacks);
+            await rebaseFileFromContext(context, gitOps, idleLists, callbacks);
             expect(mocks.error).toHaveBeenCalledWith("Rebase is only available for local files.");
             expect(deriveFor).not.toHaveBeenCalled();
             expect(mocks.picker).not.toHaveBeenCalled();
@@ -111,7 +120,12 @@ describe("native Rebase repository contract", () => {
     );
     it("reports when B has no eligible target branch", async () => {
         mocks.branches.mockResolvedValueOnce([{ name: "main", isCurrent: true, isRemote: false }]);
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.info).toHaveBeenCalledWith("No other branches are available to rebase onto.");
         expect(mocks.picker).not.toHaveBeenCalled();
         expect(mocks.rebase).not.toHaveBeenCalled();
@@ -121,7 +135,12 @@ describe("native Rebase repository contract", () => {
             mocks.activeUri = new mocks.Uri("/repo-c/active.txt");
             return items[1];
         });
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(deriveFor, "clicked B owns the operation").toHaveBeenCalledWith("/repo-b");
         expect(mocks.picker.mock.calls[0]?.[0].map((item) => item.label)).toEqual([
             "feature",
@@ -135,14 +154,24 @@ describe("native Rebase repository contract", () => {
     it.each(["picker", "confirmation"])("cancelling %s never rebases", async (stage) => {
         if (stage === "picker") mocks.picker.mockResolvedValueOnce(undefined!);
         else mocks.confirm.mockResolvedValueOnce(undefined);
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.rebase).not.toHaveBeenCalled();
         expect(callbacks.refresh).not.toHaveBeenCalled();
     });
     it.each(["before", "after"])("fences B %s the dialogs", async (when) => {
         if (when === "before") mocks.operation.mockResolvedValueOnce("merge");
         else mocks.operation.mockResolvedValueOnce("none").mockResolvedValueOnce("rebase");
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.error).toHaveBeenCalledWith(
             expect.stringContaining(
                 when === "before" ? "A merge is in progress" : "A rebase is in progress",
@@ -156,7 +185,12 @@ describe("native Rebase repository contract", () => {
     ])("rejects a changed B branch or HEAD after confirmation: %j", async (changed) => {
         mocks.target.mockResolvedValueOnce({ head: "main", oid: "a".repeat(40) });
         mocks.target.mockResolvedValueOnce(changed);
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.error).toHaveBeenCalledWith(
             "The current branch or HEAD changed. Start Rebase again.",
         );
@@ -169,7 +203,12 @@ describe("native Rebase repository contract", () => {
             mocks.activeUri = new mocks.Uri("/repo-c/active.txt");
             return action;
         });
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(callbacks.openConflictSession).toHaveBeenCalledWith(scoped, "/repo-b", {
             sourceBranch: "main",
             targetBranch: "origin/feature",
@@ -181,12 +220,22 @@ describe("native Rebase repository contract", () => {
         mocks.rebase.mockRejectedValueOnce(new Error("original Git failure"));
         mocks.conflicts.mockResolvedValueOnce([{ path: "selected.txt" }]);
         callbacks.openConflictSession.mockRejectedValueOnce(new Error("panel failed"));
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.error).toHaveBeenCalledWith("Rebase failed: original Git failure");
     });
     it("does not call a completed rebase a failure when refresh fails", async () => {
         callbacks.refresh.mockRejectedValueOnce(new Error("refresh unavailable"));
-        await rebaseFileFromContext(new mocks.Uri("/repo-b/selected.txt"), gitOps, callbacks);
+        await rebaseFileFromContext(
+            new mocks.Uri("/repo-b/selected.txt"),
+            gitOps,
+            idleLists,
+            callbacks,
+        );
         expect(mocks.error).toHaveBeenCalledWith(
             "Rebase succeeded, but refresh failed: refresh unavailable",
         );
