@@ -156,6 +156,7 @@ function makeDeps(
         refreshConflictUi: vi.fn(async () => undefined),
         refreshRepository: vi.fn(async () => undefined),
         openWorktree: vi.fn(async () => undefined),
+        changelistOperationUnfinished: vi.fn(async () => false),
     };
     return { executor, gitOps, deps: deps as unknown as BranchSyncDeps & typeof deps };
 }

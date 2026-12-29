@@ -288,6 +288,7 @@ describe("A click in the docked graph names the repository of its row (#544)", (
                 selectedIsRemote: false,
                 current: "main",
                 direction: "selected",
+                view: "log",
                 count: { kind: "counting" },
                 boundary: [],
             },

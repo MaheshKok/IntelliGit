@@ -8,7 +8,7 @@ import React, {
     useReducer,
 } from "react";
 import { BranchColumn } from "./BranchColumn";
-import { CommitList } from "./CommitList";
+import { CommitList, type CompareVersionsRequest } from "./CommitList";
 import type {
     Branch,
     Commit,
@@ -29,7 +29,8 @@ import type {
     WorktreeAction,
 } from "../protocol/commitGraphTypes";
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
-import type { CommitCompareView } from "../protocol/commitCompare";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
+import type { OpenCommitFileDiffMessage } from "../protocol/commitChanges";
 import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
 import { isAppliedSearchText } from "./commit-list/logFilterModel";
 import type { VsCodeApi } from "./shared/vscodeApi";
@@ -471,9 +472,25 @@ export function CommitGraphPanel({
     }, [branchWidth, infoWidth, stateKeyPrefix, vscode]);
 
     const handleSelectCommit = useCallback(
-        (hash: string) => {
+        (hash: string, selection?: string[]) => {
             dispatch({ type: "selectCommit", hash });
-            vscode.postMessage({ type: "selectCommit", hash, repositoryRoot: pageRepoKey });
+            vscode.postMessage({
+                type: "selectCommit",
+                hash,
+                repositoryRoot: pageRepoKey,
+                ...(selection && { selection }),
+            });
+        },
+        [vscode, pageRepoKey],
+    );
+
+    const handleCompareVersions = useCallback(
+        (request: CompareVersionsRequest) => {
+            vscode.postMessage({
+                type: "compareVersions",
+                ...request,
+                repositoryRoot: pageRepoKey,
+            });
         },
         [vscode, pageRepoKey],
     );
@@ -541,6 +558,13 @@ export function CommitGraphPanel({
         vscode.postMessage({ type: "closeCompare", repositoryRoot: compareRepoKey });
     }, [vscode, compareRepoKey]);
 
+    const handleCompareRequest = useCallback(
+        (request: CommitCompareFilesRequest) => {
+            vscode.postMessage({ ...request, repositoryRoot: compareRepoKey });
+        },
+        [vscode, compareRepoKey],
+    );
+
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
             vscode.postMessage({
@@ -592,8 +616,8 @@ export function CommitGraphPanel({
     );
 
     const handleOpenDiff = useCallback(
-        (commitHash: string, filePath: string) => {
-            vscode.postMessage({ type: "openCommitFileDiff", commitHash, filePath });
+        (request: OpenCommitFileDiffMessage) => {
+            vscode.postMessage(request);
         },
         [vscode],
     );
@@ -707,6 +731,7 @@ export function CommitGraphPanel({
                         onFilterText={handleFilterText}
                         onLoadMore={handleLoadMore}
                         onCommitAction={handleCommitAction}
+                        onCompareVersions={handleCompareVersions}
                         commitChecks={commitChecks}
                         onRequestCommitChecks={
                             commitChecksEnabled ? handleRequestCommitChecks : undefined
@@ -725,6 +750,7 @@ export function CommitGraphPanel({
                         compare={compare}
                         onSwapCompare={handleSwapCompare}
                         onCloseCompare={handleCloseCompare}
+                        onCompareRequest={handleCompareRequest}
                         logFilters={logFilters}
                         onLogFiltersChange={handleLogFilters}
                         onPickLogPaths={handlePickLogPaths}

@@ -54,7 +54,6 @@ import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics
 import { decorateShelfFiles, shelfFilePaths } from "./shelfIconDecoration";
 import { getErrorMessage } from "../utils/errors";
 import { postWebviewMessage } from "./webviewDelivery";
-import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertValidBranchName } from "../utils/gitRefs";
 import { isCommitAction, isWorktreeAction } from "../webviews/protocol/commitGraphTypes";
 import type {
@@ -110,7 +109,15 @@ import {
     assertString,
     readBranchActionRequest,
     readBranchSelection,
+    readCommitFileStatsRequest,
+    readCompareVersionsRequest,
+    readOpenCommitFileDiffRequest,
+    readSelectCommitParentRequest,
+    readSelectCommitRequest,
+    type CommitFileDiffRequest,
 } from "./messageValidation";
+import type { CommitChangesRequest } from "../git/commitChanges";
+import { CommitFileStatsReads } from "./commitFileStats";
 import {
     commitAndPushFromPanel,
     commitOnlyFromPanel,
@@ -281,6 +288,7 @@ export class UndockedViewProvider {
         invalidateDemand: () => {
             this.commitCheckDemandSeq += 1;
         },
+        iconTheme: () => this.iconTheme,
     });
     /** The User, Date and Paths filters, which this tab keeps like its branch filter. */
     private readonly logFilters = new CommitLogFilterController({
@@ -366,11 +374,12 @@ export class UndockedViewProvider {
         repositoryRoot: string;
     }>();
     readonly onRebaseControl = this._onRebaseControl.event;
-    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<{
-        commitHash: string;
-        filePath: string;
-    }>();
+    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<CommitFileDiffRequest>();
     readonly onOpenCommitFileDiff = this._onOpenCommitFileDiff.event;
+    /** Compare Versions, "Changes to Parents" and a selection of several rows. */
+    private readonly _onCommitChangesRequested = new vscode.EventEmitter<CommitChangesRequest>();
+    readonly onCommitChangesRequested = this._onCommitChangesRequested.event;
+    private readonly commitFileStats = new CommitFileStatsReads();
     private readonly _onDidChangeFileCount = new vscode.EventEmitter<number>();
     readonly onDidChangeFileCount = this._onDidChangeFileCount.event;
     private readonly _onDidChangeWorkingTree = new vscode.EventEmitter<void>();
@@ -684,6 +693,7 @@ export class UndockedViewProvider {
         this.currentBranch = null;
         this.lastFileCount = 0;
         this.selectedCommitDetail = null;
+        this.commitFileStats.keepFor(undefined);
         this.folderIconsByName = {};
         this.branchFolderIconsByName = {};
         this.commitChecksGeneration += 1;
@@ -759,6 +769,7 @@ export class UndockedViewProvider {
      */
     setCommitDetail(detail: CommitDetail): void {
         const requestId = ++this.commitDetailSeq;
+        this.commitFileStats.keepFor(detail.scope);
         this.selectedCommitDetail = detail;
         this.commitDetailLoading = false;
         this.folderIconsByName = {};
@@ -776,6 +787,7 @@ export class UndockedViewProvider {
      */
     clearCommitDetail(options?: { loading?: boolean }): void {
         this.commitDetailSeq += 1;
+        this.commitFileStats.keepFor(undefined);
         this.selectedCommitDetail = null;
         this.commitDetailLoading = options?.loading ?? false;
         this.folderIconsByName = {};
@@ -949,6 +961,8 @@ export class UndockedViewProvider {
         this._onRebaseDialogCancel.dispose();
         this._onRebaseControl.dispose();
         this._onOpenCommitFileDiff.dispose();
+        this._onCommitChangesRequested.dispose();
+        this.commitFileStats.keepFor(undefined);
         this._onDidChangeFileCount.dispose();
         this._onDidChangeWorkingTree.dispose();
         this._onDockRequested.dispose();
@@ -1153,15 +1167,60 @@ export class UndockedViewProvider {
     }
 
     /** Rejects addressed actions from a retired render without discarding late draft storage. */
+    /**
+     * A selection of one or several rows, Compare Versions and "Changes to Parents" go to the
+     * shared detail loader; line counts are answered here for the repository the rows came from.
+     */
+    private async handleCommitChangesMessage(
+        msg: Extract<
+            UnifiedOutbound,
+            {
+                type:
+                    | "selectCommit"
+                    | "compareVersions"
+                    | "selectCommitParent"
+                    | "requestCommitFileStats";
+            }
+        >,
+        git: GitOps,
+        canRefresh: () => boolean,
+    ): Promise<void> {
+        if (msg.type === "requestCommitFileStats") {
+            await this.commitFileStats.answer(readCommitFileStatsRequest(msg), git, (reply) => {
+                if (canRefresh()) this.postToWebview(reply);
+            });
+            return;
+        }
+        if (msg.type === "compareVersions") {
+            this._onCommitChangesRequested.fire(readCompareVersionsRequest(msg));
+            return;
+        }
+        if (msg.type === "selectCommitParent") {
+            this._onCommitChangesRequested.fire(readSelectCommitParentRequest(msg));
+            return;
+        }
+        const { hash, selection } = readSelectCommitRequest(msg);
+        if (selection) {
+            this._onCommitChangesRequested.fire({ kind: "selection", hash, hashes: selection });
+        } else {
+            this._onCommitSelected.fire(hash);
+        }
+    }
+
     private assertBranchMessageRoot(msg: UnifiedOutbound, root: string): void {
         const requiresRoot = [
             "branchAction",
             "deleteBranches",
             "worktreeAction",
             "commitAction",
+            "compareVersions",
             "compareWithCurrent",
             "swapCompare",
             "closeCompare",
+            "showCompareView",
+            "requestCompareFiles",
+            "requestCompareFileStats",
+            "openCompareFile",
         ].includes(msg.type);
         if (
             [
@@ -1288,7 +1347,10 @@ export class UndockedViewProvider {
                 );
                 break;
             case "selectCommit":
-                this._onCommitSelected.fire(assertGitHash(msg.hash, "hash"));
+            case "compareVersions":
+            case "selectCommitParent":
+            case "requestCommitFileStats":
+                await this.handleCommitChangesMessage(msg, rootGitOps, canRefresh);
                 break;
             case "loadMore":
                 await this.loadMore();
@@ -1316,6 +1378,10 @@ export class UndockedViewProvider {
             case "compareWithCurrent":
             case "swapCompare":
             case "closeCompare":
+            case "showCompareView":
+            case "requestCompareFiles":
+            case "requestCompareFileStats":
+            case "openCompareFile":
                 await this.compare.handleMessage(msg);
                 break;
             case "setLogFilters":
@@ -1375,10 +1441,7 @@ export class UndockedViewProvider {
                 });
                 break;
             case "openCommitFileDiff":
-                this._onOpenCommitFileDiff.fire({
-                    commitHash: assertGitHash(msg.commitHash, "commitHash"),
-                    filePath: assertRepoRelativePath(assertString(msg.filePath, "filePath")),
-                });
+                this._onOpenCommitFileDiff.fire(readOpenCommitFileDiffRequest(msg));
                 break;
             case "requestVisibleCommitChecks":
                 await this.sendVisibleCommitChecksRequest(msg);

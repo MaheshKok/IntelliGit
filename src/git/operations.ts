@@ -48,6 +48,14 @@ import {
     type RangeLogOptions,
     type SymmetricDifferenceRead,
 } from "./commitRange";
+import {
+    readCompareFiles,
+    readCompareFileStats,
+    readMergeBase,
+    type CompareFileEntry,
+    type CompareFileList,
+    type CompareFileStat,
+} from "./compareFiles";
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
 import {
     logQueryOptions,
@@ -120,6 +128,15 @@ import {
 } from "./workingTree";
 import { parseStashFiles } from "./stashFiles";
 import { normalizeGitNumstatPath } from "./numstat";
+import {
+    readCommitChanges,
+    readRevisionFileStats,
+    type CommitChangesRequest,
+} from "./commitChanges";
+import type {
+    CommitFileStatsReplyFile,
+    CommitFileStatsRequestFile,
+} from "../webviews/protocol/commitChanges";
 import {
     LAZY_WORKING_FILE_THRESHOLD,
     readWorkingFileStats,
@@ -999,6 +1016,23 @@ export class GitOps {
     writeCommitGraph(): Promise<void> {
         return writeCommitGraph(this.executor);
     }
+    /** Resolves the merge base of two commits, or `undefined` when they share no history. */
+    getMergeBase(left: string, right: string, signal?: AbortSignal): Promise<string | undefined> {
+        return readMergeBase(this.executor, left, right, signal);
+    }
+    /** Lists the files `tip` changed since `base`, bounded, renames detected. */
+    getCompareFiles(base: string, tip: string, signal?: AbortSignal): Promise<CompareFileList> {
+        return readCompareFiles(this.executor, base, tip, { signal });
+    }
+    /** Reads line counts for a few files `tip` changed since `base`, keyed by path. */
+    getCompareFileStats(
+        base: string,
+        tip: string,
+        entries: readonly CompareFileEntry[],
+        signal?: AbortSignal,
+    ): Promise<Map<string, CompareFileStat>> {
+        return readCompareFileStats(this.executor, base, tip, entries, signal);
+    }
     /**
      * Lists commits reachable from local branches but not from any remote-tracking ref.
      * `isCommitPushed` is the same rule for one commit.
@@ -1025,17 +1059,38 @@ export class GitOps {
      * Name/status output is authoritative for file presence, while numstat augments additions and
      * deletions; numstat failures are downgraded to warnings so details still render. The user is
      * not warned once `isCurrent` says that nobody waits for these details any more.
+     *
+     * A merge commit lists its changes against its first parent; another parent is a
+     * {@link getCommitChanges} scope of its own. A stopped `signal` stops the Git process and
+     * rejects, numstat included.
      */
     async getCommitDetail(
         hash: string,
         isCurrent: () => boolean = () => true,
+        signal?: AbortSignal,
     ): Promise<CommitDetail> {
-        const info = await this.executor.run([
-            "show",
-            `--format=${COMMIT_DETAIL_FORMAT}`,
-            "--no-patch",
-            hash,
-        ]);
+        const read = async (args: string[]): Promise<string> =>
+            signal
+                ? (await this.executor.runBinary(args, { signal })).stdout.toString("utf8")
+                : await this.executor.run(args);
+        const info = await read(["show", `--format=${COMMIT_DETAIL_FORMAT}`, "--no-patch", hash]);
+        const parentHashes = parseCommitDetail(info, hash, []).parentHashes;
+        // Two trees for a merge: `-m` alone would list its changes against every parent at once.
+        // A root commit lists nothing without `--root`, which compares it with the empty tree.
+        const diffTree = (format: "--name-status" | "--numstat"): string[] =>
+            parentHashes.length > 1
+                ? ["diff-tree", "-r", format, "-M", "-z", parentHashes[0], hash]
+                : [
+                      "diff-tree",
+                      "--no-commit-id",
+                      ...(parentHashes.length === 0 ? ["--root"] : []),
+                      "-r",
+                      "-m",
+                      format,
+                      "-M",
+                      "-z",
+                      hash,
+                  ];
         const filesByPath = new Map<string, CommitFile>();
         const upsertFile = (
             path: string,
@@ -1072,30 +1127,12 @@ export class GitOps {
         // Rename detection is off for plumbing commands such as `diff-tree`, so a pure
         // rename would otherwise arrive as an unrelated addition and deletion. `-z` keeps
         // path bytes literal and makes the source/destination pair unambiguous.
-        const nameStatus = await this.executor.run([
-            "diff-tree",
-            "--no-commit-id",
-            "-r",
-            "-m",
-            "--name-status",
-            "-M",
-            "-z",
-            hash,
-        ]);
+        const nameStatus = await read(diffTree("--name-status"));
         for (const record of parseCommitNameStatus(nameStatus)) {
             upsertFile(record.path, record.status, record.oldPath);
         }
         try {
-            const numstat = await this.executor.run([
-                "diff-tree",
-                "--no-commit-id",
-                "-r",
-                "-m",
-                "--numstat",
-                "-M",
-                "-z",
-                hash,
-            ]);
+            const numstat = await read(diffTree("--numstat"));
             for (const record of parseCommitNumstat(numstat)) {
                 const file = upsertFile(record.path, "M");
                 const newAdd = Math.max(file.additions, record.additions);
@@ -1106,6 +1143,7 @@ export class GitOps {
                 }
             }
         } catch (err) {
+            if (signal?.aborted) throw err;
             logGitOpsWarning(
                 "Failed to get commit numstat",
                 err,
@@ -1113,6 +1151,34 @@ export class GitOps {
             );
         }
         return parseCommitDetail(info, hash, Array.from(filesByPath.values()));
+    }
+    /**
+     * Loads the detail a Changed Files list shows for a request: a merge commit against another
+     * parent, Compare Versions, or consecutive selected commits together. The first parent and a
+     * selection that is not one line of history read the selected commit as {@link getCommitDetail}
+     * does. A stopped `signal` stops the Git process and rejects.
+     */
+    async getCommitChanges(
+        request: CommitChangesRequest,
+        isCurrent: () => boolean = () => true,
+        signal?: AbortSignal,
+    ): Promise<CommitDetail> {
+        signal?.throwIfAborted();
+        if (request.kind === "parent" && request.parent === 1) {
+            return this.getCommitDetail(request.hash, isCurrent, signal);
+        }
+        const detail = await readCommitChanges(this.executor, request, signal);
+        signal?.throwIfAborted();
+        return detail ?? this.getCommitDetail(request.hash, isCurrent, signal);
+    }
+    /** Line counts of files a {@link getCommitChanges} list holds, for its visible rows. */
+    readCommitFileStats(
+        from: string,
+        to: string,
+        files: readonly CommitFileStatsRequestFile[],
+        signal?: AbortSignal,
+    ): Promise<CommitFileStatsReplyFile[]> {
+        return readRevisionFileStats(this.executor, from, to, files, signal);
     }
     // --- Working tree operations ---
     /**

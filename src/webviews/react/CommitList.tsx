@@ -3,17 +3,30 @@
 // Includes a filter bar: text search and the User, Date and Paths filters. Branch filtering is
 // handled by the sidebar.
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+    useCallback,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import type { Commit, CommitChecksSnapshot } from "../../types";
 import { computeGraph, LANE_WIDTH, ROW_HEIGHT } from "./graph";
 import { ContextMenu } from "./shared/components/ContextMenu";
 import { ClearIcon, SearchIcon } from "./shared/components/Icons";
-import { FIND_CI_BREAK_ACTION, getCommitMenuItems } from "./commit-list/commitMenu";
+import {
+    COMPARE_VERSIONS_ACTION,
+    FIND_CI_BREAK_ACTION,
+    getCommitMenuItems,
+} from "./commit-list/commitMenu";
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
-import { CompareBanner } from "./commit-list/CompareBanner";
-import type { CommitCompareView } from "../protocol/commitCompare";
+import { CompareBanner, compareViewIds } from "./commit-list/CompareBanner";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
+import { CompareFilesView } from "./commit-list/CompareFilesView";
 import type { CommitLogFilters } from "../protocol/logFilters";
 import { LogFilterBar } from "./commit-list/LogFilterBar";
 import {
@@ -51,6 +64,7 @@ import {
     FILTER_INPUT_WRAP_STYLE,
     LOG_FILTER_SEARCH_WRAP_STYLE,
     headerRowStyle,
+    HIDDEN_LIST_BODY_STYLE,
     LOG_FILTER_LABELS_MIN_LIST_WIDTH,
     LIST_BODY_STYLE,
     METADATA_COLUMN_MARGIN,
@@ -182,13 +196,106 @@ function CompareRow({
     compare,
     onSwapCompare,
     onCloseCompare,
+    onCompareRequest,
+    idPrefix,
 }: {
     compare: CommitCompareView | null | undefined;
     onSwapCompare: (() => void) | undefined;
     onCloseCompare: (() => void) | undefined;
+    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    idPrefix: string;
 }): React.ReactElement | null {
     if (!compare || !onSwapCompare || !onCloseCompare) return null;
-    return <CompareBanner compare={compare} onSwap={onSwapCompare} onClose={onCloseCompare} />;
+    return (
+        <CompareBanner
+            compare={compare}
+            onSwap={onSwapCompare}
+            onClose={onCloseCompare}
+            onShowView={
+                onCompareRequest
+                    ? (view) => onCompareRequest({ type: "showCompareView", view })
+                    : undefined
+            }
+            idPrefix={idPrefix}
+        />
+    );
+}
+
+/**
+ * A row callback only while the rows show. Rows the Files view covers drop their check badges,
+ * and with them an open check popover, which is portaled over whatever shows instead.
+ */
+function whileRowsShow<T>(callback: T | undefined, rowsVisible: boolean): T | undefined {
+    return rowsVisible ? callback : undefined;
+}
+
+/** The comparison and request channel the Files view is shown for. */
+interface CompareFiles {
+    compare: CommitCompareView;
+    onRequest: (request: CommitCompareFilesRequest) => void;
+    /** Ties the view to its tab; absent when the banner shows no tabs. */
+    idPrefix: string | undefined;
+}
+
+/**
+ * How the comparison's Files view changes the list: it covers the rows, which stay mounted so the
+ * Log keeps its place but no longer count as shown, and hides the Log's filter bar. While the
+ * banner shows the Log and Files tabs, the list body is the Log's tab panel.
+ */
+function compareFilesLayout({
+    compare,
+    onCompareRequest,
+    onSwapCompare,
+    onCloseCompare,
+    isViewVisible,
+    showSearch,
+    tabsIdPrefix,
+}: {
+    compare: CommitCompareView | null | undefined;
+    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    onSwapCompare: (() => void) | undefined;
+    onCloseCompare: (() => void) | undefined;
+    isViewVisible: boolean;
+    showSearch: boolean;
+    tabsIdPrefix: string;
+}): {
+    files: CompareFiles | undefined;
+    rowsVisible: boolean;
+    showFilterBar: boolean;
+    bodyStyle: React.CSSProperties;
+    logPanel: React.HTMLAttributes<HTMLDivElement>;
+} {
+    // The banner shows its tabs only with both of its buttons, as `CompareRow` does.
+    const idPrefix =
+        compare && onCompareRequest && onSwapCompare && onCloseCompare ? tabsIdPrefix : undefined;
+    const files =
+        compare?.view === "files" && onCompareRequest
+            ? { compare, onRequest: onCompareRequest, idPrefix }
+            : undefined;
+    const log = idPrefix === undefined ? undefined : compareViewIds(idPrefix, "log");
+    return {
+        files,
+        rowsVisible: isViewVisible && !files,
+        showFilterBar: showSearch && !files,
+        bodyStyle: files ? HIDDEN_LIST_BODY_STYLE : LIST_BODY_STYLE,
+        logPanel: log ? { role: "tabpanel", id: log.panel, "aria-labelledby": log.tab } : {},
+    };
+}
+
+/** The Files view over the list body, while it is shown. */
+function CompareFilesLayer({
+    files,
+}: {
+    files: CompareFiles | undefined;
+}): React.ReactElement | null {
+    if (!files) return null;
+    return (
+        <CompareFilesView
+            compare={files.compare}
+            onRequest={files.onRequest}
+            idPrefix={files.idPrefix}
+        />
+    );
 }
 
 interface Props {
@@ -200,10 +307,19 @@ interface Props {
     selectedBranch: string | null;
     currentBranchName?: string | null;
     currentBranchHeadHash?: string | null;
-    onSelectCommit: (hash: string) => void;
+    /**
+     * Publishes the clicked row; with more than one row selected, `selection` holds every selected
+     * row, top to bottom, so the details can show their changes together.
+     */
+    onSelectCommit: (hash: string, selection?: string[]) => void;
     onFilterText: (text: string) => void;
     onLoadMore: () => void | Promise<void>;
     onCommitAction: (action: CommitAction, hash: string) => void;
+    /**
+     * Compare Versions of the two selected rows; the menu offers it only when set. `hash` is the
+     * row the details show, which stays selected.
+     */
+    onCompareVersions?: (request: CompareVersionsRequest) => void;
     onCommitHover?: (commit: Commit, event: React.MouseEvent) => void;
     onCommitUnhover?: () => void;
     commitChecks?: ReadonlyMap<string, CommitChecksSnapshot | "loading">;
@@ -241,6 +357,11 @@ interface Props {
     compare?: CommitCompareView | null;
     onSwapCompare?: () => void;
     onCloseCompare?: () => void;
+    /**
+     * Sends the comparison's Log/Files switch and the Files view's requests to the host, which
+     * adds the comparison's repository. The Log and Files tabs show only when set.
+     */
+    onCompareRequest?: (request: CommitCompareFilesRequest) => void;
     /** The User, Date and Paths filters the host applies; the filter bar shows them when set. */
     logFilters?: CommitLogFilters;
     /** Asks the host for other filters; the User, Date and Paths buttons are hidden without it. */
@@ -254,6 +375,15 @@ interface Props {
      * any filter menu or form left open.
      */
     logFiltersEpoch?: number;
+}
+
+/** The two rows Compare Versions compares, and the row the details show meanwhile. */
+export interface CompareVersionsRequest {
+    hash: string;
+    /** The lower row, the left side. */
+    older: string;
+    /** The upper row, the right side. */
+    newer: string;
 }
 
 type RetryAttempt = {
@@ -271,7 +401,15 @@ type CommitContextMenu = {
     /** The selected rows and the scope as the menu opened; a page that replaces the list cannot change them. */
     ciRange: CiLoadedCommit[];
     ciScope: string | undefined;
+    /** The two selected rows, upper first, when exactly two are selected. */
+    versions: readonly [newer: string, older: string] | undefined;
 };
+
+/** The selected rows top to bottom, when there are several; one row needs no list. */
+function listedSelection(commits: Commit[], selected: ReadonlySet<string>): string[] | undefined {
+    if (selected.size < 2) return undefined;
+    return commits.flatMap((commit) => (selected.has(commit.hash) ? [commit.hash] : []));
+}
 
 /** Returns the selected displayed row nearest to a removed primary row. */
 function nearestSelectedHash(
@@ -293,6 +431,14 @@ function nearestSelectedHash(
         }
     }
     return nearest?.hash ?? null;
+}
+
+/** Compare Versions needs a host that compares and exactly two rows. */
+function offersCompareVersions(
+    onCompareVersions: unknown,
+    menu: Pick<CommitContextMenu, "versions">,
+): boolean {
+    return onCompareVersions !== undefined && menu.versions !== undefined;
 }
 
 /** "Find where CI broke" needs a host that runs it and a range of rows. */
@@ -329,9 +475,9 @@ function isSquashSelectionEligible(
  * Renders a virtualized commit list with an aligned canvas lane graph, optional
  * search chrome, branch-scope context actions, and incremental load-more support.
  * Commit-check demand tracks only the exact viewport and is cleared while the
- * host reports the surface hidden (`isViewVisible === false`) or when the
- * surface unmounts. Pending snapshots and a pushed current HEAD use bounded
- * retry schedules.
+ * host reports the surface hidden (`isViewVisible === false`), while the
+ * comparison's Files view covers the rows, or when the surface unmounts.
+ * Pending snapshots and a pushed current HEAD use bounded retry schedules.
  */
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-many-boolean-props, react-doctor/no-high-complexity-react-function -- The virtualized list intentionally owns graph, viewport, and retry orchestration.
 export function CommitList({
@@ -347,6 +493,7 @@ export function CommitList({
     onFilterText,
     onLoadMore,
     onCommitAction,
+    onCompareVersions,
     onCommitHover,
     onCommitUnhover,
     commitChecks,
@@ -364,6 +511,7 @@ export function CommitList({
     compare,
     onSwapCompare,
     onCloseCompare,
+    onCompareRequest,
     logFilters,
     onLogFiltersChange,
     onPickLogPaths,
@@ -389,6 +537,21 @@ export function CommitList({
     const onRequestCommitChecksRef = useRef(onRequestCommitChecks);
     // react-doctor-disable-next-line react-doctor/rerender-lazy-ref-init
     const checkRetryAttempts = useRef(new Map<string, RetryAttempt>());
+    const compareTabsId = useId();
+    const { files, rowsVisible, showFilterBar, bodyStyle, logPanel } = compareFilesLayout({
+        compare,
+        onCompareRequest,
+        onSwapCompare,
+        onCloseCompare,
+        isViewVisible,
+        showSearch,
+        tabsIdPrefix: compareTabsId,
+    });
+    const filesShown = files !== undefined;
+    // A commit's menu belongs to the Log; it must not stay open over the Files view.
+    useEffect(() => {
+        if (filesShown) setContextMenu(null);
+    }, [filesShown]);
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
@@ -476,13 +639,19 @@ export function CommitList({
         setSelectedHashes(selectedHash ? new Set([selectedHash]) : new Set());
     }, [selectedHash]);
 
-    /** Publishes one primary detail identity without replacing local group membership. */
+    /**
+     * Publishes one primary detail identity, and the rows selected with it, without replacing local
+     * group membership.
+     */
     const publishPrimaryHash = useCallback(
-        (hash: string) => {
-            requestedPrimaryHashRef.current = hash;
-            onSelectCommit(hash);
+        (hash: string, selected: ReadonlySet<string>) => {
+            // The same row again changes no prop, so nothing would consume a marker set for it.
+            if (hash !== selectedHash) requestedPrimaryHashRef.current = hash;
+            const selection = listedSelection(commits, selected);
+            if (selection) onSelectCommit(hash, selection);
+            else onSelectCommit(hash);
         },
-        [onSelectCommit],
+        [commits, onSelectCommit, selectedHash],
     );
 
     /** Applies plain, toggle, or anchored-range selection to the displayed commit order. */
@@ -496,10 +665,9 @@ export function CommitList({
             if (modifiers.range && selectedIndex >= 0 && anchorIndex >= 0) {
                 const start = Math.min(anchorIndex, selectedIndex);
                 const end = Math.max(anchorIndex, selectedIndex);
-                setSelectedHashes(
-                    new Set(commits.slice(start, end + 1).map((commit) => commit.hash)),
-                );
-                publishPrimaryHash(hash);
+                const range = new Set(commits.slice(start, end + 1).map((commit) => commit.hash));
+                setSelectedHashes(range);
+                publishPrimaryHash(hash, range);
                 return;
             }
 
@@ -509,21 +677,24 @@ export function CommitList({
                     if (next.size === 1) return;
                     next.delete(hash);
                     setSelectedHashes(next);
-                    if (selectedHash === hash) {
-                        const promotedHash = nearestSelectedHash(commits, next, selectedIndex);
-                        if (promotedHash) publishPrimaryHash(promotedHash);
-                    }
+                    // The details show the selected rows together, so they follow every change.
+                    const primaryHash =
+                        selectedHash === hash
+                            ? nearestSelectedHash(commits, next, selectedIndex)
+                            : selectedHash;
+                    if (primaryHash) publishPrimaryHash(primaryHash, next);
                     return;
                 }
                 next.add(hash);
                 setSelectedHashes(next);
-                publishPrimaryHash(hash);
+                publishPrimaryHash(hash, next);
                 return;
             }
 
             selectionAnchorHashRef.current = hash;
-            setSelectedHashes(new Set([hash]));
-            publishPrimaryHash(hash);
+            const single = new Set([hash]);
+            setSelectedHashes(single);
+            publishPrimaryHash(hash, single);
         },
         [commits, publishPrimaryHash, selectedHash, selectedHashes],
     );
@@ -537,17 +708,20 @@ export function CommitList({
                 menuSelectedHashes = new Set([commit.hash]);
                 selectionAnchorHashRef.current = commit.hash;
                 setSelectedHashes(menuSelectedHashes);
-                publishPrimaryHash(commit.hash);
+                publishPrimaryHash(commit.hash, menuSelectedHashes);
             }
+            const selectedRows = commits.filter((row) => menuSelectedHashes.has(row.hash));
             setContextMenu({
                 x: event.clientX,
                 y: event.clientY,
                 commit,
                 selectedHashes: menuSelectedHashes,
-                ciRange: commits
-                    .filter((row) => menuSelectedHashes.has(row.hash))
-                    .map((row) => ({ hash: row.hash, parents: row.parentHashes })),
+                ciRange: selectedRows.map((row) => ({ hash: row.hash, parents: row.parentHashes })),
                 ciScope: findCiBreakScope,
+                versions:
+                    selectedRows.length === 2
+                        ? [selectedRows[0].hash, selectedRows[1].hash]
+                        : undefined,
             });
         },
         [commits, findCiBreakScope, publishPrimaryHash, selectedHashes],
@@ -580,6 +754,12 @@ export function CommitList({
                 onFindCiBreak?.(contextMenu.ciRange, contextMenu.ciScope);
                 return;
             }
+            if (action === COMPARE_VERSIONS_ACTION) {
+                if (!contextMenu.versions) return;
+                const [newer, older] = contextMenu.versions;
+                onCompareVersions?.({ hash: selectedHash ?? newer, older, newer });
+                return;
+            }
             if (!isCommitAction(action)) return;
             onCommitAction(
                 action,
@@ -588,7 +768,14 @@ export function CommitList({
                     : contextMenu.commit.hash,
             );
         },
-        [contextMenu, onCommitAction, onFindCiBreak, squashTargetHash],
+        [
+            contextMenu,
+            onCommitAction,
+            onCompareVersions,
+            onFindCiBreak,
+            selectedHash,
+            squashTargetHash,
+        ],
     );
 
     const handleScroll = useCallback(
@@ -700,8 +887,8 @@ export function CommitList({
     useEffect(() => {
         if (!onRequestCommitChecks) return;
         // react-doctor-disable-next-line react-doctor/no-prop-callback-in-effect, react-doctor/no-pass-live-state-to-parent, react-doctor/no-pass-data-to-parent
-        onRequestCommitChecks(isViewVisible ? requestedCommitHashes : [], false);
-    }, [onRequestCommitChecks, requestedCommitHashes, isViewVisible]);
+        onRequestCommitChecks(rowsVisible ? requestedCommitHashes : [], false);
+    }, [onRequestCommitChecks, requestedCommitHashes, rowsVisible]);
 
     useEffect(
         () => () => {
@@ -713,7 +900,7 @@ export function CommitList({
     // Retry scheduling is bounded per visible hash and never publishes hidden demand.
     // react-doctor-disable-next-line react-doctor/no-effect-event-handler, react-doctor/exhaustive-deps
     useEffect(() => {
-        if (!onRequestCommitChecks || !isViewVisible) return;
+        if (!onRequestCommitChecks || !rowsVisible) return;
 
         /** Arms one timer for the earliest remaining interval and advances only due hashes. */
         const scheduleNextRetry = (): void => {
@@ -808,7 +995,7 @@ export function CommitList({
     }, [
         commitChecks,
         currentBranchHeadHash,
-        isViewVisible,
+        rowsVisible,
         isUnpushedCommit,
         onRequestCommitChecks,
         requestedCommitHashes,
@@ -838,7 +1025,8 @@ export function CommitList({
     return (
         <div style={ROOT_STYLE}>
             <style>{COMMIT_ROW_CLASS_CSS}</style>
-            {showSearch ? (
+            {/* The search and the log filters apply to the Log view only. */}
+            {showFilterBar ? (
                 <div style={FILTER_BAR_STYLE}>
                     <style>{FILTER_INPUT_CLASS_CSS}</style>
                     <SearchIcon size={16} style={FILTER_ICON_STYLE} />
@@ -881,9 +1069,11 @@ export function CommitList({
                 compare={compare}
                 onSwapCompare={onSwapCompare}
                 onCloseCompare={onCloseCompare}
+                onCompareRequest={onCompareRequest}
+                idPrefix={compareTabsId}
             />
 
-            <div style={LIST_BODY_STYLE}>
+            <div style={bodyStyle} {...logPanel}>
                 {resizingColumn !== null && resizeGuideRight !== null ? (
                     <div
                         className="commit-column-guide"
@@ -965,9 +1155,10 @@ export function CommitList({
                     showCiColumn={showCiCell}
                     commitChecks={commitChecks}
                     onSelectCommit={handleRowSelect}
-                    onRequestCommitChecks={
-                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined
-                    }
+                    onRequestCommitChecks={whileRowsShow(
+                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined,
+                        rowsVisible,
+                    )}
                     onOpenCommitCheckUrl={onOpenCommitCheckUrl}
                     onSignInForCommitChecks={onSignInForCommitChecks}
                     onOpenCommitInChecks={onOpenCommitInChecks}
@@ -976,6 +1167,7 @@ export function CommitList({
                     onRowContextMenu={handleRowContextMenu}
                     onScroll={handleScroll}
                 />
+                <CompareFilesLayer files={files} />
             </div>
 
             {contextMenu && (
@@ -988,6 +1180,7 @@ export function CommitList({
                         canCherryPickFromSelectedScope,
                         canSquashSelectedCommits,
                         offersFindCiBreak(onFindCiBreak, contextMenu.ciRange),
+                        offersCompareVersions(onCompareVersions, contextMenu),
                     )}
                     onSelect={handleContextMenuAction}
                     onClose={closeContextMenu}

@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../src/commands/operationFence", async (original) => ({
+    ...(await original<typeof import("../../../src/commands/operationFence")>()),
+    rejectWhenChangelistOperationUnfinished: async () => false,
+}));
 import type { GitOps } from "../../../src/git/operations";
 
 const mocks = vi.hoisted(() => {
@@ -67,6 +72,10 @@ vi.mock("../../../src/utils/notifications", () => ({
 
 import { mergeFileFromContext } from "../../../src/commands/fileContextCommands";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const scoped = {
     getBranches: mocks.branches,
     getMergeTarget: mocks.target,
@@ -113,7 +122,7 @@ describe("native Merge repository contract", () => {
             mocks.activeUri = new mocks.Uri("/repo-c/active.txt");
             return items[1];
         });
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(deriveFor).toHaveBeenCalledWith("/repo-b");
         expect(mocks.picker.mock.calls[0]?.[0].map((item) => item.label)).toEqual([
             "feature",
@@ -135,7 +144,7 @@ describe("native Merge repository contract", () => {
     it.each([null, {}, new mocks.Uri("/remote/file", "vscode-remote")])(
         "refuses explicit invalid input %s without editor fallback",
         async (input) => {
-            await mergeFileFromContext(input, gitOps, callbacks);
+            await mergeFileFromContext(input, gitOps, idleLists, callbacks);
             expect(mocks.error).toHaveBeenCalledWith("Merge is only available for local files.");
             expect(mocks.discover).not.toHaveBeenCalled();
             expect(mocks.merge).not.toHaveBeenCalled();
@@ -143,28 +152,28 @@ describe("native Merge repository contract", () => {
     );
     it("uses the editor only for undefined context", async () => {
         mocks.discover.mockResolvedValueOnce("/repo-a\n");
-        await mergeFileFromContext(undefined, gitOps, callbacks);
+        await mergeFileFromContext(undefined, gitOps, idleLists, callbacks);
         expect(mocks.realpath).toHaveBeenCalledWith("/repo-a");
         expect(mocks.merge).toHaveBeenCalledWith("feature");
     });
     it.each(["picker", "confirmation"])("cancelling %s leaves Git untouched", async (stage) => {
         if (stage === "picker") mocks.picker.mockResolvedValueOnce(undefined!);
         else mocks.confirm.mockResolvedValueOnce(undefined);
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.picker).toHaveBeenCalledOnce();
         expect(mocks.merge).not.toHaveBeenCalled();
         expect(callbacks.refresh).not.toHaveBeenCalled();
     });
     it("reports an empty branch inventory", async () => {
         mocks.branches.mockResolvedValueOnce([{ name: "main", isCurrent: true, isRemote: false }]);
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.info).toHaveBeenCalledWith("No other branches are available to merge.");
         expect(mocks.picker).not.toHaveBeenCalled();
     });
     it.each(["before", "after"])("fences the selected repository %s the dialogs", async (when) => {
         if (when === "before") mocks.operation.mockResolvedValueOnce("merge");
         else mocks.operation.mockResolvedValueOnce("none").mockResolvedValueOnce("rebase");
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.error).toHaveBeenCalledWith(
             expect.stringContaining(
                 when === "before" ? "A merge is in progress" : "A rebase is in progress",
@@ -180,7 +189,7 @@ describe("native Merge repository contract", () => {
         mocks.target
             .mockResolvedValueOnce({ head: "main", oid: "a".repeat(40) })
             .mockResolvedValueOnce(changed);
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.error).toHaveBeenCalledWith(
             "The current branch or HEAD changed. Start Merge again.",
         );
@@ -191,12 +200,12 @@ describe("native Merge repository contract", () => {
         { head: "main", oid: "(initial)" },
     ])("permits unchanged detached/unborn identity %j", async (target) => {
         mocks.target.mockResolvedValue(target);
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.merge).toHaveBeenCalledWith("feature");
     });
     it("reports discovery failure without mutation", async () => {
         mocks.branches.mockRejectedValueOnce(new Error("cannot read refs"));
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.error).toHaveBeenCalledWith("Merge failed: cannot read refs");
         expect(mocks.merge).not.toHaveBeenCalled();
     });
@@ -207,7 +216,7 @@ describe("native Merge repository contract", () => {
             mocks.root = "/repo-c";
             return action;
         });
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(callbacks.openConflictSession).toHaveBeenCalledWith(scoped, "/repo-b", {
             sourceBranch: "feature",
             targetBranch: "main",
@@ -219,12 +228,12 @@ describe("native Merge repository contract", () => {
         mocks.merge.mockRejectedValueOnce(new Error("original Git failure"));
         mocks.conflicts.mockResolvedValueOnce([{ path: "selected.txt" }]);
         callbacks.openConflictSession.mockRejectedValueOnce(new Error("panel failed"));
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.error).toHaveBeenCalledWith("Merge failed: original Git failure");
     });
     it("distinguishes refresh failure after success from Git failure", async () => {
         callbacks.refresh.mockRejectedValueOnce(new Error("refresh unavailable"));
-        await mergeFileFromContext(clicked, gitOps, callbacks);
+        await mergeFileFromContext(clicked, gitOps, idleLists, callbacks);
         expect(mocks.info).toHaveBeenCalledWith("Merged feature");
         expect(mocks.error).toHaveBeenCalledWith(
             "Merge succeeded, but refresh failed: refresh unavailable",
