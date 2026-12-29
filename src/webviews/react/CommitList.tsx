@@ -3,7 +3,15 @@
 // Includes a filter bar: text search and the User, Date and Paths filters. Branch filtering is
 // handled by the sidebar.
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+    useCallback,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import type { Commit, CommitChecksSnapshot } from "../../types";
 import { computeGraph, LANE_WIDTH, ROW_HEIGHT } from "./graph";
 import { ContextMenu } from "./shared/components/ContextMenu";
@@ -16,8 +24,9 @@ import {
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
-import { CompareBanner } from "./commit-list/CompareBanner";
-import type { CommitCompareView } from "../protocol/commitCompare";
+import { CompareBanner, compareViewIds } from "./commit-list/CompareBanner";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
+import { CompareFilesView } from "./commit-list/CompareFilesView";
 import type { CommitLogFilters } from "../protocol/logFilters";
 import { LogFilterBar } from "./commit-list/LogFilterBar";
 import {
@@ -55,6 +64,7 @@ import {
     FILTER_INPUT_WRAP_STYLE,
     LOG_FILTER_SEARCH_WRAP_STYLE,
     headerRowStyle,
+    HIDDEN_LIST_BODY_STYLE,
     LOG_FILTER_LABELS_MIN_LIST_WIDTH,
     LIST_BODY_STYLE,
     METADATA_COLUMN_MARGIN,
@@ -186,13 +196,106 @@ function CompareRow({
     compare,
     onSwapCompare,
     onCloseCompare,
+    onCompareRequest,
+    idPrefix,
 }: {
     compare: CommitCompareView | null | undefined;
     onSwapCompare: (() => void) | undefined;
     onCloseCompare: (() => void) | undefined;
+    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    idPrefix: string;
 }): React.ReactElement | null {
     if (!compare || !onSwapCompare || !onCloseCompare) return null;
-    return <CompareBanner compare={compare} onSwap={onSwapCompare} onClose={onCloseCompare} />;
+    return (
+        <CompareBanner
+            compare={compare}
+            onSwap={onSwapCompare}
+            onClose={onCloseCompare}
+            onShowView={
+                onCompareRequest
+                    ? (view) => onCompareRequest({ type: "showCompareView", view })
+                    : undefined
+            }
+            idPrefix={idPrefix}
+        />
+    );
+}
+
+/**
+ * A row callback only while the rows show. Rows the Files view covers drop their check badges,
+ * and with them an open check popover, which is portaled over whatever shows instead.
+ */
+function whileRowsShow<T>(callback: T | undefined, rowsVisible: boolean): T | undefined {
+    return rowsVisible ? callback : undefined;
+}
+
+/** The comparison and request channel the Files view is shown for. */
+interface CompareFiles {
+    compare: CommitCompareView;
+    onRequest: (request: CommitCompareFilesRequest) => void;
+    /** Ties the view to its tab; absent when the banner shows no tabs. */
+    idPrefix: string | undefined;
+}
+
+/**
+ * How the comparison's Files view changes the list: it covers the rows, which stay mounted so the
+ * Log keeps its place but no longer count as shown, and hides the Log's filter bar. While the
+ * banner shows the Log and Files tabs, the list body is the Log's tab panel.
+ */
+function compareFilesLayout({
+    compare,
+    onCompareRequest,
+    onSwapCompare,
+    onCloseCompare,
+    isViewVisible,
+    showSearch,
+    tabsIdPrefix,
+}: {
+    compare: CommitCompareView | null | undefined;
+    onCompareRequest: ((request: CommitCompareFilesRequest) => void) | undefined;
+    onSwapCompare: (() => void) | undefined;
+    onCloseCompare: (() => void) | undefined;
+    isViewVisible: boolean;
+    showSearch: boolean;
+    tabsIdPrefix: string;
+}): {
+    files: CompareFiles | undefined;
+    rowsVisible: boolean;
+    showFilterBar: boolean;
+    bodyStyle: React.CSSProperties;
+    logPanel: React.HTMLAttributes<HTMLDivElement>;
+} {
+    // The banner shows its tabs only with both of its buttons, as `CompareRow` does.
+    const idPrefix =
+        compare && onCompareRequest && onSwapCompare && onCloseCompare ? tabsIdPrefix : undefined;
+    const files =
+        compare?.view === "files" && onCompareRequest
+            ? { compare, onRequest: onCompareRequest, idPrefix }
+            : undefined;
+    const log = idPrefix === undefined ? undefined : compareViewIds(idPrefix, "log");
+    return {
+        files,
+        rowsVisible: isViewVisible && !files,
+        showFilterBar: showSearch && !files,
+        bodyStyle: files ? HIDDEN_LIST_BODY_STYLE : LIST_BODY_STYLE,
+        logPanel: log ? { role: "tabpanel", id: log.panel, "aria-labelledby": log.tab } : {},
+    };
+}
+
+/** The Files view over the list body, while it is shown. */
+function CompareFilesLayer({
+    files,
+}: {
+    files: CompareFiles | undefined;
+}): React.ReactElement | null {
+    if (!files) return null;
+    return (
+        <CompareFilesView
+            compare={files.compare}
+            onRequest={files.onRequest}
+            idPrefix={files.idPrefix}
+        />
+    );
 }
 
 interface Props {
@@ -254,6 +357,11 @@ interface Props {
     compare?: CommitCompareView | null;
     onSwapCompare?: () => void;
     onCloseCompare?: () => void;
+    /**
+     * Sends the comparison's Log/Files switch and the Files view's requests to the host, which
+     * adds the comparison's repository. The Log and Files tabs show only when set.
+     */
+    onCompareRequest?: (request: CommitCompareFilesRequest) => void;
     /** The User, Date and Paths filters the host applies; the filter bar shows them when set. */
     logFilters?: CommitLogFilters;
     /** Asks the host for other filters; the User, Date and Paths buttons are hidden without it. */
@@ -367,9 +475,9 @@ function isSquashSelectionEligible(
  * Renders a virtualized commit list with an aligned canvas lane graph, optional
  * search chrome, branch-scope context actions, and incremental load-more support.
  * Commit-check demand tracks only the exact viewport and is cleared while the
- * host reports the surface hidden (`isViewVisible === false`) or when the
- * surface unmounts. Pending snapshots and a pushed current HEAD use bounded
- * retry schedules.
+ * host reports the surface hidden (`isViewVisible === false`), while the
+ * comparison's Files view covers the rows, or when the surface unmounts.
+ * Pending snapshots and a pushed current HEAD use bounded retry schedules.
  */
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-many-boolean-props, react-doctor/no-high-complexity-react-function -- The virtualized list intentionally owns graph, viewport, and retry orchestration.
 export function CommitList({
@@ -403,6 +511,7 @@ export function CommitList({
     compare,
     onSwapCompare,
     onCloseCompare,
+    onCompareRequest,
     logFilters,
     onLogFiltersChange,
     onPickLogPaths,
@@ -428,6 +537,21 @@ export function CommitList({
     const onRequestCommitChecksRef = useRef(onRequestCommitChecks);
     // react-doctor-disable-next-line react-doctor/rerender-lazy-ref-init
     const checkRetryAttempts = useRef(new Map<string, RetryAttempt>());
+    const compareTabsId = useId();
+    const { files, rowsVisible, showFilterBar, bodyStyle, logPanel } = compareFilesLayout({
+        compare,
+        onCompareRequest,
+        onSwapCompare,
+        onCloseCompare,
+        isViewVisible,
+        showSearch,
+        tabsIdPrefix: compareTabsId,
+    });
+    const filesShown = files !== undefined;
+    // A commit's menu belongs to the Log; it must not stay open over the Files view.
+    useEffect(() => {
+        if (filesShown) setContextMenu(null);
+    }, [filesShown]);
 
     const isLightTheme = useIsLightTheme();
     const lanePalette = useMemo(() => resolveLanePalette(isLightTheme), [isLightTheme]);
@@ -763,8 +887,8 @@ export function CommitList({
     useEffect(() => {
         if (!onRequestCommitChecks) return;
         // react-doctor-disable-next-line react-doctor/no-prop-callback-in-effect, react-doctor/no-pass-live-state-to-parent, react-doctor/no-pass-data-to-parent
-        onRequestCommitChecks(isViewVisible ? requestedCommitHashes : [], false);
-    }, [onRequestCommitChecks, requestedCommitHashes, isViewVisible]);
+        onRequestCommitChecks(rowsVisible ? requestedCommitHashes : [], false);
+    }, [onRequestCommitChecks, requestedCommitHashes, rowsVisible]);
 
     useEffect(
         () => () => {
@@ -776,7 +900,7 @@ export function CommitList({
     // Retry scheduling is bounded per visible hash and never publishes hidden demand.
     // react-doctor-disable-next-line react-doctor/no-effect-event-handler, react-doctor/exhaustive-deps
     useEffect(() => {
-        if (!onRequestCommitChecks || !isViewVisible) return;
+        if (!onRequestCommitChecks || !rowsVisible) return;
 
         /** Arms one timer for the earliest remaining interval and advances only due hashes. */
         const scheduleNextRetry = (): void => {
@@ -871,7 +995,7 @@ export function CommitList({
     }, [
         commitChecks,
         currentBranchHeadHash,
-        isViewVisible,
+        rowsVisible,
         isUnpushedCommit,
         onRequestCommitChecks,
         requestedCommitHashes,
@@ -901,7 +1025,8 @@ export function CommitList({
     return (
         <div style={ROOT_STYLE}>
             <style>{COMMIT_ROW_CLASS_CSS}</style>
-            {showSearch ? (
+            {/* The search and the log filters apply to the Log view only. */}
+            {showFilterBar ? (
                 <div style={FILTER_BAR_STYLE}>
                     <style>{FILTER_INPUT_CLASS_CSS}</style>
                     <SearchIcon size={16} style={FILTER_ICON_STYLE} />
@@ -944,9 +1069,11 @@ export function CommitList({
                 compare={compare}
                 onSwapCompare={onSwapCompare}
                 onCloseCompare={onCloseCompare}
+                onCompareRequest={onCompareRequest}
+                idPrefix={compareTabsId}
             />
 
-            <div style={LIST_BODY_STYLE}>
+            <div style={bodyStyle} {...logPanel}>
                 {resizingColumn !== null && resizeGuideRight !== null ? (
                     <div
                         className="commit-column-guide"
@@ -1028,9 +1155,10 @@ export function CommitList({
                     showCiColumn={showCiCell}
                     commitChecks={commitChecks}
                     onSelectCommit={handleRowSelect}
-                    onRequestCommitChecks={
-                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined
-                    }
+                    onRequestCommitChecks={whileRowsShow(
+                        onRequestCommitChecks ? handleRequestCommitChecksFromRow : undefined,
+                        rowsVisible,
+                    )}
                     onOpenCommitCheckUrl={onOpenCommitCheckUrl}
                     onSignInForCommitChecks={onSignInForCommitChecks}
                     onOpenCommitInChecks={onOpenCommitInChecks}
@@ -1039,6 +1167,7 @@ export function CommitList({
                     onRowContextMenu={handleRowContextMenu}
                     onScroll={handleScroll}
                 />
+                <CompareFilesLayer files={files} />
             </div>
 
             {contextMenu && (

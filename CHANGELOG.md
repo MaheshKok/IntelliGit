@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.49.0] - 2026-12-27
+## [0.47.0] - 2026-12-29
 
 ### Added
 
@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
 - A renamed file's diff in a commit now shows its old content on the left.
+
+## [0.46.0] - 2026-12-29
+
+### Added
+
+- **Compare with Current** has **Log** and **Files** tabs. Files lists the files the compared branch changed since it diverged from the current branch, with renames, as a tree or flat list with line counts, and opens the merge-base version against the branch tip. It reads nothing until it is opened.
 
 ## [0.45.1] - 2026-12-28
 

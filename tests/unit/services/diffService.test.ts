@@ -160,6 +160,7 @@ import {
     compareEditorFileWithRevision,
     createReadonlyDiffUri,
     openCommitFileDiff,
+    openRevisionPairFileDiff,
     openRevisionRangeFileDiff,
     openRevisionWorkingTreeFileDiff,
     registerReadonlyDiffContentProvider,
@@ -1364,5 +1365,96 @@ describe("openRevisionRangeFileDiff", () => {
             openRevisionRangeFileDiff(from, to, { path: file, status: "M" }, gitOps),
         ).rejects.toThrow();
         expect(gitOps.getFileContentAtRef).not.toHaveBeenCalled();
+    });
+});
+
+describe("openRevisionPairFileDiff", () => {
+    const base = "a".repeat(40);
+    const tip = "b".repeat(40);
+    const request = (file: { path: string; status: "A" | "M" | "D" | "R"; oldPath?: string }) => ({
+        repoRoot: "/repo",
+        leftOid: base,
+        rightOid: tip,
+        leftLabel: "merge base aaaaaaa",
+        rightLabel: "feature",
+        file,
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.executeCommand.mockResolvedValue(undefined);
+        // Every probed side is over budget, so the funnel opens VS Code's diff (see above).
+        mocks.runBinary.mockImplementation(async (args: string[]) =>
+            args[0] === "cat-file" && args[1] === "-s"
+                ? { stdout: Buffer.from("999999999"), truncated: false }
+                : { stdout: Buffer.alloc(0), truncated: false },
+        );
+    });
+
+    it("opens a renamed file through the funnel, its left side read at the old path", async () => {
+        const gitOps = makeGitOps();
+
+        await openRevisionPairFileDiff(
+            request({ path: "src/new.ts", oldPath: "lib/old.ts", status: "R" }),
+            gitOps,
+        );
+
+        expect(mocks.runBinary).toHaveBeenCalledWith(["cat-file", "-s", `${base}:lib/old.ts`], {
+            maxOutputBytes: 64,
+            env: { LC_ALL: "C" },
+        });
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("lib/old.ts", base, {
+            listedName: true,
+        });
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("src/new.ts", tip, {
+            listedName: true,
+        });
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "src/new.ts (merge base aaaaaaa ↔ feature)",
+        );
+    });
+
+    it("shows an added file with an empty left side and a deleted one with an empty right side", async () => {
+        const gitOps = makeGitOps();
+        await openRevisionPairFileDiff(request({ path: "added.ts", status: "A" }), gitOps);
+        await openRevisionPairFileDiff(request({ path: "deleted.ts", status: "D" }), gitOps);
+
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledTimes(2);
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("added.ts", tip, {
+            listedName: true,
+        });
+        expect(gitOps.getFileContentAtRef).toHaveBeenCalledWith("deleted.ts", base, {
+            listedName: true,
+        });
+        // The viewer reads no side the file is missing on, even where Git has a folder there.
+        const probed = mocks.runBinary.mock.calls.map(([args]) => (args as string[]).join(" "));
+        expect(probed).toContain(`cat-file -s ${tip}:added.ts`);
+        expect(probed).toContain(`cat-file -s ${base}:deleted.ts`);
+        expect(probed).not.toContain(`cat-file -s ${base}:added.ts`);
+        expect(probed).not.toContain(`cat-file -s ${tip}:deleted.ts`);
+    });
+
+    it("refuses a short revision and a path outside the repository", async () => {
+        const gitOps = makeGitOps();
+        await expect(
+            openRevisionPairFileDiff(
+                { ...request({ path: "a.ts", status: "M" }), leftOid: "main" },
+                gitOps,
+            ),
+        ).rejects.toThrow(/Invalid revision/);
+        await expect(
+            openRevisionPairFileDiff(request({ path: "../outside.ts", status: "M" }), gitOps),
+        ).rejects.toThrow();
+        await expect(
+            openRevisionPairFileDiff(
+                request({ path: "a.ts", oldPath: "/etc/passwd", status: "R" }),
+                gitOps,
+            ),
+        ).rejects.toThrow();
+        expect(gitOps.getFileContentAtRef).not.toHaveBeenCalled();
+        expect(mocks.runBinary).not.toHaveBeenCalled();
     });
 });

@@ -1056,6 +1056,7 @@
     "Wrote the commit-graph file.": "Файл commit-graph записан.",
     "Writing the commit-graph failed: {message}": "Не удалось записать commit-graph: {message}",
     "Comparison closed: {branch} no longer exists.": "Сравнение закрыто: {branch} больше не существует.",
+    "merge base {commit}": "база слияния {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "Невозможно сравнить {branch}: её нет в списке веток.",
     "Cannot compare the current branch with itself.": "Нельзя сравнить текущую ветку с ней самой.",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "Отмена коммита, cherry-pick, revert или восстановление в список изменений ещё не завершены. Чтобы завершить или закрыть операцию, выполните команду «Завершить незафиксированное действие с историей».",

@@ -142,6 +142,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             this.commitCheckDemandSeq += 1;
         },
         repoKey: () => this.rowsRepoKey(),
+        iconTheme: () => this.iconTheme,
     });
     /** The User, Date and Paths filters, which this view keeps like its branch filter. */
     private readonly logFilters = new CommitLogFilterController({
@@ -584,6 +585,10 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "compareWithCurrent":
                     case "swapCompare":
                     case "closeCompare":
+                    case "showCompareView":
+                    case "requestCompareFiles":
+                    case "requestCompareFileStats":
+                    case "openCompareFile":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         await this.compare.handleMessage(msg);
                         break;

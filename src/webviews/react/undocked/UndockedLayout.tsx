@@ -23,7 +23,7 @@ import type {
 } from "../../protocol/commitGraphTypes";
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
-import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../../protocol/commitCompare";
 import type { CommitLogFilters } from "../../protocol/logFilters";
 import { CommitList, type CompareVersionsRequest } from "../CommitList";
 import type { OpenCommitFileDiffMessage } from "../../protocol/commitChanges";
@@ -123,6 +123,7 @@ export interface UndockedLayoutProps {
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
+    handleCompareRequest: (request: CommitCompareFilesRequest) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -227,6 +228,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleCompareWithCurrent,
         handleSwapCompare,
         handleCloseCompare,
+        handleCompareRequest,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,
@@ -452,6 +454,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         compare={compare}
                                         onSwapCompare={handleSwapCompare}
                                         onCloseCompare={handleCloseCompare}
+                                        onCompareRequest={handleCompareRequest}
                                         logFilters={logFilters}
                                         onLogFiltersChange={handleLogFilters}
                                         onPickLogPaths={handlePickLogPaths}
