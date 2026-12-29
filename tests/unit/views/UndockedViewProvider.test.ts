@@ -1496,4 +1496,39 @@ describe("UndockedViewProvider Compare Versions, parents and line counts", () =>
             provider.dispose();
         }
     });
+
+    it("stops a comparison's line-count read when the tab switches repository", async () => {
+        const { provider, gitOps } = createBridgeProvider("/repo-a", [
+            { root: "/repo-a", label: "A", kind: "repository" },
+            { root: "/repo-b", label: "B", kind: "repository" },
+        ]);
+        let readSignal: AbortSignal | undefined;
+        const counts = vi.fn(
+            (_from: string, _to: string, _files: unknown, signal: AbortSignal) =>
+                new Promise<never>((_resolve, reject) => {
+                    readSignal = signal;
+                    signal.addEventListener("abort", () => reject(signal.reason));
+                }),
+        );
+        const spy = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ readCommitFileStats: counts } as never);
+        const panel = openTestPanel(provider);
+        try {
+            void panel.receiveMessage({
+                type: "requestCommitFileStats",
+                from: OLDER,
+                to: NEWER,
+                files: [{ path: "a.ts" }],
+            });
+            await vi.waitFor(() => expect(counts).toHaveBeenCalled());
+            expect(readSignal?.aborted).toBe(false);
+            // These made-up roots cannot reload, so the switch itself may reject.
+            await provider.setActiveRepositoryRoot("/repo-b").catch(() => undefined);
+            expect(readSignal?.aborted, "the old repository's Git read is stopped").toBe(true);
+        } finally {
+            spy.mockRestore();
+            provider.dispose();
+        }
+    });
 });

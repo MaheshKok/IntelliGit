@@ -693,6 +693,7 @@ export class UndockedViewProvider {
         this.currentBranch = null;
         this.lastFileCount = 0;
         this.selectedCommitDetail = null;
+        this.commitFileStats.keepFor(undefined);
         this.folderIconsByName = {};
         this.branchFolderIconsByName = {};
         this.commitChecksGeneration += 1;

@@ -164,6 +164,33 @@ describe("readRevisionFileStats", () => {
         ).toEqual([32, 8]);
     });
 
+    it("gives each batch its own deadline, so a request longer than one deadline still counts", async () => {
+        const deadlines: AbortController[] = [];
+        const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+            const deadline = new AbortController();
+            deadlines.push(deadline);
+            return deadline.signal;
+        });
+        try {
+            const git = executor((args) => {
+                // The first batch takes the whole deadline: every deadline started so far expires.
+                for (const deadline of deadlines) deadline.abort();
+                return {
+                    stdout: args
+                        .slice(args.indexOf("--") + 1)
+                        .map((path) => `1\t2\t${path}\0`)
+                        .join(""),
+                };
+            });
+            const files = Array.from({ length: 40 }, (_, i) => ({ path: `f${i}` }));
+            const stats = await readRevisionFileStats(git, A, B, files);
+            expect(stats.every((file) => file.additions === 1 && file.deletions === 2)).toBe(true);
+            expect(timeout.mock.calls).toEqual([[10_000], [10_000]]);
+        } finally {
+            timeout.mockRestore();
+        }
+    });
+
     it("keeps a renamed file's counts when a deleted path became its folder", async () => {
         const git = executor((args) => ({
             stdout:

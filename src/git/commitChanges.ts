@@ -253,14 +253,15 @@ export async function readRevisionFileStats(
     if (pathBytes > MAX_FILE_STATS_PATH_BYTES) {
         throw new Error("A line-count request exceeds the path byte budget.");
     }
-    const deadline = AbortSignal.timeout(FILE_STATS_TIMEOUT_MS);
-    const stopped = signal ? AbortSignal.any([signal, deadline]) : deadline;
     // Batches the shared reader accepts; it runs one Git process at a time, so these do too.
     const counts = new Map<string, { additions: number; deletions: number }>();
     let batch: CompareFileEntry[] = [];
     let batchBytes = 0;
     const flush = async (): Promise<void> => {
         if (batch.length === 0) return;
+        // Per batch: one rename is one Git run, so a whole request can outlast a single deadline.
+        const deadline = AbortSignal.timeout(FILE_STATS_TIMEOUT_MS);
+        const stopped = signal ? AbortSignal.any([signal, deadline]) : deadline;
         const read = await readCompareFileStats(executor, from, to, batch, stopped);
         for (const [path, counted] of read) counts.set(path, counted);
         batch = [];
