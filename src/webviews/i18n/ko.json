@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "패치를 생성하세요…",
     "commit.menu.cherryPick": "체리픽",
     "commit.menu.checkoutRevision": "리비전 체크아웃",
+    "commit.menu.compareVersions": "버전 비교",
     "commit.menu.resetCurrentToHere": "현재 분기를 여기로 재설정…",
     "commit.menu.revertCommit": "커밋 되돌리기",
     "commit.menu.pushAllUpToHere": "여기까지 모두 푸시…",
@@ -254,6 +255,19 @@
     "commitInfo.emailOnDate": "{date}의 {email}",
     "commitInfo.filesChanged": {
         "other": "{count}개의 파일이 변경되었습니다."
+    },
+    "commitInfo.scope.changesTo": "비교 대상",
+    "commitInfo.scope.parent": "부모 {number} ({hash})",
+    "commitInfo.scope.versions": "{older}와 {newer} 사이의 변경 사항",
+    "commitInfo.scope.combined": {
+        "other": "커밋 {count}개의 변경 사항 합계 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "처음 {count}개의 파일만 표시됩니다."
+    },
+    "commitInfo.scope.versionsTitle": "버전 비교",
+    "commitInfo.scope.combinedTitle": {
+        "other": "선택한 커밋 {count}개"
     },
     "commitPanel.noChanges": "변경 사항 없음",
     "commitPanel.changes": "변경 사항",

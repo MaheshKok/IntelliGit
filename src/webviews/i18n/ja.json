@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "パッチを作成中…",
     "commit.menu.cherryPick": "チェリーピック",
     "commit.menu.checkoutRevision": "リビジョンをチェックアウト",
+    "commit.menu.compareVersions": "バージョンを比較",
     "commit.menu.resetCurrentToHere": "現在のブランチをここにリセットします…",
     "commit.menu.revertCommit": "コミットを元に戻す",
     "commit.menu.pushAllUpToHere": "ここまでプッシュ…",
@@ -254,6 +255,19 @@
     "commitInfo.emailOnDate": "{email}に{date}",
     "commitInfo.filesChanged": {
         "other": "{count}個のファイルが変更されました"
+    },
+    "commitInfo.scope.changesTo": "比較対象",
+    "commitInfo.scope.parent": "親 {number} ({hash})",
+    "commitInfo.scope.versions": "{older} と {newer} の間の変更",
+    "commitInfo.scope.combined": {
+        "other": "{count} 件のコミットの変更をまとめて表示 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "最初の {count} 件のファイルのみ表示しています。"
+    },
+    "commitInfo.scope.versionsTitle": "バージョンを比較",
+    "commitInfo.scope.combinedTitle": {
+        "other": "選択した {count} 件のコミット"
     },
     "commitPanel.noChanges": "変更なし",
     "commitPanel.changes": "変更点",

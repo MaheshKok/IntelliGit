@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "创建补丁…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "检出修订版",
+    "commit.menu.compareVersions": "比较版本",
     "commit.menu.resetCurrentToHere": "重置当前分支到此处…",
     "commit.menu.revertCommit": "还原提交",
     "commit.menu.pushAllUpToHere": "全部推送至此处…",
@@ -254,6 +255,19 @@
     "commitInfo.emailOnDate": "{email} 于 {date}",
     "commitInfo.filesChanged": {
         "other": "{count} 个文件已更改"
+    },
+    "commitInfo.scope.changesTo": "相对于",
+    "commitInfo.scope.parent": "父提交 {number} ({hash})",
+    "commitInfo.scope.versions": "{older} 与 {newer} 之间的更改",
+    "commitInfo.scope.combined": {
+        "other": "{count} 个提交的合并更改 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "仅列出前 {count} 个文件。"
+    },
+    "commitInfo.scope.versionsTitle": "比较版本",
+    "commitInfo.scope.combinedTitle": {
+        "other": "已选择 {count} 个提交"
     },
     "commitPanel.noChanges": "无变化",
     "commitPanel.changes": "更改",

@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import type { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import { resolveBranchSelections, toBranchSelection } from "../git/branchRefs";
-import type { Branch, GitWorktree } from "../types";
+import type { Branch, CommitDetail, GitWorktree } from "../types";
 import type {
     BranchActionRequest,
     CommitAction,
@@ -35,6 +35,8 @@ import { CommitInfoViewProvider } from "../views/CommitInfoViewProvider";
 import { CommitPanelViewProvider } from "../views/CommitPanelViewProvider";
 import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
+import type { CommitChangesRequest } from "../git/commitChanges";
+import type { CommitFileDiffRequest } from "../views/messageValidation";
 import { runWithNotificationProgress } from "../utils/notifications";
 
 /** Exported so `registerUndockedCommitFileDiffHandler` and its test can build this bundle
@@ -53,10 +55,7 @@ type BranchDeleteSelection = Array<Branch | string>;
  * Implementations receive repository-relative file paths from view contexts and
  * are responsible for surfacing user-visible failures.
  */
-export type OpenCommitFileDiffHandler = (params: {
-    commitHash: string;
-    filePath: string;
-}) => Promise<void>;
+export type OpenCommitFileDiffHandler = (params: CommitFileDiffRequest) => Promise<void>;
 
 /**
  * Creates the shared commit-file diff handler for all repository-backed views.
@@ -70,12 +69,14 @@ export function createOpenCommitFileDiffHandler(
 ): OpenCommitFileDiffHandler {
     return async (params) => {
         try {
+            const { commitHash, filePath, ...sides } = params;
             await openCommitFileDiff(
-                params.commitHash,
-                params.filePath,
+                commitHash,
+                filePath,
                 deps.getRepoRoot(),
                 deps.gitOps,
                 deps.executor,
+                sides,
             );
         } catch (error) {
             const message = getErrorMessage(error);
@@ -98,7 +99,7 @@ export function createOpenCommitFileDiffHandler(
  */
 export function registerUndockedCommitFileDiffHandler(
     deps: CommitFileDiffDeps,
-    undocked: { onOpenCommitFileDiff: vscode.Event<{ commitHash: string; filePath: string }> },
+    undocked: { onOpenCommitFileDiff: vscode.Event<CommitFileDiffRequest> },
 ): vscode.Disposable {
     const handleOpenCommitFileDiff = createOpenCommitFileDiffHandler(deps);
     return undocked.onOpenCommitFileDiff(handleOpenCommitFileDiff);
@@ -147,6 +148,8 @@ export function registerRepositoryViewEvents(
     handleOpenCommitFileDiff: OpenCommitFileDiffHandler,
 ): void {
     let commitDetailRequestSeq = 0;
+    // Stops the Git reads of a detail that a newer selection replaced.
+    let detailReads = new AbortController();
     const {
         context,
         executor,
@@ -165,21 +168,26 @@ export function registerRepositoryViewEvents(
     } = deps;
 
     /**
-     * Loads one commit detail and fans it out to every docked repository view.
-     *
-     * A sequence counter drops stale async responses so rapid selection changes do
-     * not show details for a previously selected commit, and a change of the repository drops
-     * them too (#574). Every commit list receives the detail,
-     * so each graph can ring the row whose changed files the details show (#226).
+     * Reads one detail and fans it out; the Git reads of the detail it replaces stop, and a reply
+     * that a newer selection or another repository made stale is dropped.
      */
-    const loadCommitDetail = async (hash: string): Promise<void> => {
+    const loadDetail = async (
+        read: (git: GitOps, isCurrent: () => boolean, signal: AbortSignal) => Promise<CommitDetail>,
+    ): Promise<void> => {
         const requestId = ++commitDetailRequestSeq;
         const changeSeq = getRepositoryChangeSeq();
+        detailReads.abort();
+        const controller = new AbortController();
+        detailReads = controller;
         const isCurrent = (): boolean =>
             requestId === commitDetailRequestSeq && changeSeq === getRepositoryChangeSeq();
         try {
             // Bound to one repository: the details take several Git commands.
-            const detail = await gitOps.deriveFor(getRepoRoot()).getCommitDetail(hash, isCurrent);
+            const detail = await read(
+                gitOps.deriveFor(getRepoRoot()),
+                isCurrent,
+                controller.signal,
+            );
             if (isCurrent()) {
                 commitGraph.setCommitDetail(detail);
                 sidebarGraph.setCommitDetail(detail);
@@ -196,10 +204,29 @@ export function registerRepositoryViewEvents(
     };
 
     /**
+     * Loads one commit detail and fans it out to every docked repository view.
+     *
+     * A sequence counter (shared with {@link loadCommitChanges}, through `loadDetail`) drops stale async responses so rapid selection changes do
+     * not show details for a previously selected commit, and a change of the repository drops
+     * them too (#574). Every commit list receives the detail,
+     * so each graph can ring the row whose changed files the details show (#226).
+     */
+    const loadCommitDetail = (hash: string): Promise<void> =>
+        loadDetail((git, isCurrent) => git.getCommitDetail(hash, isCurrent));
+
+    /**
+     * Loads what a Changed Files list shows for Compare Versions, "Changes to Parents" or a
+     * selection of several rows, under the same sequence as a plain selection.
+     */
+    const loadCommitChanges = (request: CommitChangesRequest): Promise<void> =>
+        loadDetail((git, isCurrent, signal) => git.getCommitChanges(request, isCurrent, signal));
+
+    /**
      * Clears commit detail state after branch filtering invalidates the selection.
      */
     const clearCommitDetail = (): void => {
         commitDetailRequestSeq += 1;
+        detailReads.abort();
         commitGraph.clearCommitDetail({ loading: true });
         sidebarGraph.clearCommitDetail({ loading: true });
         commitPanel.clearCommitDetail({ loading: true });
@@ -479,6 +506,9 @@ export function registerRepositoryViewEvents(
         commitGraph.onCommitSelected(loadCommitDetail),
         sidebarGraph.onCommitSelected(loadCommitDetail),
         commitPanel.onCommitSelected(loadCommitDetail),
+        commitGraph.onCommitChangesRequested(loadCommitChanges),
+        sidebarGraph.onCommitChangesRequested(loadCommitChanges),
+        commitInfo.onCommitChangesRequested(loadCommitChanges),
         commitGraph.onBranchFilterChanged(clearCommitDetail),
         sidebarGraph.onBranchFilterChanged(clearCommitDetail),
         commitPanel.onBranchFilterChanged(clearCommitDetail),

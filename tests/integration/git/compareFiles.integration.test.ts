@@ -167,6 +167,86 @@ describe("compare files with real Git", () => {
         expect(stats.get("foo")).toEqual({ additions: 2, deletions: 1 });
     });
 
+    it("counts a renamed submodule as 0/0 without losing the other renames' counts", async () => {
+        const shared = Array.from({ length: 20 }, (_, index) => `shared ${index}`).join("\n");
+        // A submodule is only a gitlink entry here; its commit is not in this repository.
+        const gitlink = "1".repeat(40);
+        await git.run(["checkout", "-q", "-b", "submodule-rename", tips.base]);
+        await write({ "reg-old": `${shared}\n` });
+        await git.run(["add", "reg-old"]);
+        await git.run(["update-index", "--add", "--cacheinfo", `160000,${gitlink},sub`]);
+        await git.run(["commit", "-qm", "a submodule and a file"]);
+        const before = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["rm", "-q", "--cached", "sub"]);
+        await git.run(["update-index", "--add", "--cacheinfo", `160000,${gitlink},sub2`]);
+        await git.run(["mv", "reg-old", "reg-new"]);
+        await write({ "reg-new": `${shared}\nadded\n` });
+        await git.run(["add", "reg-new"]);
+        await git.run(["commit", "-qm", "rename both"]);
+        const after = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["checkout", "-q", "main"]);
+
+        const list = await readCompareFiles(git, before, after);
+        expect(
+            list.files.map(({ path: file, oldPath, status }) => [file, oldPath, status]),
+        ).toEqual([
+            ["reg-new", "reg-old", "R"],
+            ["sub2", "sub", "R"],
+        ]);
+        const stats = await readCompareFileStats(git, before, after, list.files);
+        expect(Object.fromEntries(stats)).toEqual({
+            "reg-new": { additions: 1, deletions: 0 },
+            sub2: { additions: 0, deletions: 0 },
+        });
+    });
+
+    it("passes listed names back to Git byte for byte, even names stored decomposed", async () => {
+        // Red only on macOS: Git there composes path arguments unless told not to; elsewhere it
+        // never rewrites them, so this passes either way.
+        const raw = ["-c", "core.precomposeUnicode=false"];
+        const e = "e\u0301";
+        const shared = Array.from({ length: 20 }, (_, index) => `shared ${index}`).join("\n");
+        const blob = async (content: string): Promise<string> =>
+            (
+                await git.runBinary(["hash-object", "-w", "--stdin"], {
+                    input: Buffer.from(content),
+                })
+            ).stdout
+                .toString("utf8")
+                .trim();
+        const add = (mode: string, oid: string, name: string): Promise<string> =>
+            git.run([...raw, "update-index", "--add", "--cacheinfo", `${mode},${oid},${name}`]);
+        const gitlink = "1".repeat(40);
+        await git.run(["checkout", "-q", "-b", "decomposed-names", tips.base]);
+        await add("160000", gitlink, `sub-${e}`);
+        await add("100644", await blob(`${shared}\n`), `old-${e}`);
+        await add("100644", await blob("plain\n"), `plain-${e}`);
+        await git.run([...raw, "commit", "-qm", "decomposed names"]);
+        const before = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run([...raw, "update-index", "--force-remove", `sub-${e}`, `old-${e}`]);
+        await add("160000", gitlink, `sub2-${e}`);
+        await add("100644", await blob(`${shared}\nadded\n`), `new-${e}`);
+        await add("100644", await blob("plain\nmore\n"), `plain-${e}`);
+        await git.run([...raw, "commit", "-qm", "rename the decomposed names"]);
+        const after = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["checkout", "-q", "-f", "main"]);
+
+        const list = await readCompareFiles(git, before, after);
+        expect(
+            list.files.map(({ path: file, oldPath, status }) => [file, oldPath, status]),
+        ).toEqual([
+            [`new-${e}`, `old-${e}`, "R"],
+            [`plain-${e}`, undefined, "M"],
+            [`sub2-${e}`, `sub-${e}`, "R"],
+        ]);
+        const stats = await readCompareFileStats(git, before, after, list.files);
+        expect(Object.fromEntries(stats)).toEqual({
+            [`new-${e}`]: { additions: 1, deletions: 0 },
+            [`plain-${e}`]: { additions: 1, deletions: 0 },
+            [`sub2-${e}`]: { additions: 0, deletions: 0 },
+        });
+    });
+
     it("cuts a list off at its file limit and at its output budget, never mid-record", async () => {
         const limited = await readCompareFiles(git, tips.base, tips.feature, { limit: 2 });
         expect(limited.files.map((file) => file.path)).toEqual(["a.txt", "added.txt"]);

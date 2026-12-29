@@ -16,7 +16,11 @@ import type { Commit, CommitChecksSnapshot } from "../../types";
 import { computeGraph, LANE_WIDTH, ROW_HEIGHT } from "./graph";
 import { ContextMenu } from "./shared/components/ContextMenu";
 import { ClearIcon, SearchIcon } from "./shared/components/Icons";
-import { FIND_CI_BREAK_ACTION, getCommitMenuItems } from "./commit-list/commitMenu";
+import {
+    COMPARE_VERSIONS_ACTION,
+    FIND_CI_BREAK_ACTION,
+    getCommitMenuItems,
+} from "./commit-list/commitMenu";
 import type { CiLoadedCommit } from "../protocol/commitCiMessages";
 import { CiColumnHeader } from "./commit-list/CiColumnCell";
 import { CommitListRows } from "./commit-list/CommitListRows";
@@ -303,10 +307,19 @@ interface Props {
     selectedBranch: string | null;
     currentBranchName?: string | null;
     currentBranchHeadHash?: string | null;
-    onSelectCommit: (hash: string) => void;
+    /**
+     * Publishes the clicked row; with more than one row selected, `selection` holds every selected
+     * row, top to bottom, so the details can show their changes together.
+     */
+    onSelectCommit: (hash: string, selection?: string[]) => void;
     onFilterText: (text: string) => void;
     onLoadMore: () => void | Promise<void>;
     onCommitAction: (action: CommitAction, hash: string) => void;
+    /**
+     * Compare Versions of the two selected rows; the menu offers it only when set. `hash` is the
+     * row the details show, which stays selected.
+     */
+    onCompareVersions?: (request: CompareVersionsRequest) => void;
     onCommitHover?: (commit: Commit, event: React.MouseEvent) => void;
     onCommitUnhover?: () => void;
     commitChecks?: ReadonlyMap<string, CommitChecksSnapshot | "loading">;
@@ -364,6 +377,15 @@ interface Props {
     logFiltersEpoch?: number;
 }
 
+/** The two rows Compare Versions compares, and the row the details show meanwhile. */
+export interface CompareVersionsRequest {
+    hash: string;
+    /** The lower row, the left side. */
+    older: string;
+    /** The upper row, the right side. */
+    newer: string;
+}
+
 type RetryAttempt = {
     state: CommitChecksSnapshot["state"];
     attempt: number;
@@ -379,7 +401,15 @@ type CommitContextMenu = {
     /** The selected rows and the scope as the menu opened; a page that replaces the list cannot change them. */
     ciRange: CiLoadedCommit[];
     ciScope: string | undefined;
+    /** The two selected rows, upper first, when exactly two are selected. */
+    versions: readonly [newer: string, older: string] | undefined;
 };
+
+/** The selected rows top to bottom, when there are several; one row needs no list. */
+function listedSelection(commits: Commit[], selected: ReadonlySet<string>): string[] | undefined {
+    if (selected.size < 2) return undefined;
+    return commits.flatMap((commit) => (selected.has(commit.hash) ? [commit.hash] : []));
+}
 
 /** Returns the selected displayed row nearest to a removed primary row. */
 function nearestSelectedHash(
@@ -401,6 +431,14 @@ function nearestSelectedHash(
         }
     }
     return nearest?.hash ?? null;
+}
+
+/** Compare Versions needs a host that compares and exactly two rows. */
+function offersCompareVersions(
+    onCompareVersions: unknown,
+    menu: Pick<CommitContextMenu, "versions">,
+): boolean {
+    return onCompareVersions !== undefined && menu.versions !== undefined;
 }
 
 /** "Find where CI broke" needs a host that runs it and a range of rows. */
@@ -455,6 +493,7 @@ export function CommitList({
     onFilterText,
     onLoadMore,
     onCommitAction,
+    onCompareVersions,
     onCommitHover,
     onCommitUnhover,
     commitChecks,
@@ -600,13 +639,19 @@ export function CommitList({
         setSelectedHashes(selectedHash ? new Set([selectedHash]) : new Set());
     }, [selectedHash]);
 
-    /** Publishes one primary detail identity without replacing local group membership. */
+    /**
+     * Publishes one primary detail identity, and the rows selected with it, without replacing local
+     * group membership.
+     */
     const publishPrimaryHash = useCallback(
-        (hash: string) => {
-            requestedPrimaryHashRef.current = hash;
-            onSelectCommit(hash);
+        (hash: string, selected: ReadonlySet<string>) => {
+            // The same row again changes no prop, so nothing would consume a marker set for it.
+            if (hash !== selectedHash) requestedPrimaryHashRef.current = hash;
+            const selection = listedSelection(commits, selected);
+            if (selection) onSelectCommit(hash, selection);
+            else onSelectCommit(hash);
         },
-        [onSelectCommit],
+        [commits, onSelectCommit, selectedHash],
     );
 
     /** Applies plain, toggle, or anchored-range selection to the displayed commit order. */
@@ -620,10 +665,9 @@ export function CommitList({
             if (modifiers.range && selectedIndex >= 0 && anchorIndex >= 0) {
                 const start = Math.min(anchorIndex, selectedIndex);
                 const end = Math.max(anchorIndex, selectedIndex);
-                setSelectedHashes(
-                    new Set(commits.slice(start, end + 1).map((commit) => commit.hash)),
-                );
-                publishPrimaryHash(hash);
+                const range = new Set(commits.slice(start, end + 1).map((commit) => commit.hash));
+                setSelectedHashes(range);
+                publishPrimaryHash(hash, range);
                 return;
             }
 
@@ -633,21 +677,24 @@ export function CommitList({
                     if (next.size === 1) return;
                     next.delete(hash);
                     setSelectedHashes(next);
-                    if (selectedHash === hash) {
-                        const promotedHash = nearestSelectedHash(commits, next, selectedIndex);
-                        if (promotedHash) publishPrimaryHash(promotedHash);
-                    }
+                    // The details show the selected rows together, so they follow every change.
+                    const primaryHash =
+                        selectedHash === hash
+                            ? nearestSelectedHash(commits, next, selectedIndex)
+                            : selectedHash;
+                    if (primaryHash) publishPrimaryHash(primaryHash, next);
                     return;
                 }
                 next.add(hash);
                 setSelectedHashes(next);
-                publishPrimaryHash(hash);
+                publishPrimaryHash(hash, next);
                 return;
             }
 
             selectionAnchorHashRef.current = hash;
-            setSelectedHashes(new Set([hash]));
-            publishPrimaryHash(hash);
+            const single = new Set([hash]);
+            setSelectedHashes(single);
+            publishPrimaryHash(hash, single);
         },
         [commits, publishPrimaryHash, selectedHash, selectedHashes],
     );
@@ -661,17 +708,20 @@ export function CommitList({
                 menuSelectedHashes = new Set([commit.hash]);
                 selectionAnchorHashRef.current = commit.hash;
                 setSelectedHashes(menuSelectedHashes);
-                publishPrimaryHash(commit.hash);
+                publishPrimaryHash(commit.hash, menuSelectedHashes);
             }
+            const selectedRows = commits.filter((row) => menuSelectedHashes.has(row.hash));
             setContextMenu({
                 x: event.clientX,
                 y: event.clientY,
                 commit,
                 selectedHashes: menuSelectedHashes,
-                ciRange: commits
-                    .filter((row) => menuSelectedHashes.has(row.hash))
-                    .map((row) => ({ hash: row.hash, parents: row.parentHashes })),
+                ciRange: selectedRows.map((row) => ({ hash: row.hash, parents: row.parentHashes })),
                 ciScope: findCiBreakScope,
+                versions:
+                    selectedRows.length === 2
+                        ? [selectedRows[0].hash, selectedRows[1].hash]
+                        : undefined,
             });
         },
         [commits, findCiBreakScope, publishPrimaryHash, selectedHashes],
@@ -704,6 +754,12 @@ export function CommitList({
                 onFindCiBreak?.(contextMenu.ciRange, contextMenu.ciScope);
                 return;
             }
+            if (action === COMPARE_VERSIONS_ACTION) {
+                if (!contextMenu.versions) return;
+                const [newer, older] = contextMenu.versions;
+                onCompareVersions?.({ hash: selectedHash ?? newer, older, newer });
+                return;
+            }
             if (!isCommitAction(action)) return;
             onCommitAction(
                 action,
@@ -712,7 +768,14 @@ export function CommitList({
                     : contextMenu.commit.hash,
             );
         },
-        [contextMenu, onCommitAction, onFindCiBreak, squashTargetHash],
+        [
+            contextMenu,
+            onCommitAction,
+            onCompareVersions,
+            onFindCiBreak,
+            selectedHash,
+            squashTargetHash,
+        ],
     );
 
     const handleScroll = useCallback(
@@ -1117,6 +1180,7 @@ export function CommitList({
                         canCherryPickFromSelectedScope,
                         canSquashSelectedCommits,
                         offersFindCiBreak(onFindCiBreak, contextMenu.ciRange),
+                        offersCompareVersions(onCompareVersions, contextMenu),
                     )}
                     onSelect={handleContextMenuAction}
                     onClose={closeContextMenu}
