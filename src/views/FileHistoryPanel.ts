@@ -145,6 +145,13 @@ export class FileHistoryPanel {
     private entries: HistoryListEntry[] = [];
     private patches = new Map<string, string>();
     private folderComparison: FolderComparison | undefined;
+    /**
+     * Set exactly while a read can still deliver: from refresh()'s first statement until its
+     * outcome is decided, never across the post that reports it. A refresh reads only the options,
+     * ref and limit it captured before its first await (notices alone are read live), and whoever
+     * changes what is wanted decides through needsRead() and starts the read before awaiting
+     * anything.
+     */
     private loadController: AbortController | undefined;
     /** Stops the Git listing of a folder comparison that a newer selection replaced. */
     private folderController: AbortController | undefined;
@@ -212,14 +219,7 @@ export class FileHistoryPanel {
         const existing = this.windows.get(key);
         if (existing) {
             existing.panel.reveal();
-            const started = existing.generation;
-            if (options.kind === "selection") await existing.updateSelection(options.selection);
-            // A first search that was cancelled or failed left nothing to show, so search again,
-            // unless the reselection above already did.
-            const searchAgain = started > 0 && existing.generation === started && !existing.closed;
-            if (searchAgain && !existing.shownState && !existing.loadController) {
-                await existing.refresh();
-            }
+            await existing.reopen(options);
             return;
         }
         const rawPanel = vscode.window.createWebviewPanel(
@@ -242,32 +242,40 @@ export class FileHistoryPanel {
     /**
      * The same lines of a commit selected again can come with other local changes, so the notices
      * of the newer selection replace the shown ones at once, without touching a running read.
-     * The history is read again only when neither the running read nor, without one, the shown
-     * patches use this encoding, so also after such a read failed or was cancelled.
+     * Whether to read again is decided before anything is awaited, so a post still on its way
+     * never hides what the window now wants.
      */
-    private async updateSelection(selection: SelectionHistoryRange): Promise<void> {
-        if (this.options.kind !== "selection") return;
-        const shown = this.options.selection;
-        const current = this.loadController ? this.readingEncoding : this.loadedEncoding;
-        const reload = selection.encoding !== current;
-        const sameNotices = JSON.stringify(shown.notices) === JSON.stringify(selection.notices);
-        // Stored even when nothing is read now: a later retry reads in this selection's encoding.
-        this.options = { ...this.options, selection };
-        if (!reload && sameNotices) return;
-        const generation = this.generation;
-        if (this.shownState && !sameNotices) {
-            const { startLine, endLine, notices } = selection;
-            const scope = { kind: "selection" as const, startLine, endLine, notices };
-            this.shownState = { ...this.shownState, scope };
-            await this.post({ type: "historyScope", scope });
+    private async reopen(options: FileHistoryPanelOptions): Promise<void> {
+        let scopePost: Promise<void> | undefined;
+        if (options.kind === "selection" && this.options.kind === "selection") {
+            const { selection } = options;
+            const shown = this.options.selection;
+            const sameNotices = JSON.stringify(shown.notices) === JSON.stringify(selection.notices);
+            this.options = { ...this.options, selection };
+            if (this.shownState && !sameNotices) {
+                const { startLine, endLine, notices } = selection;
+                const scope = { kind: "selection" as const, startLine, endLine, notices };
+                this.shownState = { ...this.shownState, scope };
+                scopePost = this.post({ type: "historyScope", scope });
+            }
         }
-        // A newer reselection during the post has read, or will read, the history itself.
-        const stillCurrent =
-            !this.closed &&
-            this.generation === generation &&
-            this.options.kind === "selection" &&
-            this.options.selection === selection;
-        if (reload && stillCurrent) await this.refresh();
+        const read = this.needsRead() ? this.refresh() : undefined;
+        await Promise.all([scopePost, read]);
+    }
+
+    /**
+     * Whether the window must read again for what it now wants. The ready handshake does the
+     * first read; a running read that was not cancelled serves its encoding, and otherwise the
+     * shown rows do, so a failed or cancelled search is read again.
+     */
+    private needsRead(): boolean {
+        if (this.closed || this.generation === 0) return false;
+        const wanted =
+            this.options.kind === "selection" ? this.options.selection.encoding : undefined;
+        if (this.loadController && !this.loadController.signal.aborted) {
+            return this.readingEncoding !== wanted;
+        }
+        return !this.shownState || this.loadedEncoding !== wanted;
     }
 
     /** Validates webview commands against host-owned history before executing them. */
@@ -305,6 +313,8 @@ export class FileHistoryPanel {
     /** Moves a new window on its first handshake; the moved document then loads history. */
     private async receiveReady(): Promise<void> {
         if (this.moveStarted) {
+            // A new document shows no rows until a page reaches it.
+            this.shownState = undefined;
             await this.refresh();
             return;
         }
@@ -342,10 +352,15 @@ export class FileHistoryPanel {
         this.stopReads();
         const controller = new AbortController();
         this.loadController = controller;
+        // The request, fixed before the first await.
         const { options } = this;
         this.readingEncoding =
             options.kind === "selection" ? options.selection.encoding : undefined;
         const limit = this.limit;
+        const ref = options.kind === "selection" ? options.selection.ref : this.ref;
+        // "Load more" of the shown branch continues from the commit its rows were read from.
+        const reused = !resolveRef && this.ref === this.shownRef ? this.snapshotRef : undefined;
+        let reply: HistoryInbound | undefined;
         try {
             if (options.kind === "selection" || options.kind === "folder") {
                 await this.post({
@@ -354,22 +369,9 @@ export class FileHistoryPanel {
                     cancellable: true,
                 });
             }
-            const ref = options.kind === "selection" ? options.selection.ref : this.ref;
-            const snapshot =
-                options.kind === "selection"
-                    ? options.selection.ref
-                    : resolveRef
-                      ? (
-                            await this.executor.run([
-                                "rev-parse",
-                                "--verify",
-                                "--end-of-options",
-                                `${ref}^{commit}`,
-                            ])
-                        ).trim()
-                      : this.snapshotRef;
+            const snapshot = await this.snapshotOf(options, ref, reused);
             if (generation !== this.generation || this.closed) return;
-            const result = await this.loadPage(snapshot, limit, controller.signal);
+            const result = await this.loadPage(options, snapshot, limit, controller.signal);
             // Selection history has no branch picker, so it skips the branch listing.
             const branches =
                 options.kind === "selection"
@@ -389,7 +391,7 @@ export class FileHistoryPanel {
             // A Cancel during the reads that take no signal still wins over their page.
             controller.signal.throwIfAborted();
             this.snapshotRef = snapshot;
-            this.shownRef = this.ref;
+            this.shownRef = ref;
             this.entries = result.entries;
             this.patches = result.patches ?? new Map<string, string>();
             // A comparison of two commits never changes, and keeps its merge parent; one with the
@@ -416,21 +418,36 @@ export class FileHistoryPanel {
             this.shownState = state;
             this.loadedEncoding =
                 options.kind === "selection" ? options.selection.encoding : undefined;
-            await this.post({ type: "historyState", state });
+            reply = { type: "historyState", state };
         } catch (error) {
             if (generation !== this.generation) return;
-            if (controller.signal.aborted) {
-                // A cancelled "Load more" or branch change keeps the rows shown and can be retried.
-                this.limit = this.shownLimit;
-                this.ref = this.shownRef;
-                await this.post({
-                    type: "historyError",
-                    message: vscode.l10n.t("History search cancelled."),
-                });
-            } else await this.post({ type: "historyError", message: getErrorMessage(error) });
+            // A failed or cancelled "Load more" or branch change keeps the rows shown and can be
+            // retried.
+            this.limit = this.shownLimit;
+            this.ref = this.shownRef;
+            reply = {
+                type: "historyError",
+                message: controller.signal.aborted
+                    ? vscode.l10n.t("History search cancelled.")
+                    : getErrorMessage(error),
+            };
         } finally {
             if (this.loadController === controller) this.loadController = undefined;
         }
+        // Decided and no longer running, so a reopen meanwhile sees what is shown.
+        if (reply) await this.post(reply);
+    }
+
+    /** The commit a page is read from: a selection's own, a reused one, or the one `ref` names now. */
+    private async snapshotOf(
+        options: FileHistoryPanelOptions,
+        ref: string,
+        reused: string | undefined,
+    ): Promise<string> {
+        if (options.kind === "selection") return options.selection.ref;
+        if (reused) return reused;
+        const args = ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`];
+        return (await this.executor.run(args)).trim();
     }
 
     /** Stops the running history read and folder comparison; both are replaced or unseen now. */
@@ -440,8 +457,12 @@ export class FileHistoryPanel {
     }
 
     /** Reads one page of this window's history kind from an immutable commit. */
-    private async loadPage(ref: string, limit: number, signal: AbortSignal): Promise<HistoryPage> {
-        const { options } = this;
+    private async loadPage(
+        options: FileHistoryPanelOptions,
+        ref: string,
+        limit: number,
+        signal: AbortSignal,
+    ): Promise<HistoryPage> {
         if (options.kind === "selection") {
             const { encoding } = options.selection;
             return await getLineHistory(this.executor, {

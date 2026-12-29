@@ -67,7 +67,10 @@ vi.mock("../../../src/views/webviewHtml", () => ({ buildWebviewShellHtml: mocks.
 vi.mock("../../../src/e2e/webviewCapture", () => ({ captureWebview: (p: unknown) => p }));
 vi.mock("../../../src/git/executor", () => ({
     GitExecutor: class {
-        run = vi.fn().mockResolvedValue("a".repeat(40));
+        // Each branch names its own commit, so a page shows which branch it was read from.
+        run = vi.fn(async (args: string[]) =>
+            args.at(-1)?.startsWith("topic") ? "d".repeat(40) : "a".repeat(40),
+        );
     },
 }));
 vi.mock("../../../src/git/fileHistory", async (importOriginal) => ({
@@ -230,6 +233,53 @@ describe("standalone file history", () => {
         expect(panel.messages.at(-1)).toMatchObject({
             type: "historyState",
             state: { ref: "HEAD" },
+        });
+    });
+
+    it("goes back to the shown branch when a branch change fails", async () => {
+        mocks.history.mockResolvedValue({ entries: [entry], hasMore: true });
+        const panel = await openLoaded(options);
+        mocks.history.mockRejectedValueOnce(new Error("fatal: topic is unreadable"));
+        await panel.receive({ type: "historyRefresh", ref: "topic" });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyError",
+            message: "fatal: topic is unreadable",
+        });
+        await panel.receive({ type: "historyMore" });
+        expect(panel.messages.at(-1), "more rows of the shown branch, labelled so").toMatchObject({
+            type: "historyState",
+            state: { ref: "HEAD" },
+        });
+        expect(mocks.history).toHaveBeenLastCalledWith(
+            expect.anything(),
+            "new.txt",
+            expect.objectContaining({ limit: 200 }),
+        );
+    });
+
+    it("reads more of a branch being picked from that branch's own commit", async () => {
+        mocks.history.mockResolvedValue({ entries: [entry], hasMore: true });
+        const panel = await openLoaded(options);
+        let finish!: () => void;
+        mocks.history.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = () => resolve({ entries: [entry], hasMore: true });
+                }),
+        );
+        const change = panel.receive({ type: "historyRefresh", ref: "topic" });
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        await panel.receive({ type: "historyMore" });
+        finish();
+        await change;
+        expect(mocks.history, "more of topic is read from topic's commit").toHaveBeenLastCalledWith(
+            expect.anything(),
+            "new.txt",
+            expect.objectContaining({ ref: "d".repeat(40) }),
+        );
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "historyState",
+            state: { ref: "topic" },
         });
     });
 
@@ -658,12 +708,16 @@ describe("selection history window", () => {
     );
 
     it.each([
-        { meanwhile: "the same range is reopened again", encoding: "windows1252", reads: 2 },
-        { meanwhile: "the range is reopened in the shown encoding", encoding: undefined, reads: 1 },
-        { meanwhile: "the window reloads", encoding: null, reads: 2 },
+        { meanwhile: "the same range is reopened again", encoding: "windows1252", newest: true },
+        {
+            meanwhile: "the range is reopened in the shown encoding",
+            encoding: undefined,
+            newest: false,
+        },
+        { meanwhile: "the window reloads", encoding: null, newest: true },
     ])(
-        "reads only what is current when $meanwhile while a reopen's notices post",
-        async ({ encoding, reads }) => {
+        "ends on the newest selection when $meanwhile while a reopen's notices post",
+        async ({ encoding, newest }) => {
             mocks.lineHistory.mockResolvedValue({
                 entries: [entry],
                 hasMore: false,
@@ -697,12 +751,18 @@ describe("selection history window", () => {
                 });
             release();
             await first;
-            expect(mocks.lineHistory, "the held reopen reads nothing stale").toHaveBeenCalledTimes(
-                reads,
+            // The page on screen is read in the newest selection's encoding, with its notices.
+            const [, last] = mocks.lineHistory.mock.calls.at(-1) as [unknown, { decode?: unknown }];
+            expect(last.decode !== undefined, "the last read decodes as the newest selection").toBe(
+                newest,
             );
-            expect(panel.messages.filter((m: any) => m.type === "historyState")).toHaveLength(
-                reads,
-            );
+            expect(
+                panel.messages.filter((m: any) => m.type === "historyState").at(-1),
+            ).toMatchObject({ state: { scope: { notices: ["Newer notice"] } } });
+            expect(
+                mocks.lineHistory.mock.calls.length,
+                "one read per change at most",
+            ).toBeLessThanOrEqual(3);
         },
     );
 
@@ -1026,4 +1086,284 @@ describe("folder history window", () => {
         expect(mocks.load).not.toHaveBeenCalled();
         expect(mocks.openDocument).not.toHaveBeenCalled();
     });
+});
+
+describe("selection reads interleaved with reopens, reloads and held posts", () => {
+    /** One line-history read the test settles; its rows name the encoding it decoded in. */
+    interface Read {
+        encoding: string;
+        signal: AbortSignal;
+        done: boolean;
+        resolve: () => void;
+        reject: (error?: unknown) => void;
+    }
+    type Panel = (typeof mocks.panels)[number] & { gate: (v: any) => Promise<void> };
+    const encodingOf = (encoding: string | undefined) => encoding ?? "utf8";
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    afterEach(() => mocks.lineHistory.mockReset());
+
+    function deferReads(): Read[] {
+        const reads: Read[] = [];
+        mocks.lineHistory.mockImplementation(
+            (_executor: unknown, request: { signal: AbortSignal; decode?: unknown }) =>
+                new Promise((resolve, reject) => {
+                    const encoding = request.decode ? "windows1252" : "utf8";
+                    const read: Read = {
+                        encoding,
+                        signal: request.signal,
+                        done: false,
+                        resolve: () => {
+                            read.done = true;
+                            resolve({
+                                entries: [{ ...entry, subject: encoding }],
+                                hasMore: true,
+                                patches: new Map(),
+                                truncated: false,
+                            });
+                        },
+                        reject: (error = request.signal.reason) => {
+                            read.done = true;
+                            reject(error);
+                        },
+                    };
+                    reads.push(read);
+                }),
+        );
+        return reads;
+    }
+
+    /** Holds the next post `hold` matches until `release`; later posts go through. */
+    function holdPosts(panel: Panel) {
+        const held: Array<() => void> = [];
+        let match: ((v: any) => boolean) | undefined;
+        panel.gate = (v: any) => {
+            if (!match?.(v)) return Promise.resolve();
+            match = undefined;
+            return new Promise<void>((resolve) => held.push(resolve));
+        };
+        return {
+            hold: (type: string) => (match = (v: any) => v.type === type),
+            release: () => held.splice(0).forEach((resolve) => resolve()),
+            pending: () => held.length,
+        };
+    }
+
+    /** What the webview shows after these messages: the last history with later notices. */
+    function shown(messages: unknown[]): any {
+        let state: any;
+        for (const m of messages as any[]) {
+            if (m.type === "historyState") state = m.state;
+            else if (m.type === "historyScope" && state) state = { ...state, scope: m.scope };
+        }
+        return state;
+    }
+
+    /** Lets every held post through and settles every read until nothing is left. */
+    async function drain(reads: Read[], posts: ReturnType<typeof holdPosts>) {
+        for (let round = 0; round < 20; round++) {
+            await tick();
+            const open = reads.filter((read) => !read.done);
+            if (!open.length && !posts.pending()) return;
+            posts.release();
+            open.forEach((read) => (read.signal.aborted ? read.reject() : read.resolve()));
+        }
+        throw new Error("the window never settled");
+    }
+
+    function selected(
+        selection: Partial<typeof selectionOptions.selection> & { encoding?: string },
+    ) {
+        return {
+            ...selectionOptions,
+            selection: { ...selectionOptions.selection, notices: ["N0"], ...selection },
+        };
+    }
+
+    /** Opens a selection window and settles its first read, or leaves it to the caller. */
+    async function openWindow(settleFirst = true) {
+        const reads = deferReads();
+        await FileHistoryPanel.open(selected({}));
+        const panel = mocks.panels.at(-1)! as Panel;
+        const posts = holdPosts(panel);
+        await panel.receive({ type: "historyReady" });
+        const first = panel.receive({ type: "historyReady" });
+        await vi.waitFor(() => expect(reads).toHaveLength(1));
+        if (settleFirst) {
+            reads[0].resolve();
+            await first;
+        }
+        return { panel, reads, posts, first };
+    }
+
+    const holdPoints = [
+        "historyLoading",
+        "historyScope",
+        "historyState",
+        "failure historyError",
+        "cancel historyError",
+        "read pending",
+        "cancel sent, read not yet rejected",
+    ] as const;
+    const events = [
+        "reopen same encoding",
+        "reopen other encoding",
+        "reopen other notices",
+        "Refresh",
+        "Load More",
+        "close",
+    ] as const;
+
+    it.each(holdPoints.flatMap((point) => events.map((event) => ({ point, event }))))(
+        "shows the newest selection after $event at $point",
+        async ({ point, event }) => {
+            const { panel, reads, posts } = await openWindow();
+            let newest = selected({}).selection;
+            const running: Promise<unknown>[] = [];
+            const refreshRead = async () => {
+                running.push(panel.receive({ type: "historyRefresh" }));
+                await vi.waitFor(() => expect(reads).toHaveLength(2));
+            };
+            if (point === "historyLoading") {
+                posts.hold("historyLoading");
+                running.push(panel.receive({ type: "historyRefresh" }));
+            } else if (point === "historyScope") {
+                posts.hold("historyScope");
+                newest = selected({ notices: ["N1"] }).selection;
+                running.push(FileHistoryPanel.open({ ...selectionOptions, selection: newest }));
+            } else {
+                await refreshRead();
+                if (point === "historyState") {
+                    posts.hold("historyState");
+                    reads[1].resolve();
+                } else if (point === "failure historyError") {
+                    posts.hold("historyError");
+                    reads[1].reject(new Error("fatal: unreadable"));
+                } else if (point === "cancel historyError") {
+                    posts.hold("historyError");
+                    await panel.receive({ type: "historyCancel" });
+                    reads[1].reject();
+                } else if (point === "cancel sent, read not yet rejected") {
+                    await panel.receive({ type: "historyCancel" });
+                }
+            }
+            if (point !== "read pending" && point !== "cancel sent, read not yet rejected")
+                await vi.waitFor(() => expect(posts.pending()).toBe(1));
+            const baseline = reads.length;
+
+            let closedAt: number | undefined;
+            if (event === "close") {
+                panel.close();
+                closedAt = panel.messages.length;
+            } else if (event === "Refresh") running.push(panel.receive({ type: "historyRefresh" }));
+            else if (event === "Load More") running.push(panel.receive({ type: "historyMore" }));
+            else {
+                if (event === "reopen other encoding")
+                    newest = { ...newest, encoding: "windows1252" };
+                if (event === "reopen other notices") newest = { ...newest, notices: ["N2"] };
+                running.push(FileHistoryPanel.open({ ...selectionOptions, selection: newest }));
+            }
+            await drain(reads, posts);
+            await Promise.all(running);
+            await drain(reads, posts);
+
+            expect(reads.length, "at most one read for the event").toBeLessThanOrEqual(
+                baseline + 1,
+            );
+            if (closedAt !== undefined) {
+                expect(panel.messages, "nothing posted after close").toHaveLength(closedAt);
+                return;
+            }
+            const state = shown(panel.messages);
+            expect(state.entries[0].subject, "rows in the newest encoding").toBe(
+                encodingOf((newest as { encoding?: string }).encoding),
+            );
+            expect(state.scope.notices, "the newest notices").toEqual(newest.notices);
+        },
+    );
+
+    it("reads a page in the encoding its read started with, even after a cancel and a reopen", async () => {
+        const { panel, reads, posts } = await openWindow();
+        posts.hold("historyLoading");
+        const reading = FileHistoryPanel.open(selected({ encoding: "windows1252" }));
+        await vi.waitFor(() => expect(posts.pending()).toBe(1));
+        await panel.receive({ type: "historyCancel" });
+        // Back to the shown encoding: the cancelled read is the only one, and nothing is wanted.
+        const back = FileHistoryPanel.open(selected({}));
+        await tick();
+        posts.release();
+        await vi.waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2));
+        expect(reads[1].encoding, "the read keeps the encoding it started with").toBe(
+            "windows1252",
+        );
+        await drain(reads, posts);
+        await Promise.all([reading, back]);
+        expect(reads).toHaveLength(2);
+    });
+
+    it.each(["cancel", "failure"])(
+        "reads again on a reopen after a reloaded window's first search ends in a %s",
+        async (outcome) => {
+            const { panel, reads, posts } = await openWindow();
+            // A moved window loads a new document, which shows nothing until it gets a page.
+            const reload = panel.receive({ type: "historyReady" });
+            await vi.waitFor(() => expect(reads).toHaveLength(2));
+            if (outcome === "cancel") await panel.receive({ type: "historyCancel" });
+            reads[1].reject(outcome === "cancel" ? undefined : new Error("fatal: unreadable"));
+            await reload;
+            const reopen = FileHistoryPanel.open(selected({}));
+            await tick();
+            expect(reads, "the empty reloaded window searches again").toHaveLength(3);
+            await drain(reads, posts);
+            await reopen;
+            expect(shown(panel.messages.slice(panel.messages.length - 2))).toBeDefined();
+        },
+    );
+
+    it.each([
+        { terminal: "historyState", shownBefore: true, encoding: undefined, extra: 0 },
+        { terminal: "historyState", shownBefore: true, encoding: "windows1252", extra: 1 },
+        { terminal: "failure", shownBefore: true, encoding: undefined, extra: 0 },
+        { terminal: "failure", shownBefore: true, encoding: "windows1252", extra: 1 },
+        { terminal: "failure", shownBefore: false, encoding: undefined, extra: 1 },
+        { terminal: "cancel", shownBefore: true, encoding: undefined, extra: 0 },
+        { terminal: "cancel", shownBefore: false, encoding: undefined, extra: 1 },
+        { terminal: "cancel, not yet rejected", shownBefore: false, encoding: undefined, extra: 1 },
+    ])(
+        "decides a reopen at once while a $terminal outcome is still being posted (shown before: $shownBefore, encoding: $encoding)",
+        async ({ terminal, shownBefore, encoding, extra }) => {
+            const { panel, reads, posts, first } = await openWindow(shownBefore);
+            const running: Promise<unknown>[] = [first];
+            if (shownBefore) {
+                running.push(panel.receive({ type: "historyRefresh" }));
+                await vi.waitFor(() => expect(reads).toHaveLength(2));
+            }
+            const read = reads.at(-1)!;
+            if (terminal === "historyState") {
+                posts.hold("historyState");
+                read.resolve();
+            } else if (terminal === "failure") {
+                posts.hold("historyError");
+                read.reject(new Error("fatal: unreadable"));
+            } else if (terminal === "cancel") {
+                posts.hold("historyError");
+                await panel.receive({ type: "historyCancel" });
+                read.reject();
+            } else await panel.receive({ type: "historyCancel" });
+            if (terminal !== "cancel, not yet rejected")
+                await vi.waitFor(() => expect(posts.pending()).toBe(1));
+            const baseline = reads.length;
+
+            running.push(FileHistoryPanel.open(selected({ encoding })));
+            await tick();
+            expect(reads, "the reopen decides without waiting for the post").toHaveLength(
+                baseline + extra,
+            );
+            running.push(FileHistoryPanel.open(selected({ encoding })));
+            await tick();
+            expect(reads, "a second reopen adds none").toHaveLength(baseline + extra);
+            await drain(reads, posts);
+            await Promise.all(running);
+        },
+    );
 });
