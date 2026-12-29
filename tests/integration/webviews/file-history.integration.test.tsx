@@ -692,6 +692,15 @@ describe("selection and folder history in the shared window", () => {
             "the focused file scrolled out of the window",
         ).toBeNull();
         expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+        act(() => {
+            list.scrollTop = 10_000 * 22;
+            list.dispatchEvent(new Event("scroll"));
+        });
+        expect(
+            list.querySelector('[aria-posinset="10000"]'),
+            "the chosen file is back",
+        ).not.toBeNull();
+        expect(list.hasAttribute("tabindex"), "the focused list stays focusable").toBe(true);
     });
 
     it("sets the file row height only where the list measures it", () => {

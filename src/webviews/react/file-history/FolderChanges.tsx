@@ -13,11 +13,19 @@ const STATUS: Record<HistoryChangedFile["status"], { letter: string; label: stri
     "type-changed": { letter: "T", label: "status.typeChanged" },
 };
 
-/** The height `.file-history-file` sets; the list mounts only the rows its scroller shows. */
+/** Each file row's height, set only here so the layout and the windowing math agree. */
 const ROW_HEIGHT = 22;
 const OVERSCAN = 10;
 /** Used before the list is laid out, and where layout reports no height (tests). */
 const FALLBACK_VIEWPORT = 400;
+
+/** The rows a scroller at `scrollTop` shows, plus the overscan on each side. */
+function rowWindow(scrollTop: number, viewport: number, count: number) {
+    return {
+        start: Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN),
+        end: Math.min(count, Math.ceil((scrollTop + viewport) / ROW_HEIGHT) + OVERSCAN),
+    };
+}
 
 /** Shows a repository path relative to the listed folder ("" is the repository root). */
 function relativeTo(folder: string, filePath: string): string {
@@ -63,6 +71,18 @@ export function FolderChanges({
         return () => observer.disconnect();
     }, [hasList]);
     const pendingFocus = useRef<number | null>(null);
+    // A new list is a new scroller at the top, and a shorter one cannot stay scrolled past its end.
+    useLayoutEffect(() => {
+        pendingFocus.current = null;
+        const element = list.current;
+        if (!element || !files) return;
+        const top = Math.min(
+            element.scrollTop,
+            Math.max(0, files.length * ROW_HEIGHT - element.clientHeight),
+        );
+        element.scrollTop = top;
+        setScrollTop(top);
+    }, [files]);
     useLayoutEffect(() => {
         if (pendingFocus.current === null) return;
         const index = pendingFocus.current;
@@ -82,8 +102,20 @@ export function FolderChanges({
     // No file chosen yet means the first; a chosen file missing from the list selects none.
     const selectedIndex =
         activeFile === null ? 0 : files.findIndex((file) => file.path === activeFile);
-    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-    const end = Math.min(files.length, Math.ceil((scrollTop + viewport) / ROW_HEIGHT) + OVERSCAN);
+    const { start, end } = rowWindow(scrollTop, viewport, files.length);
+
+    /** Follows the scroller, keeping focus in the list when its focused row leaves the window. */
+    const scroll = (event: React.UIEvent<HTMLDivElement>) => {
+        const element = event.currentTarget;
+        const next = element.scrollTop;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && focused !== element && element.contains(focused)) {
+            const index = Number(focused.getAttribute("aria-posinset")) - 1;
+            const shown = rowWindow(next, viewport, files.length);
+            if (index < shown.start || index >= shown.end) element.focus({ preventScroll: true });
+        }
+        setScrollTop(next);
+    };
 
     /** Selects a neighbouring file, scrolls it into view, then focuses it. */
     const navigate = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -126,14 +158,12 @@ export function FolderChanges({
                 role="listbox"
                 aria-label={labels.files}
                 // Keyboard users still reach the list when its selected row is scrolled away.
-                tabIndex={selectedIndex >= start && selectedIndex < end ? undefined : 0}
-                style={{
-                    paddingTop: start * ROW_HEIGHT,
-                    paddingBottom: (files.length - end) * ROW_HEIGHT,
-                }}
+                tabIndex={selectedIndex >= start && selectedIndex < end ? -1 : 0}
                 onKeyDown={navigate}
-                onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+                onScroll={scroll}
             >
+                {/* Spacers inside the scroller keep its own height within its max-height. */}
+                <div aria-hidden="true" style={{ height: start * ROW_HEIGHT }} />
                 {files.slice(start, end).map((file, offset) => {
                     const index = start + offset;
                     const status = STATUS[file.status];
@@ -147,6 +177,7 @@ export function FolderChanges({
                             aria-posinset={index + 1}
                             tabIndex={selected ? 0 : -1}
                             className="file-history-file"
+                            style={{ height: ROW_HEIGHT }}
                             title={
                                 file.previousPath
                                     ? `${file.previousPath} → ${file.path}`
@@ -172,6 +203,7 @@ export function FolderChanges({
                         </div>
                     );
                 })}
+                <div aria-hidden="true" style={{ height: (files.length - end) * ROW_HEIGHT }} />
             </div>
             <div className="file-history-folder-diff">
                 <DiffViewer host={host} />
