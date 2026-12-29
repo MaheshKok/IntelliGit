@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Branch konnte nicht veröffentlicht werden: {message}",
     "Failed to refresh conflict UI: {message}": "Fehler beim Aktualisieren der Konflikt-UI: {message}",
     "Git log error: {message}": "Git-Log-Fehler: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Legen Sie user.name oder user.email in Ihrer Git-Konfiguration fest, um Ihre eigenen Commits anzuzeigen.",
+    "Filter by Paths": "Nach Pfaden filtern",
+    "Show the commits that changed these files or folders": "Commits anzeigen, die diese Dateien oder Ordner geändert haben",
+    "Only files and folders inside the repository can filter its log.": "Nur Dateien und Ordner innerhalb des Repositorys können dessen Log filtern.",
+    "Paths with line breaks can't filter the log.": "Pfade mit Zeilenumbrüchen können das Log nicht filtern.",
+    "Filter the log by files or by folders?": "Log nach Dateien oder nach Ordnern filtern?",
+    "Files": "Dateien",
+    "Folders": "Ordner",
+    "The Paths filter can hold at most {count} files or folders.": "Der Pfadfilter kann höchstens {count} Dateien oder Ordner enthalten.",
     "GitHub authentication failed: {message}": "GitHub-Authentifizierung fehlgeschlagen: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub-Authentifizierung fehlgeschlagen: {message}\n\nStellen Sie sicher, dass die GitHub-Authentifizierungserweiterung installiert und aktiviert ist.",
     "GitHub clone failed": "GitHub-Klon fehlgeschlagen",
@@ -1098,5 +1107,7 @@
     "This file is not committed yet, so it has no history.": "Diese Datei ist noch nicht committet und hat daher keinen Verlauf.",
     "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Lokale Änderungen betreffen die ausgewählten Zeilen. Der Verlauf folgt den Zeilen {start}–{end} des letzten Commits.",
     "Select a local folder to show Git history.": "Wählen Sie einen lokalen Ordner aus, um den Git-Verlauf anzuzeigen.",
-    "The selected folder is outside its Git repository.": "Der ausgewählte Ordner befindet sich außerhalb seines Git-Repositorys."
+    "The selected folder is outside its Git repository.": "Der ausgewählte Ordner befindet sich außerhalb seines Git-Repositorys.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt. Der Branch folgt {remote} nicht und kann daher andere Commits enthalten.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt und auf {onto} rebased. {branch} folgt {remote} nicht und kann daher andere Commits enthalten."
 }

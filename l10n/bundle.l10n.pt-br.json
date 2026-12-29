@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Falha ao publicar branch: {message}",
     "Failed to refresh conflict UI: {message}": "Falha ao atualizar a interface de conflito: {message}",
     "Git log error: {message}": "Erro no log do Git: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Defina user.name ou user.email na configuração do Git para mostrar seus próprios commits.",
+    "Filter by Paths": "Filtrar por caminhos",
+    "Show the commits that changed these files or folders": "Mostrar os commits que alteraram estes arquivos ou pastas",
+    "Only files and folders inside the repository can filter its log.": "Somente arquivos e pastas dentro do repositório podem filtrar o log dele.",
+    "Paths with line breaks can't filter the log.": "Caminhos com quebras de linha não podem filtrar o log.",
+    "Filter the log by files or by folders?": "Filtrar o log por arquivos ou por pastas?",
+    "Files": "Arquivos",
+    "Folders": "Pastas",
+    "The Paths filter can hold at most {count} files or folders.": "O filtro de caminhos aceita no máximo {count} arquivos ou pastas.",
     "GitHub authentication failed: {message}": "Falha na autenticação do GitHub: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "A autenticação do GitHub falhou: {message}\n\nCertifique-se de que a extensão de autenticação do GitHub esteja instalada e ativada.",
     "GitHub clone failed": "A clonagem do GitHub falhou",
@@ -1098,5 +1107,7 @@
     "This file is not committed yet, so it has no history.": "Este arquivo ainda não foi confirmado, por isso não tem histórico.",
     "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Alterações locais afetaram as linhas selecionadas. O histórico segue as linhas {start}–{end} do último commit.",
     "Select a local folder to show Git history.": "Selecione uma pasta local para mostrar o histórico do Git.",
-    "The selected folder is outside its Git repository.": "A pasta selecionada está fora de seu repositório Git."
+    "The selected folder is outside its Git repository.": "A pasta selecionada está fora de seu repositório Git.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito. Ele não rastreia {remote}, então pode ter outros commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito e rebase em {onto}. {branch} não rastreia {remote}, então pode ter outros commits."
 }

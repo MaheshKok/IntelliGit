@@ -33,6 +33,19 @@
         {
             "contextId": "undocked",
             "message": {
+                "type": "logFilters",
+                "filters": {
+                    "authors": [],
+                    "me": false,
+                    "date": null,
+                    "paths": []
+                },
+                "epoch": 0
+            }
+        },
+        {
+            "contextId": "undocked",
+            "message": {
                 "type": "setBranches",
                 "branches": [
                     {

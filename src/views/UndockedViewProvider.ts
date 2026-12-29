@@ -140,6 +140,7 @@ import {
 import { abortMergeWithConfirmation } from "./mergeAbort";
 import { ShelfConflictEditorPanel } from "./ShelfConflictEditorPanel";
 import { CommitCompareController } from "./commitCompareSession";
+import { CommitLogFilterController } from "./commitLogFilters";
 import { startAsync } from "../utils/concurrency";
 import {
     NativeCommitInputBridge,
@@ -275,6 +276,15 @@ export class UndockedViewProvider {
     private readonly compare = new CommitCompareController({
         git: () => this.gitOps,
         branches: () => this.branches,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
+    });
+    /** The User, Date and Paths filters, which this tab keeps like its branch filter. */
+    private readonly logFilters = new CommitLogFilterController({
+        git: () => this.gitOps,
         post: (message) => this.postToWebview(message),
         reload: () => this.loadInitial(),
         invalidateDemand: () => {
@@ -682,6 +692,7 @@ export class UndockedViewProvider {
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
         this.ciBisectRuns.dispose();
         this.compare.reset();
+        this.logFilters.reset();
         this.filterText = "";
         this.offset = 0;
         this.loadingMore = false;
@@ -860,6 +871,7 @@ export class UndockedViewProvider {
             // A comparison's Git reads end with the tab, and their abort is no error.
             this.requestSeq += 1;
             this.compare.stopReads();
+            this.logFilters.stopReads();
             this.ciDetailLoops.dispose();
             this.ciBisectRuns.dispose();
             this.rangeDiffGrant.clear();
@@ -1255,6 +1267,9 @@ export class UndockedViewProvider {
                 this.sendPersistedColumnWidths();
                 this.sendSettings();
                 this.sendRepositories();
+                // Before any await: a webview whose first read fails still gets the epoch its
+                // filter buttons wait for.
+                this.logFilters.repost();
                 await this.iconTheme.initIconThemeData();
                 await this.sendBranches();
                 this.compare.repost();
@@ -1302,6 +1317,11 @@ export class UndockedViewProvider {
             case "swapCompare":
             case "closeCompare":
                 await this.compare.handleMessage(msg);
+                break;
+            case "setLogFilters":
+            case "requestLogAuthors":
+            case "pickLogPaths":
+                await this.logFilters.handleMessage(msg);
                 break;
             case "worktreeAction":
                 if (!isWorktreeAction(assertString(msg.action, "action"))) {
@@ -1925,6 +1945,7 @@ export class UndockedViewProvider {
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
+        this.logFilters.startFirstPage();
         if (this.currentBranch && !isBranchHistoryFilter(this.branches, this.currentBranch)) {
             this.currentBranch = null;
             this.postToWebview({ type: "setSelectedBranch", branch: null });
@@ -1950,7 +1971,7 @@ export class UndockedViewProvider {
             if (requestId !== this.requestSeq || !shouldContinue()) return;
             const message = getErrorMessage(err);
             vscode.window.showErrorMessage(vscode.l10n.t("Git log error: {message}", { message }));
-            this.postToWebview({ type: "loadError", message });
+            this.postToWebview({ type: "loadError", message, append: false });
         }
     }
     /**
@@ -1960,7 +1981,17 @@ export class UndockedViewProvider {
      * from 0 would repeat the newest commits below the old rows. The webview asks again after them.
      */
     private async loadMore(): Promise<void> {
-        if (this.loadingMore || this.offset === 0) return;
+        if (this.loadingMore || this.offset === 0) {
+            // Answered with no rows, or the webview would wait for it and never ask again.
+            this.postToWebview({
+                type: "loadCommits",
+                commits: [],
+                hasMore: false,
+                append: true,
+                unpushedHashes: [],
+            });
+            return;
+        }
         this.loadingMore = true;
         const requestId = ++this.requestSeq;
         try {
@@ -1984,7 +2015,7 @@ export class UndockedViewProvider {
             if (requestId !== this.requestSeq) return;
             const message = getErrorMessage(err);
             vscode.window.showErrorMessage(vscode.l10n.t("Git log error: {message}", { message }));
-            this.postToWebview({ type: "loadError", message });
+            this.postToWebview({ type: "loadError", message, append: true });
         } finally {
             if (requestId === this.requestSeq) {
                 this.loadingMore = false;
@@ -1993,13 +2024,18 @@ export class UndockedViewProvider {
     }
     /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
     private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
-        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
-            this.gitOps.getLog(
-                this.PAGE_SIZE,
-                historyFilterRevision(this.branches, this.currentBranch),
-                this.filterText || undefined,
-                offset,
-            ),
+        return this.compare.readPage(
+            offset,
+            this.PAGE_SIZE,
+            this.filterText,
+            () =>
+                this.logFilters.readLog(
+                    this.PAGE_SIZE,
+                    historyFilterRevision(this.branches, this.currentBranch),
+                    this.filterText || undefined,
+                    offset,
+                ),
+            this.logFilters.query(),
         );
     }
 

@@ -21,6 +21,7 @@ import {
     showTimedInformationMessage,
 } from "../utils/notifications";
 import {
+    checkedOutMessage,
     checkoutBranch,
     deleteOnServer,
     getCheckedOutBranchName,
@@ -440,7 +441,6 @@ async function deleteBranchRef(
 }
 
 type BranchDeleteConfirmation = {
-    isRemote: boolean;
     forceDelete: boolean;
     deleteAnywayLabel: string;
 };
@@ -515,7 +515,6 @@ async function confirmSingleBranchDelete(
     if (confirmed !== confirmLabel) return undefined;
 
     return {
-        isRemote,
         forceDelete: confirmLabel === deleteAnywayLabel,
         deleteAnywayLabel,
     };
@@ -564,7 +563,10 @@ async function deleteRemoteBranch(
     await refresh();
 }
 
-/** Deletes a local branch, then refreshes before offering post-delete restore or remote actions. */
+/**
+ * Deletes a local branch, then refreshes before offering post-delete restore or remote actions.
+ * Returns "unmerged" when Git refuses a plain delete of an unmerged branch.
+ */
 async function deleteLocalBranch(
     branch: Branch,
     executor: GitExecutor,
@@ -572,20 +574,29 @@ async function deleteLocalBranch(
     forceDelete: boolean,
     refresh: () => Promise<void>,
     inClickOrder: InClickOrder,
-): Promise<void> {
+): Promise<"unmerged" | undefined> {
     // Git deletes a branch's tracking settings with it, and Delete Tracked Branch needs them, so they
     // are read first. Delete must complete before refresh/actions observe the new branch state.
     const config = await readBranchMappingConfig(executor);
-    // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
-    const hash = await deleteLocalRef(executor, branch.name, forceDelete);
+    let hash: string;
+    try {
+        // react-doctor-disable-next-line react-doctor/async-parallel, react-doctor/server-sequential-independent-await
+        hash = await deleteLocalRef(executor, branch.name, forceDelete);
+    } catch (error) {
+        // Only Git's own refusal: the refresh below can fail with any text.
+        if (!forceDelete && isBranchNotFullyMergedError(error)) return "unmerged";
+        throw error;
+    }
     await refresh();
     offerDeletedBranchActions(
         { ...branch, hash },
         getCurrentBranches,
         executor,
         config,
+        refresh,
         inClickOrder,
     );
+    return undefined;
 }
 
 /**
@@ -598,10 +609,18 @@ function offerDeletedBranchActions(
     getCurrentBranches: () => Branch[],
     executor: GitExecutor,
     config: BranchMappingConfig,
+    refresh: () => Promise<void>,
     inClickOrder: InClickOrder,
 ): void {
     detach(
-        showDeletedBranchActions(branch, getCurrentBranches, executor, config, inClickOrder),
+        showDeletedBranchActions(
+            branch,
+            getCurrentBranches,
+            executor,
+            config,
+            refresh,
+            inClickOrder,
+        ),
         (error) =>
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Delete tracked branch failed: {message}", {
@@ -658,12 +677,13 @@ async function deleteSingleBranch(
     );
     if (!confirmation) return;
 
+    let outcome: "unmerged" | undefined;
     try {
         if (target) {
             await deleteRemoteBranch(branch, target, executor, refresh);
             return;
         }
-        await deleteLocalBranch(
+        outcome = await deleteLocalBranch(
             branch,
             executor,
             getCurrentBranches,
@@ -672,19 +692,19 @@ async function deleteSingleBranch(
             inClickOrder,
         );
     } catch (err) {
-        if (!confirmation.isRemote && isBranchNotFullyMergedError(err)) {
-            await handleUnmergedBranchDelete(
-                branch,
-                executor,
-                getCurrentBranches,
-                confirmation.deleteAnywayLabel,
-                refresh,
-                inClickOrder,
-            );
-            return;
-        }
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
+        );
+        return;
+    }
+    if (outcome === "unmerged") {
+        await handleUnmergedBranchDelete(
+            branch,
+            executor,
+            getCurrentBranches,
+            confirmation.deleteAnywayLabel,
+            refresh,
+            inClickOrder,
         );
     }
 }
@@ -797,9 +817,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         await promptAndOpenWorktree(result.branch, result.path);
                         return;
                     }
-                    showTimedInformationMessage(
-                        vscode.l10n.t("Checked out {branch}", { branch: result.branch }),
-                    );
+                    showTimedInformationMessage(checkedOutMessage(result));
                     await refreshRepository();
                 } catch (err) {
                     const msg = getErrorMessage(err);
@@ -884,10 +902,15 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     }
                     await executor.run(["rebase", onto]);
                     showTimedInformationMessage(
-                        vscode.l10n.t("Checked out {branch} and rebased onto {onto}", {
-                            branch: checkedOut,
-                            onto,
-                        }),
+                        result.untrackedRemote
+                            ? vscode.l10n.t(
+                                  "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.",
+                                  { branch: checkedOut, onto, remote: result.untrackedRemote },
+                              )
+                            : vscode.l10n.t("Checked out {branch} and rebased onto {onto}", {
+                                  branch: checkedOut,
+                                  onto,
+                              }),
                     );
                     await refreshRepository();
                 } catch (err) {
@@ -1335,6 +1358,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                                     getCurrentBranches,
                                     executor,
                                     config,
+                                    refreshRepository,
                                     inClickOrder,
                                 );
                             }

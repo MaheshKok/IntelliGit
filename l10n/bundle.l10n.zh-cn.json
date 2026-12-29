@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "发布分支失败：{message}",
     "Failed to refresh conflict UI: {message}": "刷新冲突界面失败：{message}",
     "Git log error: {message}": "Git 日志错误：{message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "请在 Git 配置中设置 user.name 或 user.email，以显示你自己的提交。",
+    "Filter by Paths": "按路径筛选",
+    "Show the commits that changed these files or folders": "显示更改了这些文件或文件夹的提交",
+    "Only files and folders inside the repository can filter its log.": "只有仓库内的文件和文件夹才能筛选其日志。",
+    "Paths with line breaks can't filter the log.": "包含换行符的路径无法用于筛选日志。",
+    "Filter the log by files or by folders?": "按文件还是按文件夹筛选日志？",
+    "Files": "文件",
+    "Folders": "文件夹",
+    "The Paths filter can hold at most {count} files or folders.": "路径筛选最多可包含 {count} 个文件或文件夹。",
     "GitHub authentication failed: {message}": "GitHub 身份验证失败：{message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub 身份验证失败：{message}\n\n请确保已安装并启用 GitHub 身份验证扩展。",
     "GitHub clone failed": "GitHub 克隆失败",
@@ -1098,5 +1107,7 @@
     "This file is not committed yet, so it has no history.": "此文件尚未提交，因此没有历史记录。",
     "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "本地更改影响了所选行。历史记录跟踪最近一次提交中的第 {start}–{end} 行。",
     "Select a local folder to show Git history.": "选择本地文件夹以显示 Git 历史记录。",
-    "The selected folder is outside its Git repository.": "所选文件夹位于其 Git 仓库之外。"
+    "The selected folder is outside its Git repository.": "所选文件夹位于其 Git 仓库之外。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已检出 {branch}。它没有跟踪 {remote}，因此可能包含其他提交。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。"
 }
