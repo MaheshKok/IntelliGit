@@ -260,10 +260,10 @@ function validateTrackedRemote(tracked: { remote: string; remoteBranch: string }
 
 /** Whether `branch` is on HEAD's commit, so a new branch there leaves HEAD's commit alone. */
 async function pointsAtHead(executor: GitExecutor, branch: Branch): Promise<boolean> {
-    const [tip, head] = (await executor.run(["rev-parse", branchRevision(branch), "HEAD"]))
-        .trim()
-        .split("\n");
-    return tip === head;
+    const tip = (await executor.run(["rev-parse", branchRevision(branch)])).trim();
+    // An unborn HEAD is on no commit; the changelist check then decides.
+    const head = await executor.run(["rev-parse", "--verify", "HEAD"]).catch(() => undefined);
+    return tip === head?.trim();
 }
 
 /**
@@ -820,8 +820,8 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
-                if (await changelistOperationUnfinished()) return;
                 try {
+                    if (await changelistOperationUnfinished()) return;
                     const result = await checkoutBranch(branch, getCurrentBranches(), executor);
                     if (result.kind === "openWorktree") {
                         await promptAndOpenWorktree(result.branch, result.path);

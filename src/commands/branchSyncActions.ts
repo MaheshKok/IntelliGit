@@ -272,6 +272,7 @@ async function updateAndCheckout(
         plan.branch,
         async (): Promise<
             | { fetchError: unknown }
+            | { waited: true }
             | { forkPoint?: string; fetchedTip: string; result: FastForwardCheckoutResult }
         > => {
             let forkPoint: string | undefined;
@@ -285,6 +286,8 @@ async function updateAndCheckout(
             } catch (fetchError) {
                 return { fetchError };
             }
+            // After the fetch, which can be slow enough for an operation to begin meanwhile.
+            if (await deps.changelistOperationUnfinished()) return { waited: true };
             try {
                 return {
                     forkPoint,
@@ -304,6 +307,7 @@ async function updateAndCheckout(
         offerCheckoutOnly(deps, selected, outcome.fetchError);
         return;
     }
+    if ("waited" in outcome) return deps.refreshRepository();
     const { forkPoint, fetchedTip, result } = outcome;
     if (result.kind === "diverged") {
         // Pull refuses to integrate unless this branch is still checked out and its upstream is
@@ -371,13 +375,17 @@ async function createAndCheckout(
     const branch = getLocalNameFromRemote(plan.remoteRow.name);
     const outcome = await withCheckoutProgress(
         branch,
-        async (): Promise<{ fetchError: unknown } | CreateTrackingBranchResult> => {
+        async (): Promise<
+            { fetchError: unknown } | { waited: true } | CreateTrackingBranchResult
+        > => {
             let fetchedTip: string;
             try {
                 fetchedTip = await fetchUpstream(deps, plan.upstream);
             } catch (fetchError) {
                 return { fetchError };
             }
+            // After the fetch, which can be slow enough for an operation to begin meanwhile.
+            if (await deps.changelistOperationUnfinished()) return { waited: true };
             try {
                 return await deps.gitOps.createTrackingBranch({
                     branch,
@@ -394,6 +402,7 @@ async function createAndCheckout(
         offerCheckoutOnly(deps, plan.remoteRow, outcome.fetchError);
         return;
     }
+    if ("waited" in outcome) return deps.refreshRepository();
     if (outcome.kind === "checked-out") {
         showTimedInformationMessage(vscode.l10n.t("Checked out {branch}", { branch }));
     } else {
@@ -452,11 +461,9 @@ export async function runCheckoutAndUpdate(
             showTimedWarningMessage(plan.message);
             return;
         case "create":
-            if (await deps.changelistOperationUnfinished()) return;
             await createAndCheckout(deps, plan);
             return;
         case "update":
-            if (await deps.changelistOperationUnfinished()) return;
             await updateAndCheckout(deps, selected, plan);
             return;
     }

@@ -576,9 +576,8 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         await expectWaits(command);
     });
 
-    it("Checkout Only after a failed fetch waits for an operation that began while it was offered (#642)", async () => {
-        git("branch", "-q", "--set-upstream-to=origin/side", "side");
-        git("remote", "set-url", "origin", path.join(path.dirname(repo), "missing.git"));
+    /** Moves the unfinished operation aside; it begins again when the returned function runs. */
+    async function holdOperation(): Promise<() => void> {
         const folder = path.join(repo, ".git/intelligit");
         const aside = path.join(repo, ".git/aside");
         renameSync(folder, aside);
@@ -588,11 +587,20 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
             store.get(repo).pendingTargetOperation,
             "control: it is there already",
         ).toBeUndefined();
-        during.answer = "Checkout Only";
-        during.error = () => {
+        let begun = false;
+        return () => {
+            if (begun) return;
+            begun = true;
             renameSync(folder, path.join(repo, ".git/empty"));
             renameSync(aside, folder);
         };
+    }
+
+    it("Checkout Only after a failed fetch waits for an operation that began while it was offered (#642)", async () => {
+        git("branch", "-q", "--set-upstream-to=origin/side", "side");
+        git("remote", "set-url", "origin", path.join(path.dirname(repo), "missing.git"));
+        during.answer = "Checkout Only";
+        during.error = await holdOperation();
 
         await expectWaits(async () => {
             await branchCommand("intelligit.checkoutAndUpdate", named("side"));
@@ -601,6 +609,38 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
             return told();
         });
     });
+
+    it.each([
+        [
+            "Checkout and Update of another branch",
+            "side",
+            () => git("branch", "-q", "--set-upstream-to=origin/side", "side"),
+        ],
+        [
+            "Checkout and Update of a server branch with no local branch",
+            "origin/extra",
+            () => git("push", "-q", "origin", "side:refs/heads/extra"),
+        ],
+    ] as [string, string, () => void][])(
+        "%s waits for an operation that began during the fetch (#642)",
+        async (_, name, prepare) => {
+            prepare();
+            const begin = await holdOperation();
+            const fetch = GitOps.prototype.fetchRemoteBranch;
+            const fetched = vi
+                .spyOn(GitOps.prototype, "fetchRemoteBranch")
+                .mockImplementation(async function (this: GitOps, ...args) {
+                    begin();
+                    return fetch.apply(this, args);
+                });
+
+            await expectWaits(async () => {
+                const said = await branchCommand("intelligit.checkoutAndUpdate", named(name));
+                expect(fetched, "control: nothing was fetched").toHaveBeenCalledOnce();
+                return said;
+            });
+        },
+    );
 
     it.each(CHECKOUTS)("%s still checks out in another repository (#642)", async (_, checkout) => {
         const mine = repo;
@@ -624,6 +664,26 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
 });
 
 describe("with no unfinished operation into a changelist (#642)", () => {
+    it("New Branch from a server branch works in a repository with no commit yet", async () => {
+        const server = path.join(path.dirname(repo), "origin.git");
+        repo = path.join(path.dirname(repo), "fresh");
+        execFileSync("git", ["init", "-q", "-b", "main", repo], { stdio: "pipe" });
+        git("remote", "add", "origin", server);
+        git("fetch", "-q", "origin");
+        expect(
+            () => git("rev-parse", "--verify", "HEAD"),
+            "control: HEAD names a commit",
+        ).toThrow();
+        input.text = "from-server";
+
+        const said = await branchCommand("intelligit.newBranchFrom", named("origin/side"));
+
+        expect(git("branch", "--show-current"), `the branch was not made: ${said}`).toBe(
+            "from-server",
+        );
+        expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "origin/side"));
+    });
+
     it.each(CHECKOUTS)("%s checks out", async (_, checkout) => {
         await store.connect(repo, path.join(repo, ".git"));
         expect(store.get(repo).pendingTargetOperation, "control: one is open").toBeUndefined();
