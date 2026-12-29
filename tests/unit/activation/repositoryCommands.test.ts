@@ -189,6 +189,7 @@ import {
     findPayloadBranch,
     registerRepositoryCommands,
 } from "../../../src/activation/repositoryCommands";
+import { ChangelistStore } from "../../../src/changes/changelistStore";
 import { BRANCH_COMMAND_FENCE_DECISIONS } from "../../../src/commands/operationFence";
 import type { GitOps } from "../../../src/git/operations";
 import type { Branch } from "../../../src/types";
@@ -869,8 +870,8 @@ describe("registerRepositoryCommands", () => {
         const deps = makeDeps(gitOps);
         let active = "/repo-b";
         deps.getRepoRoot = () => active;
-        mocks.pullFileRepositoryFromContext.mockImplementationOnce(async (_ctx, _ops, runPull) =>
-            runPull(scoped, "/repo-b"),
+        mocks.pullFileRepositoryFromContext.mockImplementationOnce(
+            async (_ctx, _ops, _lists, runPull) => runPull(scoped, "/repo-b"),
         );
         mocks.runGitOperationFromPanel.mockImplementationOnce(async (actionDeps: any) => {
             active = "/repo";
@@ -1002,7 +1003,7 @@ describe("registerRepositoryCommands", () => {
         const commitRefresh = vi.fn(async () => undefined);
         deps.refreshService = () => ({ refreshCommitPanels: commitRefresh }) as never;
         mocks.resetHeadFileFromContext.mockImplementationOnce(
-            async (_ctx, _ops, _executor, refresh) => refresh("/repo-b"),
+            async (_ctx, _ops, _executor, _lists, refresh) => refresh("/repo-b"),
         );
         registerRepositoryCommands(deps);
         const uri = mocks.FakeUri.file("/repo-b/file.txt");
@@ -1013,6 +1014,7 @@ describe("registerRepositoryCommands", () => {
             uri,
             gitOps,
             deps.executor,
+            expect.any(ChangelistStore),
             expect.any(Function),
         );
         expect(commitRefresh).toHaveBeenCalledOnce();
@@ -1025,7 +1027,7 @@ describe("registerRepositoryCommands", () => {
         const commitRefresh = vi.fn(async () => undefined);
         deps.refreshService = () => ({ refreshCommitPanels: commitRefresh }) as never;
         mocks.resetHeadFileFromContext.mockImplementationOnce(
-            async (_ctx, _ops, _executor, refresh) => refresh("/repo-b"),
+            async (_ctx, _ops, _executor, _lists, refresh) => refresh("/repo-b"),
         );
         registerRepositoryCommands(deps);
         await mocks.commands.get("intelligit.fileResetHead")!(
@@ -1100,7 +1102,7 @@ describe("registerRepositoryCommands", () => {
         const commitRefresh = vi.fn(async () => undefined);
         deps.refreshService = () => ({ refreshCommitPanels: commitRefresh }) as never;
         mocks.branchesFileFromContext.mockImplementationOnce(
-            async (_ctx, _ops, _executor, refresh) => {
+            async (_ctx, _ops, _executor, _lists, refresh) => {
                 await refresh("/repo-b");
                 expect(deps.refreshActiveRepository).not.toHaveBeenCalled();
                 activeRoot = "/repo-b/";
@@ -1116,6 +1118,7 @@ describe("registerRepositoryCommands", () => {
             uri,
             gitOps,
             deps.executor,
+            expect.any(ChangelistStore),
             expect.any(Function),
         );
         expect(commitRefresh).toHaveBeenCalledTimes(2);
@@ -1131,26 +1134,33 @@ describe("registerRepositoryCommands", () => {
         deps.refreshService = () =>
             ({ refreshConflictUi: conflictRefresh, refreshCommitPanels: commitRefresh }) as never;
         const selected = { scope: "B" } as unknown as GitOps;
-        mocks.rebaseFileFromContext.mockImplementationOnce(async (_ctx, _ops, callbacks) => {
-            await callbacks.refresh("/repo-b");
-            await callbacks.refreshConflicts("/repo-b");
-            expect(deps.refreshActiveRepository).not.toHaveBeenCalled();
-            expect(conflictRefresh).not.toHaveBeenCalled();
-            activeRoot = "/repo-b/";
-            await callbacks.refresh("/repo-b");
-            await callbacks.refreshConflicts("/repo-b");
-            activeRoot = "/repo-c";
-            await callbacks.openConflictSession(selected, "/repo-b", {
-                sourceBranch: "main",
-                targetBranch: "feature",
-            });
-        });
+        mocks.rebaseFileFromContext.mockImplementationOnce(
+            async (_ctx, _ops, _lists, callbacks) => {
+                await callbacks.refresh("/repo-b");
+                await callbacks.refreshConflicts("/repo-b");
+                expect(deps.refreshActiveRepository).not.toHaveBeenCalled();
+                expect(conflictRefresh).not.toHaveBeenCalled();
+                activeRoot = "/repo-b/";
+                await callbacks.refresh("/repo-b");
+                await callbacks.refreshConflicts("/repo-b");
+                activeRoot = "/repo-c";
+                await callbacks.openConflictSession(selected, "/repo-b", {
+                    sourceBranch: "main",
+                    targetBranch: "feature",
+                });
+            },
+        );
         registerRepositoryCommands(deps);
         const uri = mocks.FakeUri.file("/repo-b/file.txt");
         const handler = mocks.commands.get("intelligit.fileRebase");
         expect(handler, "native Rebase has a registered handler").toBeTypeOf("function");
         await handler!(uri);
-        expect(mocks.rebaseFileFromContext).toHaveBeenCalledWith(uri, gitOps, expect.any(Object));
+        expect(mocks.rebaseFileFromContext).toHaveBeenCalledWith(
+            uri,
+            gitOps,
+            expect.any(ChangelistStore),
+            expect.any(Object),
+        );
         expect(commitRefresh).toHaveBeenCalledTimes(4);
         expect(deps.refreshActiveRepository).toHaveBeenCalledOnce();
         expect(conflictRefresh).toHaveBeenCalledOnce();
@@ -1169,7 +1179,7 @@ describe("registerRepositoryCommands", () => {
         deps.refreshService = () =>
             ({ refreshConflictUi: conflictRefresh, refreshCommitPanels: commitRefresh }) as never;
         const selected = { scope: "B" } as unknown as GitOps;
-        mocks.mergeFileFromContext.mockImplementationOnce(async (_ctx, _ops, callbacks) => {
+        mocks.mergeFileFromContext.mockImplementationOnce(async (_ctx, _ops, _lists, callbacks) => {
             await callbacks.refresh("/repo-b");
             await callbacks.refreshConflicts("/repo-b");
             expect(deps.refreshActiveRepository).not.toHaveBeenCalled();
@@ -1192,7 +1202,12 @@ describe("registerRepositoryCommands", () => {
         const handler = mocks.commands.get("intelligit.fileMerge");
         expect(handler, "native Merge has a registered handler").toBeTypeOf("function");
         await handler!(uri);
-        expect(mocks.mergeFileFromContext).toHaveBeenCalledWith(uri, gitOps, expect.any(Object));
+        expect(mocks.mergeFileFromContext).toHaveBeenCalledWith(
+            uri,
+            gitOps,
+            expect.any(ChangelistStore),
+            expect.any(Object),
+        );
         expect(deps.refreshActiveRepository).toHaveBeenCalledOnce();
         expect(conflictRefresh).toHaveBeenCalledOnce();
         expect(deps.openConflictSessionForRepository).toHaveBeenCalledWith(selected, "/repo-b", {
@@ -1215,6 +1230,7 @@ describe("registerRepositoryCommands", () => {
             async (
                 _ctx: unknown,
                 _gitOps: unknown,
+                _lists: unknown,
                 runCommit: (
                     gitOps: unknown,
                     root: string,
@@ -1227,6 +1243,7 @@ describe("registerRepositoryCommands", () => {
             async (
                 _ctx: unknown,
                 _gitOps: unknown,
+                _lists: unknown,
                 runPull: (gitOps: unknown, repoRoot: string) => Promise<void>,
             ) => runPull({ scope: "selected" }, "/repo"),
         );
@@ -1255,7 +1272,12 @@ describe("registerRepositoryCommands", () => {
         expect(handler).toBeTypeOf("function");
         const ctx = { clicked: "file" };
         await handler?.(ctx);
-        expect(mocks.commitFileFromContext).toHaveBeenCalledWith(ctx, gitOps, expect.any(Function));
+        expect(mocks.commitFileFromContext).toHaveBeenCalledWith(
+            ctx,
+            gitOps,
+            expect.any(ChangelistStore),
+            expect.any(Function),
+        );
         expect(mocks.commitSelectedFromPanel).toHaveBeenCalledWith(
             expect.objectContaining({ gitOps: { scope: "selected" } }),
             {
@@ -1279,8 +1301,9 @@ describe("registerRepositoryCommands", () => {
             const deps = makeDeps(makeGitOps());
             const refreshCommitPanels = vi.fn(async () => undefined);
             vi.mocked(deps.refreshService).mockReturnValue({ refreshCommitPanels } as never);
-            mocks.commitFileFromContext.mockImplementationOnce(async (_ctx, _gitOps, runCommit) =>
-                runCommit({ scope: "selected" }, selectedRoot, "selected.ts", "message"),
+            mocks.commitFileFromContext.mockImplementationOnce(
+                async (_ctx, _gitOps, _lists, runCommit) =>
+                    runCommit({ scope: "selected" }, selectedRoot, "selected.ts", "message"),
             );
             registerRepositoryCommands(deps);
             expect(mocks.commands.get("intelligit.fileCommit")).toBeTypeOf("function");
@@ -2054,6 +2077,7 @@ describe("registerRepositoryCommands", () => {
             async (
                 _ctx: unknown,
                 _gitOps: unknown,
+                _lists: unknown,
                 runPull: (selectedGitOps: unknown, repoRoot: string) => Promise<void>,
             ) => runPull(scopedGitOps, "/repo-b"),
         );
@@ -2064,6 +2088,7 @@ describe("registerRepositoryCommands", () => {
         expect(mocks.pullFileRepositoryFromContext).toHaveBeenCalledWith(
             context,
             gitOps,
+            expect.any(ChangelistStore),
             expect.any(Function),
         );
         expect(mocks.runGitOperationFromPanel).toHaveBeenCalledWith(
@@ -2086,6 +2111,7 @@ describe("registerRepositoryCommands", () => {
                 async (
                     _ctx: unknown,
                     _gitOps: unknown,
+                    _lists: unknown,
                     runPull: (selectedGitOps: unknown, repoRoot: string) => Promise<void>,
                 ) => runPull({ scope: "selected" }, selectedRoot),
             );
@@ -2124,8 +2150,8 @@ describe("registerRepositoryCommands", () => {
         mocks.runGitOperationFromPanel.mockImplementationOnce(
             actual.runGitOperationFromPanel as never,
         );
-        mocks.pullFileRepositoryFromContext.mockImplementationOnce(async (_ctx, _ops, runPull) =>
-            runPull(gitOps, "/repo"),
+        mocks.pullFileRepositoryFromContext.mockImplementationOnce(
+            async (_ctx, _ops, _lists, runPull) => runPull(gitOps, "/repo"),
         );
         registerRepositoryCommands(deps);
         await expect(

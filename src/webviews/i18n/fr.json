@@ -134,6 +134,7 @@
     "commit.menu.createPatch": "Créer un correctif…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Extraire la révision",
+    "commit.menu.compareVersions": "Comparer les versions",
     "commit.menu.resetCurrentToHere": "Réinitialiser la branche actuelle ici…",
     "commit.menu.revertCommit": "Annuler la validation",
     "commit.menu.pushAllUpToHere": "Tout pousser jusqu’ici…",
@@ -158,6 +159,17 @@
     "commit.compare.unavailable": "Nombre indisponible",
     "commit.compare.swap": "Inverser les branches",
     "commit.compare.close": "Fermer la comparaison",
+    "commit.compare.view": "Vue de comparaison",
+    "commit.compare.view.log": "Log",
+    "commit.compare.view.files": "Fichiers",
+    "commit.compare.files.loading": "Liste des fichiers modifiés…",
+    "commit.compare.files.none": "Aucun fichier modifié",
+    "commit.compare.files.base": "depuis la base de fusion {base}",
+    "commit.compare.files.description": "Fichiers modifiés sur {listed} depuis sa séparation de {other} en {base}",
+    "commit.compare.files.truncated": "Plus de fichiers ont été modifiés que ceux affichés. Les {limit} premiers par chemin sont listés.",
+    "commit.compare.files.unrelated": "{selected} et {current} n’ont aucun commit en commun : il n’y a donc pas de base de fusion à partir de laquelle lister les modifications.",
+    "commit.compare.files.noBase": "Aucune base de fusion",
+    "commit.compare.files.failed": "Impossible de lister les fichiers modifiés",
     "commit.filter.group": "Filtres du log",
     "commit.filter.select": "Sélectionner…",
     "commit.filter.user": "Utilisateur",
@@ -253,6 +265,25 @@
         "many": "Fichiers {count} modifiés",
         "one": "Le fichier {count} a été modifié.",
         "other": "{count} fichiers modifiés"
+    },
+    "commitInfo.scope.changesTo": "Modifications par rapport à",
+    "commitInfo.scope.parent": "Parent {number} ({hash})",
+    "commitInfo.scope.versions": "Modifications entre {older} et {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Modifications combinées de {count} commit ({oldest}..{newest})",
+        "many": "Modifications combinées de {count} commits ({oldest}..{newest})",
+        "other": "Modifications combinées de {count} commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Seul {count} fichier est affiché.",
+        "many": "Seuls les {count} premiers fichiers sont affichés.",
+        "other": "Seuls les {count} premiers fichiers sont affichés."
+    },
+    "commitInfo.scope.versionsTitle": "Comparer les versions",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} commit sélectionné",
+        "many": "{count} commits sélectionnés",
+        "other": "{count} commits sélectionnés"
     },
     "commitPanel.noChanges": "Aucun changement",
     "commitPanel.changes": "Changements",

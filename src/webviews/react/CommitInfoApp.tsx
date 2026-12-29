@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ChakraProvider } from "@chakra-ui/react";
 import type { CommitDetail, ThemeFolderIconMap, ThemeIconFont, ThemeTreeIcon } from "../../types";
 import type { CommitInfoOutbound, CommitInfoInbound } from "../protocol/commitInfoTypes";
+import type { OpenCommitFileDiffMessage } from "../protocol/commitChanges";
 import { getVsCodeApi } from "./shared/vscodeApi";
 import theme from "./commit-panel/theme";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
@@ -136,6 +137,7 @@ function App(): React.ReactElement {
                 case "changedSinceGreen":
                 case "ciBisectProgress":
                 case "ciBisectResult":
+                case "commitFileStats":
                     // useCommitCiDetail, the job's log panel, the action buttons, the history
                     // tags, the changed-since-green list and the bisect listen for their own
                     // messages.
@@ -153,8 +155,8 @@ function App(): React.ReactElement {
         return () => window.removeEventListener("message", handler);
     }, []);
 
-    const handleOpenDiff = useCallback((commitHash: string, filePath: string) => {
-        vscode.postMessage({ type: "openCommitFileDiff", commitHash, filePath });
+    const handleOpenDiff = useCallback((request: OpenCommitFileDiffMessage) => {
+        vscode.postMessage(request);
     }, []);
 
     return (

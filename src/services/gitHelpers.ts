@@ -607,8 +607,9 @@ async function removeTrackingProbe(run: RunGit, probe: string, noHooks: string[]
  * Builds the binary patch for a single file as changed by a commit.
  *
  * The commit hash and repository-relative file path are validated before Git is
- * invoked. Merge commits prompt for the mainline parent and return `null` when
- * cancelled; successful calls use `--literal-pathspecs` and `--` so file names
+ * invoked. A merge commit uses `parentNumber`, the parent the user's list compares with, or else
+ * prompts for the mainline parent and returns `null` when cancelled; successful calls use
+ * `--literal-pathspecs` and `--` so file names
  * are treated as data rather than Git pathspec expressions.
  */
 export async function buildCommitFilePatch(
@@ -616,6 +617,7 @@ export async function buildCommitFilePatch(
     filePath: string,
     actionLabel: string,
     executor: GitExecutor,
+    parentNumber?: number,
 ): Promise<string | null> {
     const validatedHash = commitHash.trim();
     if (!isValidGitHash(validatedHash)) {
@@ -625,7 +627,13 @@ export async function buildCommitFilePatch(
     const parents = await getCommitParentHashes(validatedHash, executor);
 
     let baseRef: string;
-    if (parents.length > 1) {
+    if (parents.length > 1 && parentNumber !== undefined) {
+        // The parent the list showed; the change applied is the one the user looked at.
+        if (parentNumber > parents.length) {
+            throw new Error(`Commit ${validatedHash.slice(0, 8)} has no parent ${parentNumber}.`);
+        }
+        baseRef = `${validatedHash}^${parentNumber}`;
+    } else if (parents.length > 1) {
         const result = await pickMainlineParent(validatedHash, actionLabel, executor, parents);
         if (result.kind === "cancelled") return null;
         baseRef = `${validatedHash}^${result.parentNumber}`;

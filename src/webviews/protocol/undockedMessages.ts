@@ -11,6 +11,7 @@ import type {
 } from "./commitPanelMessages";
 import type { CommitGraphInbound } from "./commitGraphTypes";
 import type { CommitCompareOutbound } from "./commitCompare";
+import type { CommitChangesPaneOutbound, CompareVersionsOutbound } from "./commitChanges";
 import type { LogFiltersOutbound } from "./logFilters";
 import type {
     CancelCiBisectMessage,
@@ -124,6 +125,8 @@ type GraphOutbound =
           type: "selectCommit";
           /** Full Git object ID from the rendered commit row. */
           hash: string;
+          /** Every selected row, top to bottom, when more than one is selected. */
+          selection?: string[];
       }
     | {
           /** Pagination request for the next graph page using current filters. */
@@ -204,14 +207,11 @@ type GraphOutbound =
           /** Host-issued request ID returned unchanged by the dialog. */
           requestId: string;
       }
-    | {
-          /** Command asking the host to open a committed file diff. */
-          type: "openCommitFileDiff";
-          /** Full Git object ID from the rendered commit detail. */
-          commitHash: string;
-          /** Repository-relative file path from Git diff output. */
-          filePath: string;
-      }
+    | (CompareVersionsOutbound & {
+          /** Repository whose rows the comparison request came from. */
+          repositoryRoot: string;
+      })
+    | CommitChangesPaneOutbound
     | {
           /** Replaces this graph surface's current exact-viewport commit-check demand. */
           type: "requestVisibleCommitChecks";

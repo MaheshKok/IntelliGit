@@ -162,6 +162,11 @@ User, Date and Paths filters beside the commit search narrow the history to
 your own commits or anyone else's, a time range, or the files and folders you
 pick, as in JetBrains IDEs. See [Git Log Filters](docs/features/git-log-filters.md).
 
+Changed Files shows several selected commits together when they are one line of
+history, and a merge commit's changes to the parent you choose; **Compare
+Versions** on two selected commits lists the files between them. See
+[Compare Versions and Changes to Parents](docs/features/compare-versions.md).
+
 ### Branch Actions
 
 <p align="center">
@@ -176,7 +181,9 @@ push, rename, delete, and worktree creation, in the same order as JetBrains IDEs
 A local branch whose remote-tracking branch still exists has a Tracked Branch
 submenu with that remote branch's actions. Where the branch's menu offers the
 action, the focused row answers F2 (rename), Delete or ⌫ (delete) and ⇧⌘K or
-Ctrl+Shift+K (push). See
+Ctrl+Shift+K (push). Compare with Current has a Log tab, the commits one side
+has and the other lacks, and a Files tab, the files those commits changed since
+the branches diverged, with line counts and a per-file diff; see
 [Compare with Current](docs/features/compare-with-current.md). Show Diff with
 Working Tree lists every tracked file that differs between a branch and your
 working tree in an editor tab, with line counts, a swap of the two sides and a
@@ -187,7 +194,8 @@ per-file diff; untracked files are left out, as in `git diff`.
 ![IntelliGit commit action menu with patch, cherry-pick, reset, revert, rebase, branch, and tag actions](media/screenshots/commit-actions.png)
 
 Commit history is actionable, not read-only. Right-click a commit to copy its
-hash, create a patch, cherry-pick, checkout the revision, reset the current
+hash, create a patch, cherry-pick, checkout the revision, compare two selected
+commits (Compare Versions), reset the current
 branch, revert, push up to that commit, undo, edit the message, squash, drop,
 start an interactive rebase, create a branch, or create a tag. Risky actions are
 guarded by context and confirmations.
