@@ -77,10 +77,12 @@ export function HistoryMore({
 /** Explains which local changes selection history leaves out. */
 export function HistoryNotices({ state }: { state: FileHistoryState }): React.ReactElement | null {
     const scope = state.scope;
-    if (scope?.kind !== "selection" || !scope.notices.length) return null;
+    const notices = scope?.kind === "selection" ? [...scope.notices] : [];
+    if (state.truncated && state.labels.truncated) notices.push(state.labels.truncated);
+    if (!notices.length) return null;
     return (
         <div className="file-history-notice" role="note">
-            {scope.notices.map((notice) => (
+            {notices.map((notice) => (
                 <p key={notice}>{notice}</p>
             ))}
         </div>

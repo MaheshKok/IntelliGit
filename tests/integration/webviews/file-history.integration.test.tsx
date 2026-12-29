@@ -426,6 +426,30 @@ describe("selection and folder history in the shared window", () => {
         expect(selection().hashes).toEqual([selectionState.entries[0].hash]);
     });
 
+    it("keeps saying a selection's history was cut short while its previews load or fail", () => {
+        const cutShort = "Cut short";
+        message({
+            type: "historyState",
+            state: {
+                ...selectionState,
+                truncated: true,
+                labels: { ...selectionState.labels, truncated: cutShort },
+            },
+        });
+        const notice = () => document.querySelector('[role="note"]')?.textContent;
+        expect(notice(), "the cut-short page says so").toContain(cutShort);
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        expect(document.body.textContent).toContain("a-preview");
+        expect(notice(), "a loaded preview keeps the notice").toContain(cutShort);
+        message({ type: "historyDiff", requestId: selection().requestId, error: "No preview" });
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe("No preview");
+        expect(notice(), "a failed preview keeps the notice").toContain(cutShort);
+    });
+
     it("updates the notices of the shown lines without ending a running read", () => {
         message({ type: "historyState", state: { ...selectionState, hasMore: true } });
         message({ type: "historyLoading", message: "Searching history…", cancellable: true });

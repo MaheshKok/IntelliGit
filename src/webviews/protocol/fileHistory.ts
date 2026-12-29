@@ -31,6 +31,8 @@ export interface FileHistoryState {
     labels: Record<string, string>;
     /** Absent for whole-file history. */
     scope?: HistoryScope;
+    /** The walk stopped before the page was complete, as `labels.truncated` says. */
+    truncated?: boolean;
 }
 
 /** Messages accepted by the standalone history host. */

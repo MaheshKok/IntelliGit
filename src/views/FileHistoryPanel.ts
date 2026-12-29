@@ -399,18 +399,12 @@ export class FileHistoryPanel {
                 const { startLine, endLine, notices } = current.selection;
                 state.scope = { kind: "selection", startLine, endLine, notices };
             } else if (current.kind === "folder") state.scope = { kind: "folder" };
+            // Part of the history, so a preview's own error cannot replace it.
+            if (result.truncated) state.truncated = true;
             this.shownState = state;
             this.loadedEncoding =
                 options.kind === "selection" ? options.selection.encoding : undefined;
             await this.post({ type: "historyState", state });
-            if (result.truncated) {
-                await this.post({
-                    type: "historyError",
-                    message: vscode.l10n.t(
-                        "The history of the selected lines is too large to load completely. Select fewer lines.",
-                    ),
-                });
-            }
         } catch (error) {
             if (generation !== this.generation) return;
             if (controller.signal.aborted) {
@@ -901,6 +895,9 @@ function historyLabels(options: FileHistoryPanelOptions): Record<string, string>
             start: options.selection.startLine,
             end: options.selection.endLine,
         });
+        labels.truncated = vscode.l10n.t(
+            "The history of the selected lines is too large to load completely. Select fewer lines.",
+        );
     } else if (options.kind === "folder") {
         labels.files = vscode.l10n.t("Changed files");
         labels.noChanges = vscode.l10n.t("No changes in this folder.");

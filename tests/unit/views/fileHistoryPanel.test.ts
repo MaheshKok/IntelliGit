@@ -499,8 +499,20 @@ describe("selection history window", () => {
             truncated: true,
         });
         const panel = await openLoaded(selectionOptions);
-        expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
-        expect(panel.messages.at(-2)).toMatchObject({ type: "historyState" });
+        // The cut is part of the history, so a preview's own error cannot replace it.
+        expect(panel.messages.at(-1), "the state carries the cut").toMatchObject({
+            type: "historyState",
+            state: {
+                truncated: true,
+                labels: {
+                    truncated:
+                        "The history of the selected lines is too large to load completely. Select fewer lines.",
+                },
+            },
+        });
+        expect(panel.messages.some((m) => (m as { type?: string }).type === "historyError")).toBe(
+            false,
+        );
         let signal: AbortSignal | undefined;
         mocks.lineHistory.mockImplementationOnce(
             (_executor: unknown, options: { signal: AbortSignal }) =>
