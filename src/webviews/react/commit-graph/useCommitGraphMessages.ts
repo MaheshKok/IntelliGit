@@ -161,6 +161,9 @@ export function useCommitGraphMessages(params: {
                 case "setFilterText":
                     dispatch({ type: "setFilterText", text: data.text });
                     break;
+                case "logFilters":
+                    dispatch({ type: "setLogFilters", filters: data.filters, epoch: data.epoch });
+                    break;
                 case "setCompare":
                     // Opening, swapping or closing a comparison replaces the rows, like a
                     // branch change; a count update alone keeps the selection.
@@ -221,7 +224,7 @@ export function useCommitGraphMessages(params: {
                     break;
                 case "loadError":
                     selectFirstOnNextLoadRef.current = false;
-                    dispatch({ type: "loadError", clearCommits: !loadingMore.current });
+                    dispatch({ type: "loadError", clearCommits: !data.append });
                     loadingMore.current = false;
                     console.error("[IntelliGit] Load error:", data.message);
                     break;

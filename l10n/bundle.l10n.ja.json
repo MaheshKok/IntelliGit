@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "ブランチの公開に失敗しました: {message}",
     "Failed to refresh conflict UI: {message}": "競合UIの更新に失敗しました: {message}",
     "Git log error: {message}": "Gitログエラー: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "自分のコミットを表示するには、Git の設定で user.name または user.email を設定してください。",
+    "Filter by Paths": "パスで絞り込む",
+    "Show the commits that changed these files or folders": "これらのファイルまたはフォルダーを変更したコミットを表示",
+    "Only files and folders inside the repository can filter its log.": "リポジトリ内のファイルとフォルダーだけがそのログを絞り込めます。",
+    "Paths with line breaks can't filter the log.": "改行を含むパスではログを絞り込めません。",
+    "Filter the log by files or by folders?": "ログをファイルで絞り込みますか、フォルダーで絞り込みますか?",
+    "Files": "ファイル",
+    "Folders": "フォルダー",
+    "The Paths filter can hold at most {count} files or folders.": "パスフィルターに指定できるファイルまたはフォルダーは最大 {count} 個です。",
     "GitHub authentication failed: {message}": "GitHub認証に失敗しました: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub認証に失敗しました：{message}\n\nGitHub認証拡張機能がインストールされ、有効になっていることを確認してください。",
     "GitHub clone failed": "GitHubクローンに失敗しました",
@@ -1090,5 +1099,7 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "ダイアログが読み取った後にブランチまたはプッシュ先が変更されました。コミットを確認して、もう一度プッシュしてください。",
     "Force push {branch} to {target}?": "{branch} を {target} に強制プッシュしますか?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} は --force-with-lease で {commit} に設定されます。{target} が IntelliGit の読み取ったコミット {lease} から移動している場合、Git はプッシュを拒否します。そうでない場合、{branch} に含まれないそのブランチ上のコミットは破棄されます。",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "IntelliGit が読み取った後に {target} がサーバー上で移動したため、強制プッシュしませんでした。先に新しいコミットをフェッチして確認してください。"
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "IntelliGit が読み取った後に {target} がサーバー上で移動したため、強制プッシュしませんでした。先に新しいコミットをフェッチして確認してください。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。"
 }

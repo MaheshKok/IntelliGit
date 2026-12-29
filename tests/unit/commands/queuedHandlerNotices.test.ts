@@ -146,6 +146,8 @@ async function unhandledRejectionsDuring(task: () => Promise<void>): Promise<unk
 let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks keeps a test's failing toast, which a later test's toast would then throw.
+    mocks.showErrorMessage.mockResolvedValue(undefined);
     mocks.showWarningMessage.mockImplementation(async (_message: string, ...rest: unknown[]) =>
         rest.find((item) => typeof item === "string"),
     );
@@ -295,6 +297,73 @@ describe("Delete Branch's Deleted offer", () => {
         },
     );
 
+    // #643: a follow-up's turn ends when it asks for the views' refresh, as a click's own does, so
+    // the refresh must be the one the click was given, which ends that turn.
+    it.each(
+        Object.keys(DELETE_PAYLOADS).flatMap((id) =>
+            ["Restore", "Delete Tracked Branch"].map((choice) => [id, choice]),
+        ),
+    )("%s: lets a later click start while %s's refresh is still running", async (id, choice) => {
+        const queue = new RepositoryMutationCoordinator();
+        let endTurn: () => void = () => undefined;
+        // As activation queues work: the turn ends when the work settles or asks for a refresh.
+        const inClickOrder = (run: () => Promise<void>) =>
+            queue.run(
+                "repo",
+                () =>
+                    new Promise<void>((end) => {
+                        endTurn = () => end();
+                        void run().then(endTurn, endTurn);
+                    }),
+            );
+        let views = Promise.resolve();
+        let refreshes = 0;
+        const refresh = async () => {
+            refreshes++;
+            endTurn();
+            await views;
+        };
+        // Before #643's fix the follow-ups ran the full refresh command instead.
+        mocks.executeCommand.mockImplementation(() => views);
+        let pick!: (choice: string) => void;
+        mocks.showInformationMessage.mockReturnValue(
+            new Promise((resolve) => {
+                pick = resolve;
+            }),
+        );
+        const tracked = { ...TOPIC, upstream: "origin/topic", seenHash: TOPIC.hash };
+        const branches = [TOPIC, { ...TOPIC, name: "origin/topic", isRemote: true }];
+        const payload =
+            id === "intelligit.deleteBranch" ? { branch: tracked } : { branches: [tracked] };
+        const { settled, run } = startHandler(id, { payload, inClickOrder, branches, refresh });
+        await settled;
+        const refreshesBefore = refreshes;
+        let openViews!: () => void;
+        views = new Promise((resolve) => {
+            openViews = resolve;
+        });
+        const changed = () =>
+            run.mock.calls.some(([args]) =>
+                choice === "Restore"
+                    ? args[0] === "branch" && args[1] === "topic"
+                    : args[0] === "push" && args.includes("--delete"),
+            );
+
+        pick(choice);
+        await vi.waitFor(() => expect(changed(), "control: the follow-up ran").toBe(true));
+        await nextTimerTurn();
+        let laterStarted = false;
+        const laterClick = queue.run("repo", async () => {
+            laterStarted = true;
+        });
+        await nextTimerTurn();
+
+        expect(refreshes - refreshesBefore, `${choice} must ask the click's refresh`).toBe(1);
+        expect(laterStarted, `a later click must not wait for ${choice}'s refresh`).toBe(true);
+        openViews();
+        await laterClick;
+    });
+
     it.each(Object.keys(DELETE_PAYLOADS))(
         "%s's Delete Tracked Branch reads the server branch's tip when its turn comes",
         async (id) => {
@@ -329,6 +398,40 @@ describe("Delete Branch's Deleted offer", () => {
             );
         },
     );
+});
+
+// Delete Branch offers Delete Anyway, which runs `branch -D`, only for Git's own refusal to delete
+// an unmerged branch; the refresh after a delete that worked can fail with any text.
+describe("Delete Branch's Delete Anyway", () => {
+    const unmerged = "error: the branch 'topic' is not fully merged";
+
+    it("control: is offered when Git refuses to delete an unmerged branch", async () => {
+        const { settled, run } = startHandler("intelligit.deleteBranch", {
+            git: async (args) => {
+                if (args[0] === "branch" && args[1] === "-d") throw new Error(unmerged);
+                return git(args);
+            },
+        });
+        await settled;
+
+        expect(run).toHaveBeenCalledWith(["branch", "-D", "topic"]);
+    });
+
+    it("is not offered when the refresh after the delete fails", async () => {
+        mocks.showInformationMessage.mockReturnValue(new Promise(() => undefined));
+        const { settled, run } = startHandler("intelligit.deleteBranch", {
+            refresh: async () => {
+                throw new Error(unmerged);
+            },
+        });
+        await settled;
+
+        expect(
+            run.mock.calls.filter(([args]) => args[0] === "branch" && args[1] === "-D"),
+            "a failed refresh must not force-delete anything",
+        ).toEqual([]);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(`Delete failed: ${unmerged}`);
+    });
 });
 
 // Push stays out of the click queue (#548): it opens the Push dialog. The Rebase and Push the dialog

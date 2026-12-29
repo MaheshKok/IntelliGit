@@ -674,11 +674,26 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
     // own queue, not the Git mutation gate's, which the handlers' Git calls enter. A queued handler
     // must not await a non-modal notification: one left in the notification center holds the queue.
     const clickOrder = new RepositoryMutationCoordinator();
-    /** Queues work for `root`, both clicks and the follow-ups they offer. */
+    /**
+     * Queues work for `root`, both clicks and the follow-ups they offer. Its turn ends when the work
+     * settles or calls `endTurn`, whichever comes first; the returned promise waits for the work.
+     */
     const queueFor =
         (root: string) =>
-        (run: () => Promise<void>): Promise<void> =>
-            clickOrder.run(path.resolve(root), run);
+        (run: (endTurn: () => void) => Promise<void>): Promise<void> => {
+            let work!: Promise<void>;
+            return clickOrder
+                .run(
+                    path.resolve(root),
+                    () =>
+                        new Promise<void>((endTurn) => {
+                            work = run(endTurn);
+                            const finish = () => endTurn();
+                            void work.then(finish, finish);
+                        }),
+                )
+                .then(() => work);
+        };
     // Push can wait on a token question and a sign-in before it pushes, and checks nothing out.
     const isUnordered = (commandId: string) => commandId === "intelligit.pushBranch";
 
@@ -711,15 +726,16 @@ function registerBranchCommands(deps: RepositoryCommandsDeps): void {
                     ? (explicitRoot as string)
                     : captureRepositoryRoot(deps);
                 const inClickOrder = queueFor(repositoryRoot);
-                const run = () =>
+                const run = (endTurn: () => void) =>
                     runScopedBranchCommand(
                         deps,
                         cmd.id,
                         repositoryRoot,
                         item && typeof item === "object" ? item : {},
                         inClickOrder,
+                        endTurn,
                     );
-                return isUnordered(cmd.id) ? run() : inClickOrder(run);
+                return isUnordered(cmd.id) ? run(() => undefined) : inClickOrder(run);
             }),
         );
     }
@@ -782,8 +798,11 @@ async function runScopedBranchCommand(
     commandId: string,
     repositoryRoot: string,
     item: object,
-    inClickOrder: (run: () => Promise<void>) => Promise<void>,
+    inClickOrder: (run: (endTurn: () => void) => Promise<void>) => Promise<void>,
+    endClickTurn: () => void,
 ): Promise<void> {
+    /** Ends the turn now running for this click: the click's own, or a follow-up's. */
+    let endTurn = endClickTurn;
     const executor = deps.executor.deriveFor(repositoryRoot);
     const gitOps = deps.gitOps.deriveFor(repositoryRoot);
     const worktrees = new WorktreeService(executor, () => repositoryRoot);
@@ -809,7 +828,8 @@ async function runScopedBranchCommand(
         // read stops only the follow-ups that ask for the branches; Restore needs only the commit it
         // saved, so it still runs.
         const inFreshTurn = (run: () => Promise<void>): Promise<void> =>
-            inClickOrder(async () => {
+            inClickOrder(async (endFollowUpTurn) => {
+                endTurn = endFollowUpTurn;
                 try {
                     currentBranches = await readBranches();
                     failedRead = undefined;
@@ -847,6 +867,9 @@ async function runScopedBranchCommand(
             ...readSeenCurrentBranch(item),
         };
         const refresh = async (): Promise<void> => {
+            // A handler asks for the views' refresh once its Git work is done, and the next click
+            // reads Git itself, so it does not wait for the views (#643).
+            endTurn();
             if (deps.refreshRepository) await deps.refreshRepository(repositoryRoot);
             else if (areSameRepositoryRoot(repositoryRoot, deps.getRepoRoot()))
                 await deps.refreshActiveRepository();

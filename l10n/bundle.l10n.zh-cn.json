@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "发布分支失败：{message}",
     "Failed to refresh conflict UI: {message}": "刷新冲突界面失败：{message}",
     "Git log error: {message}": "Git 日志错误：{message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "请在 Git 配置中设置 user.name 或 user.email，以显示你自己的提交。",
+    "Filter by Paths": "按路径筛选",
+    "Show the commits that changed these files or folders": "显示更改了这些文件或文件夹的提交",
+    "Only files and folders inside the repository can filter its log.": "只有仓库内的文件和文件夹才能筛选其日志。",
+    "Paths with line breaks can't filter the log.": "包含换行符的路径无法用于筛选日志。",
+    "Filter the log by files or by folders?": "按文件还是按文件夹筛选日志？",
+    "Files": "文件",
+    "Folders": "文件夹",
+    "The Paths filter can hold at most {count} files or folders.": "路径筛选最多可包含 {count} 个文件或文件夹。",
     "GitHub authentication failed: {message}": "GitHub 身份验证失败：{message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub 身份验证失败：{message}\n\n请确保已安装并启用 GitHub 身份验证扩展。",
     "GitHub clone failed": "GitHub 克隆失败",
@@ -1090,5 +1099,7 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "自对话框读取以来，分支或其推送目标已更改。请检查提交后重新推送。",
     "Force push {branch} to {target}?": "要将 {branch} 强制推送到 {target} 吗？",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "将使用 --force-with-lease 把 {target} 设置为 {commit}。如果 {target} 已不在 IntelliGit 读取到的提交 {lease}，Git 会拒绝推送；否则其中 {branch} 不包含的提交将被丢弃。",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "自 IntelliGit 读取以来，{target} 已在服务器上移动，因此未执行强制推送。请先获取并检查新的提交。"
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "自 IntelliGit 读取以来，{target} 已在服务器上移动，因此未执行强制推送。请先获取并检查新的提交。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已检出 {branch}。它没有跟踪 {remote}，因此可能包含其他提交。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。"
 }

@@ -44,13 +44,19 @@ const COMPARE = {
     boundary: [],
 };
 
-function Harness({ graphDispatch }: { graphDispatch: (action: unknown) => void }): null {
+function Harness({
+    graphDispatch,
+    loadingMore = { current: false },
+}: {
+    graphDispatch: (action: unknown) => void;
+    loadingMore?: { current: boolean };
+}): null {
     useUnifiedMessages({
         graphDispatch,
         cpDispatch: vi.fn(),
         applyCommitPanelAction: vi.fn(),
         cpStateRef: { current: {} as never },
-        loadingMore: { current: false },
+        loadingMore,
         selectedHash: "bb22",
         selectedRepositoryRoot: "/repo",
         setRepositories: vi.fn(),
@@ -120,4 +126,57 @@ describe("undocked comparison selection", () => {
             }
         },
     );
+});
+
+describe("undocked log filters", () => {
+    it("takes the log filters the host applies", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const graphDispatch = vi.fn();
+        const filters = {
+            authors: [],
+            me: false,
+            date: { kind: "preset", preset: "last24Hours" },
+            paths: [],
+        };
+        try {
+            await act(async () => {
+                root.render(<Harness graphDispatch={graphDispatch} />);
+            });
+            post({ type: "logFilters", filters });
+            expect(graphDispatch).toHaveBeenCalledWith({ type: "setLogFilters", filters });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
+
+    it("keeps the rows when the host says more rows failed, after a filter post", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const graphDispatch = vi.fn();
+        const loadingMore = { current: false };
+        const filters = { authors: [], me: false, date: null, paths: [] };
+        try {
+            await act(async () => {
+                root.render(<Harness graphDispatch={graphDispatch} loadingMore={loadingMore} />);
+            });
+            // A refused filter request: the host posts what still holds and reads nothing new.
+            post({ type: "logFilters", filters, epoch: 0 });
+            post({ type: "loadError", message: "boom", append: true });
+            expect(graphDispatch).toHaveBeenLastCalledWith({
+                type: "loadError",
+                clearCommits: false,
+            });
+        } finally {
+            await act(async () => {
+                root.unmount();
+            });
+            host.remove();
+        }
+    });
 });

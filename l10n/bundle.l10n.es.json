@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Error al publicar la rama: {message}",
     "Failed to refresh conflict UI: {message}": "Error al actualizar la interfaz de usuario de conflicto: {message}",
     "Git log error: {message}": "Error en el registro de Git: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Configura user.name o user.email en tu configuración de Git para ver tus propios commits.",
+    "Filter by Paths": "Filtrar por rutas",
+    "Show the commits that changed these files or folders": "Mostrar los commits que cambiaron estos archivos o carpetas",
+    "Only files and folders inside the repository can filter its log.": "Solo los archivos y carpetas del repositorio pueden filtrar su registro.",
+    "Paths with line breaks can't filter the log.": "Las rutas con saltos de línea no pueden filtrar el registro.",
+    "Filter the log by files or by folders?": "¿Filtrar el registro por archivos o por carpetas?",
+    "Files": "Archivos",
+    "Folders": "Carpetas",
+    "The Paths filter can hold at most {count} files or folders.": "El filtro de rutas admite como máximo {count} archivos o carpetas.",
     "GitHub authentication failed: {message}": "Falló la autenticación de GitHub: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "Error de autenticación de GitHub: {message}\n\nAsegúrate de que la extensión de autenticación de GitHub esté instalada y habilitada.",
     "GitHub clone failed": "La clonación de GitHub falló.",
@@ -1090,5 +1099,7 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "La rama o su destino de envío cambió desde que el diálogo los leyó. Revisa los commits y vuelve a enviar.",
     "Force push {branch} to {target}?": "¿Forzar el envío de {branch} a {target}?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} se establecerá en {commit} con --force-with-lease. Git rechaza el envío si {target} ya no está en {lease}, el commit que leyó IntelliGit; de lo contrario, se descartan los commits de esa rama que {branch} no contiene.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} cambió en el servidor desde que IntelliGit lo leyó, por lo que no se forzó el envío. Primero obtén y revisa los commits nuevos."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} cambió en el servidor desde que IntelliGit lo leyó, por lo que no se forzó el envío. Primero obtén y revisa los commits nuevos.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch}. No sigue a {remote}, así que puede tener otros commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch} y se ha rebasado en {onto}. {branch} no sigue a {remote}, así que puede tener otros commits."
 }

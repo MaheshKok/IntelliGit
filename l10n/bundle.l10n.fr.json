@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Échec de la publication de la branche : {message}",
     "Failed to refresh conflict UI: {message}": "Échec de l'actualisation de l'interface utilisateur de conflit : {message}",
     "Git log error: {message}": "Erreur de log Git : {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Définissez user.name ou user.email dans votre configuration Git pour afficher vos propres commits.",
+    "Filter by Paths": "Filtrer par chemins",
+    "Show the commits that changed these files or folders": "Afficher les commits qui ont modifié ces fichiers ou dossiers",
+    "Only files and folders inside the repository can filter its log.": "Seuls les fichiers et dossiers du dépôt peuvent filtrer son log.",
+    "Paths with line breaks can't filter the log.": "Les chemins contenant des sauts de ligne ne peuvent pas filtrer le journal.",
+    "Filter the log by files or by folders?": "Filtrer le journal par fichiers ou par dossiers ?",
+    "Files": "Fichiers",
+    "Folders": "Dossiers",
+    "The Paths filter can hold at most {count} files or folders.": "Le filtre Chemins peut contenir au plus {count} fichiers ou dossiers.",
     "GitHub authentication failed: {message}": "L'authentification GitHub a échoué : {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "L'authentification GitHub a échoué : {message}\n\nAssurez-vous que l'extension d'authentification GitHub est installée et activée.",
     "GitHub clone failed": "Échec du clonage GitHub",
@@ -1090,5 +1099,7 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "La branche ou sa cible de poussée a changé depuis que la boîte de dialogue les a lues. Vérifiez les commits et poussez à nouveau.",
     "Force push {branch} to {target}?": "Forcer la poussée de {branch} vers {target} ?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} sera placé sur {commit} avec --force-with-lease. Git refuse la poussée si {target} n'est plus sur {lease}, le commit lu par IntelliGit ; sinon, les commits qu'il contient et que {branch} ne contient pas sont abandonnés.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} a changé sur le serveur depuis qu'IntelliGit l'a lu ; la poussée forcée n'a donc pas eu lieu. Récupérez et vérifiez d'abord les nouveaux commits."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} a changé sur le serveur depuis qu'IntelliGit l'a lu ; la poussée forcée n'a donc pas eu lieu. Récupérez et vérifiez d'abord les nouveaux commits.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} extrait. Cette branche ne suit pas {remote} et peut donc contenir d'autres commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} extrait et rebasé sur {onto}. {branch} ne suit pas {remote} et peut donc contenir d'autres commits."
 }

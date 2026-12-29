@@ -220,6 +220,69 @@ describe("GitOps", () => {
             const call = (executor.run as ReturnType<typeof vi.fn>).mock.calls[0][0];
             expect(call).toContain("--skip=200");
         });
+
+        it("passes the User, Date and Paths filters as literal walk options and pathspecs", async () => {
+            const executor = createMockExecutor({ log: "" });
+            const ops = new GitOps(executor);
+            const signal = new AbortController().signal;
+            await ops.getLog(100, undefined, "fix", 500, {
+                query: {
+                    authors: ["Jane (dev)", "<bob@example.test>"],
+                    since: 1_767_225_600,
+                    until: 1_767_311_999,
+                    paths: ["src/a*b", "docs"],
+                },
+                signal,
+            });
+
+            // A filtered read can be stopped, so it runs as a cancellable process.
+            expect(executor.runBinary).toHaveBeenCalledTimes(1);
+            const [args, options] = (executor.runBinary as ReturnType<typeof vi.fn>).mock.calls[0];
+            expect(options).toEqual({ signal });
+            expect(args).toEqual([
+                "log",
+                "-z",
+                "--max-count=100",
+                expect.stringMatching(/^--pretty=format:/),
+                "--skip=500",
+                "--grep=fix",
+                "--author=Jane (dev)",
+                "--author=<bob@example.test>",
+                "-i",
+                "--fixed-strings",
+                "--since=@1767225600 +0000",
+                "--until=@1767311999 +0000",
+                "--all",
+                "--",
+                ":(top,literal)src/a*b",
+                ":(top,literal)docs",
+            ]);
+        });
+
+        it("puts the paths after the branch's own end-of-revisions marker", async () => {
+            const executor = createMockExecutor({ log: "" });
+            const ops = new GitOps(executor);
+            await ops.getLog(100, "refs/heads/main", undefined, 0, { query: { paths: ["src"] } });
+
+            const call = (executor.run as ReturnType<typeof vi.fn>).mock.calls[0][0] as string[];
+            expect(call.slice(-4)).toEqual([
+                "--end-of-options",
+                "refs/heads/main",
+                "--",
+                ":(top,literal)src",
+            ]);
+            expect(call).not.toContain("--all");
+        });
+
+        it("matches authors as fixed text even without a message search", async () => {
+            const executor = createMockExecutor({ log: "" });
+            const ops = new GitOps(executor);
+            await ops.getLog(100, undefined, undefined, 0, { query: { authors: ["a.*"] } });
+
+            const call = (executor.run as ReturnType<typeof vi.fn>).mock.calls[0][0] as string[];
+            expect(call).toEqual(expect.arrayContaining(["--author=a.*", "-i", "--fixed-strings"]));
+            expect(call).not.toContain("--parents");
+        });
     });
 
     describe("getRecentCommitSubjects", () => {

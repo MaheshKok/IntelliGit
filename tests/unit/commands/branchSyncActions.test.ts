@@ -404,6 +404,29 @@ describe("runCheckoutAndUpdate", () => {
         expect(deps.refreshRepository).toHaveBeenCalledOnce();
     });
 
+    it("says when Checkout Only lands on a local branch that does not track the remote one (#549)", async () => {
+        const { executor, deps } = makeDeps({
+            fetchError: new Error("offline"),
+            branches: [MAIN, ORIGIN_MAIN, ORIGIN_NEW],
+        });
+        // While the offer is open, a terminal makes a local branch of that name that follows nothing.
+        mocks.showErrorMessage.mockImplementationOnce(async () => {
+            deps.getCurrentBranches = () => [
+                MAIN,
+                branch({ name: "fresh/work" }),
+                ORIGIN_MAIN,
+                ORIGIN_NEW,
+            ];
+            return "Checkout Only";
+        });
+        await runCheckoutAndUpdate(deps, ORIGIN_NEW);
+        await settle();
+        expect(executor.run).toHaveBeenCalledExactlyOnceWith(["checkout", "fresh/work", "--"]);
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledExactlyOnceWith(
+            "Checked out fresh/work. It does not track origin/fresh/work, so it may hold other commits.",
+        );
+    });
+
     it("does not check out when the fetch fails and the offer is dismissed", async () => {
         const { executor, deps } = makeDeps({ fetchError: new Error("offline") });
         await runCheckoutAndUpdate(deps, FEATURE);

@@ -17,6 +17,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
 
+## [0.45.1] - 2026-12-28
+
+### Fixed
+
+- A branch action you click right after another one in the same repository, such as Delete Branches after Delete, now starts as soon as the earlier action has changed the repository, instead of waiting for all the views to finish reloading. On a slow machine that wait could stretch past half a minute. Reloading the views also no longer locks Git's index, so it cannot make the action you just clicked fail, and a reload that fails right after Delete no longer offers to force-delete the branch.
+
+## [0.45.0] - 2026-12-28
+
+### Added
+
+- The Git log in the bottom panel and the IntelliGit tab now has **User**, **Date** and **Paths** filters beside the commit search, as in JetBrains IDEs. Show only your own commits ("me") or a recent author's, the commits of the last 24 hours, 7 days, 30 days or a range of days you pick, or the commits that changed the files and folders you choose. On Windows and Linux you first say whether you want to pick files or folders, because their file picker cannot show both at once. If your Git name and email can't be read, "me" is left out with a message and the other filters still apply. The filters work together with the search, the branch filter and Compare with Current.
+
+### Changed
+
+- When you search the commit list, the lines to commits the search hides now end in short stubs instead of running to the bottom of the graph.
+
+## [0.44.22] - 2026-12-28
+
+### Fixed
+
+- When you check out a remote branch and IntelliGit switches to your existing local branch of the same name, it now tells you if that local branch does not track the remote branch, so you know it may hold other commits. Your local branch is still left exactly as it was.
+
 ## [0.44.21] - 2026-12-28
 
 ### Fixed

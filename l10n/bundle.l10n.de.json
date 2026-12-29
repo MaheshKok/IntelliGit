@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Branch konnte nicht veröffentlicht werden: {message}",
     "Failed to refresh conflict UI: {message}": "Fehler beim Aktualisieren der Konflikt-UI: {message}",
     "Git log error: {message}": "Git-Log-Fehler: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Legen Sie user.name oder user.email in Ihrer Git-Konfiguration fest, um Ihre eigenen Commits anzuzeigen.",
+    "Filter by Paths": "Nach Pfaden filtern",
+    "Show the commits that changed these files or folders": "Commits anzeigen, die diese Dateien oder Ordner geändert haben",
+    "Only files and folders inside the repository can filter its log.": "Nur Dateien und Ordner innerhalb des Repositorys können dessen Log filtern.",
+    "Paths with line breaks can't filter the log.": "Pfade mit Zeilenumbrüchen können das Log nicht filtern.",
+    "Filter the log by files or by folders?": "Log nach Dateien oder nach Ordnern filtern?",
+    "Files": "Dateien",
+    "Folders": "Ordner",
+    "The Paths filter can hold at most {count} files or folders.": "Der Pfadfilter kann höchstens {count} Dateien oder Ordner enthalten.",
     "GitHub authentication failed: {message}": "GitHub-Authentifizierung fehlgeschlagen: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub-Authentifizierung fehlgeschlagen: {message}\n\nStellen Sie sicher, dass die GitHub-Authentifizierungserweiterung installiert und aktiviert ist.",
     "GitHub clone failed": "GitHub-Klon fehlgeschlagen",
@@ -1090,5 +1099,7 @@
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "Der Branch oder sein Push-Ziel hat sich geändert, seit der Dialog sie gelesen hat. Prüfen Sie die Commits und pushen Sie erneut.",
     "Force push {branch} to {target}?": "{branch} per Force-Push nach {target} übertragen?",
     "{target} will be set to {commit} with --force-with-lease. Git refuses the push if {target} is no longer at {lease}, the commit IntelliGit read; otherwise commits on it that {branch} does not contain are discarded.": "{target} wird mit --force-with-lease auf {commit} gesetzt. Git lehnt den Push ab, wenn {target} nicht mehr auf {lease} steht, dem Commit, den IntelliGit gelesen hat; andernfalls werden Commits darauf verworfen, die {branch} nicht enthält.",
-    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} hat sich auf dem Server geändert, seit IntelliGit es gelesen hat, daher wurde kein Force-Push ausgeführt. Rufen Sie die neuen Commits zuerst ab und prüfen Sie sie."
+    "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.": "{target} hat sich auf dem Server geändert, seit IntelliGit es gelesen hat, daher wurde kein Force-Push ausgeführt. Rufen Sie die neuen Commits zuerst ab und prüfen Sie sie.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt. Der Branch folgt {remote} nicht und kann daher andere Commits enthalten.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt und auf {onto} rebased. {branch} folgt {remote} nicht und kann daher andere Commits enthalten."
 }
