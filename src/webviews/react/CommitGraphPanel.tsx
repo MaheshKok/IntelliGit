@@ -31,6 +31,8 @@ import type {
 import type { OutboundMessage as CommitPanelOutbound } from "./commit-panel/types";
 import type { CommitCompareView } from "../protocol/commitCompare";
 import type { OpenCommitFileDiffMessage } from "../protocol/commitChanges";
+import { EMPTY_LOG_FILTERS, type CommitLogFilters } from "../protocol/logFilters";
+import { isAppliedSearchText } from "./commit-list/logFilterModel";
 import type { VsCodeApi } from "./shared/vscodeApi";
 import { CommitInfoPane } from "./commit-info/CommitInfoPane";
 import { openChecksTab } from "./commit-info/checks/checksTabState";
@@ -158,6 +160,10 @@ interface CommitGraphPanelState {
     compare: CommitCompareView | null;
     /** The repository of the open comparison, which Swap and Close name; its rows may be late. */
     compareRepoKey?: string;
+    /** The User, Date and Paths filters, as the host last applied them. */
+    logFilters: CommitLogFilters;
+    /** The host's filter epoch, echoed in each filter request; unset until the host posts one. */
+    logFiltersEpoch?: number;
 }
 
 const initialCommitGraphPanelState: CommitGraphPanelState = {
@@ -176,6 +182,7 @@ const initialCommitGraphPanelState: CommitGraphPanelState = {
     commitChecksEnabled: true,
     showCiColumn: false,
     compare: null,
+    logFilters: EMPTY_LOG_FILTERS,
 };
 
 function commitGraphPanelReducer(
@@ -258,6 +265,12 @@ function commitGraphPanelReducer(
             return { ...state, selectedBranch: action.branch };
         case "setFilterText":
             return { ...state, filterText: action.text };
+        case "setLogFilters":
+            return {
+                ...state,
+                logFilters: action.filters,
+                logFiltersEpoch: action.epoch ?? state.logFiltersEpoch,
+            };
         case "setCompare": {
             const next = { ...state, compare: action.compare, compareRepoKey: action.repoKey };
             // Opening, swapping or closing replaces the rows. The old ones go now, so they are not
@@ -312,6 +325,8 @@ export function CommitGraphPanel({
         branchesRepoKey,
         compare,
         compareRepoKey,
+        logFilters,
+        logFiltersEpoch,
     } = state;
     const [branchWidth, setBranchWidth] = useState(() => {
         try {
@@ -483,13 +498,27 @@ export function CommitGraphPanel({
     const handleFilterText = useCallback(
         (text: string) => {
             dispatch({ type: "setFilterText", text });
-            if (text.length >= 3 || text.length === 0) {
+            if (isAppliedSearchText(text)) {
                 loadingMore.current = false;
                 vscode.postMessage({ type: "filterText", text });
             }
         },
         [vscode],
     );
+
+    const handleLogFilters = useCallback(
+        (filters: CommitLogFilters) => {
+            if (logFiltersEpoch === undefined) return;
+            dispatch({ type: "setLogFilters", filters });
+            vscode.postMessage({ type: "setLogFilters", filters, epoch: logFiltersEpoch });
+        },
+        [vscode, logFiltersEpoch],
+    );
+
+    const handlePickLogPaths = useCallback(() => {
+        if (logFiltersEpoch === undefined) return;
+        vscode.postMessage({ type: "pickLogPaths", epoch: logFiltersEpoch });
+    }, [vscode, logFiltersEpoch]);
 
     const handleLoadMore = useCallback(() => {
         if (loadingMore.current) return;
@@ -714,6 +743,10 @@ export function CommitGraphPanel({
                         compare={compare}
                         onSwapCompare={handleSwapCompare}
                         onCloseCompare={handleCloseCompare}
+                        logFilters={logFilters}
+                        onLogFiltersChange={handleLogFilters}
+                        onPickLogPaths={handlePickLogPaths}
+                        logFiltersEpoch={logFiltersEpoch}
                     />
                 </div>
 

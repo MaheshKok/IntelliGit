@@ -343,6 +343,15 @@
     "Failed to publish branch: {message}": "Échec de la publication de la branche : {message}",
     "Failed to refresh conflict UI: {message}": "Échec de l'actualisation de l'interface utilisateur de conflit : {message}",
     "Git log error: {message}": "Erreur de log Git : {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Définissez user.name ou user.email dans votre configuration Git pour afficher vos propres commits.",
+    "Filter by Paths": "Filtrer par chemins",
+    "Show the commits that changed these files or folders": "Afficher les commits qui ont modifié ces fichiers ou dossiers",
+    "Only files and folders inside the repository can filter its log.": "Seuls les fichiers et dossiers du dépôt peuvent filtrer son log.",
+    "Paths with line breaks can't filter the log.": "Les chemins contenant des sauts de ligne ne peuvent pas filtrer le journal.",
+    "Filter the log by files or by folders?": "Filtrer le journal par fichiers ou par dossiers ?",
+    "Files": "Fichiers",
+    "Folders": "Dossiers",
+    "The Paths filter can hold at most {count} files or folders.": "Le filtre Chemins peut contenir au plus {count} fichiers ou dossiers.",
     "GitHub authentication failed: {message}": "L'authentification GitHub a échoué : {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "L'authentification GitHub a échoué : {message}\n\nAssurez-vous que l'extension d'authentification GitHub est installée et activée.",
     "GitHub clone failed": "Échec du clonage GitHub",
@@ -1080,5 +1089,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "IntelliGit ne peut plus abandonner l'action inachevée « {name} », seulement la terminer. La terminer sans créer de commit ?",
     "Its changes stay in your files.": "Ses modifications restent dans vos fichiers.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "« {current} » est maintenant extrait, et non « {seen} » comme l’indiquait le menu ; rien n’a été modifié.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "Le tirage a démarré sur « {seen} », mais « {current} » est maintenant extrait ; rien n’a été tiré.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} extrait. Cette branche ne suit pas {remote} et peut donc contenir d'autres commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} extrait et rebasé sur {onto}. {branch} ne suit pas {remote} et peut donc contenir d'autres commits."
 }

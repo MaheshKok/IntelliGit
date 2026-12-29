@@ -8,6 +8,7 @@
 import { access } from "node:fs/promises";
 import type { Commit } from "../types";
 import type { GitExecutor } from "./executor";
+import { logQueryOptions, logQueryPathspecs, type LogQuery } from "./logQuery";
 import { COMMIT_LOG_FORMAT, parseCommitLog } from "./parsers";
 
 /**
@@ -156,6 +157,8 @@ export interface RangeLogOptions {
     readonly skip: number;
     /** Literal, case-insensitive message search, as in the graph's normal search. */
     readonly filterText?: string;
+    /** The Git log's User, Date and Paths filters, as in the graph's normal log. */
+    readonly query?: LogQuery;
     readonly signal?: AbortSignal;
 }
 
@@ -175,11 +178,15 @@ export async function readRangeLog(
         `--pretty=format:${COMMIT_LOG_FORMAT}`,
     ];
     if (options.skip > 0) args.push(`--skip=${options.skip}`);
-    if (options.filterText) {
-        args.push(`--grep=${options.filterText}`, "-i", "--fixed-strings");
-    }
+    args.push(...logQueryOptions(options.filterText, options.query));
     // `--` keeps a file named like a full object ID from making the revisions ambiguous.
-    args.push("--end-of-options", include, `^${exclude}`, "--");
+    args.push(
+        "--end-of-options",
+        include,
+        `^${exclude}`,
+        "--",
+        ...logQueryPathspecs(options.query),
+    );
     const result = await executor.runBinary(args, { signal: options.signal });
     return parseCommitLog(result.stdout.toString("utf8"));
 }

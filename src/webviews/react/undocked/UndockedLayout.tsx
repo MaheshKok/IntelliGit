@@ -24,6 +24,7 @@ import type {
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
 import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitLogFilters } from "../../protocol/logFilters";
 import { CommitList, type CompareVersionsRequest } from "../CommitList";
 import type { OpenCommitFileDiffMessage } from "../../protocol/commitChanges";
 import { CommitInfoPane } from "../commit-info/CommitInfoPane";
@@ -69,6 +70,10 @@ export interface UndockedLayoutProps {
     currentBranchHeadHash: string | null;
     /** The open "Compare with Current", or `null`. */
     compare: CommitCompareView | null;
+    /** The User, Date and Paths filters, as the host last applied them. */
+    logFilters: CommitLogFilters;
+    /** The host's filter epoch, unset until the host posts one. */
+    logFiltersEpoch?: number;
     commitChecks: Map<string, CommitChecksValue>;
     commitChecksEnabled: boolean;
     showCiColumn: boolean;
@@ -106,6 +111,8 @@ export interface UndockedLayoutProps {
     handleSelectCommit: (hash: string, selection?: string[]) => void;
     handleCompareVersions: (request: CompareVersionsRequest) => void;
     handleFilterText: (text: string) => void;
+    handleLogFilters: (filters: CommitLogFilters) => void;
+    handlePickLogPaths: () => void;
     handleLoadMore: () => void;
     handleSelectBranch: (name: string | null) => void;
     handleBranchAction: (
@@ -172,6 +179,8 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         hasMore,
         unpushedHashes,
         compare,
+        logFilters,
+        logFiltersEpoch,
         currentBranchName,
         currentBranchHeadHash,
         commitChecks,
@@ -210,6 +219,8 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleSelectCommit,
         handleCompareVersions,
         handleFilterText,
+        handleLogFilters,
+        handlePickLogPaths,
         handleLoadMore,
         handleSelectBranch,
         handleBranchAction,
@@ -441,6 +452,11 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         compare={compare}
                                         onSwapCompare={handleSwapCompare}
                                         onCloseCompare={handleCloseCompare}
+                                        logFilters={logFilters}
+                                        onLogFiltersChange={handleLogFilters}
+                                        onPickLogPaths={handlePickLogPaths}
+                                        logFiltersEpoch={logFiltersEpoch}
+                                        logFiltersDisabled={!repositoryRoot}
                                     />
                                 </div>
 

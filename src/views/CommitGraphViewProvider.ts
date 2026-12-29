@@ -101,6 +101,7 @@ import type { CommitChecksProvider, HostMap } from "../services/commitChecks/typ
 import { runGitOperationFromPanel, type CommitPanelGitOperation } from "./commitPanelActions";
 import type { RebaseSubmissionEntry } from "../git/interactiveRebase/types";
 import { CommitCompareController } from "./commitCompareSession";
+import { CommitLogFilterController } from "./commitLogFilters";
 import { startAsync } from "../utils/concurrency";
 import type { CommitChangesRequest } from "../git/commitChanges";
 import { CommitFileStatsReads } from "./commitFileStats";
@@ -141,6 +142,15 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             this.commitCheckDemandSeq += 1;
         },
         repoKey: () => this.rowsRepoKey(),
+    });
+    /** The User, Date and Paths filters, which this view keeps like its branch filter. */
+    private readonly logFilters = new CommitLogFilterController({
+        git: () => this.gitOps,
+        post: (message) => this.postToWebview(message),
+        reload: () => this.loadInitial(),
+        invalidateDemand: () => {
+            this.commitCheckDemandSeq += 1;
+        },
     });
 
     private branches: Branch[] = [];
@@ -460,6 +470,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 // A comparison's Git reads end with the view, and their abort is no error.
                 this.requestSeq += 1;
                 this.compare.stopReads();
+                this.logFilters.stopReads();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -513,6 +524,9 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                             type: "setViewVisibility",
                             visible: webviewView.visible,
                         });
+                        // Before any await: a webview whose first read fails still gets the
+                        // epoch its filter buttons wait for.
+                        this.logFilters.repost();
                         await this.iconTheme.initIconThemeData();
                         await this.sendBranches();
                         this.compare.repost();
@@ -572,6 +586,11 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "closeCompare":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         await this.compare.handleMessage(msg);
+                        break;
+                    case "setLogFilters":
+                    case "requestLogAuthors":
+                    case "pickLogPaths":
+                        await this.logFilters.handleMessage(msg);
                         break;
                     case "worktreeAction":
                         if (!isWorktreeAction(this.assertString(msg.action, "action"))) {
@@ -890,6 +909,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this.currentBranch = null;
         this.filterText = "";
         this.compare.reset();
+        if (this.logFilters.reset()) {
+            // Rows listed with the cleared filters are no page of this log (A -> B -> A): none are
+            // added to them, and a failed read of the repository empties them.
+            this.offset = 0;
+            this.pageRepoKey = undefined;
+        }
         this.commitChecks.clearProviderResolution();
         this.clearCommitCheckHashScope();
         // Aborted, not fenced: the fence reads the current repository, so A -> B -> A would revive it.
@@ -1016,6 +1041,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         const requestId = ++this.requestSeq;
         this.offset = 0;
         this.loadingMore = false;
+        this.logFilters.startFirstPage();
 
         if (
             !this.applyDefaultBranchFilter() &&
@@ -1055,7 +1081,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 );
                 // On this error the page keeps its rows while it waits for more of them.
                 this.clearCommitsOfOtherRepository();
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: false });
             }
         }
     }
@@ -1115,7 +1141,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                 vscode.window.showErrorMessage(
                     vscode.l10n.t("Git log error: {message}", { message }),
                 );
-                this.postToWebview({ type: "loadError", message });
+                this.postToWebview({ type: "loadError", message, append: true });
             }
         } finally {
             if (requestId === this.requestSeq) {
@@ -1126,13 +1152,18 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
 
     /** Reads the page at `offset`: the compared commits while comparing, else the filtered log. */
     private readPage(offset: number): Promise<{ commits: Commit[]; hasMore: boolean }> {
-        return this.compare.readPage(offset, this.PAGE_SIZE, this.filterText, () =>
-            this.gitOps.getLog(
-                this.PAGE_SIZE,
-                historyFilterRevision(this.branches, this.currentBranch),
-                this.filterText || undefined,
-                offset,
-            ),
+        return this.compare.readPage(
+            offset,
+            this.PAGE_SIZE,
+            this.filterText,
+            () =>
+                this.logFilters.readLog(
+                    this.PAGE_SIZE,
+                    historyFilterRevision(this.branches, this.currentBranch),
+                    this.filterText || undefined,
+                    offset,
+                ),
+            this.logFilters.query(),
         );
     }
 

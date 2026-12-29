@@ -94,6 +94,7 @@ describe("undocked repository selector", () => {
                 checkedPaths: new Set(),
                 selectedRepositoryRoot: root,
                 shouldPublishBranch: false,
+                logFiltersEpoch: 4,
             });
             return <div />;
         }
@@ -135,9 +136,18 @@ describe("undocked repository selector", () => {
             source.handleFetch();
             source.handlePull();
             source.handleSync();
-            expect(postMessage).toHaveBeenCalledTimes(8);
-            for (const [message] of postMessage.mock.calls)
+            const filters = { authors: [], me: false, date: null, paths: ["src"] };
+            source.handleLogFilters(filters);
+            source.handlePickLogPaths();
+            expect(postMessage).toHaveBeenCalledTimes(10);
+            const messages = postMessage.mock.calls.map(([message]) => message);
+            for (const message of messages.slice(0, -2))
                 expect(message).toMatchObject({ repositoryRoot });
+            // Filter requests carry the host's epoch instead, which a repository switch advances.
+            expect(messages.slice(-2)).toEqual([
+                { type: "setLogFilters", filters, epoch: 4 },
+                { type: "pickLogPaths", epoch: 4 },
+            ]);
         }
     });
 

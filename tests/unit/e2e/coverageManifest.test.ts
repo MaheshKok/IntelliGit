@@ -58,6 +58,7 @@ const OUTBOUND_UNION_DECLARATIONS = [
     "src/webviews/protocol/commitPanelMessages.ts:OutboundMessage",
     "src/webviews/protocol/diffViewerTypes.ts:OutboundMessage",
     "src/webviews/protocol/fileHistory.ts:HistoryOutbound",
+    "src/webviews/protocol/logFilters.ts:LogFiltersOutbound",
     "src/webviews/protocol/mergeConflictSessionTypes.ts:OutboundMessage",
     "src/webviews/protocol/mergeWorkbench.ts:MergeWorkbenchOutbound",
     "src/webviews/protocol/syntaxTheme.ts:SyntaxThemeOutbound",

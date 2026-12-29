@@ -47,6 +47,7 @@ import type {
     CommitFileStatsMessage,
     CompareVersionsOutbound,
 } from "./commitChanges";
+import type { LogFiltersInbound, LogFiltersOutbound } from "./logFilters";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
 // `src/git/**` directly, which the webview architecture rule forbids. The protocol layer is the
@@ -346,7 +347,8 @@ export type CommitGraphOutbound =
     | FindCiBreakInChecksMessage
     | CommitCompareOutbound
     | CompareVersionsOutbound
-    | CommitChangesPaneOutbound;
+    | CommitChangesPaneOutbound
+    | LogFiltersOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
 export type ReviewPromptDecision = "rated" | "declined" | "later";
@@ -504,6 +506,8 @@ export type CommitGraphInbound =
           type: "loadError";
           /** User-visible error text normalized by the host. */
           message: string;
+          /** True when a page of more rows failed, which leaves the rows shown in place. */
+          append: boolean;
       }
     | {
           /** General host error event for graph-side commands and theme refresh work. */
@@ -540,4 +544,5 @@ export type CommitGraphInbound =
     | CiBisectResultMessage
     | OpenChecksTabMessage
     | CommitCompareInbound
-    | CommitFileStatsMessage;
+    | CommitFileStatsMessage
+    | LogFiltersInbound;
