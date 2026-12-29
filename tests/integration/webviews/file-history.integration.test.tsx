@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileHistoryState } from "../../../src/webviews/protocol/fileHistory";
@@ -627,6 +629,82 @@ describe("selection and folder history in the shared window", () => {
             ),
         );
         expect((document.activeElement as HTMLElement).textContent).toBe("Mf00000.ts");
+    });
+
+    /** Lists `count` changed files for the selected commit and returns the file list. */
+    function listFiles(count: number): HTMLElement {
+        const files = Array.from({ length: count }, (_, index) => ({
+            path: `src/f${String(index).padStart(5, "0")}.ts`,
+            status: "modified",
+        }));
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files,
+            file: files[0].path,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        return document.querySelector<HTMLElement>('[role="listbox"][aria-label="Changed files"]')!;
+    }
+
+    it("keeps the space of unmounted files inside the scroller, not on it", () => {
+        message({ type: "historyState", state: folderState });
+        const list = listFiles(10_000);
+        // Padding on the scroller would grow it past its max-height and push the viewer away.
+        expect(list.style.paddingTop, "the scroller carries no top padding").toBe("");
+        expect(list.style.paddingBottom, "the scroller carries no bottom padding").toBe("");
+        const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
+        const spacers = [...list.querySelectorAll<HTMLElement>('[aria-hidden="true"]')];
+        const spacerHeight = spacers.reduce(
+            (sum, spacer) => sum + parseFloat(spacer.style.height),
+            0,
+        );
+        const rowHeight = parseFloat(rows[0].style.height);
+        expect(rowHeight, "each row sets its own height").toBeGreaterThan(0);
+        expect(spacerHeight + rows.length * rowHeight, "spacers and rows span every file").toBe(
+            10_000 * rowHeight,
+        );
+    });
+
+    it("shows the files of a short comparison picked after scrolling a long one", () => {
+        message({ type: "historyState", state: folderState });
+        const long = listFiles(10_000);
+        act(() => long.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        row(1);
+        const short = listFiles(4);
+        expect(
+            [...short.querySelectorAll('[role="option"]')].map((option) => option.textContent),
+            "the short list starts at its first file",
+        ).toEqual(["Mf00000.ts", "Mf00001.ts", "Mf00002.ts", "Mf00003.ts"]);
+    });
+
+    it("keeps focus in the list when scrolling unmounts the focused file", () => {
+        message({ type: "historyState", state: folderState });
+        const list = listFiles(10_000);
+        act(() => list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf09999.ts");
+        act(() => {
+            list.scrollTop = 0;
+            list.dispatchEvent(new Event("scroll"));
+        });
+        expect(
+            list.querySelector('[aria-posinset="10000"]'),
+            "the focused file scrolled out of the window",
+        ).toBeNull();
+        expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+    });
+
+    it("sets the file row height only where the list measures it", () => {
+        const css = readFileSync(
+            resolve(__dirname, "../../../src/webviews/react/file-history/file-history.css"),
+            "utf8",
+        );
+        const rule = /\.file-history-file\s*\{([^}]*)\}/.exec(css)?.[1];
+        expect(rule, ".file-history-file is styled").toBeDefined();
+        // The windowing math uses the row height; a second copy in CSS could drift from it.
+        expect(rule, "no CSS height to drift from the list's row height").not.toMatch(
+            /(^|[;\s])height\s*:/,
+        );
     });
 
     it("says when a folder comparison changed no files under the folder", () => {
