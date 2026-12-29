@@ -182,8 +182,7 @@ export class FileHistoryPanel {
             this.generation++;
             this.previewGeneration++;
             // Stops a slow line-level or folder walk instead of letting it finish unseen.
-            this.loadController?.abort();
-            this.folderController?.abort();
+            this.stopReads();
             this.disposables.forEach((d) => {
                 d.dispose();
             });
@@ -206,13 +205,18 @@ export class FileHistoryPanel {
     }
 
     /** Opens or reveals one history window; only newly created panels are moved. */
-    static open(options: FileHistoryPanelOptions): Promise<void> {
+    static async open(options: FileHistoryPanelOptions): Promise<void> {
         const key = historyKey(options);
         const existing = this.windows.get(key);
         if (existing) {
             existing.panel.reveal();
-            if (options.kind === "selection") return existing.updateSelection(options.selection);
-            return Promise.resolve();
+            if (options.kind === "selection") await existing.updateSelection(options.selection);
+            // A first search that was cancelled or failed left nothing to show, so search again.
+            const searched = existing.generation > 0;
+            if (searched && !existing.shownState && !existing.loadController) {
+                await existing.refresh();
+            }
+            return;
         }
         const rawPanel = vscode.window.createWebviewPanel(
             "intelligit.fileHistory",
@@ -229,7 +233,6 @@ export class FileHistoryPanel {
         const history = new FileHistoryPanel(panel, options, key);
         this.windows.set(key, history);
         history.initialize();
-        return Promise.resolve();
     }
 
     /**
@@ -324,7 +327,7 @@ export class FileHistoryPanel {
     private async refresh(resolveRef = true): Promise<void> {
         const generation = ++this.generation;
         this.previewGeneration++;
-        this.loadController?.abort();
+        this.stopReads();
         const controller = new AbortController();
         this.loadController = controller;
         const { options } = this;
@@ -422,6 +425,12 @@ export class FileHistoryPanel {
         } finally {
             if (this.loadController === controller) this.loadController = undefined;
         }
+    }
+
+    /** Stops the running history read and folder comparison; both are replaced or unseen now. */
+    private stopReads(): void {
+        this.loadController?.abort();
+        this.folderController?.abort();
     }
 
     /** Reads one page of this window's history kind from an immutable commit. */

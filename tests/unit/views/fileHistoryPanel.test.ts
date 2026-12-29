@@ -802,7 +802,10 @@ describe("folder history window", () => {
                 options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
             });
         };
-        mocks.folderChanges.mockImplementationOnce(pending).mockImplementationOnce(pending);
+        mocks.folderChanges
+            .mockImplementationOnce(pending)
+            .mockImplementationOnce(pending)
+            .mockImplementationOnce(pending);
         const panel = await openLoaded(folderOptions);
         const first = panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
         await vi.waitFor(() => expect(signals).toHaveLength(1));
@@ -815,10 +818,65 @@ describe("folder history window", () => {
         await vi.waitFor(() => expect(signals).toHaveLength(2));
         expect(signals[0]?.aborted, "a newer selection stops the older listing").toBe(true);
         expect(signals[1]?.aborted).toBe(false);
+        await panel.receive({ type: "historyRefresh" });
+        expect(signals[1]?.aborted, "a reload stops the listing").toBe(true);
+        const third = panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash],
+            requestId: 3,
+            local: true,
+        });
+        await vi.waitFor(() => expect(signals).toHaveLength(3));
         panel.close();
-        expect(signals[1]?.aborted, "closing the window stops the listing").toBe(true);
-        await Promise.all([first, second]);
+        expect(signals[2]?.aborted, "closing the window stops the listing").toBe(true);
+        await Promise.all([first, second, third]);
     });
+
+    it.each([
+        {
+            kind: "folder",
+            options: folderOptions,
+            read: () => mocks.folderHistory,
+            page: () => ({ entries: [folderEntry], hasMore: false }),
+        },
+        {
+            kind: "selection",
+            options: selectionOptions,
+            read: () => mocks.lineHistory,
+            page: () => ({
+                entries: [entry],
+                hasMore: false,
+                patches: new Map(),
+                truncated: false,
+            }),
+        },
+    ])(
+        "searches again when the $kind command reopens a window whose first search was cancelled",
+        async ({ options: opened, read, page }) => {
+            read().mockImplementationOnce(
+                (...args: Array<{ signal?: AbortSignal } | undefined>) =>
+                    new Promise((_resolve, reject) => {
+                        const signal = args.find((arg) => arg?.signal)?.signal;
+                        signal?.addEventListener("abort", () => reject(signal.reason));
+                    }),
+            );
+            await FileHistoryPanel.open(opened);
+            const panel = mocks.panels.at(-1)!;
+            await panel.receive({ type: "historyReady" });
+            const searching = panel.receive({ type: "historyReady" });
+            await vi.waitFor(() => expect(read()).toHaveBeenCalledTimes(1));
+            await panel.receive({ type: "historyCancel" });
+            await searching;
+            expect(panel.messages.at(-1)).toMatchObject({ message: "History search cancelled." });
+
+            read().mockResolvedValue(page());
+            await FileHistoryPanel.open(opened);
+            expect(read(), "the reopened window searches again").toHaveBeenCalledTimes(2);
+            expect(panel.messages.at(-1)).toMatchObject({ type: "historyState" });
+            await FileHistoryPanel.open(opened);
+            expect(read(), "a loaded window is only revealed").toHaveBeenCalledTimes(2);
+        },
+    );
 
     it("neither opens a revision nor its diff for a folder row", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
