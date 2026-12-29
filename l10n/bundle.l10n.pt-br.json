@@ -362,6 +362,15 @@
     "Failed to publish branch: {message}": "Falha ao publicar branch: {message}",
     "Failed to refresh conflict UI: {message}": "Falha ao atualizar a interface de conflito: {message}",
     "Git log error: {message}": "Erro no log do Git: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "Defina user.name ou user.email na configuração do Git para mostrar seus próprios commits.",
+    "Filter by Paths": "Filtrar por caminhos",
+    "Show the commits that changed these files or folders": "Mostrar os commits que alteraram estes arquivos ou pastas",
+    "Only files and folders inside the repository can filter its log.": "Somente arquivos e pastas dentro do repositório podem filtrar o log dele.",
+    "Paths with line breaks can't filter the log.": "Caminhos com quebras de linha não podem filtrar o log.",
+    "Filter the log by files or by folders?": "Filtrar o log por arquivos ou por pastas?",
+    "Files": "Arquivos",
+    "Folders": "Pastas",
+    "The Paths filter can hold at most {count} files or folders.": "O filtro de caminhos aceita no máximo {count} arquivos ou pastas.",
     "GitHub authentication failed: {message}": "Falha na autenticação do GitHub: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "A autenticação do GitHub falhou: {message}\n\nCertifique-se de que a extensão de autenticação do GitHub esteja instalada e ativada.",
     "GitHub clone failed": "A clonagem do GitHub falhou",
@@ -1099,5 +1108,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "O IntelliGit não pode mais descartar a ação não concluída \"{name}\", apenas concluí-la. Concluir sem criar um commit?",
     "Its changes stay in your files.": "As alterações dela permanecem nos seus arquivos.",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "Agora o checkout é de '{current}', não de '{seen}' como o menu mostrava, então nada foi alterado.",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', então nada foi puxado."
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "O pull começou em '{seen}', mas agora o checkout é de '{current}', então nada foi puxado.",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito. Ele não rastreia {remote}, então pode ter outros commits.",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito e rebase em {onto}. {branch} não rastreia {remote}, então pode ter outros commits."
 }

@@ -10,6 +10,15 @@ import {
     MAX_TAG_WINDOW,
     type TagActionRequest,
 } from "../webviews/protocol/tags";
+import {
+    LOG_DATE_PRESETS,
+    MAX_LOG_FILTER_AUTHOR_LENGTH,
+    MAX_LOG_FILTER_AUTHORS,
+    MAX_LOG_FILTER_PATHS,
+    type CommitLogFilters,
+    type LogDateFilter,
+    type LogDatePreset,
+} from "../webviews/protocol/logFilters";
 
 /** Validates an untrusted payload field as an array containing only strings. */
 export function assertStringArray(value: unknown, field: string): string[] {
@@ -240,6 +249,83 @@ export function assertShelfName(value: unknown, field: string): string {
         throw new Error(`Invalid shelf name for '${field}'.`);
     }
     return name;
+}
+
+/** The latest instant a date filter may name: the last millisecond of the year 9999. */
+const MAX_LOG_FILTER_INSTANT_MS = 253_402_300_799_999;
+
+function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validates one end of a chosen date range: absent, or a whole millisecond instant. */
+function readLogFilterInstant(value: unknown, field: string): number | undefined {
+    if (value === undefined) return undefined;
+    const instant = assertNumber(value, field);
+    if (!Number.isSafeInteger(instant) || instant < 0 || instant > MAX_LOG_FILTER_INSTANT_MS) {
+        throw new Error(`Invalid date for '${field}'.`);
+    }
+    return instant;
+}
+
+/** Validates the Date filter: none, a known preset, or a range with at least one end in order. */
+function readLogDateFilter(value: unknown): LogDateFilter | null {
+    if (value === null) return null;
+    if (!isPlainRecord(value)) throw new Error("Expected an object or null for 'filters.date'.");
+    if (value.kind === "preset") {
+        const preset = assertString(value.preset, "filters.date.preset");
+        if (!LOG_DATE_PRESETS.includes(preset as LogDatePreset)) {
+            throw new Error("Invalid date preset received for git log.");
+        }
+        return { kind: "preset", preset: preset as LogDatePreset };
+    }
+    if (value.kind !== "range") throw new Error("Invalid date filter received for git log.");
+    const since = readLogFilterInstant(value.since, "filters.date.since");
+    const until = readLogFilterInstant(value.until, "filters.date.until");
+    if (since === undefined && until === undefined) {
+        throw new Error("A date range needs a start or an end.");
+    }
+    if (since !== undefined && until !== undefined && since > until) {
+        throw new Error("A date range cannot end before it starts.");
+    }
+    return {
+        kind: "range",
+        ...(since !== undefined && { since }),
+        ...(until !== undefined && { until }),
+    };
+}
+
+/**
+ * Validates the Git log's User, Date and Paths filters from a webview before any of them reaches
+ * Git. Authors are trimmed and must be single-line text of bounded length; paths must stay inside
+ * the repository; duplicates are dropped and both lists are capped.
+ */
+export function readCommitLogFilters(value: unknown): CommitLogFilters {
+    if (!isPlainRecord(value)) throw new Error("Expected an object for 'filters'.");
+    const unique = new Set<string>();
+    for (const entry of assertStringArray(value.authors, "filters.authors")) {
+        const author = entry.trim();
+        if (author) unique.add(author);
+    }
+    const authors = [...unique];
+    if (authors.length > MAX_LOG_FILTER_AUTHORS) {
+        throw new Error(`A user filter can name at most ${MAX_LOG_FILTER_AUTHORS} authors.`);
+    }
+    for (const author of authors) {
+        if (author.length > MAX_LOG_FILTER_AUTHOR_LENGTH || /[\0\r\n]/.test(author)) {
+            throw new Error("Invalid author filter received for git log.");
+        }
+    }
+    const paths = [...new Set(assertRepoPathArray(value.paths, "filters.paths"))];
+    if (paths.length > MAX_LOG_FILTER_PATHS) {
+        throw new Error(`A paths filter can name at most ${MAX_LOG_FILTER_PATHS} paths.`);
+    }
+    return {
+        authors,
+        me: assertBoolean(value.me, "filters.me"),
+        date: readLogDateFilter(value.date),
+        paths,
+    };
 }
 
 /**

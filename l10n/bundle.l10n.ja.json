@@ -362,6 +362,15 @@
     "Failed to publish branch: {message}": "ブランチの公開に失敗しました: {message}",
     "Failed to refresh conflict UI: {message}": "競合UIの更新に失敗しました: {message}",
     "Git log error: {message}": "Gitログエラー: {message}",
+    "Set user.name or user.email in your Git config to show your own commits.": "自分のコミットを表示するには、Git の設定で user.name または user.email を設定してください。",
+    "Filter by Paths": "パスで絞り込む",
+    "Show the commits that changed these files or folders": "これらのファイルまたはフォルダーを変更したコミットを表示",
+    "Only files and folders inside the repository can filter its log.": "リポジトリ内のファイルとフォルダーだけがそのログを絞り込めます。",
+    "Paths with line breaks can't filter the log.": "改行を含むパスではログを絞り込めません。",
+    "Filter the log by files or by folders?": "ログをファイルで絞り込みますか、フォルダーで絞り込みますか?",
+    "Files": "ファイル",
+    "Folders": "フォルダー",
+    "The Paths filter can hold at most {count} files or folders.": "パスフィルターに指定できるファイルまたはフォルダーは最大 {count} 個です。",
     "GitHub authentication failed: {message}": "GitHub認証に失敗しました: {message}",
     "GitHub authentication failed: {message}\n\nMake sure the GitHub Authentication extension is installed and enabled.": "GitHub認証に失敗しました：{message}\n\nGitHub認証拡張機能がインストールされ、有効になっていることを確認してください。",
     "GitHub clone failed": "GitHubクローンに失敗しました",
@@ -1099,5 +1108,7 @@
     "The unfinished action \"{name}\" can no longer be discarded by IntelliGit, only completed. Complete it without creating a commit?": "未完了の操作「{name}」は、IntelliGit ではもう破棄できず、完了することだけができます。コミットを作成せずに完了しますか?",
     "Its changes stay in your files.": "変更はファイルに残ります。",
     "'{current}' is checked out now, not '{seen}' as the menu showed, so nothing was changed.": "メニューに表示されていた '{seen}' ではなく、現在は '{current}' がチェックアウトされているため、何も変更しませんでした。",
-    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。"
+    "Pull started on '{seen}', but '{current}' is checked out now, so nothing was pulled.": "プルは '{seen}' で開始されましたが、現在は '{current}' がチェックアウトされているため、何もプルしませんでした。",
+    "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。"
 }

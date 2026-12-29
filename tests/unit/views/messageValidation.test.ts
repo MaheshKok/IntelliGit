@@ -6,6 +6,7 @@ vi.mock("vscode", () => ({ l10n: { t: (message: string) => message } }));
 import {
     assertBoolean,
     readBranchActionRequest,
+    readCommitLogFilters,
     readTagActionRequest,
     readTagListRequest,
 } from "../../../src/views/messageValidation";
@@ -56,6 +57,65 @@ describe("assertBoolean", () => {
     it("accepts only real booleans", () => {
         expect(assertBoolean(false, "flag")).toBe(false);
         expect(() => assertBoolean(0, "flag")).toThrow("Expected boolean for 'flag', got number");
+    });
+});
+
+describe("readCommitLogFilters", () => {
+    const none = { authors: [], me: false, date: null, paths: [] };
+
+    it("accepts the filters, trimming authors and dropping repeats", () => {
+        expect(
+            readCommitLogFilters({
+                authors: [" Jane ", "Jane", "", "bob@example.test"],
+                me: true,
+                date: { kind: "range", since: 1_000, until: 2_000 },
+                paths: ["src/views", "src/views", "README.md"],
+            }),
+        ).toEqual({
+            authors: ["Jane", "bob@example.test"],
+            me: true,
+            date: { kind: "range", since: 1_000, until: 2_000 },
+            paths: ["src/views", "README.md"],
+        });
+        expect(
+            readCommitLogFilters({ ...none, date: { kind: "preset", preset: "last7Days" } }),
+        ).toEqual({ ...none, date: { kind: "preset", preset: "last7Days" } });
+        expect(readCommitLogFilters({ ...none, date: { kind: "range", until: 5 } })).toEqual({
+            ...none,
+            date: { kind: "range", until: 5 },
+        });
+    });
+
+    it.each([
+        ["no object", null, "Expected an object for 'filters'"],
+        ["authors that are not strings", { ...none, authors: [1] }, "to be strings"],
+        ["a multi-line author", { ...none, authors: ["a\nb"] }, "Invalid author filter"],
+        ["a very long author", { ...none, authors: ["a".repeat(201)] }, "Invalid author filter"],
+        [
+            "too many authors",
+            { ...none, authors: Array.from({ length: 21 }, (_, i) => `a${i}`) },
+            "at most 20 authors",
+        ],
+        ["a non-boolean me", { ...none, me: "yes" }, "Expected boolean for 'filters.me'"],
+        ["an unknown preset", { ...none, date: { kind: "preset", preset: "forever" } }, "preset"],
+        ["an unknown date kind", { ...none, date: { kind: "week" } }, "Invalid date filter"],
+        ["an open range", { ...none, date: { kind: "range" } }, "needs a start or an end"],
+        [
+            "a reversed range",
+            { ...none, date: { kind: "range", since: 2, until: 1 } },
+            "cannot end before it starts",
+        ],
+        ["a fractional instant", { ...none, date: { kind: "range", since: 1.5 } }, "Invalid date"],
+        ["a path outside the repository", { ...none, paths: ["../secret"] }, "escaping repo root"],
+        ["an absolute path", { ...none, paths: ["/etc/passwd"] }, "non-relative"],
+        ["the repository root", { ...none, paths: ["."] }, "repo root"],
+        [
+            "too many paths",
+            { ...none, paths: Array.from({ length: 51 }, (_, i) => `p${i}`) },
+            "at most 50 paths",
+        ],
+    ])("rejects %s", (_name, filters, message) => {
+        expect(() => readCommitLogFilters(filters)).toThrow(message);
     });
 });
 
