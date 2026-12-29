@@ -27,6 +27,18 @@ function rowWindow(scrollTop: number, viewport: number, count: number) {
     };
 }
 
+/**
+ * Moves focus to the list before a new window unmounts the focused row, so the page never gets
+ * it. The row count need not cap the window here: a mounted row is always inside the list.
+ */
+function keepFocusInList(list: HTMLElement, scrollTop: number, viewport: number): void {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement) || focused === list || !list.contains(focused)) return;
+    const index = Number(focused.getAttribute("aria-posinset")) - 1;
+    const shown = rowWindow(scrollTop, viewport, Number.POSITIVE_INFINITY);
+    if (index < shown.start || index >= shown.end) list.focus({ preventScroll: true });
+}
+
 /** Shows a repository path relative to the listed folder ("" is the repository root). */
 function relativeTo(folder: string, filePath: string): string {
     return folder && filePath.startsWith(`${folder}/`)
@@ -63,7 +75,11 @@ export function FolderChanges({
     useLayoutEffect(() => {
         const element = list.current;
         if (!element) return;
-        const measure = () => setViewport(element.clientHeight || FALLBACK_VIEWPORT);
+        const measure = () => {
+            const next = element.clientHeight || FALLBACK_VIEWPORT;
+            keepFocusInList(element, element.scrollTop, next);
+            setViewport(next);
+        };
         measure();
         if (typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver(measure);
@@ -107,14 +123,8 @@ export function FolderChanges({
     /** Follows the scroller, keeping focus in the list when its focused row leaves the window. */
     const scroll = (event: React.UIEvent<HTMLDivElement>) => {
         const element = event.currentTarget;
-        const next = element.scrollTop;
-        const focused = document.activeElement;
-        if (focused instanceof HTMLElement && focused !== element && element.contains(focused)) {
-            const index = Number(focused.getAttribute("aria-posinset")) - 1;
-            const shown = rowWindow(next, viewport, files.length);
-            if (index < shown.start || index >= shown.end) element.focus({ preventScroll: true });
-        }
-        setScrollTop(next);
+        keepFocusInList(element, element.scrollTop, viewport);
+        setScrollTop(element.scrollTop);
     };
 
     /** Selects a neighbouring file, scrolls it into view, then focuses it. */
