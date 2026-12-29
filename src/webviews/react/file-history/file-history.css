@@ -208,3 +208,147 @@
     background: transparent;
     cursor: pointer;
 }
+.file-history-scope {
+    min-width: 0;
+    margin-right: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--vscode-descriptionForeground);
+}
+.file-history-notice {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    color: var(--vscode-foreground);
+    background: var(--vscode-inputValidation-infoBackground, var(--vscode-editorWidget-background));
+    border-top: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-panel-border));
+    border-bottom: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-panel-border));
+}
+.file-history-notice p {
+    margin: 2px 0;
+}
+.file-history-progress {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding: 12px 8px;
+    color: var(--vscode-descriptionForeground);
+    overflow: hidden;
+}
+.file-history-progress-bar {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    overflow: hidden;
+}
+.file-history-progress-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 30%;
+    background: var(--vscode-progressBar-background);
+    animation: file-history-progress 1.4s ease-in-out infinite;
+}
+@keyframes file-history-progress {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(340%);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .file-history-progress-bar::before {
+        width: 100%;
+        animation: none;
+        opacity: 0.6;
+    }
+}
+.file-history-progress button {
+    min-height: 22px;
+    padding: 0 10px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 2px;
+    font: inherit;
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    cursor: pointer;
+}
+.file-history-progress button:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+.file-history-folder {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+}
+.file-history-folder:has(> .file-history-notice) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
+.file-history-files {
+    max-height: 32vh;
+    overflow: auto;
+    border-bottom: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-sideBar-background);
+}
+.file-history-file {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    white-space: nowrap;
+    cursor: default;
+}
+.file-history-file:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+.file-history-file[aria-selected="true"] {
+    background: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground);
+}
+.file-history-file[aria-selected="true"]:focus {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+}
+.file-history-status {
+    flex-shrink: 0;
+    width: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+    color: var(--vscode-gitDecoration-modifiedResourceForeground);
+}
+.file-history-status[data-status="added"] {
+    color: var(--vscode-gitDecoration-addedResourceForeground);
+}
+.file-history-status[data-status="deleted"] {
+    color: var(--vscode-gitDecoration-deletedResourceForeground);
+}
+.file-history-status[data-status="renamed"] {
+    color: var(--vscode-gitDecoration-renamedResourceForeground);
+}
+.file-history-file[aria-selected="true"] .file-history-status {
+    color: inherit;
+}
+.file-history-file-name,
+.file-history-file-previous {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.file-history-file-previous {
+    color: var(--vscode-descriptionForeground);
+}
+.file-history-folder-diff {
+    min-height: 0;
+    overflow: hidden;
+}
+.file-history-folder-diff .diff-viewer {
+    height: 100%;
+}
