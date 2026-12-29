@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.48.0] - 2026-12-27
+## [0.50.0] - 2026-12-27
 
 ### Added
 
@@ -16,6 +16,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
+
+## [0.47.1] - 2026-12-29
+
+### Fixed
+
+- While an Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is unfinished, commands that would move the current branch now wait and tell you how to finish it, so it can still be continued or aborted. This covers Checkout, Checkout and Update, Merge into Current and New Branch from another branch in the branch tree, and Branches > Checkout, Merge, Rebase, Reset HEAD, Pull and Commit in a file's Git menu. Other repositories are not affected.
+
+## [0.47.0] - 2026-12-29
+
+### Added
+
+- Select two commits in the Git log and choose **Compare Versions** to see the files that differ between them, with each file's diff and line counts. A merge commit's details have a **Changes to** picker for each parent.
+
+### Changed
+
+- A merge commit lists its changes against its first parent; **Changes to** switches to another parent, and its file diffs open against that parent without asking.
+
+### Fixed
+
+- Selecting several commits that follow each other on one line of history now shows their changes together in Changed Files. Before, only the commit clicked last was shown (#525).
+- A renamed file's diff in a commit now shows its old content on the left.
+- Compare with Current's Files tab no longer loses its line counts when a submodule was renamed.
+
+## [0.46.0] - 2026-12-29
+
+### Added
+
+- **Compare with Current** has **Log** and **Files** tabs. Files lists the files the compared branch changed since it diverged from the current branch, with renames, as a tree or flat list with line counts, and opens the merge-base version against the branch tip. It reads nothing until it is opened.
 
 ## [0.45.1] - 2026-12-28
 

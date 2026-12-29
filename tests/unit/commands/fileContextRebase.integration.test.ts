@@ -9,6 +9,10 @@ import { GitExecutor } from "../../../src/git/executor";
 import { GitOps } from "../../../src/git/operations";
 import { removeScratchDirectories } from "../../helpers/scratchDirectories";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const mocks = vi.hoisted(() => {
     class Uri {
         readonly scheme = "file";
@@ -100,6 +104,7 @@ describe("native Rebase with real Git", () => {
         await rebaseFileFromContext(
             new mocks.Uri(path.join(b, "selected.txt")),
             new GitOps(executor),
+            idleLists,
             callbacks,
         );
         expect(await git(b, ["rev-parse", "HEAD"]), "B history is rewritten").not.toBe(bBefore);
@@ -119,6 +124,7 @@ describe("native Rebase with real Git", () => {
         await rebaseFileFromContext(
             new mocks.Uri(path.join(b, "selected.txt")),
             new GitOps(new GitExecutor(b)),
+            idleLists,
             callbacks,
         );
         expect(await git(b, ["rev-parse", "HEAD"])).toBe(before);
@@ -137,6 +143,7 @@ describe("native Rebase with real Git", () => {
         await rebaseFileFromContext(
             new mocks.Uri(path.join(b, "selected.txt")),
             new GitOps(executor),
+            idleLists,
             callbacks,
         );
         expect(callbacks.openConflictSession).toHaveBeenCalledWith(

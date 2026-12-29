@@ -26,7 +26,7 @@ const RIGHT_MARKER = 0x3e; // ">"
 const BOUNDARY_MARKER = 0x2d; // "-"
 
 /** Whether a value is a full SHA-1 or SHA-256 object ID in Git's lowercase spelling. */
-function isFullObjectId(value: string): boolean {
+export function isFullObjectId(value: string): boolean {
     return FULL_OID.test(value);
 }
 

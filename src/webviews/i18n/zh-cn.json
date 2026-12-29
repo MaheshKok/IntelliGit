@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "创建补丁…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "检出修订版",
+    "commit.menu.compareVersions": "比较版本",
     "commit.menu.resetCurrentToHere": "重置当前分支到此处…",
     "commit.menu.revertCommit": "还原提交",
     "commit.menu.pushAllUpToHere": "全部推送至此处…",
@@ -154,6 +155,17 @@
     "commit.compare.unavailable": "无法计数",
     "commit.compare.swap": "交换分支",
     "commit.compare.close": "关闭比较",
+    "commit.compare.view": "比较视图",
+    "commit.compare.view.log": "日志",
+    "commit.compare.view.files": "文件",
+    "commit.compare.files.loading": "正在列出已更改的文件…",
+    "commit.compare.files.none": "没有已更改的文件",
+    "commit.compare.files.base": "自合并基础 {base} 起",
+    "commit.compare.files.description": "{listed} 自在 {base} 与 {other} 分叉以来更改的文件",
+    "commit.compare.files.truncated": "更改的文件多于显示的数量。按路径列出前 {limit} 个。",
+    "commit.compare.files.unrelated": "{selected} 与 {current} 没有共同的提交，因此没有可用来列出更改的合并基础。",
+    "commit.compare.files.noBase": "没有合并基础",
+    "commit.compare.files.failed": "无法列出已更改的文件",
     "commit.filter.group": "日志筛选",
     "commit.filter.select": "选择…",
     "commit.filter.user": "用户",
@@ -243,6 +255,19 @@
     "commitInfo.emailOnDate": "{email} 于 {date}",
     "commitInfo.filesChanged": {
         "other": "{count} 个文件已更改"
+    },
+    "commitInfo.scope.changesTo": "相对于",
+    "commitInfo.scope.parent": "父提交 {number} ({hash})",
+    "commitInfo.scope.versions": "{older} 与 {newer} 之间的更改",
+    "commitInfo.scope.combined": {
+        "other": "{count} 个提交的合并更改 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "仅列出前 {count} 个文件。"
+    },
+    "commitInfo.scope.versionsTitle": "比较版本",
+    "commitInfo.scope.combinedTitle": {
+        "other": "已选择 {count} 个提交"
     },
     "commitPanel.noChanges": "无变化",
     "commitPanel.changes": "更改",

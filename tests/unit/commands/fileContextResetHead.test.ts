@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../src/commands/operationFence", async (original) => ({
+    ...(await original<typeof import("../../../src/commands/operationFence")>()),
+    rejectWhenChangelistOperationUnfinished: async () => false,
+}));
 import type { GitOps } from "../../../src/git/operations";
 import { GitExecutor } from "../../../src/git/executor";
 
@@ -64,6 +69,10 @@ vi.mock("../../../src/utils/notifications", () => ({ showTimedInformationMessage
 
 import { resetHeadFileFromContext } from "../../../src/commands/fileContextCommands";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const scoped = {
     getActiveOperation: mocks.operation,
     getBranches: mocks.branches,
@@ -117,7 +126,7 @@ describe("native Reset HEAD repository contract", () => {
         }
     });
     it("defaults visibly to HEAD and resets the clicked B to its captured commit", async () => {
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(mocks.input).toHaveBeenCalledWith(expect.objectContaining({ value: "HEAD" }));
         expect(deriveFor).toHaveBeenCalledExactlyOnceWith("/repo-b");
         expect(mocks.deriveExecutor).toHaveBeenCalledExactlyOnceWith("/repo-b");
@@ -134,7 +143,7 @@ describe("native Reset HEAD repository contract", () => {
         "resolves entered revision %s once through option-safe argv",
         async (revision) => {
             mocks.input.mockResolvedValue(`  ${revision}  `);
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             expect(gitArgs()).toContainEqual([
                 "rev-parse",
                 "--verify",
@@ -149,7 +158,7 @@ describe("native Reset HEAD repository contract", () => {
         mocks.run.mockImplementation(async (args) =>
             args.includes("--verify") ? `${OID64}\n` : "main\n",
         );
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(gitArgs()).toContainEqual(["reset", "--soft", OID64]);
         expect(refresh).toHaveBeenCalledExactlyOnceWith("/repo-b");
     });
@@ -160,7 +169,7 @@ describe("native Reset HEAD repository contract", () => {
             mocks.picker.mockImplementation(async (items) =>
                 items.find((item) => item.mode === mode),
             );
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             expect(
                 mocks.picker.mock.calls[0][0].map((item: { mode: string }) => item.mode),
             ).toEqual(["soft", "mixed", "hard", "merge", "keep"]);
@@ -178,7 +187,7 @@ describe("native Reset HEAD repository contract", () => {
         mocks.run.mockImplementation(async (args) =>
             args.includes("--verify") ? `${OID}\n` : "HEAD\n",
         );
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(mocks.warning).toHaveBeenCalledWith(
             `Soft reset HEAD to ${OID.slice(0, 8)}?`,
             expect.objectContaining({ modal: true }),
@@ -190,7 +199,7 @@ describe("native Reset HEAD repository contract", () => {
         "cancelled or blank input %s never resets or refreshes",
         async (input) => {
             mocks.input.mockResolvedValue(input);
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             expect(gitArgs().some((args) => args[0] === "reset")).toBe(false);
             expect(refresh).not.toHaveBeenCalled();
         },
@@ -204,7 +213,7 @@ describe("native Reset HEAD repository contract", () => {
                 if (args.includes("--verify")) throw new Error("unknown revision");
                 return "main\n";
             });
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             expect(gitArgs()).toContainEqual([
                 "rev-parse",
                 "--verify",
@@ -231,7 +240,7 @@ describe("native Reset HEAD repository contract", () => {
         mocks.run.mockImplementation(async (args) =>
             args.includes("--verify") ? `${output}\n` : "main\n",
         );
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(mocks.error, "invalid resolver output reports an error").toHaveBeenCalledWith(
             expect.stringContaining("Invalid reset target"),
         );
@@ -246,7 +255,7 @@ describe("native Reset HEAD repository contract", () => {
             if (stage === "input") mocks.input.mockResolvedValue(undefined);
             if (stage === "mode") mocks.picker.mockResolvedValue(undefined);
             if (stage === "confirmation") mocks.warning.mockResolvedValue(undefined);
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             expect(
                 gitArgs().some((args) => args[0] === "reset"),
                 "declined confirmation never resets",
@@ -260,7 +269,7 @@ describe("native Reset HEAD repository contract", () => {
         async (stage) => {
             if (stage === "first") mocks.operation.mockResolvedValueOnce("merge");
             else mocks.operation.mockResolvedValueOnce("none").mockResolvedValueOnce("merge");
-            await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+            await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
             if (stage === "first")
                 expect(mocks.input, "first fence prevents target prompt").not.toHaveBeenCalled();
             expect(
@@ -276,7 +285,7 @@ describe("native Reset HEAD repository contract", () => {
         mocks.warning.mockImplementationOnce(
             () => new Promise<string>((resolve) => (accept = resolve)),
         );
-        const pending = resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        const pending = resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledOnce());
         mocks.operation.mockResolvedValue("merge");
         accept("Reset");
@@ -302,7 +311,7 @@ describe("native Reset HEAD repository contract", () => {
             mocks.run.mockResolvedValue(`${OTHER}\n`);
             return items[0];
         });
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(deriveFor, "clicked repository B remains the owner").toHaveBeenCalledExactlyOnceWith(
             "/repo-b",
         );
@@ -322,7 +331,7 @@ describe("native Reset HEAD repository contract", () => {
             if (args[0] === "reset") throw new Error("conflict");
             return args.includes("--verify") ? `${OID}\n` : "main\n";
         });
-        await resetHeadFileFromContext(selected(), gitOps, executor, refresh);
+        await resetHeadFileFromContext(selected(), gitOps, executor, idleLists, refresh);
         expect(mocks.error).toHaveBeenCalledWith("Reset failed: conflict");
         expect(refresh).toHaveBeenCalledExactlyOnceWith("/repo-b");
     });

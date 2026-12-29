@@ -669,6 +669,12 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "compareWithCurrent", mutating: false },
     { kind: "webview", id: "swapCompare", mutating: false },
     { kind: "webview", id: "closeCompare", mutating: false },
+    // The comparison's Log/Files switch, its read-only file list, line counts and per-file diff.
+    // Runtime scenario: tests/e2e/branchCompareFiles.spec.ts.
+    { kind: "webview", id: "showCompareView", mutating: false },
+    { kind: "webview", id: "requestCompareFiles", mutating: false },
+    { kind: "webview", id: "requestCompareFileStats", mutating: false },
+    { kind: "webview", id: "openCompareFile", mutating: false },
     // Read-only history view. Runtime scenario: tests/e2e/gitLogFilters.spec.ts.
     { kind: "webview", id: "setLogFilters", mutating: false },
     { kind: "webview", id: "requestLogAuthors", mutating: false },
@@ -678,6 +684,10 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "worktreeAction", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "commitAction", mutating: true, coveredBy: "interactive-rebase" },
     { kind: "webview", id: "openCommitFileDiff", mutating: false },
+    // Read-only history views. Runtime scenario: tests/e2e/compareVersions.spec.ts.
+    { kind: "webview", id: "compareVersions", mutating: false },
+    { kind: "webview", id: "selectCommitParent", mutating: false },
+    { kind: "webview", id: "requestCommitFileStats", mutating: false },
     { kind: "webview", id: "requestVisibleCommitChecks", mutating: false },
     { kind: "webview", id: "openCommitCheckUrl", mutating: false },
     { kind: "webview", id: "requestCommitCiDetail", mutating: false },

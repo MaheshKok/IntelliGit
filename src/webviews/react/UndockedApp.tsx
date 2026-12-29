@@ -659,6 +659,7 @@ function App(): React.ReactElement {
                 onRightCommitPanelDividerKeyDown={onRightCommitPanelDividerKeyDown}
                 handleSelectRepository={actions.handleSelectRepository}
                 handleSelectCommit={actions.handleSelectCommit}
+                handleCompareVersions={actions.handleCompareVersions}
                 handleFilterText={actions.handleFilterText}
                 handleLoadMore={actions.handleLoadMore}
                 handleSelectBranch={actions.handleSelectBranch}
@@ -671,6 +672,7 @@ function App(): React.ReactElement {
                 handleCompareWithCurrent={actions.handleCompareWithCurrent}
                 handleSwapCompare={actions.handleSwapCompare}
                 handleCloseCompare={actions.handleCloseCompare}
+                handleCompareRequest={actions.handleCompareRequest}
                 handleDeleteBranches={actions.handleDeleteBranches}
                 handleWorktreeAction={actions.handleWorktreeAction}
                 handleCommitAction={actions.handleCommitAction}

@@ -13,8 +13,17 @@ const messages = vi.hoisted(() => [] as string[]);
 /** Every confirmation asked; each is answered with its first button. */
 const questions = vi.hoisted(() => [] as string[]);
 const input = vi.hoisted(() => ({ text: "" }));
-/** What happens, once, while the next confirmation is open. */
-const during = vi.hoisted(() => ({ confirm: undefined as (() => void) | undefined }));
+/** The labels the next pickers answer with, in turn; once used up, each answers with its first item. */
+const pick = vi.hoisted(() => ({ labels: [] as string[] }));
+/**
+ * What happens, once, while the next confirmation is open, or while the error message offering
+ * `answer` is, which is then answered with it.
+ */
+const during = vi.hoisted(() => ({
+    confirm: undefined as (() => void) | undefined,
+    answer: undefined as string | undefined,
+    error: undefined as (() => void) | undefined,
+}));
 
 vi.mock("vscode", () => ({
     Uri: class Uri {
@@ -41,17 +50,33 @@ vi.mock("vscode", () => ({
             happen?.();
             return buttons[0];
         },
-        showErrorMessage: async (message: string) => void messages.push(message),
+        showErrorMessage: async (message: string, ...buttons: string[]) => {
+            messages.push(message);
+            if (!during.answer || !buttons.includes(during.answer)) return undefined;
+            const happen = during.error;
+            during.error = undefined;
+            happen?.();
+            return during.answer;
+        },
         showInformationMessage: async (message: string) => void messages.push(message),
         showInputBox: async () => input.text,
-        showQuickPick: async (items: readonly unknown[]) => items[0],
+        showQuickPick: async (items: readonly { label?: string }[]) => {
+            const label = pick.labels.shift();
+            return label === undefined ? items[0] : items.find((item) => item.label === label);
+        },
         createTerminal: () => ({
             show: () => void messages.push("terminal"),
             sendText: () => undefined,
         }),
     },
+    // The file menu's Checkout lists worktrees through a service that announces changes.
+    EventEmitter: class EventEmitter {
+        event = () => ({ dispose: () => undefined });
+        fire(): void {}
+        dispose(): void {}
+    },
     commands: { executeCommand: async () => undefined },
-    workspace: { getConfiguration: () => ({ get: () => undefined }) },
+    workspace: { getConfiguration: () => ({ get: () => undefined }), textDocuments: [] },
 }));
 vi.mock("../../../src/utils/notifications", async (original) => ({
     ...(await original<typeof import("../../../src/utils/notifications")>()),
@@ -69,7 +94,15 @@ import { ChangelistStore } from "../../../src/changes/changelistStore";
 import * as vscode from "vscode";
 import { createBranchCommands, type BranchCommandDeps } from "../../../src/commands/branchCommands";
 import { handleCommitContextAction } from "../../../src/commands/commitCommands";
-import { newBranchFileFromContext } from "../../../src/commands/fileContextCommands";
+import {
+    branchesFileFromContext,
+    commitFileFromContext,
+    mergeFileFromContext,
+    newBranchFileFromContext,
+    pullFileRepositoryFromContext,
+    rebaseFileFromContext,
+    resetHeadFileFromContext,
+} from "../../../src/commands/fileContextCommands";
 import { GitExecutor } from "../../../src/git/executor";
 import { createPendingRebaseDialogRequests } from "../../../src/git/interactiveRebase/pendingRequests";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
@@ -77,6 +110,10 @@ import { GitOps } from "../../../src/git/operations";
 import { RepositoryLock } from "../../../src/git/repositoryLock";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import type { Branch } from "../../../src/types";
+import {
+    commitSelectedFromPanel,
+    runGitOperationFromPanel,
+} from "../../../src/views/commitPanelActions";
 import { controlTargetHistoryWithConfirmation } from "../../../src/views/targetHistoryControl";
 import type { CommitAction } from "../../../src/webviews/protocol/commitGraphTypes";
 import { ABSENT_GIT_CONFIG_GLOBAL } from "../../helpers/gitConfigIsolation";
@@ -132,6 +169,8 @@ async function commitAction(action: CommitAction, revision: string): Promise<str
     return messages.join("\n");
 }
 
+const refreshed = vi.fn(async () => undefined);
+
 async function branchCommand(
     id: string,
     branch: (branches: Branch[]) => Branch | undefined,
@@ -146,7 +185,7 @@ async function branchCommand(
         createWorktree: async () => undefined,
         openConflictSession: async () => undefined,
         refreshConflictUi: async () => undefined,
-        refreshRepository: async () => undefined,
+        refreshRepository: refreshed,
         showDiffWithWorkingTree: async () => undefined,
         changelists: store,
     } as BranchCommandDeps).find((candidate) => candidate.id === id);
@@ -160,13 +199,38 @@ async function branchCommand(
 const named = (name: string) => (branches: Branch[]) =>
     branches.find((branch) => branch.name === name);
 
+const fileUri = (file = "one.txt") => vscode.Uri.file(path.join(repo, file));
+const told = (): string => messages.join("\n");
+const fileCallbacks = {
+    refresh: async () => undefined,
+    refreshConflicts: async () => undefined,
+    openConflictSession: async () => undefined,
+};
+
+/** Branches > Checkout from the file menu of one.txt, answering the picker with `name`. */
+async function fileCheckout(name: string): Promise<string> {
+    pick.labels = [name];
+    const executor = new GitExecutor(repo, gate);
+    await branchesFileFromContext(fileUri(), new GitOps(executor), executor, store, async () => {});
+    return told();
+}
+
+/** The two plain Checkouts of `side`, which only checked Git's own operations before #642. */
+const CHECKOUTS = [
+    ["Checkout from the branch tree", () => branchCommand("intelligit.checkout", named("side"))],
+    ["Branches > Checkout from the file menu", () => fileCheckout("side")],
+] as [string, () => Promise<string>][];
+
 beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", ABSENT_GIT_CONFIG_GLOBAL);
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
     questions.length = 0;
     input.text = "";
+    pick.labels = [];
     during.confirm = undefined;
+    during.answer = undefined;
+    during.error = undefined;
     postRebaseDialog = vi.fn(async () => true);
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-599-")));
     scratch.push(folder);
@@ -371,6 +435,21 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         await expectFinishable();
     });
 
+    it("New Branch from a server row that is an annotated tag at the current commit still creates a branch (#642)", async () => {
+        const head = git("rev-parse", "HEAD");
+        git("tag", "-a", "v1", "-m", "v1", "HEAD");
+        git("update-ref", "refs/remotes/origin/v1", "refs/tags/v1");
+        git("tag", "-d", "v1");
+        expect(git("rev-parse", "origin/v1"), "control: the row names the tag").not.toBe(head);
+        input.text = "made-meanwhile";
+
+        await branchCommand("intelligit.newBranchFrom", named("origin/v1"));
+
+        expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
+        expect(git("rev-parse", "HEAD")).toBe(head);
+        await expectFinishable();
+    });
+
     // The file menu's New Branch goes through rejectWhenOperationInProgress, so this shows that
     // the wait is not in that shared check.
     it("New Branch from the file menu still creates a branch", async () => {
@@ -387,5 +466,254 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
         expect(messages.join()).not.toContain(WAIT);
         await expectFinishable();
+    });
+
+    /**
+     * Runs `command`, which must leave every branch, HEAD, the files and the stash alone and say
+     * why. Whether the operation can still be finished is checked first, so a command that moved
+     * the branch fails where the harm is: Continue no longer finishes the operation.
+     */
+    async function expectWaits(command: () => Promise<string>): Promise<void> {
+        const before = state();
+        const said = await command();
+        const after = state();
+        await expectFinishable();
+        expect(after, "the branch was moved").toBe(before);
+        expect(said).toContain(WAIT);
+    }
+
+    it.each([
+        ...CHECKOUTS,
+        [
+            "Merge from the file menu, with merge.autoStash on",
+            async () => {
+                git("config", "merge.autoStash", "true");
+                pick.labels = ["side"];
+                await mergeFileFromContext(fileUri(), gitOps(), store, fileCallbacks);
+                return told();
+            },
+        ],
+        [
+            "Rebase from the file menu, with rebase.autoStash on",
+            async () => {
+                git("config", "rebase.autoStash", "true");
+                pick.labels = ["side"];
+                await rebaseFileFromContext(fileUri(), gitOps(), store, fileCallbacks);
+                return told();
+            },
+        ],
+        [
+            "Reset HEAD from the file menu",
+            async () => {
+                input.text = "main~2";
+                const executor = new GitExecutor(repo, gate);
+                await resetHeadFileFromContext(
+                    fileUri(),
+                    new GitOps(executor),
+                    executor,
+                    store,
+                    async () => {},
+                );
+                return told();
+            },
+        ],
+        [
+            "Pull from the file menu",
+            async () => {
+                await pullFileRepositoryFromContext(fileUri(), gitOps(), store, (scoped) =>
+                    runGitOperationFromPanel(
+                        {
+                            gitOps: scoped,
+                            refreshData: async () => undefined,
+                            openConflictSession: async () => undefined,
+                            fireWorkingTreeChanged: () => undefined,
+                        },
+                        "pull",
+                    ),
+                );
+                return told();
+            },
+        ],
+        [
+            "Commit from the file menu",
+            async () => {
+                input.text = "five";
+                await commitFileFromContext(
+                    fileUri("five.txt"),
+                    gitOps(),
+                    store,
+                    (scoped, _root, file, message) =>
+                        commitSelectedFromPanel(
+                            {
+                                gitOps: scoped,
+                                refreshData: async () => undefined,
+                                fireWorkingTreeChanged: () => undefined,
+                                postCommitted: () => undefined,
+                                maybeOfferPublishBranch: () => Promise.resolve(),
+                            },
+                            { message, paths: [file], amend: false, push: false },
+                        ),
+                );
+                return told();
+            },
+        ],
+        [
+            "Merge into Current, with merge.autoStash on",
+            () => {
+                git("config", "merge.autoStash", "true");
+                return branchCommand("intelligit.mergeIntoCurrent", named("side"));
+            },
+        ],
+        [
+            "Checkout and Update of another branch",
+            () => {
+                git("branch", "-q", "--set-upstream-to=origin/side", "side");
+                return branchCommand("intelligit.checkoutAndUpdate", named("side"));
+            },
+        ],
+        [
+            "Checkout and Update of a server branch with no local branch",
+            () => {
+                git("push", "-q", "origin", "side:refs/heads/extra");
+                return branchCommand("intelligit.checkoutAndUpdate", named("origin/extra"));
+            },
+        ],
+        [
+            "Checkout and Update of the current branch",
+            () => branchCommand("intelligit.checkoutAndUpdate", named("main")),
+        ],
+        [
+            "New Branch from another branch",
+            () => {
+                input.text = "made-meanwhile";
+                return branchCommand("intelligit.newBranchFrom", named("side"));
+            },
+        ],
+    ] as [string, () => Promise<string>][])("%s waits (#642)", async (_, command) => {
+        await expectWaits(command);
+    });
+
+    /** Moves the unfinished operation aside; it begins again when the returned function runs. */
+    async function holdOperation(): Promise<() => void> {
+        const folder = path.join(repo, ".git/intelligit");
+        const aside = path.join(repo, ".git/aside");
+        renameSync(folder, aside);
+        store = new ChangelistStore();
+        await store.connect(repo, path.join(repo, ".git"));
+        expect(
+            store.get(repo).pendingTargetOperation,
+            "control: it is there already",
+        ).toBeUndefined();
+        let begun = false;
+        return () => {
+            if (begun) return;
+            begun = true;
+            renameSync(folder, path.join(repo, ".git/empty"));
+            renameSync(aside, folder);
+        };
+    }
+
+    it("Checkout Only after a failed fetch waits for an operation that began while it was offered (#642)", async () => {
+        git("branch", "-q", "--set-upstream-to=origin/side", "side");
+        git("remote", "set-url", "origin", path.join(path.dirname(repo), "missing.git"));
+        during.answer = "Checkout Only";
+        during.error = await holdOperation();
+
+        await expectWaits(async () => {
+            await branchCommand("intelligit.checkoutAndUpdate", named("side"));
+            expect(during.error, "control: Checkout Only was not offered").toBeUndefined();
+            await vi.waitFor(() => expect(told()).toMatch(/Complete Uncommitted|Checked out side/));
+            return told();
+        });
+    });
+
+    it.each([
+        [
+            "Checkout and Update of another branch",
+            "side",
+            () => git("branch", "-q", "--set-upstream-to=origin/side", "side"),
+        ],
+        [
+            "Checkout and Update of a server branch with no local branch",
+            "origin/extra",
+            () => git("push", "-q", "origin", "side:refs/heads/extra"),
+        ],
+    ] as [string, string, () => void][])(
+        "%s waits for an operation that began during the fetch (#642)",
+        async (_, name, prepare) => {
+            prepare();
+            const begin = await holdOperation();
+            const fetch = GitOps.prototype.fetchRemoteBranch;
+            const fetched = vi
+                .spyOn(GitOps.prototype, "fetchRemoteBranch")
+                .mockImplementation(async function (this: GitOps, ...args) {
+                    begin();
+                    return fetch.apply(this, args);
+                });
+
+            refreshed.mockClear();
+            await expectWaits(async () => {
+                const said = await branchCommand("intelligit.checkoutAndUpdate", named(name));
+                expect(fetched, "control: nothing was fetched").toHaveBeenCalledOnce();
+                expect(
+                    refreshed,
+                    "the views were not refreshed once after the wait",
+                ).toHaveBeenCalledOnce();
+                return said;
+            });
+        },
+    );
+
+    it.each(CHECKOUTS)("%s still checks out in another repository (#642)", async (_, checkout) => {
+        const mine = repo;
+        repo = path.join(path.dirname(mine), "other");
+        execFileSync("git", ["init", "-q", "-b", "main", repo], { stdio: "pipe" });
+        git("config", "user.name", "T");
+        git("config", "user.email", "t@example.com");
+        commit("one");
+        git("checkout", "-q", "-b", "side");
+        commit("six");
+        git("checkout", "-q", "main");
+
+        const told = await checkout();
+
+        expect(git("branch", "--show-current"), told).toBe("side");
+        expect(told).not.toContain(WAIT);
+        repo = mine;
+        expect(store.get(repo).pendingTargetOperation, "control: it was closed").toBeDefined();
+        await expectFinishable();
+    });
+});
+
+describe("with no unfinished operation into a changelist (#642)", () => {
+    it("New Branch from a server branch works in a repository with no commit yet", async () => {
+        const server = path.join(path.dirname(repo), "origin.git");
+        repo = path.join(path.dirname(repo), "fresh");
+        execFileSync("git", ["init", "-q", "-b", "main", repo], { stdio: "pipe" });
+        git("remote", "add", "origin", server);
+        git("fetch", "-q", "origin");
+        expect(
+            () => git("rev-parse", "--verify", "HEAD"),
+            "control: HEAD names a commit",
+        ).toThrow();
+        input.text = "from-server";
+
+        const said = await branchCommand("intelligit.newBranchFrom", named("origin/side"));
+
+        expect(git("branch", "--show-current"), `the branch was not made: ${said}`).toBe(
+            "from-server",
+        );
+        expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "origin/side"));
+    });
+
+    it.each(CHECKOUTS)("%s checks out", async (_, checkout) => {
+        await store.connect(repo, path.join(repo, ".git"));
+        expect(store.get(repo).pendingTargetOperation, "control: one is open").toBeUndefined();
+
+        const told = await checkout();
+
+        expect(git("branch", "--show-current"), told).toBe("side");
+        expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "side"));
+        expect(told).not.toContain(WAIT);
     });
 });

@@ -54,6 +54,10 @@ vi.mock("../../../src/utils/notifications", () => ({
 import { commitFileFromContext } from "../../../src/commands/fileContextCommands";
 import { commitSelectedFromPanel } from "../../../src/views/commitPanelActions";
 
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
+
 const execFileAsync = promisify(execFile);
 const directories: string[] = [];
 
@@ -89,18 +93,29 @@ async function repository(): Promise<string> {
 /** Executes the same selected-file action used by command registration, with observable refresh. */
 async function runCommit(ctx: unknown, gitOps: GitOps): Promise<ReturnType<typeof vi.fn>> {
     const refreshData = vi.fn(async () => undefined);
-    await commitFileFromContext(ctx, gitOps, async (scopedGitOps, _root, filePath, message) => {
-        await commitSelectedFromPanel(
-            {
-                gitOps: scopedGitOps,
-                refreshData,
-                fireWorkingTreeChanged: () => undefined,
-                postCommitted: () => undefined,
-                maybeOfferPublishBranch: async () => undefined,
-            },
-            { message, amend: false, push: false, paths: [filePath], rejectActiveOperation: true },
-        );
-    });
+    await commitFileFromContext(
+        ctx,
+        gitOps,
+        idleLists,
+        async (scopedGitOps, _root, filePath, message) => {
+            await commitSelectedFromPanel(
+                {
+                    gitOps: scopedGitOps,
+                    refreshData,
+                    fireWorkingTreeChanged: () => undefined,
+                    postCommitted: () => undefined,
+                    maybeOfferPublishBranch: async () => undefined,
+                },
+                {
+                    message,
+                    amend: false,
+                    push: false,
+                    paths: [filePath],
+                    rejectActiveOperation: true,
+                },
+            );
+        },
+    );
     return refreshData;
 }
 
@@ -216,6 +231,7 @@ describe("Commit File real repository isolation", () => {
             await commitFileFromContext(
                 new mocks.FileUri(path.join(repo, "selected.txt")),
                 new GitOps(new GitExecutor(repo)),
+                idleLists,
                 runSelected,
             );
 
