@@ -67,6 +67,8 @@ interface FolderComparison {
     base?: string;
     target?: string;
     files: HistoryChangedFile[];
+    /** More files changed than `files` lists. */
+    truncated: boolean;
 }
 
 function isHistorySelection(
@@ -658,14 +660,19 @@ export class FileHistoryPanel {
         }
         if (!comparison || generation !== this.previewGeneration || this.closed) return;
         this.folderComparison = comparison;
-        const { files } = comparison;
+        const { files, truncated } = comparison;
         const file =
             message.file === undefined
                 ? files[0]
                 : files.find((candidate) => candidate.path === message.file);
         if (!file) {
             if (message.file === undefined)
-                await this.post({ type: "historyDiff", requestId: message.requestId, files });
+                await this.post({
+                    type: "historyDiff",
+                    requestId: message.requestId,
+                    files,
+                    truncated,
+                });
             return;
         }
         let reply: HistoryInbound;
@@ -676,6 +683,7 @@ export class FileHistoryPanel {
                 requestId: message.requestId,
                 data,
                 files,
+                truncated,
                 file: file.path,
             };
         } catch (error) {
@@ -684,6 +692,7 @@ export class FileHistoryPanel {
                 requestId: message.requestId,
                 error: getErrorMessage(error),
                 files,
+                truncated,
                 file: file.path,
             };
         }
@@ -721,8 +730,8 @@ export class FileHistoryPanel {
                 }
             }
         }
-        const files = await getFolderChanges(this.executor, { folderPath, base, target, signal });
-        return { selection: key, base, target, files };
+        const changes = await getFolderChanges(this.executor, { folderPath, base, target, signal });
+        return { selection: key, base, target, ...changes };
     }
 
     /** Diffs one listed file of a folder comparison, reading each side under its own name. */

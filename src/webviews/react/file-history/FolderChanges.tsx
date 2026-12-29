@@ -27,6 +27,7 @@ function relativeTo(folder: string, filePath: string): string {
 export function FolderChanges({
     folder,
     files,
+    truncated,
     activeFile,
     host,
     labels,
@@ -34,6 +35,8 @@ export function FolderChanges({
 }: {
     folder: string;
     files: HistoryChangedFile[] | null;
+    /** More files changed than `files` lists. */
+    truncated: boolean;
     activeFile: string | null;
     host: DiffViewerHost;
     labels: Record<string, string>;
@@ -68,6 +71,11 @@ export function FolderChanges({
 
     return (
         <div className="file-history-folder">
+            {truncated ? (
+                <div className="file-history-notice" role="note">
+                    {t("commit.compare.files.truncated", { limit: files.length.toLocaleString() })}
+                </div>
+            ) : null}
             <div
                 className="file-history-files"
                 role="listbox"

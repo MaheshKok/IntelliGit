@@ -286,6 +286,9 @@
     height: 100%;
     min-height: 0;
 }
+.file-history-folder:has(> .file-history-notice) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+}
 .file-history-files {
     max-height: 32vh;
     overflow: auto;

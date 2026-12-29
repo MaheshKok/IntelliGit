@@ -435,18 +435,23 @@ describe("folder history with real Git", () => {
 
         await expect(
             getFolderChanges(git, { folderPath: "app", base: root1, target: moved }),
-        ).resolves.toEqual([
-            { path: "app/new.txt", previousPath: undefined, status: "added" },
-            { path: "app/renamed.txt", previousPath: "app/a.txt", status: "renamed" },
-        ]);
-        await expect(getFolderChanges(git, { folderPath: "app", target: root1 })).resolves.toEqual([
-            { path: "app/a.txt", previousPath: undefined, status: "added" },
-        ]);
+        ).resolves.toEqual({
+            files: [
+                { path: "app/new.txt", previousPath: undefined, status: "added" },
+                { path: "app/renamed.txt", previousPath: "app/a.txt", status: "renamed" },
+            ],
+            truncated: false,
+        });
+        await expect(getFolderChanges(git, { folderPath: "app", target: root1 })).resolves.toEqual({
+            files: [{ path: "app/a.txt", previousPath: undefined, status: "added" }],
+            truncated: false,
+        });
 
         await write("app/new.txt", lines(1, { 1: "local" }));
-        await expect(getFolderChanges(git, { folderPath: "app", base: moved })).resolves.toEqual([
-            { path: "app/new.txt", previousPath: undefined, status: "modified" },
-        ]);
+        await expect(getFolderChanges(git, { folderPath: "app", base: moved })).resolves.toEqual({
+            files: [{ path: "app/new.txt", previousPath: undefined, status: "modified" }],
+            truncated: false,
+        });
     });
 
     /**
@@ -485,21 +490,23 @@ describe("folder history with real Git", () => {
                 base: fileEdited,
                 target: folderAdded,
             }),
-        ).resolves.toEqual([
-            { path: "src/config/a.txt", previousPath: undefined, status: "added" },
-        ]);
+        ).resolves.toEqual({
+            files: [{ path: "src/config/a.txt", previousPath: undefined, status: "added" }],
+            truncated: false,
+        });
         await expect(
             getFolderChanges(git, {
                 folderPath: "src/config",
                 base: fileAdded,
                 target: fileEdited,
             }),
-        ).resolves.toEqual([]);
+        ).resolves.toEqual({ files: [], truncated: false });
         await expect(
             getFolderChanges(git, { folderPath: "src/config", base: fileEdited }),
-        ).resolves.toEqual([
-            { path: "src/config/a.txt", previousPath: undefined, status: "added" },
-        ]);
+        ).resolves.toEqual({
+            files: [{ path: "src/config/a.txt", previousPath: undefined, status: "added" }],
+            truncated: false,
+        });
     });
 
     // As a glob, `[ab]` matches the file `a`; brackets are valid names on every platform.

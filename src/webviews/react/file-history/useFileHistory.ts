@@ -24,6 +24,7 @@ export function useFileHistory() {
     const [loading, setLoading] = useState(true);
     const [progress, setProgress] = useState<HistoryProgress | null>(null);
     const [files, setFiles] = useState<HistoryChangedFile[] | null>(null);
+    const [filesTruncated, setFilesTruncated] = useState(false);
     const [activeFile, setActiveFile] = useState<string | null>(null);
     const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
     const snapshot = useRef<FileHistoryState | null>(null);
@@ -121,6 +122,7 @@ export function useFileHistory() {
                 setData(message.data ? { ...message.data, editablePane: undefined } : null);
                 if (message.files) {
                     setFiles(message.files);
+                    setFilesTruncated(message.truncated === true);
                     setActiveFile(message.file ?? null);
                 }
             }
@@ -159,6 +161,7 @@ export function useFileHistory() {
         loading,
         progress,
         files,
+        filesTruncated,
         activeFile,
         error,
         host,

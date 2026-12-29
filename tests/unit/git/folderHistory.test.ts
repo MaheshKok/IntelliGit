@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
+import { COMPARE_FILE_LIMIT, COMPARE_FILES_MAX_BYTES } from "../../../src/git/compareFiles";
 import { getFolderChanges, getFolderHistory } from "../../../src/git/folderHistory";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
-/** A runBinary double that answers every call with `stdout`. */
-function binary(stdout: string) {
+/** A runBinary double that answers every call with `stdout`, cut off at the output cap or not. */
+function binary(stdout: string, truncated = false) {
     return vi.fn().mockResolvedValue({
         stdout: Buffer.from(stdout),
         stderr: Buffer.alloc(0),
         exitCode: 0,
-        truncated: false,
+        truncated,
     });
 }
 
@@ -48,10 +49,13 @@ describe("folder history Git arguments", () => {
         );
         await expect(
             getFolderChanges({ runBinary }, { folderPath: "src", base: B }),
-        ).resolves.toEqual([
-            { path: "src/new.ts", previousPath: "src/old.ts", status: "renamed" },
-            { path: "src/conflict.ts", status: "modified" },
-        ]);
+        ).resolves.toEqual({
+            files: [
+                { path: "src/new.ts", previousPath: "src/old.ts", status: "renamed" },
+                { path: "src/conflict.ts", status: "modified" },
+            ],
+            truncated: false,
+        });
         const [args] = runBinary.mock.calls[0];
         expect(args).toEqual(
             expect.arrayContaining(["diff", "--no-ext-diff", "--name-status", B, "--", "src/"]),
@@ -63,5 +67,33 @@ describe("folder history Git arguments", () => {
         await getFolderChanges({ runBinary }, { folderPath: "src", target: A });
         const [args] = runBinary.mock.calls[0];
         expect(args).toEqual(expect.arrayContaining(["diff-tree", "--root", A, "--", "src/"]));
+    });
+
+    it("lists at most as many files as a branch comparison and bounds Git's output the same way", async () => {
+        const records = Array.from({ length: COMPARE_FILE_LIMIT + 1 }, (_, index) =>
+            ["A", `src/${String(index).padStart(5, "0")}.ts`].join("\0"),
+        );
+        const runBinary = binary(`${records.join("\0")}\0`);
+        const changes = await getFolderChanges({ runBinary }, { folderPath: "src", target: A });
+        expect(changes.files, "the first files by path").toHaveLength(COMPARE_FILE_LIMIT);
+        expect(changes.files.at(-1)?.path).toBe("src/09999.ts");
+        expect(changes.truncated, "the rest are counted as cut off").toBe(true);
+        expect(runBinary.mock.calls[0][1]).toMatchObject({
+            maxOutputBytes: COMPARE_FILES_MAX_BYTES,
+        });
+    });
+
+    it.each([
+        ["inside a path", ["M", "src/a.ts", "M", "src/b"].join("\0")],
+        ["inside a rename", ["M", "src/a.ts", "R100", "src/old.ts"].join("\0")],
+        ["after a status", ["M", "src/a.ts", "D", ""].join("\0")],
+    ])("drops the last record of output cut off %s", async (_where, stdout) => {
+        const runBinary = binary(stdout, true);
+        await expect(
+            getFolderChanges({ runBinary }, { folderPath: "src", target: A }),
+        ).resolves.toEqual({
+            files: [{ path: "src/a.ts", previousPath: undefined, status: "modified" }],
+            truncated: true,
+        });
     });
 });

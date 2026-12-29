@@ -1,3 +1,4 @@
+import { COMPARE_FILE_LIMIT, COMPARE_FILES_MAX_BYTES } from "./compareFiles";
 import type { GitExecutor } from "./executor";
 import {
     HISTORY_COMMIT_FIELDS,
@@ -74,7 +75,7 @@ export async function getFolderHistory(
 export async function getFolderChanges(
     executor: Pick<GitExecutor, "runBinary">,
     options: { folderPath: string; base?: string; target?: string; signal?: AbortSignal },
-): Promise<HistoryChangedFile[]> {
+): Promise<{ files: HistoryChangedFile[]; truncated: boolean }> {
     const pathspec = folderPathspec(options.folderPath);
     const base = options.base === undefined ? undefined : assertHistoryObjectId(options.base);
     const target = options.target === undefined ? undefined : assertHistoryObjectId(options.target);
@@ -96,24 +97,38 @@ export async function getFolderChanges(
     } else {
         throw new Error("A folder comparison needs at least one revision.");
     }
-    const result = await executor.runBinary(args, { signal: options.signal });
+    // The same bounds as a branch comparison's file list.
+    const result = await executor.runBinary(args, {
+        signal: options.signal,
+        maxOutputBytes: COMPARE_FILES_MAX_BYTES,
+    });
     const fields = result.stdout.toString("utf8").split("\0");
     const files: HistoryChangedFile[] = [];
-    for (let offset = 0; offset < fields.length - 1;) {
-        const token = fields[offset];
-        if (token === "U") {
-            // An unmerged working-tree path differs from the revision without a rename.
-            files.push({ path: fields[offset + 1], status: "modified" });
-            offset += 2;
-            continue;
+    try {
+        for (let offset = 0; offset < fields.length - 1;) {
+            const token = fields[offset];
+            if (token === "U") {
+                // An unmerged working-tree path differs from the revision without a rename.
+                files.push({ path: fields[offset + 1], status: "modified" });
+                offset += 2;
+                continue;
+            }
+            const change = readHistoryChange(fields, offset, token);
+            files.push({
+                path: change.pathAtRevision,
+                previousPath: change.previousPath,
+                status: change.status,
+            });
+            offset = change.nextOffset;
         }
-        const change = readHistoryChange(fields, offset, token);
-        files.push({
-            path: change.pathAtRevision,
-            previousPath: change.previousPath,
-            status: change.status,
-        });
-        offset = change.nextOffset;
+        // The last record of a cut-off read may be cut off itself.
+        if (result.truncated) files.pop();
+    } catch (error) {
+        // A read cut off inside a record ends there; the records before it are whole.
+        if (!result.truncated) throw error;
     }
-    return files;
+    return {
+        files: files.slice(0, COMPARE_FILE_LIMIT),
+        truncated: result.truncated || files.length > COMPARE_FILE_LIMIT,
+    };
 }

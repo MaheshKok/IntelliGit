@@ -177,6 +177,7 @@ export function HistoryPreview({
         <FolderChanges
             folder={state.path}
             files={history.files}
+            truncated={history.filesTruncated}
             activeFile={history.activeFile}
             host={history.host}
             labels={state.labels}

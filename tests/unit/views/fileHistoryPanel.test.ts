@@ -673,10 +673,13 @@ describe("selection history window", () => {
 describe("folder history window", () => {
     it("lists commits, then a commit's files under the folder, and previews only listed files", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
-        mocks.folderChanges.mockResolvedValue([
-            { path: "src/a.ts", status: "modified" },
-            { path: "src/b.ts", previousPath: "src/old.ts", status: "renamed" },
-        ]);
+        mocks.folderChanges.mockResolvedValue({
+            files: [
+                { path: "src/a.ts", status: "modified" },
+                { path: "src/b.ts", previousPath: "src/old.ts", status: "renamed" },
+            ],
+            truncated: true,
+        });
         mocks.load.mockResolvedValue(loaded);
         const panel = await openLoaded(folderOptions);
         expect(mocks.folderHistory).toHaveBeenCalledWith(
@@ -700,6 +703,7 @@ describe("folder history window", () => {
             requestId: 1,
             file: "src/a.ts",
             files: [{ path: "src/a.ts" }, { path: "src/b.ts" }],
+            truncated: true,
             data: { path: "src/a.ts" },
         });
 
@@ -762,10 +766,13 @@ describe("folder history window", () => {
 
     it("keeps a commit comparison across a reload and lists a working-tree one again for a file click", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
-        mocks.folderChanges.mockResolvedValue([
-            { path: "src/a.ts", status: "modified" },
-            { path: "src/b.ts", status: "modified" },
-        ]);
+        mocks.folderChanges.mockResolvedValue({
+            files: [
+                { path: "src/a.ts", status: "modified" },
+                { path: "src/b.ts", status: "modified" },
+            ],
+            truncated: false,
+        });
         mocks.load.mockResolvedValue(loaded);
         const panel = await openLoaded(folderOptions);
         await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 1 });
@@ -799,10 +806,15 @@ describe("folder history window", () => {
 
     it("reports a comparison without files under the folder", async () => {
         mocks.folderHistory.mockResolvedValue({ entries: [folderEntry], hasMore: false });
-        mocks.folderChanges.mockResolvedValue([]);
+        mocks.folderChanges.mockResolvedValue({ files: [], truncated: false });
         const panel = await openLoaded(folderOptions);
         await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 6 });
-        expect(panel.messages.at(-1)).toEqual({ type: "historyDiff", requestId: 6, files: [] });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "historyDiff",
+            requestId: 6,
+            files: [],
+            truncated: false,
+        });
     });
 
     it("stops a comparison's Git read when a newer selection or closing the window replaces it", async () => {

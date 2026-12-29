@@ -540,6 +540,31 @@ describe("selection and folder history in the shared window", () => {
         expect(actions).toEqual(["copy", "affected", "local"]);
     });
 
+    it("says when a folder comparison lists only its first files", () => {
+        message({ type: "historyState", state: folderState });
+        const notice = () => document.querySelector(".file-history-folder [role='note']");
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files: folderFiles,
+            file: "src/a.ts",
+            truncated: true,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        expect(notice()?.textContent, "a cut list says so").toBe(
+            "More files changed than are shown. The first 2 by path are listed.",
+        );
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files: folderFiles,
+            file: "src/a.ts",
+            truncated: false,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        expect(notice(), "a whole list shows no notice").toBeNull();
+    });
+
     it("says when a folder comparison changed no files under the folder", () => {
         message({ type: "historyState", state: folderState });
         message({ type: "historyDiff", requestId: selection().requestId, files: [] });

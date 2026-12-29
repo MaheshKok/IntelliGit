@@ -69,5 +69,7 @@ export type HistoryInbound =
           error?: string;
           /** Folder history: files changed by the comparison, and the one `data` shows. */
           files?: HistoryChangedFile[];
+          /** More files changed than `files` lists; they are the first ones by path. */
+          truncated?: boolean;
           file?: string;
       };
