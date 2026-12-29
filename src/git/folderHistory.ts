@@ -11,11 +11,14 @@ import {
 } from "./fileHistory";
 import type { HistoryChangedFile, HistoryCommit } from "./fileHistoryTypes";
 
-/** The pathspec for a folder; the repository root is written as no pathspec at all. */
+/**
+ * The pathspec for a folder; the repository root is written as no pathspec at all. The trailing
+ * slash matches only a directory, so a file that once had the folder's name stays out.
+ */
 function folderPathspec(folderPath: string): string[] {
     if (!folderPath) return [];
     assertHistoryPath(folderPath);
-    return [folderPath];
+    return [`${folderPath}/`];
 }
 
 /**

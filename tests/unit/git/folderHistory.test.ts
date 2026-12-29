@@ -25,7 +25,7 @@ describe("folder history Git arguments", () => {
         expect(rootArgs.at(-1)).toBe("--");
         expect(rootArgs).toContain("--max-count=101");
         expect(folderArgs[0]).toBe("--literal-pathspecs");
-        expect(folderArgs.slice(-3)).toEqual([A, "--", "src/[x]"]);
+        expect(folderArgs.slice(-3)).toEqual([A, "--", "src/[x]/"]);
         expect(run, "no ref decoration for an empty page").not.toHaveBeenCalled();
     });
 
@@ -54,7 +54,7 @@ describe("folder history Git arguments", () => {
         ]);
         const [args] = runBinary.mock.calls[0];
         expect(args).toEqual(
-            expect.arrayContaining(["diff", "--no-ext-diff", "--name-status", B, "--", "src"]),
+            expect.arrayContaining(["diff", "--no-ext-diff", "--name-status", B, "--", "src/"]),
         );
     });
 
@@ -62,6 +62,6 @@ describe("folder history Git arguments", () => {
         const runBinary = binary(["A", "src/a.ts", ""].join("\0"));
         await getFolderChanges({ runBinary }, { folderPath: "src", target: A });
         const [args] = runBinary.mock.calls[0];
-        expect(args).toEqual(expect.arrayContaining(["diff-tree", "--root", A, "--", "src"]));
+        expect(args).toEqual(expect.arrayContaining(["diff-tree", "--root", A, "--", "src/"]));
     });
 });

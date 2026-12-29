@@ -463,6 +463,45 @@ describe("folder history with real Git", () => {
         expect(page.entries.map((entry) => entry.hash)).toEqual([head]);
     }
 
+    it("leaves out the commits of a file that once stood where the folder is", async () => {
+        await write("src/config", lines(1));
+        const fileAdded = await commit("config is a file");
+        await write("src/config", lines(1, { 1: "edited" }));
+        const fileEdited = await commit("edit the file");
+        await git.run(["rm", "-q", "src/config"]);
+        await write("src/config/a.txt", lines(1));
+        const folderAdded = await commit("config becomes a folder");
+        await write("src/config/a.txt", lines(1, { 1: "edited" }));
+        const head = await commit("edit inside the folder");
+
+        const page = await getFolderHistory(git, "src/config", { ref: head, limit: 10 });
+        expect(page.entries.map((entry) => entry.subject)).toEqual([
+            "edit inside the folder",
+            "config becomes a folder",
+        ]);
+        await expect(
+            getFolderChanges(git, {
+                folderPath: "src/config",
+                base: fileEdited,
+                target: folderAdded,
+            }),
+        ).resolves.toEqual([
+            { path: "src/config/a.txt", previousPath: undefined, status: "added" },
+        ]);
+        await expect(
+            getFolderChanges(git, {
+                folderPath: "src/config",
+                base: fileAdded,
+                target: fileEdited,
+            }),
+        ).resolves.toEqual([]);
+        await expect(
+            getFolderChanges(git, { folderPath: "src/config", base: fileEdited }),
+        ).resolves.toEqual([
+            { path: "src/config/a.txt", previousPath: undefined, status: "added" },
+        ]);
+    });
+
     // As a glob, `[ab]` matches the file `a`; brackets are valid names on every platform.
     it("treats a folder name literally", async () => {
         await readGlobLikeFolder("[ab]", "a");
