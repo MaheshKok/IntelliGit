@@ -342,6 +342,35 @@ describe("line history with real Git", () => {
         ).resolves.toEqual({ status: "utf16" });
     });
 
+    it("reads which side of a range ends the file without a line break", async () => {
+        await write("last.txt", "before");
+        await commit("no line break");
+        await write("last.txt", "before\n");
+        const added = await commit("add the line break");
+        await write("last.txt", "before");
+        const removed = await commit("remove the line break");
+        const page = await getLineHistory(git, {
+            filePath: "last.txt",
+            range: { startLine: 1, endLine: 1 },
+            ref: removed,
+            limit: 10,
+        });
+        expect(parseLineRangePatch(page.patches.get(added) ?? "")).toEqual({
+            before: ["before"],
+            after: ["before"],
+            beforeNoFinalNewline: true,
+            oldRange: { startLine: 1, endLine: 1 },
+            newRange: { startLine: 1, endLine: 1 },
+        });
+        expect(parseLineRangePatch(page.patches.get(removed) ?? "")).toEqual({
+            before: ["before"],
+            after: ["before"],
+            afterNoFinalNewline: true,
+            oldRange: { startLine: 1, endLine: 1 },
+            newRange: { startLine: 1, endLine: 1 },
+        });
+    });
+
     it("reads a range patch of a Latin-1 file in its own encoding", async () => {
         await writeFile(path.join(root, "menu.txt"), Buffer.from("soup\ncaf\xe9\n", "latin1"));
         await commit("create");

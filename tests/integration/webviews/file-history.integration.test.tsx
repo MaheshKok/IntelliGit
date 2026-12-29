@@ -587,6 +587,48 @@ describe("selection and folder history in the shared window", () => {
         expect(notice(), "a whole list shows no notice").toBeNull();
     });
 
+    it("mounts only the visible files of a long comparison and keeps keyboard focus on the chosen one", () => {
+        message({ type: "historyState", state: folderState });
+        const many = Array.from({ length: 10_000 }, (_, index) => ({
+            path: `src/f${String(index).padStart(5, "0")}.ts`,
+            status: "modified",
+        }));
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files: many,
+            file: many[0].path,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        const list = document.querySelector<HTMLElement>(
+            '[role="listbox"][aria-label="Changed files"]',
+        )!;
+        const options = () => list.querySelectorAll<HTMLElement>('[role="option"]');
+        expect(options().length, "only a window of rows is mounted").toBeLessThan(100);
+        expect(options()[0].textContent).toBe("Mf00000.ts");
+        expect(options()[0].getAttribute("aria-setsize")).toBe("10000");
+
+        act(() => list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        expect(selection()).toMatchObject({ file: "src/f09999.ts" });
+        expect(options().length, "still a window after jumping to the end").toBeLessThan(100);
+        const focused = document.activeElement as HTMLElement;
+        expect(focused.getAttribute("role"), "the last file has focus").toBe("option");
+        expect(focused.textContent).toBe("Mf09999.ts");
+        expect(focused.getAttribute("aria-selected")).toBe("true");
+        expect(focused.getAttribute("aria-posinset")).toBe("10000");
+
+        act(() =>
+            focused.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+        );
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf09998.ts");
+        act(() =>
+            (document.activeElement as HTMLElement).dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+            ),
+        );
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf00000.ts");
+    });
+
     it("says when a folder comparison changed no files under the folder", () => {
         message({ type: "historyState", state: folderState });
         message({ type: "historyDiff", requestId: selection().requestId, files: [] });

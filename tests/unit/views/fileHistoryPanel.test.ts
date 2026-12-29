@@ -549,6 +549,40 @@ describe("selection history window", () => {
         expect(mocks.load).not.toHaveBeenCalled();
     });
 
+    it("shows a change that only adds or removes the last line break", async () => {
+        const marker = "\\ No newline at end of file";
+        const older = { ...entry, hash: "e".repeat(40), previousPath: undefined, status: "added" };
+        mocks.lineHistory.mockResolvedValue({
+            entries: [entry, older],
+            hasMore: false,
+            patches: new Map([
+                [entry.hash, `@@ -1 +1 @@\n-before\n${marker}\n+before\n`],
+                [older.hash, `@@ -0,0 +1 @@\n+before\n${marker}\n`],
+            ]),
+            truncated: false,
+        });
+        const panel = await openLoaded(selectionOptions);
+        await panel.receive({ type: "historySelect", hashes: [entry.hash], requestId: 5 });
+        expect(panel.messages.at(-1), "one commit added the line break").toMatchObject({
+            type: "historyDiff",
+            data: {
+                newlineDifference: true,
+                left: { terminalNewline: false },
+                right: { terminalNewline: true },
+            },
+        });
+        await panel.receive({
+            type: "historySelect",
+            hashes: [entry.hash, older.hash],
+            requestId: 6,
+        });
+        expect(panel.messages.at(-1), "two commits, the older one without it").toMatchObject({
+            type: "historyDiff",
+            requestId: 6,
+            data: { newlineDifference: true, left: { terminalNewline: false } },
+        });
+    });
+
     it("drops a page whose reads finished after Cancel", async () => {
         mocks.lineHistory.mockResolvedValue({
             entries: [entry],

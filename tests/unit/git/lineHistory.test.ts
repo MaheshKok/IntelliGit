@@ -132,6 +132,22 @@ describe("line range patches", () => {
         });
     });
 
+    it("keeps which side ends the file without a line break when that is the only change", () => {
+        const marker = "\\ No newline at end of file";
+        const range = {
+            oldRange: { startLine: 1, endLine: 1 },
+            newRange: { startLine: 1, endLine: 1 },
+        };
+        expect(
+            parseLineRangePatch(["@@ -1 +1 @@", "-before", marker, "+before", ""].join("\n")),
+            "a line break added at the end",
+        ).toEqual({ before: ["before"], after: ["before"], beforeNoFinalNewline: true, ...range });
+        expect(
+            parseLineRangePatch(["@@ -1 +1 @@", "-before", "+before", marker, ""].join("\n")),
+            "the last line break removed",
+        ).toEqual({ before: ["before"], after: ["before"], afterNoFinalNewline: true, ...range });
+    });
+
     it("joins the hunks of a range that a commit split", () => {
         const patch = ["@@ -1,1 +1,1 @@", "-a", "+A", "@@ -9,1 +10,1 @@", " z"].join("\n");
         expect(parseLineRangePatch(patch)).toEqual({
@@ -175,6 +191,37 @@ describe("line history Git arguments", () => {
         );
         expect(options.maxOutputBytes).toBeGreaterThan(0);
         expect(page).toMatchObject({ hasMore: true, truncated: false, entries: [{ hash: A }] });
+    });
+
+    it("stops the branch-name lookup when the search is cancelled", async () => {
+        const controller = new AbortController();
+        const runBinary = vi.fn(async (args: string[], options: { signal?: AbortSignal }) => {
+            if (args[0] === "for-each-ref") {
+                // Cancel arrives while Git lists the refs.
+                controller.abort();
+                options.signal?.throwIfAborted();
+            }
+            const stdout =
+                args[0] === "for-each-ref" ? "" : record(A, B, "one", "@@ -1 +1 @@\n-a\n+b\n");
+            return {
+                stdout: Buffer.from(stdout),
+                stderr: Buffer.alloc(0),
+                exitCode: 0,
+                truncated: false,
+            };
+        });
+        const executor = { run: vi.fn().mockResolvedValue(""), runBinary };
+        await expect(
+            getLineHistory(executor, {
+                filePath: "a.txt",
+                range: { startLine: 1, endLine: 1 },
+                ref: C,
+                limit: 5,
+                signal: controller.signal,
+            }),
+            "Cancel during the ref lookup ends the search",
+        ).rejects.toMatchObject({ name: "AbortError" });
+        expect(executor.run).not.toHaveBeenCalled();
     });
 
     it("reports a page the byte budget cut short and validates its inputs", async () => {
