@@ -435,6 +435,21 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         await expectFinishable();
     });
 
+    it("New Branch from a server row that is an annotated tag at the current commit still creates a branch (#642)", async () => {
+        const head = git("rev-parse", "HEAD");
+        git("tag", "-a", "v1", "-m", "v1", "HEAD");
+        git("update-ref", "refs/remotes/origin/v1", "refs/tags/v1");
+        git("tag", "-d", "v1");
+        expect(git("rev-parse", "origin/v1"), "control: the row names the tag").not.toBe(head);
+        input.text = "made-meanwhile";
+
+        await branchCommand("intelligit.newBranchFrom", named("origin/v1"));
+
+        expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
+        expect(git("rev-parse", "HEAD")).toBe(head);
+        await expectFinishable();
+    });
+
     // The file menu's New Branch goes through rejectWhenOperationInProgress, so this shows that
     // the wait is not in that shared check.
     it("New Branch from the file menu still creates a branch", async () => {
