@@ -89,6 +89,15 @@ export const LIST_BODY_STYLE: CSSProperties = {
     minHeight: 0,
 };
 
+/**
+ * The header and rows while the comparison's Files view covers them: hidden from sight, focus and
+ * assistive technology, but laid out, so the Log keeps its scroll position and graph.
+ */
+export const HIDDEN_LIST_BODY_STYLE: CSSProperties = {
+    ...LIST_BODY_STYLE,
+    visibility: "hidden",
+};
+
 export const FILTER_BAR_STYLE: CSSProperties = {
     minHeight: 32,
     padding: "2px 8px",
@@ -482,6 +491,29 @@ export const COMPARE_BANNER_LABEL_STYLE: CSSProperties = {
     padding: "4px 0",
 };
 
+/**
+ * With the Log and Files tabs the banner wraps: in a narrow list the label moves under the tabs
+ * instead of being squeezed into a column of broken words.
+ */
+export const COMPARE_BANNER_TABBED_STYLE: CSSProperties = {
+    ...COMPARE_BANNER_STYLE,
+    flexWrap: "wrap",
+};
+
+export const COMPARE_BANNER_TABBED_LABEL_STYLE: CSSProperties = {
+    ...COMPARE_BANNER_LABEL_STYLE,
+    flex: "1 1 120px",
+};
+
+/** Swap and Close, at the end of the banner's last line. */
+export const COMPARE_BANNER_ACTIONS_STYLE: CSSProperties = {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+    marginLeft: "auto",
+};
+
 export const COMPARE_BANNER_COUNT_STYLE: CSSProperties = {
     color: JETBRAINS_UI.color.muted,
     whiteSpace: "nowrap",
@@ -504,10 +536,39 @@ export const COMPARE_BANNER_BUTTON_STYLE: CSSProperties = {
     cursor: "pointer",
 };
 
+/** The Log and Files tabs in the comparison banner. */
+export const COMPARE_VIEW_TAB_CLASS = "commit-compare-view-tab";
+
 export const COMPARE_BANNER_CSS = `
 .${COMPARE_BANNER_BUTTON_CLASS}:hover { background-color: ${JETBRAINS_UI.color.toolbarHover}; }
 .${COMPARE_BANNER_BUTTON_CLASS}:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
+.${COMPARE_VIEW_TAB_CLASS} { color: ${JETBRAINS_UI.color.muted}; border-bottom: 2px solid transparent; }
+.${COMPARE_VIEW_TAB_CLASS}[aria-selected="true"] { color: ${JETBRAINS_UI.color.foreground}; border-bottom-color: ${JETBRAINS_UI.color.focus}; }
+.${COMPARE_VIEW_TAB_CLASS}:hover { color: ${JETBRAINS_UI.color.foreground}; }
+.${COMPARE_VIEW_TAB_CLASS}:focus-visible { outline: 1px solid ${JETBRAINS_UI.color.focus}; outline-offset: -1px; }
 `;
+
+export const COMPARE_VIEW_TABS_STYLE: CSSProperties = {
+    display: "flex",
+    alignSelf: "stretch",
+    flexShrink: 0,
+    gap: 2,
+};
+
+/**
+ * A tab's layout. Its colours and the underline of the selected tab, as on the commit details'
+ * Files and Checks tabs, come from {@link COMPARE_BANNER_CSS} so hover can restyle them.
+ */
+export const COMPARE_VIEW_TAB_STYLE: CSSProperties = {
+    padding: "0 8px",
+    borderTop: "none",
+    borderLeft: "none",
+    borderRight: "none",
+    background: "transparent",
+    font: "inherit",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+};
 
 /** Creates a header row offset that keeps text columns aligned after the graph lanes. */
 export function headerRowStyle(graphWidth: number): CSSProperties {

@@ -48,6 +48,14 @@ import {
     type RangeLogOptions,
     type SymmetricDifferenceRead,
 } from "./commitRange";
+import {
+    readCompareFiles,
+    readCompareFileStats,
+    readMergeBase,
+    type CompareFileEntry,
+    type CompareFileList,
+    type CompareFileStat,
+} from "./compareFiles";
 import { readDefaultBranch, type DefaultBranch } from "../services/commitChecks/defaultBranch";
 import {
     logQueryOptions,
@@ -998,6 +1006,23 @@ export class GitOps {
     /** Writes a commit-graph file for every reachable commit. */
     writeCommitGraph(): Promise<void> {
         return writeCommitGraph(this.executor);
+    }
+    /** Resolves the merge base of two commits, or `undefined` when they share no history. */
+    getMergeBase(left: string, right: string, signal?: AbortSignal): Promise<string | undefined> {
+        return readMergeBase(this.executor, left, right, signal);
+    }
+    /** Lists the files `tip` changed since `base`, bounded, renames detected. */
+    getCompareFiles(base: string, tip: string, signal?: AbortSignal): Promise<CompareFileList> {
+        return readCompareFiles(this.executor, base, tip, { signal });
+    }
+    /** Reads line counts for a few files `tip` changed since `base`, keyed by path. */
+    getCompareFileStats(
+        base: string,
+        tip: string,
+        entries: readonly CompareFileEntry[],
+        signal?: AbortSignal,
+    ): Promise<Map<string, CompareFileStat>> {
+        return readCompareFileStats(this.executor, base, tip, entries, signal);
     }
     /**
      * Lists commits reachable from local branches but not from any remote-tracking ref.

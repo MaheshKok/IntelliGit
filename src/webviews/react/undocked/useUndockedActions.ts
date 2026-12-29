@@ -7,6 +7,7 @@
 import { useCallback } from "react";
 import type React from "react";
 import type { Branch } from "../../../types";
+import type { CommitCompareFilesRequest } from "../../protocol/commitCompare";
 import type {
     BranchAction,
     BranchActionTarget,
@@ -72,6 +73,7 @@ export interface UndockedActions {
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
+    handleCompareRequest: (request: CommitCompareFilesRequest) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
@@ -190,6 +192,14 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         loadingMore.current = false;
         vscode.postMessage({ type: "closeCompare", repositoryRoot: selectedRepositoryRoot });
     }, [loadingMore, selectedRepositoryRoot]);
+
+    const handleCompareRequest = useCallback(
+        (request: CommitCompareFilesRequest) => {
+            if (!selectedRepositoryRoot) return;
+            vscode.postMessage({ ...request, repositoryRoot: selectedRepositoryRoot });
+        },
+        [selectedRepositoryRoot],
+    );
 
     const handleBranchAction = useCallback(
         (action: BranchAction, branch: BranchActionTarget, seenCurrentBranch: string) => {
@@ -413,6 +423,7 @@ export function useUndockedActions(params: UseUndockedActionsParams): UndockedAc
         handleCompareWithCurrent,
         handleSwapCompare,
         handleCloseCompare,
+        handleCompareRequest,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,

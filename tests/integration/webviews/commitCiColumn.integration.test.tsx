@@ -7,6 +7,7 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Commit, CommitChecksSnapshot, CommitDetail } from "../../../src/types";
+import type { CommitCompareView } from "../../../src/webviews/protocol/commitCompare";
 import { CommitList } from "../../../src/webviews/react/CommitList";
 import { CiColumnHeader } from "../../../src/webviews/react/commit-list/CiColumnCell";
 import { CommitInfoPane } from "../../../src/webviews/react/commit-info/CommitInfoPane";
@@ -412,6 +413,47 @@ describe("Git Log CI column", () => {
                 configurable: true,
             });
         }
+    });
+
+    it("closes an open check popover once the comparison's Files view covers the rows", async () => {
+        const compare = (view: CommitCompareView["view"]): CommitCompareView => ({
+            selected: "feature",
+            selectedIsRemote: false,
+            current: "main",
+            direction: "selected",
+            view,
+            count: { kind: "counted", selected: 1, current: 0 },
+            boundary: [],
+        });
+        const list = (view: CommitCompareView["view"]) => (
+            <CommitList
+                commits={[commit]}
+                selectedHash={null}
+                filterText=""
+                hasMore={false}
+                unpushedHashes={new Set()}
+                selectedBranch={null}
+                onSelectCommit={vi.fn()}
+                onFilterText={vi.fn()}
+                onLoadMore={vi.fn()}
+                onCommitAction={vi.fn()}
+                commitChecks={new Map([[HASH, mixed]])}
+                onRequestCommitChecks={vi.fn()}
+                onOpenCommitCheckUrl={vi.fn()}
+                compare={compare(view)}
+                onSwapCompare={vi.fn()}
+                onCloseCompare={vi.fn()}
+                onCompareRequest={vi.fn()}
+            />
+        );
+        const popover = () => document.querySelector('[data-testid="commit-checks-popover"]');
+        const { container, root } = mount(list("log"));
+        await flush();
+        act(() => badge(container)!.click());
+        expect(popover(), "the popover is open over the Log").not.toBeNull();
+
+        act(() => root.render(list("files")));
+        expect(popover(), "no popover stays over Files").toBeNull();
     });
 
     it("click opens Checks tab", async () => {
