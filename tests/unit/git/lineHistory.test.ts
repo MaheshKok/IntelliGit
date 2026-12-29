@@ -113,7 +113,7 @@ describe("line history parsing", () => {
 });
 
 describe("line range patches", () => {
-    it("counts blank context lines written without a space and skips no-newline markers", () => {
+    it("counts blank context lines written without a space and reads no-newline markers", () => {
         const patch = [
             "@@ -3,3 +3,3 @@",
             " keep",
@@ -127,6 +127,8 @@ describe("line range patches", () => {
         expect(parseLineRangePatch(patch)).toEqual({
             before: ["keep", "", "old"],
             after: ["keep", "", "new"],
+            beforeNoFinalNewline: true,
+            afterNoFinalNewline: true,
             oldRange: { startLine: 3, endLine: 5 },
             newRange: { startLine: 3, endLine: 5 },
         });
@@ -169,9 +171,8 @@ describe("line history Git arguments", () => {
             exitCode: 0,
             truncated: false,
         });
-        const run = vi.fn().mockResolvedValue("");
         const page = await getLineHistory(
-            { run, runBinary },
+            { runBinary },
             { filePath: "-dir/a:b.txt", range: { startLine: 3, endLine: 7 }, ref: C, limit: 1 },
         );
         const [args, options] = runBinary.mock.calls[0];
@@ -233,25 +234,24 @@ describe("line history Git arguments", () => {
             exitCode: 0,
             truncated: true,
         });
-        const run = vi.fn().mockResolvedValue("");
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "a.txt", range: { startLine: 1, endLine: 1 }, ref: C, limit: 5 },
             ),
         ).resolves.toMatchObject({ hasMore: false, truncated: true, entries: [{ hash: A }] });
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "../a.txt", range: { startLine: 1, endLine: 1 }, ref: C, limit: 5 },
             ),
         ).rejects.toThrow();
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "a.txt", range: { startLine: 1, endLine: 1 }, ref: "HEAD", limit: 5 },
             ),
         ).rejects.toThrow();
-        expect(runBinary).toHaveBeenCalledTimes(1);
+        expect(runBinary, "the first page and its ref listing only").toHaveBeenCalledTimes(2);
     });
 });

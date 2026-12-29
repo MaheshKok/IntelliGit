@@ -66,7 +66,7 @@ export async function getFileHistoryParentPath(
  * Invalid inputs and Git failures reject; they are never reported as empty history.
  */
 export async function getFileHistory(
-    executor: Pick<GitExecutor, "run">,
+    executor: Pick<GitExecutor, "run" | "runBinary">,
     filePath: string,
     options: { ref?: string; limit?: number } = {},
 ): Promise<{ entries: FileHistoryEntry[]; hasMore: boolean }> {
@@ -102,20 +102,25 @@ export async function getFileHistory(
 
 /** Attaches branch, remote and tag names to listed commits with one ref listing, only when needed. */
 export async function decorateHistoryRefs(
-    executor: Pick<GitExecutor, "run">,
+    executor: Pick<GitExecutor, "runBinary">,
     entries: readonly HistoryCommit[],
+    signal?: AbortSignal,
 ): Promise<void> {
     if (!entries.length) return;
     // Ref names cannot contain NUL or newline. Peeling keeps annotated release tags
     // attached to the commit rather than the separate tag object.
-    const refs = await executor.run([
-        "for-each-ref",
-        "--sort=refname",
-        "--format=%(objectname)%00%(*objectname)%00%(refname)",
-        "refs/heads/",
-        "refs/remotes/",
-        "refs/tags/",
-    ]);
+    const result = await executor.runBinary(
+        [
+            "for-each-ref",
+            "--sort=refname",
+            "--format=%(objectname)%00%(*objectname)%00%(refname)",
+            "refs/heads/",
+            "refs/remotes/",
+            "refs/tags/",
+        ],
+        { signal },
+    );
+    const refs = result.stdout.toString("utf8");
     const byHash = new Map(entries.map((entry) => [entry.hash, entry]));
     for (const line of refs.split("\n")) {
         const [object, peeled, refName] = line.split("\0");
