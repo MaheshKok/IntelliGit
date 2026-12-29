@@ -47,6 +47,8 @@ export interface BranchSyncDeps {
     openWorktree: (branchName: string, worktreePath: string) => Promise<void>;
     /** Runs an accepted follow-up in the repository's branch-click queue; absent, it runs at once. */
     inClickOrder?: (run: () => Promise<void>) => Promise<void>;
+    /** Says why and returns true while an operation into a changelist is unfinished (#642). */
+    changelistOperationUnfinished: () => Promise<boolean>;
 }
 
 /** A remote branch named by its remote and its branch name on that remote. */
@@ -195,6 +197,7 @@ function offerCheckoutOnly(deps: BranchSyncDeps, selected: Branch, error: unknow
                         detach(vscode.window.showErrorMessage(message)),
                     );
                     if (refused) return;
+                    if (await deps.changelistOperationUnfinished()) return;
                     // The branch as Git lists it now: a worktree may have been made for it since.
                     const branches = deps.getCurrentBranches();
                     const branch = branches.find(
@@ -436,6 +439,7 @@ export async function runCheckoutAndUpdate(
     );
     switch (plan.kind) {
         case "update-current":
+            if (await deps.changelistOperationUnfinished()) return;
             // Pull refuses if another branch was checked out since the branch list was read.
             await pullFromPanel(pullDeps(deps), {
                 source: { kind: "upstream", branch: plan.branch },
@@ -448,9 +452,11 @@ export async function runCheckoutAndUpdate(
             showTimedWarningMessage(plan.message);
             return;
         case "create":
+            if (await deps.changelistOperationUnfinished()) return;
             await createAndCheckout(deps, plan);
             return;
         case "update":
+            if (await deps.changelistOperationUnfinished()) return;
             await updateAndCheckout(deps, selected, plan);
             return;
     }

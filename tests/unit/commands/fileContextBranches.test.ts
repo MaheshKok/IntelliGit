@@ -92,7 +92,12 @@ const actualGitHelpers = await vi.importActual<typeof import("../../../src/servi
 const scoped = {
     getBranches: mocks.branches,
     getActiveOperation: mocks.operation,
+    getGitDirectories: async () => ({ root: "/repo-b", gitDir: "/repo-b/.git" }),
 } as unknown as GitOps;
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git. */
+const changelists = { connect: async () => undefined, get: () => ({}) } as unknown as Parameters<
+    typeof branchesFileFromContext
+>[3];
 const deriveFor = vi.fn(() => scoped);
 const gitOps = { deriveFor } as unknown as GitOps;
 const executor = new GitExecutor("/repo-a");
@@ -136,6 +141,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri(fixturePath("/repo-b/selected.txt")),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.info).toHaveBeenCalledExactlyOnceWith(
@@ -167,6 +173,7 @@ describe("native Branches repository contract", () => {
                 new mocks.Uri(fixturePath("/repo-b/selected.txt")),
                 gitOps,
                 executor,
+                changelists,
                 refresh,
             );
             expect(mocks.executor.run).toHaveBeenCalledExactlyOnceWith([
@@ -194,6 +201,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri(fixturePath("/repo-b/selected.txt")),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.branches, "control: the branches were read again").toHaveBeenCalledTimes(2);
@@ -212,6 +220,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri(fixturePath("/repo-b/selected.txt")),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.checkout).not.toHaveBeenCalled();
@@ -226,6 +235,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(
@@ -258,6 +268,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.error).toHaveBeenCalledWith("Checkout failed: branch inventory unavailable");
@@ -273,6 +284,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.error, "Git checkout refusal must stay visible").toHaveBeenCalledWith(
@@ -289,6 +301,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         await vi.waitFor(() => expect(mocks.picker).toHaveBeenCalledOnce());
@@ -321,6 +334,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.checkout).not.toHaveBeenCalled();
@@ -330,7 +344,7 @@ describe("native Branches repository contract", () => {
     it.each([new mocks.Uri("/repo-b/selected.txt", "git"), { fsPath: "/repo-b/selected.txt" }])(
         "rejects malformed explicit context without falling back to active A: %j",
         async (ctx) => {
-            await branchesFileFromContext(ctx, gitOps, executor, refresh);
+            await branchesFileFromContext(ctx, gitOps, executor, changelists, refresh);
             expect(mocks.error).toHaveBeenCalledWith("Branches is only available for local files.");
             expect(deriveFor).not.toHaveBeenCalled();
             expect(mocks.picker).not.toHaveBeenCalled();
@@ -344,6 +358,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         await vi.waitFor(() => expect(mocks.picker).toHaveBeenCalledOnce());
@@ -367,6 +382,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         await vi.waitFor(() => expect(mocks.picker).toHaveBeenCalledTimes(2));
@@ -390,6 +406,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.picker.mock.calls[0]![0][0]).toMatchObject({
@@ -421,6 +438,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.checkout.mock.calls[0]![0]).toMatchObject({
@@ -442,6 +460,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.error).toHaveBeenCalledWith(
@@ -456,6 +475,7 @@ describe("native Branches repository contract", () => {
             new mocks.Uri("/repo-b/selected.txt"),
             gitOps,
             executor,
+            changelists,
             refresh,
         );
         expect(mocks.error).toHaveBeenCalledWith(

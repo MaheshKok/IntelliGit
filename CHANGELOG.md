@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-29
+
+### Fixed
+
+- While an Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is unfinished, commands that would move the current branch now wait and tell you how to finish it, so it can still be continued or aborted. This covers Checkout, Checkout and Update, Merge into Current and New Branch from another branch in the branch tree, and Branches > Checkout, Merge, Rebase, Reset HEAD, Pull and Commit in a file's Git menu. Other repositories are not affected.
+
 ## [0.46.0] - 2026-12-29
 
 ### Added

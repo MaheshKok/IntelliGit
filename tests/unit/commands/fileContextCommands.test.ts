@@ -1,5 +1,10 @@
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../../src/commands/operationFence", async (original) => ({
+    ...(await original<typeof import("../../../src/commands/operationFence")>()),
+    rejectWhenChangelistOperationUnfinished: async () => false,
+}));
 import type { GitOps } from "../../../src/git/operations";
 
 const mocks = vi.hoisted(() => {
@@ -124,6 +129,10 @@ import {
     showCurrentRevision,
     showFileDiff,
 } from "../../../src/commands/fileContextCommands";
+
+/** No operation into a changelist is unfinished; the wait itself is covered against real Git
+ * in tests/integration/git/branchMovesWait.integration.test.ts. */
+const idleLists = { connect: async () => undefined, get: () => ({}) } as never;
 
 const makeGitOps = (): GitOps =>
     ({
@@ -255,6 +264,7 @@ describe("commitFileFromContext", () => {
         await commitFileFromContext(
             mocks.FakeUri.file("/repo-b/nested/file.ts"),
             gitOps,
+            idleLists,
             runCommit,
         );
 
@@ -287,7 +297,7 @@ describe("commitFileFromContext", () => {
             return "message";
         });
 
-        await commitFileFromContext(undefined, makeGitOps(), runCommit);
+        await commitFileFromContext(undefined, makeGitOps(), idleLists, runCommit);
 
         expect(runCommit).toHaveBeenCalledWith(
             expect.anything(),
@@ -302,7 +312,7 @@ describe("commitFileFromContext", () => {
         async (ctx) => {
             const gitOps = makeGitOps();
             const runCommit = vi.fn(async () => undefined);
-            await commitFileFromContext(ctx, gitOps, runCommit);
+            await commitFileFromContext(ctx, gitOps, idleLists, runCommit);
             expect(gitOps.deriveFor).not.toHaveBeenCalled();
             expect(mocks.showInputBox).not.toHaveBeenCalled();
             expect(runCommit).not.toHaveBeenCalled();
@@ -315,7 +325,12 @@ describe("commitFileFromContext", () => {
     it("rejects a directory rather than committing a recursive tree", async () => {
         const runCommit = vi.fn(async () => undefined);
         mocks.lstat.mockResolvedValueOnce({ isFile: () => false, isSymbolicLink: () => false });
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/nested"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/nested"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(mocks.showInputBox).not.toHaveBeenCalled();
         expect(runCommit).not.toHaveBeenCalled();
         expect(mocks.showErrorMessage).toHaveBeenCalledWith(
@@ -330,6 +345,7 @@ describe("commitFileFromContext", () => {
         await commitFileFromContext(
             mocks.FakeUri.file("/repo-b/deleted.ts"),
             makeGitOps(),
+            idleLists,
             runCommit,
         );
         expect(runCommit).toHaveBeenCalledWith(
@@ -344,7 +360,12 @@ describe("commitFileFromContext", () => {
         const runCommit = vi.fn(async () => undefined);
         mocks.lstat.mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }));
         mocks.getStatus.mockResolvedValue([{ path: "deleted/file.ts", status: "D" }]);
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/deleted"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/deleted"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(mocks.showInputBox).not.toHaveBeenCalled();
         expect(runCommit).not.toHaveBeenCalled();
         expect(mocks.showErrorMessage).toHaveBeenCalledWith(
@@ -357,7 +378,12 @@ describe("commitFileFromContext", () => {
         mocks.lstat
             .mockResolvedValueOnce({ isFile: () => true, isSymbolicLink: () => false })
             .mockResolvedValueOnce({ isFile: () => false, isSymbolicLink: () => false });
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/file.ts"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/file.ts"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(mocks.showInputBox).toHaveBeenCalledTimes(1);
         expect(runCommit).not.toHaveBeenCalled();
     });
@@ -370,6 +396,7 @@ describe("commitFileFromContext", () => {
             await commitFileFromContext(
                 mocks.FakeUri.file("/repo-b/file.ts"),
                 makeGitOps(),
+                idleLists,
                 runCommit,
             );
             expect(runCommit).not.toHaveBeenCalled();
@@ -388,7 +415,7 @@ describe("commitFileFromContext", () => {
                 makeDirty();
                 return "message";
             });
-        await commitFileFromContext(clicked, makeGitOps(), runCommit);
+        await commitFileFromContext(clicked, makeGitOps(), idleLists, runCommit);
         expect(runCommit).not.toHaveBeenCalled();
         expect(mocks.showErrorMessage).toHaveBeenCalledWith("Save file.ts before committing.");
         expect(mocks.showInputBox).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
@@ -404,7 +431,12 @@ describe("commitFileFromContext", () => {
             value === "/alias" ? "/repo-b" : value,
         );
         const runCommit = vi.fn(async () => undefined);
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/file.ts"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/file.ts"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(runCommit).not.toHaveBeenCalled();
         expect(mocks.showInputBox).not.toHaveBeenCalled();
     });
@@ -413,7 +445,12 @@ describe("commitFileFromContext", () => {
         const runCommit = vi.fn(async () => undefined);
         if (when === "before") mocks.getActiveOperation.mockResolvedValueOnce("merge");
         else mocks.getActiveOperation.mockResolvedValueOnce("none").mockResolvedValueOnce("merge");
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/file.ts"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/file.ts"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(runCommit).not.toHaveBeenCalled();
         expect(mocks.showErrorMessage).toHaveBeenCalledWith(
             "A merge is in progress — resolve or abort it first.",
@@ -425,7 +462,12 @@ describe("commitFileFromContext", () => {
         const runCommit = vi.fn(async () => {
             throw new Error("hook refused");
         });
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/file.ts"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/file.ts"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
         expect(mocks.showErrorMessage).toHaveBeenCalledWith("Commit failed: hook refused");
         expect(mocks.showInformationMessage).not.toHaveBeenCalled();
     });
@@ -436,7 +478,12 @@ describe("commitFileFromContext", () => {
             new Error("marker unreadable"),
         );
 
-        await commitFileFromContext(mocks.FakeUri.file("/repo-b/file.ts"), makeGitOps(), runCommit);
+        await commitFileFromContext(
+            mocks.FakeUri.file("/repo-b/file.ts"),
+            makeGitOps(),
+            idleLists,
+            runCommit,
+        );
 
         expect(mocks.showInputBox).not.toHaveBeenCalled();
         expect(runCommit).not.toHaveBeenCalled();
@@ -509,7 +556,7 @@ describe("pullFileRepositoryFromContext", () => {
         const runPull = vi.fn(async () => undefined);
         const clicked = mocks.FakeUri.file("/repo-b/nested/file.ts");
 
-        await pullFileRepositoryFromContext(clicked, gitOps, runPull);
+        await pullFileRepositoryFromContext(clicked, gitOps, idleLists, runPull);
 
         expect(gitOps.deriveFor).toHaveBeenCalledWith("/repo-b");
         expect(runPull).toHaveBeenCalledWith(
@@ -525,6 +572,7 @@ describe("pullFileRepositoryFromContext", () => {
         await pullFileRepositoryFromContext(
             new mocks.FakeUri("untitled:file.ts", "untitled"),
             gitOps,
+            idleLists,
             runPull,
         );
 
@@ -542,7 +590,12 @@ describe("pullFileRepositoryFromContext", () => {
         });
 
         await expect(
-            pullFileRepositoryFromContext(mocks.FakeUri.file("/repo-b/file.ts"), gitOps, runPull),
+            pullFileRepositoryFromContext(
+                mocks.FakeUri.file("/repo-b/file.ts"),
+                gitOps,
+                idleLists,
+                runPull,
+            ),
         ).resolves.toBeUndefined();
 
         expect(mocks.showErrorMessage).toHaveBeenCalledWith("Pull failed: network unavailable");

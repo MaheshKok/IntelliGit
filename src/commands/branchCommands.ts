@@ -258,6 +258,14 @@ function validateTrackedRemote(tracked: { remote: string; remoteBranch: string }
     }
 }
 
+/** Whether `branch` is on HEAD's commit, so a new branch there leaves HEAD's commit alone. */
+async function pointsAtHead(executor: GitExecutor, branch: Branch): Promise<boolean> {
+    const [tip, head] = (await executor.run(["rev-parse", branchRevision(branch), "HEAD"]))
+        .trim()
+        .split("\n");
+    return tip === head;
+}
+
 /**
  * Extracts the trusted branch list from the bulk-delete command payload.
  *
@@ -755,6 +763,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
         refreshConflictUi,
         refreshRepository,
         openWorktree: promptAndOpenWorktree,
+        changelistOperationUnfinished,
     };
 
     /** Runs the prompt/service flow for branch-originated worktree creation commands. */
@@ -811,6 +820,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
             handler: async (item) => {
                 const branch = item.branch;
                 if (!branch) return;
+                if (await changelistOperationUnfinished()) return;
                 try {
                     const result = await checkoutBranch(branch, getCurrentBranches(), executor);
                     if (result.kind === "openWorktree") {
@@ -849,6 +859,11 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                     return;
                 }
                 try {
+                    if (
+                        !(await pointsAtHead(executor, branch)) &&
+                        (await changelistOperationUnfinished())
+                    )
+                        return;
                     await executor.run(["checkout", "-b", newName, branchRevision(branch)]);
                     showTimedInformationMessage(
                         vscode.l10n.t("Created and checked out {branch}", { branch: newName }),
@@ -991,6 +1006,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 const seen = item.seenCurrentBranch;
                 if (await rejectWhenCurrentBranchChanged(executor, seen)) return;
                 await runMergeCommand(name, gitOps, {
+                    beforeMerge: async () => !(await changelistOperationUnfinished()),
                     targetBranch: getCurrentBranchName() || undefined,
                     merge: () =>
                         executor.runWithinMutationGate(async (run) => {
