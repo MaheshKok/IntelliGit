@@ -692,15 +692,78 @@ describe("selection and folder history in the shared window", () => {
             "the focused file scrolled out of the window",
         ).toBeNull();
         expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+        // Exactly one tab stop: the list while its chosen file is unmounted, then that file.
+        const tabStops = () =>
+            [list, ...list.querySelectorAll<HTMLElement>("[tabindex]")].filter(
+                (element) => element.getAttribute("tabindex") === "0",
+            );
+        expect(list.getAttribute("tabindex"), "the list is the tab stop").toBe("0");
+        expect(tabStops(), "the only tab stop while the file is away").toEqual([list]);
         act(() => {
             list.scrollTop = 10_000 * 22;
             list.dispatchEvent(new Event("scroll"));
         });
-        expect(
-            list.querySelector('[aria-posinset="10000"]'),
-            "the chosen file is back",
-        ).not.toBeNull();
-        expect(list.hasAttribute("tabindex"), "the focused list stays focusable").toBe(true);
+        const chosen = list.querySelector<HTMLElement>('[aria-posinset="10000"]');
+        expect(chosen, "the chosen file is back").not.toBeNull();
+        expect(list.getAttribute("tabindex"), "the focused list stays focusable").toBe("-1");
+        expect(chosen!.getAttribute("tabindex"), "the chosen file is the tab stop").toBe("0");
+        expect(tabStops(), "the only tab stop once the file is back").toEqual([chosen]);
+    });
+
+    it("keeps focus in the list when the list shrinks and unmounts the focused file", () => {
+        let height = 320;
+        const original = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!;
+        Object.defineProperty(Element.prototype, "clientHeight", {
+            configurable: true,
+            get(this: Element) {
+                return this.classList.contains("file-history-files") ? height : 0;
+            },
+        });
+        const observers: Array<{ callback: () => void; targets: Element[] }> = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                targets: Element[] = [];
+                constructor(callback: () => void) {
+                    observers.push({ callback, targets: this.targets });
+                }
+                observe(target: Element) {
+                    this.targets.push(target);
+                }
+                disconnect() {}
+            },
+        );
+        try {
+            message({ type: "historyState", state: folderState });
+            const list = listFiles(10_000);
+            act(() =>
+                list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
+            );
+            // 180px up, the last file sits in the overscan below the visible rows.
+            act(() => {
+                list.scrollTop = 10_000 * 22 - 320 - 180;
+                list.dispatchEvent(new Event("scroll"));
+            });
+            expect((document.activeElement as HTMLElement).textContent).toBe("Mf09999.ts");
+            height = 208;
+            act(() =>
+                observers.filter((o) => o.targets.includes(list)).forEach((o) => o.callback()),
+            );
+            expect(
+                list.querySelector('[aria-posinset="10000"]'),
+                "the smaller list unmounts the focused file",
+            ).toBeNull();
+            expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+            act(() =>
+                list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+            );
+            expect(selection(), "arrow keys still move through the files").toMatchObject({
+                file: "src/f09998.ts",
+            });
+        } finally {
+            vi.unstubAllGlobals();
+            Object.defineProperty(Element.prototype, "clientHeight", original);
+        }
     });
 
     it("sets the file row height only where the list measures it", () => {
