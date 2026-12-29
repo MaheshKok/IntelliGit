@@ -260,7 +260,9 @@ function validateTrackedRemote(tracked: { remote: string; remoteBranch: string }
 
 /** Whether `branch` is on HEAD's commit, so a new branch there leaves HEAD's commit alone. */
 async function pointsAtHead(executor: GitExecutor, branch: Branch): Promise<boolean> {
-    const tip = (await executor.run(["rev-parse", branchRevision(branch)])).trim();
+    const tip = (
+        await executor.run(["rev-parse", "--verify", `${branchRevision(branch)}^{commit}`])
+    ).trim();
     // An unborn HEAD is on no commit; the changelist check then decides.
     const head = await executor.run(["rev-parse", "--verify", "HEAD"]).catch(() => undefined);
     return tip === head?.trim();
