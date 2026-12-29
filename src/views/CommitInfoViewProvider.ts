@@ -7,8 +7,15 @@ import { isRedundantPost, serializeWebviewPayload } from "./shared/postedPayload
 import { buildWebviewShellHtml } from "./webviewHtml";
 import { getErrorMessage } from "../utils/errors";
 import { postWebviewMessage } from "./webviewDelivery";
-import { assertRepoRelativePath } from "../utils/fileOps";
-import { isValidGitHash } from "../services/gitHelpers";
+import type { GitOps } from "../git/operations";
+import type { CommitChangesRequest } from "../git/commitChanges";
+import { CommitFileStatsReads } from "./commitFileStats";
+import {
+    readCommitFileStatsRequest,
+    readOpenCommitFileDiffRequest,
+    readSelectCommitParentRequest,
+    type CommitFileDiffRequest,
+} from "./messageValidation";
 import {
     answerCommitCiDetailRequest,
     CommitCiDetailLoops,
@@ -81,11 +88,14 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
     /** Repository of the last bisect this view started; a switch away from it ends that run. */
     private bisectRepoKey?: string;
     private readonly iconTheme: IconThemeService;
-    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<{
-        commitHash: string;
-        filePath: string;
-    }>();
+    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<CommitFileDiffRequest>();
     readonly onOpenCommitFileDiff = this._onOpenCommitFileDiff.event;
+    /** "Changes to Parents" chosen in this pane; the selection's other views follow it. */
+    private readonly _onCommitChangesRequested = new vscode.EventEmitter<CommitChangesRequest>();
+    readonly onCommitChangesRequested = this._onCommitChangesRequested.event;
+    private readonly fileStats = new CommitFileStatsReads();
+    /** Reads line counts for the repository the shown detail belongs to. */
+    private fileStatsGit?: () => Pick<GitOps, "readCommitFileStats">;
 
     /**
      * Creates the changed-files provider before VS Code resolves its webview.
@@ -178,12 +188,18 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
                     break;
                 case "openCommitFileDiff":
                     try {
-                        this._onOpenCommitFileDiff.fire({
-                            commitHash: this.assertGitHash(msg.commitHash, "commitHash"),
-                            filePath: assertRepoRelativePath(
-                                this.assertString(msg.filePath, "filePath"),
-                            ),
-                        });
+                        this._onOpenCommitFileDiff.fire(readOpenCommitFileDiffRequest(msg));
+                    } catch (err) {
+                        const message = getErrorMessage(err);
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t("Commit file action error: {message}", { message }),
+                        );
+                    }
+                    break;
+                case "selectCommitParent":
+                case "requestCommitFileStats":
+                    try {
+                        await this.handleChangesMessage(msg);
                     } catch (err) {
                         const message = getErrorMessage(err);
                         vscode.window.showErrorMessage(
@@ -255,6 +271,29 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
         this.ciSource = source;
         this.lastPostedPayload = undefined;
         this.postCurrentState();
+    }
+
+    /**
+     * Lets the pane count the lines of a comparison's visible rows.
+     *
+     * @param git - Git of the repository whose details this view shows.
+     */
+    setCommitFileStatsSource(git: () => Pick<GitOps, "readCommitFileStats">): void {
+        this.fileStatsGit = git;
+    }
+
+    /** "Changes to Parents" goes to the shared detail loader; line counts are answered here. */
+    private async handleChangesMessage(
+        msg: Extract<CommitInfoOutbound, { type: "selectCommitParent" | "requestCommitFileStats" }>,
+    ): Promise<void> {
+        if (msg.type === "selectCommitParent") {
+            this._onCommitChangesRequested.fire(readSelectCommitParentRequest(msg));
+            return;
+        }
+        const request = readCommitFileStatsRequest(msg);
+        const git = this.fileStatsGit?.();
+        if (!git) return;
+        await this.fileStats.answer(request, git, (reply) => this.postToWebview(reply));
     }
 
     /**
@@ -470,6 +509,7 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
      */
     setCommitDetail(detail: CommitDetail): void {
         const requestId = ++this.requestSeq;
+        this.fileStats.keepFor(detail.scope);
         this.detail = detail;
         this.loading = false;
         this.folderIconsByName = {};
@@ -491,6 +531,7 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
      */
     clear(options?: { loading?: boolean }): void {
         this.requestSeq += 1;
+        this.fileStats.keepFor(undefined);
         this.detail = undefined;
         this.loading = options?.loading ?? false;
         this.folderIconsByName = {};
@@ -567,17 +608,6 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
     }
 
     /**
-     * Normalizes and validates a webview-provided commit hash before opening diffs.
-     */
-    private assertGitHash(value: unknown, field: string): string {
-        const hash = this.assertString(value, field).trim();
-        if (!isValidGitHash(hash)) {
-            throw new Error(`Invalid git hash for '${field}'.`);
-        }
-        return hash;
-    }
-
-    /**
      * Applies icon-theme decoration and stores the result only if it matches the latest request.
      */
     private async decorateAndStoreDetail(detail: CommitDetail, requestId: number): Promise<void> {
@@ -598,5 +628,7 @@ export class CommitInfoViewProvider implements vscode.WebviewViewProvider {
         this.ciBisectRuns.dispose();
         this.iconTheme.dispose();
         this._onOpenCommitFileDiff.dispose();
+        this._onCommitChangesRequested.dispose();
+        this.fileStats.keepFor(undefined);
     }
 }

@@ -275,6 +275,10 @@ const gitOpsState = {
             behind: 0,
         },
     ]),
+    getCommitChanges: vi.fn(
+        async (_request: unknown, _isCurrent?: unknown, _signal?: AbortSignal): Promise<unknown> =>
+            undefined,
+    ),
     getCommitDetail: vi.fn(async (hash: string) => ({
         hash,
         shortHash: hash.slice(0, 7),
@@ -403,6 +407,8 @@ class MockCommitGraphViewProvider {
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
     onOpenCommitInChecks = this.openCommitInChecksEmitter.event;
     onFindCiBreakInChecks = this.findCiBreakInChecksEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     getCommitCiDetail = vi.fn(async () => undefined);
     loadedCommits = vi.fn((): unknown[] => []);
     ciDetailSource = vi.fn((repoKey: () => string) => ({
@@ -480,10 +486,13 @@ class MockCommitInfoViewProvider {
     setCommitDetail = vi.fn();
     clear = vi.fn();
     setCiSource = vi.fn();
+    setCommitFileStatsSource = vi.fn();
     openChecksTab = vi.fn();
     startCiBisect = vi.fn();
     refreshChecksTab = vi.fn();
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     dispose = vi.fn();
 }
 
@@ -655,6 +664,8 @@ class MockUndockedViewProvider {
     onRebaseDialogCancel = this.rebaseDialogCancelEmitter.event;
     onRebaseControl = this.rebaseControlEmitter.event;
     onOpenCommitFileDiff = this.openCommitFileDiffEmitter.event;
+    private commitChangesRequestedEmitter = new MockEventEmitter<unknown>();
+    onCommitChangesRequested = this.commitChangesRequestedEmitter.event;
     onDidChangeFileCount = this.fileCountEmitter.event;
     onDidChangeWorkingTree = this.workingTreeEmitter.event;
     onDockRequested = this.dockRequestedEmitter.event;
@@ -681,6 +692,14 @@ class MockUndockedViewProvider {
     /** Emits changed-file counts from the mocked undocked provider. */
     emitFileCount(count: number): void {
         this.fileCountEmitter.fire(count);
+    }
+    /** Emits a commit click from the mocked undocked provider. */
+    emitCommitSelected(hash: string): void {
+        this.commitSelectedEmitter.fire(hash);
+    }
+    /** Emits Compare Versions, a merge parent or a multi-row selection from the mocked tab. */
+    emitCommitChangesRequested(request: unknown): void {
+        this.commitChangesRequestedEmitter.fire(request);
     }
     /** Emits a request to dock the mocked undocked provider. */
     requestDock(): void {
@@ -988,6 +1007,7 @@ vi.mock("../../../src/git/operations", async (importOriginal) => {
             controlTargetHistory = gitOpsState.controlTargetHistory;
             getBranches = gitOpsState.getBranches;
             getCommitDetail = gitOpsState.getCommitDetail;
+            getCommitChanges = gitOpsState.getCommitChanges;
             getUnpushedCommitHashes = gitOpsState.getUnpushedCommitHashes;
             getFileContentAtRef = gitOpsState.getFileContentAtRef;
             rollbackFiles = gitOpsState.rollbackFiles;
@@ -1635,6 +1655,65 @@ describe("extension integration", () => {
         latestUndockedProvider!.emitFileCount(3);
         latestUndockedProvider!.dispose();
         expect(badgeView!.badge, "closing the tab leaves the docked count").toEqual(dockedBadge);
+    });
+
+    it("drops a commit detail the closed IntelliGit tab asked for, also once the tab is reopened", async () => {
+        showQuickPick.mockResolvedValue({ label: "Undock in Editor Tab", target: "editorTab" });
+        const { activate } = await import("../../../src/extension");
+        const context = {
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext;
+        await activate(context);
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        const closed = latestUndockedProvider!;
+        let answer!: (detail: unknown) => void;
+        gitOpsState.getCommitDetail.mockImplementationOnce(
+            () => new Promise((resolve) => (answer = resolve)),
+        );
+        closed.emitCommitSelected("a1b2c3d4");
+        await waitForAsync();
+        closed.dispose();
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        const reopened = latestUndockedProvider!;
+        expect(reopened).not.toBe(closed);
+        answer({ hash: "a1b2c3d4", files: [] });
+        await waitForAsync();
+        expect(reopened.setCommitDetail).not.toHaveBeenCalled();
+        expect(closed.setCommitDetail).not.toHaveBeenCalled();
+    });
+
+    it("stops the IntelliGit tab's comparison read when the tab's repository changes, not on the same one", async () => {
+        showQuickPick.mockResolvedValue({ label: "Undock in Editor Tab", target: "editorTab" });
+        const { activate } = await import("../../../src/extension");
+        const context = {
+            extensionUri: { fsPath: "/ext", path: "/ext" },
+            subscriptions: [],
+        } as unknown as MockExtensionContext;
+        await activate(context);
+        await registeredCommands.get("intelligit.openUndocked")?.();
+        const undocked = latestUndockedProvider!;
+        await undocked.changeSelectedRepositoryRoot("/repo-b");
+        let readSignal: AbortSignal | undefined;
+        gitOpsState.getCommitChanges.mockImplementationOnce(
+            (_request, _isCurrent, signal) =>
+                new Promise((_resolve, reject) => {
+                    readSignal = signal;
+                    signal?.addEventListener("abort", () => reject(signal.reason));
+                }),
+        );
+        undocked.emitCommitChangesRequested({
+            kind: "versions",
+            hash: "a1b2c3d4",
+            older: "b1b2c3d4",
+            newer: "a1b2c3d4",
+        });
+        await waitForAsync();
+        expect(readSignal, "the comparison read started").toBeDefined();
+        await undocked.changeSelectedRepositoryRoot("/repo-b");
+        expect(readSignal?.aborted, "the same repository keeps its read").toBe(false);
+        await undocked.changeSelectedRepositoryRoot("/repo-c");
+        expect(readSignal?.aborted, "another repository stops the read").toBe(true);
     });
 
     it("still moves the activity bar badge with the docked count while the IntelliGit tab is open", async () => {

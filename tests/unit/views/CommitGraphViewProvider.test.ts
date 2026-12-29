@@ -2301,3 +2301,118 @@ describe("CommitGraphViewProvider log filters", () => {
         }
     });
 });
+
+describe("CommitGraphViewProvider Compare Versions, parents and line counts", () => {
+    async function resolveCardGraph() {
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const provider = new CommitGraphViewProvider(
+            createFakeExtensionUri(),
+            gitOps,
+            new CredentialStore(createInertSecretStorage()),
+            buildProviderOptions("card"),
+        );
+        const view = createInspectableFakeCommitGraphWebviewView();
+        provider.setBranches(await gitOps.getBranches(), []);
+        provider.resolveWebviewView(view.webviewView, INERT_CONTEXT, INERT_TOKEN);
+        await view.receiveMessage({ type: "ready" });
+        const changes = vi.fn();
+        const selected = vi.fn();
+        provider.onCommitChangesRequested(changes);
+        provider.onCommitSelected(selected);
+        return { provider, gitOps, changes, selected, ...view };
+    }
+
+    it("hands several selected rows to the shared loader and one row to the plain selection", async () => {
+        const { provider, posted, receiveMessage, changes, selected } = await resolveCardGraph();
+        try {
+            const [newest, older] = loadedCommitHashes(posted);
+            await receiveMessage({ type: "selectCommit", hash: older, selection: [newest, older] });
+            expect(changes).toHaveBeenCalledWith({
+                kind: "selection",
+                hash: older,
+                hashes: [newest, older],
+            });
+            expect(selected).not.toHaveBeenCalled();
+
+            await receiveMessage({ type: "selectCommit", hash: newest });
+            expect(selected).toHaveBeenCalledWith(newest);
+
+            await receiveMessage({ type: "compareVersions", hash: newest, older, newer: newest });
+            expect(changes).toHaveBeenLastCalledWith({
+                kind: "versions",
+                hash: newest,
+                older,
+                newer: newest,
+            });
+            await receiveMessage({ type: "selectCommitParent", hash: newest, parent: 2 });
+            expect(changes).toHaveBeenLastCalledWith({ kind: "parent", hash: newest, parent: 2 });
+        } finally {
+            provider.dispose();
+        }
+    });
+
+    it("refuses Compare Versions from another repository's rows or with an unsafe revision", async () => {
+        const { provider, posted, receiveMessage, changes } = await resolveCardGraph();
+        const showErrorMessage = vi
+            .spyOn(vscodeRuntime.window, "showErrorMessage")
+            .mockResolvedValue(undefined);
+        try {
+            const [newest, older] = loadedCommitHashes(posted);
+            await receiveMessage({
+                type: "compareVersions",
+                repositoryRoot: "/elsewhere",
+                hash: newest,
+                older,
+                newer: newest,
+            });
+            await receiveMessage({
+                type: "compareVersions",
+                hash: newest,
+                older: "--output=/tmp/x",
+                newer: newest,
+            });
+            expect(changes).not.toHaveBeenCalled();
+            expect(showErrorMessage).toHaveBeenCalledTimes(2);
+        } finally {
+            showErrorMessage.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it("answers a line-count request with Git's counts for the listed files", async () => {
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            const hashes = loadedCommitHashes(posted);
+            const from = hashes[hashes.length - 1];
+            const to = hashes[0];
+            const files = execFileSync("git", ["diff-tree", "-r", "--name-only", "-z", from, to], {
+                cwd: workspace.root,
+                env: { ...process.env, ...toGitEnvironment(workspace.env) },
+                encoding: "utf8",
+            })
+                .split("\0")
+                .filter(Boolean)
+                .slice(0, 3);
+            expect(files.length).toBeGreaterThan(0);
+            await receiveMessage({
+                type: "requestCommitFileStats",
+                from,
+                to,
+                files: files.map((file) => ({ path: file })),
+            });
+            const reply = posted.filter(
+                (message) => isRecord(message) && message.type === "commitFileStats",
+            );
+            expect(reply).toHaveLength(1);
+            expect(reply[0]).toMatchObject({ type: "commitFileStats", from, to });
+            const counted = (reply[0] as { files: Array<{ path: string; statsState: string }> })
+                .files;
+            expect(counted.map((file) => file.path)).toEqual(files);
+            expect(counted.every((file) => file.statsState === "ready")).toBe(true);
+        } finally {
+            provider.dispose();
+        }
+    });
+});

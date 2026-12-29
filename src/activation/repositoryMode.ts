@@ -20,7 +20,7 @@ import { watchWholeIndexOperation } from "../git/wholeIndexOperationWatcher";
 import { CommitMessageGenerationCoordinator } from "../ai/commitMessageGenerationCoordinator";
 import { RepositoryLock } from "../git/repositoryLock";
 import { RepositoryMutationGate } from "../git/repositoryMutationGate";
-import type { Branch, GitWorktree } from "../types";
+import type { Branch, CommitDetail, GitWorktree } from "../types";
 import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertRepoRelativePath } from "../utils/fileOps";
@@ -399,6 +399,8 @@ export async function activateRepositoryMode(
     let currentBranches: Branch[] = [];
     let currentWorktrees: GitWorktree[] = [];
     let undockedCommitDetailRequestSeq = 0;
+    // Stops the Git reads of a detail that a newer selection or repository in the tab replaced.
+    let undockedDetailReads = new AbortController();
     let repoRootUri = vscode.Uri.file(repoRoot);
     let undocked: UndockedViewProvider | undefined;
     let undockedSelectedRepositoryRoot =
@@ -424,7 +426,10 @@ export async function activateRepositoryMode(
      * state or, with a shared Git runner, another repository.
      */
     const setUndockedRepositoryRoot = (root: string): void => {
-        if (root !== undockedSelectedRepositoryRoot) undockedCommitDetailRequestSeq++;
+        if (root !== undockedSelectedRepositoryRoot) {
+            undockedCommitDetailRequestSeq++;
+            undockedDetailReads.abort();
+        }
         undockedSelectedRepositoryRoot = root;
         undockedStoredRead = ++listReadSeq;
         undockedListsLoaded = false;
@@ -500,6 +505,8 @@ export async function activateRepositoryMode(
             loaded: () => sidebarGraph.loadedCommits(),
         },
     });
+    // The docked views show the active repository's commits, as `gitOps` reads them.
+    commitInfo.setCommitFileStatsSource(() => gitOps);
     sidebarGraph.onOpenCommitInChecks((hash) => commitInfo.openChecksTab(hash));
     sidebarGraph.onFindCiBreakInChecks((commits) => commitInfo.startCiBisect(commits));
     const headChecks = registerHeadChecks({
@@ -1137,6 +1144,41 @@ export async function activateRepositoryMode(
         setUndockedRepositoryRoot(initialUndockedRepository.root);
         const undockedExecutor = new GitExecutor(initialUndockedRepository.root, mutationGate);
         const undockedGitOps = new GitOps(undockedExecutor);
+        /** Reads one detail for the tab's repository; a stale reply is dropped. */
+        const loadUndockedCommitDetail = async (
+            read: (
+                git: GitOps,
+                isCurrent: () => boolean,
+                signal: AbortSignal,
+            ) => Promise<CommitDetail>,
+        ): Promise<void> => {
+            const requestId = ++undockedCommitDetailRequestSeq;
+            // A tab closed (or closed and reopened) meanwhile is not the one that asked.
+            const requestPanel = undocked;
+            const isCurrent = (): boolean =>
+                requestPanel !== undefined &&
+                requestId === undockedCommitDetailRequestSeq &&
+                undocked === requestPanel;
+            undockedDetailReads.abort();
+            const controller = new AbortController();
+            undockedDetailReads = controller;
+            try {
+                const detail = await read(
+                    undockedGitOps.deriveFor(getUndockedSelectedRepositoryRoot()),
+                    isCurrent,
+                    controller.signal,
+                );
+                if (isCurrent()) {
+                    undocked?.setCommitDetail(detail);
+                }
+            } catch (err) {
+                if (!isCurrent()) return;
+                const msg = getErrorMessage(err);
+                vscode.window.showErrorMessage(
+                    vscode.l10n.t("Failed to load commit: {message}", { message: msg }),
+                );
+            }
+        };
         const undockedWorktreeService = new WorktreeService(
             undockedExecutor,
             getUndockedSelectedRepositoryRoot,
@@ -1229,24 +1271,14 @@ export async function activateRepositoryMode(
             undocked.onDockRequested(async () => {
                 await dockIntelliGit();
             }),
-            undocked.onCommitSelected(async (hash) => {
-                const requestId = ++undockedCommitDetailRequestSeq;
-                const isCurrent = (): boolean => requestId === undockedCommitDetailRequestSeq;
-                try {
-                    const detail = await undockedGitOps
-                        .deriveFor(getUndockedSelectedRepositoryRoot())
-                        .getCommitDetail(hash, isCurrent);
-                    if (isCurrent()) {
-                        undocked?.setCommitDetail(detail);
-                    }
-                } catch (err) {
-                    if (!isCurrent()) return;
-                    const msg = getErrorMessage(err);
-                    vscode.window.showErrorMessage(
-                        vscode.l10n.t("Failed to load commit: {message}", { message: msg }),
-                    );
-                }
-            }),
+            undocked.onCommitSelected((hash) =>
+                loadUndockedCommitDetail((git, isCurrent) => git.getCommitDetail(hash, isCurrent)),
+            ),
+            undocked.onCommitChangesRequested((request) =>
+                loadUndockedCommitDetail((git, isCurrent, signal) =>
+                    git.getCommitChanges(request, isCurrent, signal),
+                ),
+            ),
             undocked.onBranchAction((request) => {
                 const { action, branchName, isRemote, seenHash, seenCurrentBranch } = request;
                 // Only what the row and its menu showed: the command looks the branch up in Git and

@@ -338,6 +338,114 @@ describe("diffService", () => {
         expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(2, "src/a.ts", commitHash);
     });
 
+    it("opens a merge commit file diff against the parent the list compares with, without asking", async () => {
+        const gitOps = makeGitOps();
+        const executor = makeExecutor();
+        const commitHash = "abcdef1234567890";
+        mocks.getCommitParentHashes.mockResolvedValueOnce(["11111111", "22222222"]);
+
+        await openCommitFileDiff(commitHash, "src/a.ts", "/repo", gitOps, executor, {
+            parentNumber: 2,
+        });
+
+        expect(mocks.pickMainlineParent).not.toHaveBeenCalled();
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(
+            1,
+            "src/a.ts",
+            `${commitHash}^2`,
+        );
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "src/a.ts (22222222 ↔ abcdef12)",
+        );
+    });
+
+    it("refuses a merge parent the commit does not have", async () => {
+        mocks.getCommitParentHashes.mockResolvedValueOnce(["11111111", "22222222"]);
+        await expect(
+            openCommitFileDiff(
+                "abcdef1234567890",
+                "src/a.ts",
+                "/repo",
+                makeGitOps(),
+                makeExecutor(),
+                {
+                    parentNumber: 3,
+                },
+            ),
+        ).rejects.toThrow("has no parent 3");
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+    });
+
+    it("opens a comparison's file diff between its two revisions, a rename from its old path", async () => {
+        const gitOps = makeGitOps();
+        const executor = makeExecutor();
+        const from = "1".repeat(64);
+        const to = "2".repeat(64);
+
+        await openCommitFileDiff(to, "src/new.ts", "/repo", gitOps, executor, {
+            fromHash: from,
+            oldPath: "src/old.ts",
+        });
+
+        expect(mocks.getCommitParentHashes).not.toHaveBeenCalled();
+        // The viewer's left side reads the rename's source path at the left revision.
+        expect(mocks.runBinary).toHaveBeenCalledWith(["cat-file", "-s", `${from}:src/old.ts`], {
+            maxOutputBytes: 64,
+            env: { LC_ALL: "C" },
+        });
+        // The rename's source is a name Git listed, read as one.
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(1, "src/old.ts", from, {
+            listedName: true,
+        });
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(2, "src/new.ts", to);
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "src/new.ts (11111111 ↔ 22222222)",
+        );
+    });
+
+    it("opens a rename whose source name holds a line break, as Git listed it", async () => {
+        const gitOps = makeGitOps();
+        const from = "1".repeat(64);
+        const to = "2".repeat(64);
+
+        await openCommitFileDiff(to, "new.txt", "/repo", gitOps, makeExecutor(), {
+            fromHash: from,
+            oldPath: "old\nname.txt",
+        });
+
+        expect(gitOps.getFileContentAtRef).toHaveBeenNthCalledWith(1, "old\nname.txt", from, {
+            listedName: true,
+        });
+        expect(mocks.executeCommand).toHaveBeenCalledWith(
+            "vscode.diff",
+            expect.any(mocks.FakeUri),
+            expect.any(mocks.FakeUri),
+            "new.txt (11111111 ↔ 22222222)",
+        );
+    });
+
+    it("refuses a comparison's left revision Git could read as an option", async () => {
+        await expect(
+            openCommitFileDiff(
+                "abcdef1234567890",
+                "src/a.ts",
+                "/repo",
+                makeGitOps(),
+                makeExecutor(),
+                {
+                    fromHash: "--output=/tmp/x",
+                },
+            ),
+        ).rejects.toThrow("Invalid commit hash");
+        expect(mocks.executeCommand).not.toHaveBeenCalled();
+    });
+
     it("routes openCommitFileDiff through the unified diff funnel using ref sides for parent and commit", async () => {
         const gitOps = makeGitOps();
         const executor = makeExecutor();
@@ -942,6 +1050,7 @@ describe("diffService", () => {
             "src/a.ts",
             "Cherry-pick Selected Change",
             executor,
+            undefined,
         );
         expect(executor.run).toHaveBeenNthCalledWith(
             1,
@@ -957,6 +1066,24 @@ describe("diffService", () => {
         );
         expect(mocks.showInformationMessage).toHaveBeenCalledWith(
             "Reverted selected change from abcdef12 for src/a.ts.",
+        );
+    });
+
+    it("applies a merge commit's change against the parent its list shows", async () => {
+        const executor = makeExecutor();
+        mocks.showWarningMessage.mockResolvedValueOnce("Apply Change");
+        await applySelectedCommitFileChange(
+            { filePath: "src/a.ts", commitHash: "abcdef1234567890", parentNumber: 2 },
+            "cherry-pick",
+            executor,
+            vi.fn(async () => undefined),
+        );
+        expect(mocks.buildCommitFilePatch).toHaveBeenCalledWith(
+            "abcdef1234567890",
+            "src/a.ts",
+            "Cherry-pick Selected Change",
+            executor,
+            2,
         );
     });
 

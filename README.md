@@ -152,6 +152,11 @@ User, Date and Paths filters beside the commit search narrow the history to
 your own commits or anyone else's, a time range, or the files and folders you
 pick, as in JetBrains IDEs. See [Git Log Filters](docs/features/git-log-filters.md).
 
+Changed Files shows several selected commits together when they are one line of
+history, and a merge commit's changes to the parent you choose; **Compare
+Versions** on two selected commits lists the files between them. See
+[Compare Versions and Changes to Parents](docs/features/compare-versions.md).
+
 ### Branch Actions
 
 <p align="center">
@@ -179,7 +184,8 @@ per-file diff; untracked files are left out, as in `git diff`.
 ![IntelliGit commit action menu with patch, cherry-pick, reset, revert, rebase, branch, and tag actions](media/screenshots/commit-actions.png)
 
 Commit history is actionable, not read-only. Right-click a commit to copy its
-hash, create a patch, cherry-pick, checkout the revision, reset the current
+hash, create a patch, cherry-pick, checkout the revision, compare two selected
+commits (Compare Versions), reset the current
 branch, revert, push up to that commit, undo, edit the message, squash, drop,
 start an interactive rebase, create a branch, or create a tag. Risky actions are
 guarded by context and confirmations.

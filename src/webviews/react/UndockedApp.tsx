@@ -667,6 +667,7 @@ function App(): React.ReactElement {
                 onRightCommitPanelDividerKeyDown={onRightCommitPanelDividerKeyDown}
                 handleSelectRepository={actions.handleSelectRepository}
                 handleSelectCommit={actions.handleSelectCommit}
+                handleCompareVersions={actions.handleCompareVersions}
                 handleFilterText={actions.handleFilterText}
                 handleLoadMore={actions.handleLoadMore}
                 handleSelectBranch={actions.handleSelectBranch}
