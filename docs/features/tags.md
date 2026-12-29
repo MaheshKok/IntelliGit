@@ -32,7 +32,7 @@ Right-clicking a tag opens its menu in JetBrains order:
   tag stays annotated), and **Delete on Server**.
 - **Delete on Server** deletes the tag on the remote you pick, after a question
   that names the remote and the tag. It runs
-  `git push --force-with-lease=refs/tags/<name>:<object> <remote> :refs/tags/<name>`
+  `git push --no-follow-tags --force-with-lease=refs/tags/<name>:<object> <remote> :refs/tags/<name>`
   with the object your tag holds (or held, after a local delete), so a server tag
   that someone moved, or that was another tag of that name, is kept and Git's
   refusal is shown. Local tags are not changed.

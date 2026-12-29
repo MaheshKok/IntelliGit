@@ -364,8 +364,10 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
         await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
             () =>
+                // No other tag either: push.followTags would also send annotated tags.
                 deps.executor.run([
                     "push",
+                    "--no-follow-tags",
                     `--force-with-lease=${ref}:${tag.objectHash}`,
                     remote,
                     `:${ref}`,

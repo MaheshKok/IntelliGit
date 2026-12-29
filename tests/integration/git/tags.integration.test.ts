@@ -380,6 +380,16 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ui.notes).toEqual([]);
     });
 
+    it("deletes the tag on the server without publishing other tags, even where push.followTags is set", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        annotatedTag(mine, "hidden", first, 0);
+        git(mine, "config", "push.followTags", "true");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v2.0");
+        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
+        expect(refIn(origin, "refs/tags/hidden")).toBe("");
+    });
+
     it("deletes on the server from the menu and keeps the local tag", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v2.0");
         ui.answers = ["Delete on Server"];
