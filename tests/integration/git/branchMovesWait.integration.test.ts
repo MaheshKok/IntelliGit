@@ -13,6 +13,8 @@ const messages = vi.hoisted(() => [] as string[]);
 /** Every confirmation asked; each is answered with its first button. */
 const questions = vi.hoisted(() => [] as string[]);
 const input = vi.hoisted(() => ({ text: "" }));
+/** The label a picker answers with; empty answers with its first item. */
+const pick = vi.hoisted(() => ({ label: "" }));
 /** What happens, once, while the next confirmation is open. */
 const during = vi.hoisted(() => ({ confirm: undefined as (() => void) | undefined }));
 
@@ -44,11 +46,18 @@ vi.mock("vscode", () => ({
         showErrorMessage: async (message: string) => void messages.push(message),
         showInformationMessage: async (message: string) => void messages.push(message),
         showInputBox: async () => input.text,
-        showQuickPick: async (items: readonly unknown[]) => items[0],
+        showQuickPick: async (items: readonly { label?: string }[]) =>
+            pick.label ? items.find((item) => item.label === pick.label) : items[0],
         createTerminal: () => ({
             show: () => void messages.push("terminal"),
             sendText: () => undefined,
         }),
+    },
+    // The file menu's Checkout lists worktrees through a service that announces changes.
+    EventEmitter: class EventEmitter {
+        event = () => ({ dispose: () => undefined });
+        fire(): void {}
+        dispose(): void {}
     },
     commands: { executeCommand: async () => undefined },
     workspace: { getConfiguration: () => ({ get: () => undefined }) },
@@ -69,7 +78,10 @@ import { ChangelistStore } from "../../../src/changes/changelistStore";
 import * as vscode from "vscode";
 import { createBranchCommands, type BranchCommandDeps } from "../../../src/commands/branchCommands";
 import { handleCommitContextAction } from "../../../src/commands/commitCommands";
-import { newBranchFileFromContext } from "../../../src/commands/fileContextCommands";
+import {
+    branchesFileFromContext,
+    newBranchFileFromContext,
+} from "../../../src/commands/fileContextCommands";
 import { GitExecutor } from "../../../src/git/executor";
 import { createPendingRebaseDialogRequests } from "../../../src/git/interactiveRebase/pendingRequests";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
@@ -160,12 +172,37 @@ async function branchCommand(
 const named = (name: string) => (branches: Branch[]) =>
     branches.find((branch) => branch.name === name);
 
+/** Branches > Checkout from the file menu of one.txt, answering the picker with `name`. */
+async function fileCheckout(name: string): Promise<string> {
+    pick.label = name;
+    const executor = new GitExecutor(repo, gate);
+    // Widened until Checkout takes the lists; on main it takes four arguments and ignores a fifth.
+    const checkout = branchesFileFromContext as (
+        ...args: [...Parameters<typeof branchesFileFromContext>, ChangelistStore]
+    ) => Promise<void>;
+    await checkout(
+        vscode.Uri.file(path.join(repo, "one.txt")),
+        new GitOps(executor),
+        executor,
+        async () => undefined,
+        store,
+    );
+    return messages.join("\n");
+}
+
+/** The two plain Checkouts of `side`, which only checked Git's own operations before #642. */
+const CHECKOUTS = [
+    ["Checkout from the branch tree", () => branchCommand("intelligit.checkout", named("side"))],
+    ["Branches > Checkout from the file menu", () => fileCheckout("side")],
+] as [string, () => Promise<string>][];
+
 beforeEach(() => {
     vi.stubEnv("GIT_CONFIG_GLOBAL", ABSENT_GIT_CONFIG_GLOBAL);
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     messages.length = 0;
     questions.length = 0;
     input.text = "";
+    pick.label = "";
     during.confirm = undefined;
     postRebaseDialog = vi.fn(async () => true);
     const folder = realpathSync.native(mkdtempSync(path.join(tmpdir(), "ig-599-")));
@@ -387,5 +424,48 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
         expect(git("branch", "--show-current"), messages.join()).toBe("made-meanwhile");
         expect(messages.join()).not.toContain(WAIT);
         await expectFinishable();
+    });
+
+    it.each(CHECKOUTS)("%s waits (#642)", async (_, checkout) => {
+        const before = state();
+
+        const told = await checkout();
+
+        expect(state(), "the branch was moved").toBe(before);
+        expect(told).toContain(WAIT);
+        await expectFinishable();
+    });
+
+    it.each(CHECKOUTS)("%s still checks out in another repository (#642)", async (_, checkout) => {
+        const mine = repo;
+        repo = path.join(path.dirname(mine), "other");
+        execFileSync("git", ["init", "-q", "-b", "main", repo], { stdio: "pipe" });
+        git("config", "user.name", "T");
+        git("config", "user.email", "t@example.com");
+        commit("one");
+        git("checkout", "-q", "-b", "side");
+        commit("six");
+        git("checkout", "-q", "main");
+
+        const told = await checkout();
+
+        expect(git("branch", "--show-current"), told).toBe("side");
+        expect(told).not.toContain(WAIT);
+        repo = mine;
+        expect(store.get(repo).pendingTargetOperation, "control: it was closed").toBeDefined();
+        await expectFinishable();
+    });
+});
+
+describe("with no unfinished operation into a changelist (#642)", () => {
+    it.each(CHECKOUTS)("%s checks out", async (_, checkout) => {
+        await store.connect(repo, path.join(repo, ".git"));
+        expect(store.get(repo).pendingTargetOperation, "control: one is open").toBeUndefined();
+
+        const told = await checkout();
+
+        expect(git("branch", "--show-current"), told).toBe("side");
+        expect(git("rev-parse", "HEAD")).toBe(git("rev-parse", "side"));
+        expect(told).not.toContain(WAIT);
     });
 });
