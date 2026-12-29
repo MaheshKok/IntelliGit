@@ -169,6 +169,8 @@ async function commitAction(action: CommitAction, revision: string): Promise<str
     return messages.join("\n");
 }
 
+const refreshed = vi.fn(async () => undefined);
+
 async function branchCommand(
     id: string,
     branch: (branches: Branch[]) => Branch | undefined,
@@ -183,7 +185,7 @@ async function branchCommand(
         createWorktree: async () => undefined,
         openConflictSession: async () => undefined,
         refreshConflictUi: async () => undefined,
-        refreshRepository: async () => undefined,
+        refreshRepository: refreshed,
         showDiffWithWorkingTree: async () => undefined,
         changelists: store,
     } as BranchCommandDeps).find((candidate) => candidate.id === id);
@@ -634,9 +636,14 @@ describe("while a Cherry-pick into a changelist is unfinished (#599)", () => {
                     return fetch.apply(this, args);
                 });
 
+            refreshed.mockClear();
             await expectWaits(async () => {
                 const said = await branchCommand("intelligit.checkoutAndUpdate", named(name));
                 expect(fetched, "control: nothing was fetched").toHaveBeenCalledOnce();
+                expect(
+                    refreshed,
+                    "the views were not refreshed once after the wait",
+                ).toHaveBeenCalledOnce();
                 return said;
             });
         },
