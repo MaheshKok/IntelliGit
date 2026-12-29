@@ -68,7 +68,7 @@ describe("compare file reads", () => {
         const git = executor();
         git.runBinary.mockImplementation(async (args: string[]) => ({
             stdout: Buffer.from(
-                args[0] === "diff" ? "3\t1\t\0old.txt\0new.txt\0" : "-\t-\timage.png\0",
+                args.includes("diff") ? "3\t1\t\0old.txt\0new.txt\0" : "-\t-\timage.png\0",
             ),
             stderr: Buffer.alloc(0),
             truncated: false,
@@ -82,8 +82,11 @@ describe("compare file reads", () => {
             "new.txt": { additions: 3, deletions: 1 },
             "image.png": { additions: 0, deletions: 0 },
         });
+        // Listed names go back byte for byte on every platform, macOS included.
+        const raw = ["-c", "core.precomposeUnicode=false"];
         expect(git.runBinary).toHaveBeenCalledWith(
             [
+                ...raw,
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
@@ -96,6 +99,7 @@ describe("compare file reads", () => {
         );
         expect(git.runBinary).toHaveBeenCalledWith(
             [
+                ...raw,
                 "--literal-pathspecs",
                 "diff-tree",
                 "-r",
@@ -122,7 +126,7 @@ describe("compare file reads", () => {
             await new Promise((resolve) => setTimeout(resolve, 1));
             inFlight -= 1;
             if (git.runBinary.mock.calls.length >= stopAfter) controller.abort();
-            const renamed = args[0] === "diff" ? args[6].slice(TIP.length + 1) : undefined;
+            const renamed = args.includes("diff") ? args.at(-1)!.slice(TIP.length + 1) : undefined;
             return {
                 stdout: Buffer.from(
                     renamed === undefined

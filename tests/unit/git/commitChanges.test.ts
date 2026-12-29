@@ -112,7 +112,7 @@ describe("readRevisionChanges", () => {
 describe("readRevisionFileStats", () => {
     it("reads a rename between its listed sides and every other path without rename detection", async () => {
         const git = executor((args) => ({
-            stdout: args[0] === "diff" ? "1\t0\t\0old.ts\0new.ts\0" : "-\t-\tmode-only.sh\0",
+            stdout: args.includes("diff") ? "1\t0\t\0old.ts\0new.ts\0" : "-\t-\tmode-only.sh\0",
         }));
         await expect(
             readRevisionFileStats(git, A, B, [
@@ -124,8 +124,11 @@ describe("readRevisionFileStats", () => {
             { path: "mode-only.sh", additions: 0, deletions: 0, statsState: "ready" },
         ]);
         const calls = git.runBinary.mock.calls.map(([args]) => args);
+        // Listed names go back byte for byte on every platform, macOS included.
+        const raw = ["-c", "core.precomposeUnicode=false"];
         expect(calls).toEqual([
             [
+                ...raw,
                 "--literal-pathspecs",
                 "diff-tree",
                 "-r",
@@ -136,8 +139,9 @@ describe("readRevisionFileStats", () => {
                 "--",
                 "mode-only.sh",
             ],
-            ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", B, "--", "new.ts"],
+            [...raw, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", B, "--", "new.ts"],
             [
+                ...raw,
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
@@ -194,11 +198,10 @@ describe("readRevisionFileStats", () => {
 
     it("keeps a renamed file's counts when a deleted path became its folder", async () => {
         const git = executor((args) => ({
-            stdout:
-                args[0] === "diff"
-                    ? "1\t0\t\0old.ts\0a/b.ts\0"
-                    : // The plain read of "a" also lists what is under the folder "a" now.
-                      "0\t3\ta\0" + "5\t0\ta/b.ts\0",
+            stdout: args.includes("diff")
+                ? "1\t0\t\0old.ts\0a/b.ts\0"
+                : // The plain read of "a" also lists what is under the folder "a" now.
+                  "0\t3\ta\0" + "5\t0\ta/b.ts\0",
         }));
         await expect(
             readRevisionFileStats(git, A, B, [

@@ -19,6 +19,11 @@ export const MAX_COMPARE_FILE_STATS_PATH_BYTES = 16 * 1024;
 const COMPARE_FILE_STATS_MAX_BYTES = 1024 * 1024;
 
 const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/**
+ * Passes listed names back exactly as Git listed them: on macOS Git otherwise composes each path
+ * argument, which then misses a name a tree stores decomposed.
+ */
+const LISTED_NAMES = ["-c", "core.precomposeUnicode=false"];
 const RENAME_SKIPPED = /rename detection was skipped/i;
 
 /** One file the listed side changed since the merge base. */
@@ -142,6 +147,7 @@ export async function readCompareFileStats(
     const plainEntries = entries.filter((entry) => entry.oldPath === undefined);
     const plain = plainEntries.length
         ? await numstat([
+              ...LISTED_NAMES,
               "--literal-pathspecs",
               "diff-tree",
               "-r",
@@ -162,6 +168,7 @@ export async function readCompareFileStats(
         signal?.throwIfAborted();
         const listed = await executor.runBinary(
             [
+                ...LISTED_NAMES,
                 "--literal-pathspecs",
                 "ls-tree",
                 "-z",
@@ -186,6 +193,7 @@ export async function readCompareFileStats(
         }
         // react-doctor-disable-next-line react-doctor/async-await-in-loop
         const counts = await numstat([
+            ...LISTED_NAMES,
             "diff",
             "--no-ext-diff",
             "--no-textconv",
