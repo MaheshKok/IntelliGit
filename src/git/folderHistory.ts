@@ -103,29 +103,27 @@ export async function getFolderChanges(
         maxOutputBytes: COMPARE_FILES_MAX_BYTES,
     });
     const fields = result.stdout.toString("utf8").split("\0");
+    // A field is whole only when a NUL follows it, so the last split field never is.
+    const wholeFields = fields.length - 1;
     const files: HistoryChangedFile[] = [];
-    try {
-        for (let offset = 0; offset < fields.length - 1;) {
-            const token = fields[offset];
-            if (token === "U") {
-                // An unmerged working-tree path differs from the revision without a rename.
-                files.push({ path: fields[offset + 1], status: "modified" });
-                offset += 2;
-                continue;
-            }
-            const change = readHistoryChange(fields, offset, token);
-            files.push({
-                path: change.pathAtRevision,
-                previousPath: change.previousPath,
-                status: change.status,
-            });
-            offset = change.nextOffset;
+    for (let offset = 0; offset < wholeFields;) {
+        const token = fields[offset];
+        // A read cut off at the output cap ends inside its last record, which is left out.
+        const size = token.startsWith("R") ? 3 : 2;
+        if (result.truncated && offset + size > wholeFields) break;
+        if (token === "U") {
+            // An unmerged working-tree path differs from the revision without a rename.
+            files.push({ path: fields[offset + 1], status: "modified" });
+            offset += 2;
+            continue;
         }
-        // The last record of a cut-off read may be cut off itself.
-        if (result.truncated) files.pop();
-    } catch (error) {
-        // A read cut off inside a record ends there; the records before it are whole.
-        if (!result.truncated) throw error;
+        const change = readHistoryChange(fields, offset, token);
+        files.push({
+            path: change.pathAtRevision,
+            previousPath: change.previousPath,
+            status: change.status,
+        });
+        offset = change.nextOffset;
     }
     return {
         files: files.slice(0, COMPARE_FILE_LIMIT),

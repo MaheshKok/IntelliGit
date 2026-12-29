@@ -83,17 +83,33 @@ describe("folder history Git arguments", () => {
         });
     });
 
-    it.each([
-        ["inside a path", ["M", "src/a.ts", "M", "src/b"].join("\0")],
-        ["inside a rename", ["M", "src/a.ts", "R100", "src/old.ts"].join("\0")],
-        ["after a status", ["M", "src/a.ts", "D", ""].join("\0")],
-    ])("drops the last record of output cut off %s", async (_where, stdout) => {
-        const runBinary = binary(stdout, true);
+    it("rejects a record missing a field in output that was not cut off", async () => {
+        const runBinary = binary(["M", "src/a.ts", "R100", "src/old.ts", ""].join("\0"));
         await expect(
             getFolderChanges({ runBinary }, { folderPath: "src", target: A }),
-        ).resolves.toEqual({
-            files: [{ path: "src/a.ts", previousPath: undefined, status: "modified" }],
-            truncated: true,
-        });
+        ).rejects.toThrow("Malformed Git file history path");
+    });
+
+    it("keeps exactly the whole records of output cut off at any byte", async () => {
+        const records = [
+            { bytes: "M\0src/a.ts\0", path: "src/a.ts" },
+            { bytes: "M\0src/b.ts\0", path: "src/b.ts" },
+            { bytes: "R100\0src/old.ts\0src/new.ts\0", path: "src/new.ts" },
+        ];
+        const output = records.map((record) => record.bytes).join("");
+        for (let cut = records[0].bytes.length; cut <= output.length; cut++) {
+            // A record is whole when its last NUL is inside the output, a cut at its end included.
+            let end = 0;
+            const whole = records.filter((record) => (end += record.bytes.length) <= cut);
+            const changes = await getFolderChanges(
+                { runBinary: binary(output.slice(0, cut), true) },
+                { folderPath: "src", target: A },
+            );
+            expect(
+                changes.files.map((file) => file.path),
+                `cut after ${cut} bytes`,
+            ).toEqual(whole.map((record) => record.path));
+            expect(changes.truncated).toBe(true);
+        }
     });
 });
