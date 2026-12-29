@@ -11,7 +11,7 @@ import { parseNulNumstat } from "./workingFileStats";
 /** Most files one comparison lists; the rest are counted as cut off, never guessed at. */
 export const COMPARE_FILE_LIMIT = 10_000;
 /** Bounds the list's Git output, so a comparison that touches every file cannot stall the host. */
-const COMPARE_FILES_MAX_BYTES = 8 * 1024 * 1024;
+export const COMPARE_FILES_MAX_BYTES = 8 * 1024 * 1024;
 /** Most listed files one line-count read covers. */
 export const MAX_COMPARE_FILE_STATS_PATHS = 32;
 /** Most pathspec bytes one line-count read passes, well inside every platform's argument limit. */

@@ -204,6 +204,17 @@ rewrite, offers **Force Push** for the affected branch. See the
 [interactive rebase guide](docs/interactive-rebase/README.md) for session,
 recovery, and safety details.
 
+### File, Selection, and Folder History
+
+Right-click a file and choose **IntelliGit → Show File History** to open its
+history in a separate window. In the editor, **IntelliGit → Show History for
+Selection** lists only the commits that changed the selected lines (or the
+caret's line), following them through edits above them and through renames, and
+shows how each commit changed just those lines. In the Explorer, **IntelliGit →
+Show Folder History** on a folder or a repository root lists the commits that
+touched it, with each commit's changed files and their diffs. See
+[History for Selection and Folders](docs/features/history-for-selection-and-folders.md).
+
 ### Unified IntelliGit Workbench
 
 ![IntelliGit Undock picker with editor-tab and new-window options](media/screenshots/undock-workflow.png)
@@ -242,7 +253,7 @@ add the remote, and push the selected branch through one guided flow.
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Commit workflow   | Staging by section, folder, or file; rollback; delete; jump to source; amend; commit; push                                                                         |
 | Shelf/Stash       | Git-native stash plus separate patch-based Shelve; preview files, show diff, apply, pop, drop, import/export                                                       |
-| Graph and history | Branch lanes, branch search, commit search, branch, user, date and paths filters, pagination, changed files, commit metadata                                      |
+| Graph and history | Branch lanes, branch search, commit search, branch, user, date and paths filters, pagination, changed files, commit metadata, file, selection, and folder history |
 | Branches          | Checkout, new branch, checkout-and-rebase, checkout-and-update, compare with current, rebase, merge, update, pull into current, push, rename, delete               |
 | Commits           | Copy hash, create patch, cherry-pick, checkout revision, reset, revert, push up to here, undo, edit message, squash, drop, interactive rebase, new branch, new tag |
 | Worktrees         | Create, create from branch, delete, lock, unlock, move, prune, repair                                                                                              |
