@@ -79,7 +79,6 @@ describe("readRevisionChanges", () => {
             "--name-status",
             "-M",
             "-z",
-            "--end-of-options",
             A,
             B,
             "--",
@@ -111,9 +110,9 @@ describe("readRevisionChanges", () => {
 });
 
 describe("readRevisionFileStats", () => {
-    it("reads renames with their sources and every other path without rename detection", async () => {
+    it("reads a rename between its listed sides and every other path without rename detection", async () => {
         const git = executor((args) => ({
-            stdout: args.includes("-M") ? "1\t0\t\0old.ts\0new.ts\0" : "-\t-\tmode-only.sh\0",
+            stdout: args[0] === "diff" ? "1\t0\t\0old.ts\0new.ts\0" : "-\t-\tmode-only.sh\0",
         }));
         await expect(
             readRevisionFileStats(git, A, B, [
@@ -125,22 +124,53 @@ describe("readRevisionFileStats", () => {
             { path: "mode-only.sh", additions: 0, deletions: 0, statsState: "ready" },
         ]);
         const calls = git.runBinary.mock.calls.map(([args]) => args);
-        expect(calls).toHaveLength(2);
-        for (const args of calls) {
-            expect(args.slice(0, 2)).toEqual(["--literal-pathspecs", "diff-tree"]);
-        }
-        const renames = calls.find((args) => args.includes("-M"))!;
-        const plain = calls.find((args) => args.includes("--no-renames"))!;
-        expect(renames.slice(-3)).toEqual(["--", "new.ts", "old.ts"]);
-        expect(plain.slice(-2)).toEqual(["--", "mode-only.sh"]);
+        expect(calls).toEqual([
+            [
+                "--literal-pathspecs",
+                "diff-tree",
+                "-r",
+                "--numstat",
+                "-z",
+                A,
+                B,
+                "--",
+                "mode-only.sh",
+            ],
+            [
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--numstat",
+                "-z",
+                `${A}:old.ts`,
+                `${B}:new.ts`,
+            ],
+        ]);
+    });
+
+    it("splits a request into the batches the shared line-count reader takes", async () => {
+        const git = executor((args) => ({
+            stdout: args
+                .slice(args.indexOf("--") + 1)
+                .map((path) => `1\t2\t${path}\0`)
+                .join(""),
+        }));
+        const files = Array.from({ length: 40 }, (_, i) => ({ path: `f${i}` }));
+        const stats = await readRevisionFileStats(git, A, B, files);
+        expect(stats).toHaveLength(40);
+        expect(stats.every((file) => file.additions === 1 && file.deletions === 2)).toBe(true);
+        expect(
+            git.runBinary.mock.calls.map(([args]) => args.length - args.indexOf("--") - 1),
+        ).toEqual([32, 8]);
     });
 
     it("keeps a renamed file's counts when a deleted path became its folder", async () => {
         const git = executor((args) => ({
-            stdout: args.includes("-M")
-                ? "1\t0\t\0old.ts\0a/b.ts\0"
-                : // The plain read of "a" also lists what is under the folder "a" now.
-                  "0\t3\ta\0" + "5\t0\ta/b.ts\0",
+            stdout:
+                args[0] === "diff"
+                    ? "1\t0\t\0old.ts\0a/b.ts\0"
+                    : // The plain read of "a" also lists what is under the folder "a" now.
+                      "0\t3\ta\0" + "5\t0\ta/b.ts\0",
         }));
         await expect(
             readRevisionFileStats(git, A, B, [

@@ -5,12 +5,18 @@
 import type { GitExecutor } from "./executor";
 import type { Commit, CommitDetail, CommitFile, CommitSummary } from "../types";
 import {
+    compareFileStatsPathBytes,
+    MAX_COMPARE_FILE_STATS_PATH_BYTES,
+    MAX_COMPARE_FILE_STATS_PATHS,
+    readCompareFiles,
+    readCompareFileStats,
+    type CompareFileEntry,
+} from "./compareFiles";
+import {
     COMMIT_DETAIL_FORMAT,
     COMMIT_LOG_FORMAT,
     parseCommitDetail,
     parseCommitLog,
-    parseCommitNameStatus,
-    parseCommitNumstat,
 } from "./parsers";
 import { isFullObjectId } from "./commitRange";
 import { readEmptyTreeOid } from "./emptyTree";
@@ -28,7 +34,6 @@ export const MAX_COMBINED_COMMITS = 500;
 /** Bounds one line-count request before path expansion or a Git subprocess. */
 export const MAX_FILE_STATS_PATHS = 128;
 const MAX_FILE_STATS_PATH_BYTES = 64 * 1024;
-const FILE_STATS_MAX_BYTES = 1024 * 1024;
 const FILE_STATS_TIMEOUT_MS = 10_000;
 
 /** A full SHA-1 or SHA-256 object ID, or an abbreviation of at least 7 hex digits. */
@@ -202,29 +207,27 @@ export async function readRevisionChanges(
 ): Promise<{ files: CommitFile[]; truncated: boolean }> {
     assertSide(from);
     assertSide(to);
-    const result = await executor.runBinary(
-        ["diff-tree", "-r", "--name-status", "-M", "-z", "--end-of-options", from, to, "--"],
-        { signal, maxOutputBytes: COMMIT_CHANGES_MAX_BYTES },
-    );
-    const records = parseCommitNameStatus(result.stdout.toString("utf8"));
-    // A record cut off by the output bound may be a source path read as a whole file.
-    if (result.truncated) records.pop();
+    const listed = await readCompareFiles(executor, from, to, {
+        signal,
+        limit: COMMIT_CHANGES_FILE_LIMIT,
+        maxOutputBytes: COMMIT_CHANGES_MAX_BYTES,
+    });
     return {
-        files: records.slice(0, COMMIT_CHANGES_FILE_LIMIT).map((record) => ({
+        files: listed.files.map((record) => ({
             ...record,
             additions: 0,
             deletions: 0,
             statsState: "pending",
         })),
-        truncated: result.truncated || records.length > COMMIT_CHANGES_FILE_LIMIT,
+        truncated: listed.truncated,
     };
 }
 
 /**
- * Line counts of listed files from `from` to `to`, read for these paths only. Renames are read
- * with their source paths and rename detection; every other file is read without it, because
- * detection over a few paths can pair files the whole list kept apart (`diff.renameLimit`). A
- * file Git reports no counts for (a mode change) reads as 0/0.
+ * Line counts of listed files from `from` to `to`, read for these paths only, as Compare with
+ * Current's Files view reads them: a rename between exactly its listed source and destination,
+ * every other file without rename detection. A file Git reports no counts for (a mode change)
+ * reads as 0/0.
  */
 export async function readRevisionFileStats(
     executor: Executor,
@@ -239,61 +242,49 @@ export async function readRevisionFileStats(
         throw new Error("Too many paths in a line-count request.");
     }
     if (files.length === 0) return [];
-    const renamed = new Set<string>();
-    const plain = new Set<string>();
-    for (const file of files) {
-        const path = assertListedRepoRelativePath(file.path);
-        if (file.oldPath === undefined) plain.add(path);
-        else renamed.add(path).add(assertListedRepoRelativePath(file.oldPath));
-    }
-    const pathBytes = [...renamed, ...plain].reduce(
-        (sum, file) => sum + Buffer.byteLength(file) + 1,
-        0,
-    );
+    const entries: CompareFileEntry[] = files.map((file) => ({
+        path: assertListedRepoRelativePath(file.path),
+        status: file.oldPath === undefined ? "M" : "R",
+        ...(file.oldPath === undefined
+            ? {}
+            : { oldPath: assertListedRepoRelativePath(file.oldPath) }),
+    }));
+    const pathBytes = entries.reduce((sum, entry) => sum + compareFileStatsPathBytes(entry), 0);
     if (pathBytes > MAX_FILE_STATS_PATH_BYTES) {
         throw new Error("A line-count request exceeds the path byte budget.");
     }
     const deadline = AbortSignal.timeout(FILE_STATS_TIMEOUT_MS);
-    const read = async (paths: ReadonlySet<string>, renames: "-M" | "--no-renames") => {
-        if (paths.size === 0) return [];
-        const result = await executor.runBinary(
-            [
-                "--literal-pathspecs",
-                "diff-tree",
-                "-r",
-                "--numstat",
-                renames,
-                "-z",
-                "--end-of-options",
-                from,
-                to,
-                "--",
-                ...paths,
-            ],
-            {
-                maxOutputBytes: FILE_STATS_MAX_BYTES,
-                signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-            },
-        );
-        if (result.truncated) throw new Error("Line counts exceeded the output budget.");
-        return parseCommitNumstat(result.stdout.toString("utf8"));
+    const stopped = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    // Batches the shared reader accepts; it runs one Git process at a time, so these do too.
+    const counts = new Map<string, { additions: number; deletions: number }>();
+    let batch: CompareFileEntry[] = [];
+    let batchBytes = 0;
+    const flush = async (): Promise<void> => {
+        if (batch.length === 0) return;
+        const read = await readCompareFileStats(executor, from, to, batch, stopped);
+        for (const [path, counted] of read) counts.set(path, counted);
+        batch = [];
+        batchBytes = 0;
     };
-    const [renameCounts, plainCounts] = await Promise.all([
-        read(renamed, "-M"),
-        read(plain, "--no-renames"),
-    ]);
-    // Apart, so a deleted file that became a folder cannot take a renamed file's counts there.
-    const byRename = new Map(renameCounts.map((record) => [record.path, record]));
-    const byPath = new Map(plainCounts.map((record) => [record.path, record]));
-    return files.map((file) => {
-        const counts = (file.oldPath === undefined ? byPath : byRename).get(file.path);
-        return {
-            path: file.path,
-            additions: counts?.additions ?? 0,
-            deletions: counts?.deletions ?? 0,
-            statsState: "ready",
-        };
-    });
+    for (const entry of entries) {
+        const bytes = compareFileStatsPathBytes(entry);
+        if (
+            batch.length === MAX_COMPARE_FILE_STATS_PATHS ||
+            (batch.length > 0 && batchBytes + bytes > MAX_COMPARE_FILE_STATS_PATH_BYTES)
+        ) {
+            // react-doctor-disable-next-line react-doctor/async-await-in-loop
+            await flush();
+        }
+        batch.push(entry);
+        batchBytes += bytes;
+    }
+    await flush();
+    return files.map((file) => ({
+        path: file.path,
+        additions: counts.get(file.path)?.additions ?? 0,
+        deletions: counts.get(file.path)?.deletions ?? 0,
+        statsState: "ready",
+    }));
 }
 
 function assertCommitId(value: string): void {

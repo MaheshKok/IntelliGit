@@ -211,6 +211,51 @@ describe("Compare Versions", () => {
         expect(detail.files.map((file) => file.path)).toEqual(["src/app.ts"]);
     });
 
+    it("counts a rename between its listed source and destination, even where the source became a folder", async () => {
+        const root = await mkdtemp(path.join(tmpdir(), "intelligit-commit-changes-pair-"));
+        roots.push(root);
+        const git = new GitExecutor(root);
+        await git.run(["init", "-q", "-b", "main"]);
+        await git.run(["config", "user.name", "Fixture"]);
+        await git.run(["config", "user.email", "fixture@example.invalid"]);
+        await git.run(["config", "commit.gpgsign", "false"]);
+        const kept = Array.from({ length: 10 }, (_, index) => `kept ${index}`);
+        await write(root, {
+            old: `${kept.join("\n")}\n`,
+            z: `${[...kept, "z1", "z2"].join("\n")}\n`,
+        });
+        await git.run(["add", "-A"]);
+        await git.run(["commit", "-qm", "before"]);
+        const before = (await git.run(["rev-parse", "HEAD"])).trim();
+        await git.run(["rm", "-q", "old", "z"]);
+        // `z` moves into the folder `old` took over; `old` itself is the edited `dir/new`.
+        await write(root, {
+            "old/x": `${[...kept, "z1", "z2"].join("\n")}\n`,
+            "dir/new": `${[...kept.slice(0, 6), "n6", "n7", "n8", "n9"].join("\n")}\n`,
+        });
+        await git.run(["add", "-A"]);
+        await git.run(["commit", "-qm", "after"]);
+        const after = (await git.run(["rev-parse", "HEAD"])).trim();
+        const ops = new GitOps(git);
+
+        const detail = await ops.getCommitChanges({
+            kind: "versions",
+            hash: after,
+            older: before,
+            newer: after,
+        });
+        expect(
+            detail.files.map(({ path: file, oldPath, status }) => [file, oldPath, status]),
+        ).toEqual([
+            ["dir/new", "old", "R"],
+            ["old/x", "z", "R"],
+        ]);
+
+        await expect(
+            ops.readCommitFileStats(before, after, [{ path: "dir/new", oldPath: "old" }]),
+        ).resolves.toEqual([{ path: "dir/new", additions: 4, deletions: 4, statsState: "ready" }]);
+    });
+
     it("rejects a commit Git cannot find", async () => {
         await expect(
             repo.ops.getCommitChanges({
