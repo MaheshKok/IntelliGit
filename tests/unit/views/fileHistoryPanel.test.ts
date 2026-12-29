@@ -617,6 +617,43 @@ describe("selection history window", () => {
         expect(mocks.lineHistory).toHaveBeenCalledTimes(reads + 1);
     });
 
+    it.each([
+        { failed: "windows1252", retried: undefined, bytes: Buffer.from("café", "utf8") },
+        { failed: undefined, retried: "windows1252", bytes: Buffer.from("caf\xe9", "latin1") },
+    ])(
+        "retries a failed first search in the reopened range's encoding ($failed to $retried)",
+        async ({ failed, retried, bytes }) => {
+            const first = {
+                ...selectionOptions,
+                selection: { ...selectionOptions.selection, encoding: failed },
+            };
+            mocks.lineHistory.mockRejectedValueOnce(new Error("fatal: gone"));
+            const panel = await openLoaded(first);
+            expect(panel.messages.at(-1)).toMatchObject({ type: "historyError" });
+
+            mocks.lineHistory.mockResolvedValueOnce({
+                entries: [entry],
+                hasMore: false,
+                patches: new Map(),
+                truncated: false,
+            });
+            await FileHistoryPanel.open({
+                ...first,
+                selection: { ...first.selection, encoding: retried },
+            });
+            expect(mocks.lineHistory, "the reopen reads once").toHaveBeenCalledTimes(2);
+            const [, request] = mocks.lineHistory.mock.calls.at(-1) as [
+                unknown,
+                { decode?: (bytes: Uint8Array) => Promise<string> },
+            ];
+            // Without a decoder the line history reads UTF-8 itself.
+            const text = request.decode
+                ? await request.decode(bytes)
+                : Buffer.from(bytes).toString("utf8");
+            expect(text, "the retry decodes in the reopened encoding").toBe("café");
+        },
+    );
+
     it("keeps a running read in the reselected range's encoding", async () => {
         mocks.lineHistory.mockResolvedValueOnce({
             entries: [entry],

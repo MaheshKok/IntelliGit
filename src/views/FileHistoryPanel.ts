@@ -251,8 +251,9 @@ export class FileHistoryPanel {
         const current = this.loadController ? this.readingEncoding : this.loadedEncoding;
         const reload = selection.encoding !== current;
         const sameNotices = JSON.stringify(shown.notices) === JSON.stringify(selection.notices);
-        if (!reload && sameNotices) return;
+        // Stored even when nothing is read now: a later retry reads in this selection's encoding.
         this.options = { ...this.options, selection };
+        if (!reload && sameNotices) return;
         if (this.shownState && !sameNotices) {
             const { startLine, endLine, notices } = selection;
             const scope = { kind: "selection" as const, startLine, endLine, notices };
