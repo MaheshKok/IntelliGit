@@ -557,7 +557,8 @@ describe("selection history window", () => {
             hasMore: false,
             patches: new Map([
                 [entry.hash, `@@ -1 +1 @@\n-before\n${marker}\n+before\n`],
-                [older.hash, `@@ -0,0 +1 @@\n+before\n${marker}\n`],
+                // The older commit left the line with its line break.
+                [older.hash, `@@ -0,0 +1 @@\n+before\n`],
             ]),
             truncated: false,
         });
@@ -576,10 +577,13 @@ describe("selection history window", () => {
             hashes: [entry.hash, older.hash],
             requestId: 6,
         });
-        expect(panel.messages.at(-1), "two commits, the older one without it").toMatchObject({
+        expect(
+            panel.messages.at(-1),
+            "two commits compare the range as each left it, line break included",
+        ).toMatchObject({
             type: "historyDiff",
             requestId: 6,
-            data: { newlineDifference: true, left: { terminalNewline: false } },
+            data: { newlineDifference: false, left: { terminalNewline: true } },
         });
     });
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.1] - 2026-12-29
+
+### Fixed
+
+- **Cancel** in selection and folder history now stops the search at once, even while IntelliGit is still looking up the branch and tag names of the commits it found.
+- The history of selected lines now shows a change that only adds or removes the line break at the end of the file, instead of showing the two sides as identical.
+- A folder comparison that changed thousands of files now opens and scrolls quickly, and the arrow, Home and End keys still move through the whole list.
+
 ## [0.48.0] - 2026-12-29
 
 ### Added
