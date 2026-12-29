@@ -42,7 +42,6 @@ import { isRedundantPost, serializeWebviewPayload } from "./shared/postedPayload
 import { registerThemeChangeListeners, disposeAll } from "./shared/themeListeners";
 import { buildWebviewShellHtml } from "./webviewHtml";
 import { runBoundedFanout, COMMIT_CHECK_FANOUT_LIMIT } from "./commitCheckFanout";
-import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertValidBranchName } from "../utils/gitRefs";
 import { isValidGitHash } from "../services/gitHelpers";
 import {
@@ -73,7 +72,13 @@ import {
     assertRowRepository,
     readBranchActionRequest,
     readBranchSelection,
+    readCommitFileStatsRequest,
+    readCompareVersionsRequest,
+    readOpenCommitFileDiffRequest,
+    readSelectCommitParentRequest,
+    readSelectCommitRequest,
     readTagActionRequest,
+    type CommitFileDiffRequest,
 } from "./messageValidation";
 import { answerOpenCiAnnotation } from "./ciAnnotationHandler";
 import type { CiAnnotationsAccess } from "../services/commitChecks/ciDiagnostics";
@@ -101,6 +106,8 @@ import { BranchTagListController } from "./branchTagList";
 import type { TagActionRequest } from "../webviews/protocol/tags";
 import { CommitLogFilterController } from "./commitLogFilters";
 import { startAsync } from "../utils/concurrency";
+import type { CommitChangesRequest } from "../git/commitChanges";
+import { CommitFileStatsReads } from "./commitFileStats";
 
 /**
  * Hosts the commit graph webview used by the bottom panel and sidebar graph views.
@@ -138,6 +145,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             this.commitCheckDemandSeq += 1;
         },
         repoKey: () => this.rowsRepoKey(),
+        iconTheme: () => this.iconTheme,
     });
     /** The branch tree's Tags section, read only while the webview has it open. */
     private readonly tags = new BranchTagListController({
@@ -234,11 +242,13 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     private readonly _onRebaseDialogCancel = new vscode.EventEmitter<{ requestId: string }>();
     readonly onRebaseDialogCancel = this._onRebaseDialogCancel.event;
 
-    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<{
-        commitHash: string;
-        filePath: string;
-    }>();
+    private readonly _onOpenCommitFileDiff = new vscode.EventEmitter<CommitFileDiffRequest>();
     readonly onOpenCommitFileDiff = this._onOpenCommitFileDiff.event;
+
+    /** Compare Versions, "Changes to Parents" and a selection of several rows. */
+    private readonly _onCommitChangesRequested = new vscode.EventEmitter<CommitChangesRequest>();
+    readonly onCommitChangesRequested = this._onCommitChangesRequested.event;
+    private readonly fileStats = new CommitFileStatsReads();
 
     /** The sidebar graph's "Open in Checks": its details pane lives in another view. */
     private readonly _onOpenCommitInChecks = new vscode.EventEmitter<string>();
@@ -543,9 +553,21 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         }
                         break;
                     case "selectCommit":
-                        // A click on rows another repository is replacing: nothing to tell (#605).
-                        if (msg.repositoryRoot !== this.rowsRepoKey()) break;
-                        this._onCommitSelected.fire(this.assertGitHash(msg.hash, "hash"));
+                        this.handleSelectCommit(msg);
+                        break;
+                    case "compareVersions":
+                        assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
+                        this._onCommitChangesRequested.fire(readCompareVersionsRequest(msg));
+                        break;
+                    case "selectCommitParent":
+                        this._onCommitChangesRequested.fire(readSelectCommitParentRequest(msg));
+                        break;
+                    case "requestCommitFileStats":
+                        await this.fileStats.answer(
+                            readCommitFileStatsRequest(msg),
+                            this.gitOps,
+                            (reply) => this.postToWebview(reply),
+                        );
                         break;
                     case "loadMore":
                         await this.loadMore();
@@ -577,6 +599,10 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                     case "compareWithCurrent":
                     case "swapCompare":
                     case "closeCompare":
+                    case "showCompareView":
+                    case "requestCompareFiles":
+                    case "requestCompareFileStats":
+                    case "openCompareFile":
                         assertRowRepository(msg.repositoryRoot, this.rowsRepoKey());
                         await this.compare.handleMessage(msg);
                         break;
@@ -627,12 +653,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
                         this.handleReviewPromptResult(msg);
                         break;
                     case "openCommitFileDiff":
-                        this._onOpenCommitFileDiff.fire({
-                            commitHash: this.assertGitHash(msg.commitHash, "commitHash"),
-                            filePath: assertRepoRelativePath(
-                                this.assertString(msg.filePath, "filePath"),
-                            ),
-                        });
+                        this._onOpenCommitFileDiff.fire(readOpenCommitFileDiffRequest(msg));
                         break;
                     case "requestVisibleCommitChecks":
                         await this.sendVisibleCommitChecksRequest(msg);
@@ -958,6 +979,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     setCommitDetail(detail: CommitDetail): void {
         const requestId = ++this.commitDetailSeq;
+        this.fileStats.keepFor(detail.scope);
         this.selectedCommitDetail = detail;
         this.commitDetailLoading = false;
         this.folderIconsByName = {};
@@ -976,6 +998,7 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
      */
     clearCommitDetail(options?: { loading?: boolean }): void {
         this.commitDetailSeq += 1;
+        this.fileStats.keepFor(undefined);
         this.selectedCommitDetail = null;
         this.commitDetailLoading = options?.loading ?? false;
         this.folderIconsByName = {};
@@ -1391,6 +1414,17 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         await vscode.env.openExternal(uri);
     }
 
+    /** Answers a commit click; one on rows another repository is replacing tells nothing (#605). */
+    private handleSelectCommit(msg: Record<string, unknown>): void {
+        if (msg.repositoryRoot !== this.rowsRepoKey()) return;
+        const { hash, selection } = readSelectCommitRequest(msg);
+        if (selection) {
+            this._onCommitChangesRequested.fire({ kind: "selection", hash, hashes: selection });
+        } else {
+            this._onCommitSelected.fire(hash);
+        }
+    }
+
     /**
      * Validates branch selections received from bulk webview actions before command dispatch.
      *
@@ -1562,6 +1596,8 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
         this._onRebaseDialogSubmit.dispose();
         this._onRebaseDialogCancel.dispose();
         this._onOpenCommitFileDiff.dispose();
+        this._onCommitChangesRequested.dispose();
+        this.fileStats.keepFor(undefined);
         this._onOpenCommitInChecks.dispose();
         this._onFindCiBreakInChecks.dispose();
     }

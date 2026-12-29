@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "パッチを作成中…",
     "commit.menu.cherryPick": "チェリーピック",
     "commit.menu.checkoutRevision": "リビジョンをチェックアウト",
+    "commit.menu.compareVersions": "バージョンを比較",
     "commit.menu.resetCurrentToHere": "現在のブランチをここにリセットします…",
     "commit.menu.revertCommit": "コミットを元に戻す",
     "commit.menu.pushAllUpToHere": "ここまでプッシュ…",
@@ -155,6 +156,17 @@
     "commit.compare.unavailable": "件数を取得できません",
     "commit.compare.swap": "ブランチを入れ替え",
     "commit.compare.close": "比較を閉じる",
+    "commit.compare.view": "比較ビュー",
+    "commit.compare.view.log": "ログ",
+    "commit.compare.view.files": "ファイル",
+    "commit.compare.files.loading": "変更されたファイルを一覧表示しています…",
+    "commit.compare.files.none": "変更されたファイルはありません",
+    "commit.compare.files.base": "マージベース {base} 以降",
+    "commit.compare.files.description": "{listed} が {base} で {other} から分岐して以降に変更されたファイル",
+    "commit.compare.files.truncated": "表示されている以上のファイルが変更されています。パス順で最初の {limit} 件を一覧表示しています。",
+    "commit.compare.files.unrelated": "{selected} と {current} には共通のコミットがないため、変更を一覧表示するためのマージベースがありません。",
+    "commit.compare.files.noBase": "マージベースなし",
+    "commit.compare.files.failed": "変更されたファイルを一覧表示できませんでした",
     "commit.filter.group": "ログフィルター",
     "commit.filter.select": "選択…",
     "commit.filter.user": "ユーザー",
@@ -252,6 +264,19 @@
     "commitInfo.emailOnDate": "{email}に{date}",
     "commitInfo.filesChanged": {
         "other": "{count}個のファイルが変更されました"
+    },
+    "commitInfo.scope.changesTo": "比較対象",
+    "commitInfo.scope.parent": "親 {number} ({hash})",
+    "commitInfo.scope.versions": "{older} と {newer} の間の変更",
+    "commitInfo.scope.combined": {
+        "other": "{count} 件のコミットの変更をまとめて表示 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "最初の {count} 件のファイルのみ表示しています。"
+    },
+    "commitInfo.scope.versionsTitle": "バージョンを比較",
+    "commitInfo.scope.combinedTitle": {
+        "other": "選択した {count} 件のコミット"
     },
     "commitPanel.noChanges": "変更なし",
     "commitPanel.changes": "変更点",

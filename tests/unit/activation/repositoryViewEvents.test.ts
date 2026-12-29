@@ -39,12 +39,14 @@ import {
 } from "../../../src/activation/repositoryViewEvents";
 import type { GitExecutor } from "../../../src/git/executor";
 import type { GitOps } from "../../../src/git/operations";
+import type { CommitChangesRequest } from "../../../src/git/commitChanges";
 import type { PendingRebaseDialogRequests } from "../../../src/git/interactiveRebase/types";
 import type { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import type { CommitGraphViewProvider } from "../../../src/views/CommitGraphViewProvider";
 import type { CommitInfoViewProvider } from "../../../src/views/CommitInfoViewProvider";
 import type { CommitPanelViewProvider } from "../../../src/views/CommitPanelViewProvider";
 import type { RefreshService } from "../../../src/views/RefreshService";
+import type { TagActionRequest } from "../../../src/webviews/protocol/tags";
 import type { Branch, CommitDetail } from "../../../src/types";
 
 beforeEach(() => {
@@ -89,6 +91,40 @@ describe("createOpenCommitFileDiffHandler", () => {
             repoRoot,
             gitOps,
             executor,
+            {},
+        );
+    });
+
+    it("hands the diff's left side on: a merge parent, a comparison's revision, a rename source", async () => {
+        const handler = createOpenCommitFileDiffHandler({
+            executor,
+            gitOps,
+            getRepoRoot: () => "/repo",
+        });
+
+        await handler({
+            commitHash: "abc1234",
+            filePath: "src/new.ts",
+            oldPath: "src/old.ts",
+            fromHash: "def5678",
+        });
+        await handler({ commitHash: "abc1234", filePath: "src/a.ts", parentNumber: 2 });
+
+        expect(diffServiceMock.openCommitFileDiff).toHaveBeenCalledWith(
+            "abc1234",
+            "src/new.ts",
+            "/repo",
+            gitOps,
+            executor,
+            { oldPath: "src/old.ts", fromHash: "def5678" },
+        );
+        expect(diffServiceMock.openCommitFileDiff).toHaveBeenCalledWith(
+            "abc1234",
+            "src/a.ts",
+            "/repo",
+            gitOps,
+            executor,
+            { parentNumber: 2 },
         );
     });
 
@@ -126,6 +162,7 @@ describe("registerRepositoryViewEvents commit-file-diff wiring (spec 3.7)", () =
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
             onOpenCommitFileDiff: diffEmitter.event,
+            onCommitChangesRequested: fakeEmitter<unknown>().event,
         });
 
         const fakeCommitPanel = {
@@ -134,6 +171,7 @@ describe("registerRepositoryViewEvents commit-file-diff wiring (spec 3.7)", () =
         };
         const fakeCommitInfo = {
             onOpenCommitFileDiff: commitInfoDiff.event,
+            onCommitChangesRequested: fakeEmitter<unknown>().event,
             setCommitDetail: vi.fn(),
             clear: vi.fn(),
         };
@@ -220,9 +258,106 @@ describe("registerUndockedCommitFileDiffHandler wiring (spec 3.7)", () => {
             "/other-repo",
             gitOps,
             executor,
+            {},
         );
     });
 });
+
+/** Wires two graphs, the commit panel and the Changed Files view to fakes whose loads wait. */
+function wireTwoGraphs() {
+    const pendingDetails = new Map<string, (detail: CommitDetail) => void>();
+    const fakeGraph = () => {
+        const commitSelected = fakeEmitter<string>();
+        const tagAction = fakeEmitter<TagActionRequest>();
+        const changesRequested = fakeEmitter<CommitChangesRequest>();
+        const branchFilter = fakeEmitter<string | null>();
+        return {
+            commitSelected,
+            tagAction,
+            changesRequested,
+            branchFilter,
+            onCommitSelected: commitSelected.event,
+            onCommitChangesRequested: changesRequested.event,
+            onBranchFilterChanged: branchFilter.event,
+            onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: tagAction.event,
+            onCommitAction: fakeEmitter<unknown>().event,
+            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
+            onRebaseDialogCancel: fakeEmitter<unknown>().event,
+            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+            filterByBranch: vi.fn(async () => undefined),
+            clearCommitDetail: vi.fn(),
+            setCommitDetail: vi.fn(),
+        };
+    };
+
+    const commitGraph = fakeGraph();
+    const sidebarGraph = fakeGraph();
+    const commitPanel = { ...fakeGraph(), onRebaseControl: fakeEmitter<unknown>().event };
+    const commitInfoChanges = fakeEmitter<CommitChangesRequest>();
+    const commitInfo = {
+        onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+        onCommitChangesRequested: commitInfoChanges.event,
+        setCommitDetail: vi.fn(),
+        clear: vi.fn(),
+    };
+    const changeSignals: AbortSignal[] = [];
+    // Every load waits until the test settles it, so a test can land two picks' responses in
+    // the order a slow `git show` would.
+    const gitOps = {
+        deriveFor: () => gitOps,
+        getCommitDetail: vi.fn(
+            (hash: string) =>
+                new Promise<CommitDetail>((resolve) => pendingDetails.set(hash, resolve)),
+        ),
+        getCommitChanges: vi.fn(
+            (request: CommitChangesRequest, _isCurrent: () => boolean, signal: AbortSignal) => {
+                changeSignals.push(signal);
+                const key = `${request.kind}:${request.hash}`;
+                return new Promise<CommitDetail>((resolve) => pendingDetails.set(key, resolve));
+            },
+        ),
+    };
+
+    const deps: RepositoryViewEventDeps = {
+        context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
+        executor: {} as unknown as GitExecutor,
+        gitOps: gitOps as unknown as GitOps,
+        commitGraph: commitGraph as unknown as CommitGraphViewProvider,
+        sidebarGraph: sidebarGraph as unknown as CommitGraphViewProvider,
+        commitPanel: commitPanel as unknown as CommitPanelViewProvider,
+        commitInfo: commitInfo as unknown as CommitInfoViewProvider,
+        getRepoRoot: () => "/repo",
+        getRepositoryChangeSeq: () => 0,
+        getCurrentBranches: () => [],
+        getCurrentWorktrees: () => [],
+        refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
+        pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
+        mutationGate: {} as unknown as RepositoryMutationGate,
+    };
+
+    registerRepositoryViewEvents(
+        deps,
+        vi.fn(async () => undefined),
+    );
+
+    /** Lands `hash`'s detail load, then lets the host's handler finish with it. */
+    async function settle(hash: string): Promise<void> {
+        pendingDetails.get(hash)?.({ hash } as unknown as CommitDetail);
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    return {
+        commitGraph,
+        sidebarGraph,
+        commitPanel,
+        commitInfo,
+        commitInfoChanges,
+        gitOps,
+        changeSignals,
+        settle,
+    };
+}
 
 /**
  * Regression cover for #226.
@@ -234,77 +369,6 @@ describe("registerUndockedCommitFileDiffHandler wiring (spec 3.7)", () => {
  * draws the checked-out branch, so a branch picked in one graph must stay in that graph.
  */
 describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
-    function wireTwoGraphs() {
-        const pendingDetails = new Map<string, (detail: CommitDetail) => void>();
-        const fakeGraph = () => {
-            const commitSelected = fakeEmitter<string>();
-            const branchFilter = fakeEmitter<string | null>();
-            return {
-                commitSelected,
-                branchFilter,
-                onCommitSelected: commitSelected.event,
-                onBranchFilterChanged: branchFilter.event,
-                onBranchAction: fakeEmitter<unknown>().event,
-                onTagAction: fakeEmitter<unknown>().event,
-                onCommitAction: fakeEmitter<unknown>().event,
-                onRebaseDialogSubmit: fakeEmitter<unknown>().event,
-                onRebaseDialogCancel: fakeEmitter<unknown>().event,
-                onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
-                filterByBranch: vi.fn(async () => undefined),
-                clearCommitDetail: vi.fn(),
-                setCommitDetail: vi.fn(),
-            };
-        };
-
-        const commitGraph = fakeGraph();
-        const sidebarGraph = fakeGraph();
-        const commitPanel = { ...fakeGraph(), onRebaseControl: fakeEmitter<unknown>().event };
-        const commitInfo = {
-            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
-            setCommitDetail: vi.fn(),
-            clear: vi.fn(),
-        };
-        // Every load waits until the test settles it, so a test can land two picks' responses in
-        // the order a slow `git show` would.
-        const gitOps = {
-            deriveFor: () => gitOps,
-            getCommitDetail: vi.fn(
-                (hash: string) =>
-                    new Promise<CommitDetail>((resolve) => pendingDetails.set(hash, resolve)),
-            ),
-        };
-
-        const deps: RepositoryViewEventDeps = {
-            context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
-            executor: {} as unknown as GitExecutor,
-            gitOps: gitOps as unknown as GitOps,
-            commitGraph: commitGraph as unknown as CommitGraphViewProvider,
-            sidebarGraph: sidebarGraph as unknown as CommitGraphViewProvider,
-            commitPanel: commitPanel as unknown as CommitPanelViewProvider,
-            commitInfo: commitInfo as unknown as CommitInfoViewProvider,
-            getRepoRoot: () => "/repo",
-            getRepositoryChangeSeq: () => 0,
-            getCurrentBranches: () => [],
-            getCurrentWorktrees: () => [],
-            refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
-            pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
-            mutationGate: {} as unknown as RepositoryMutationGate,
-        };
-
-        registerRepositoryViewEvents(
-            deps,
-            vi.fn(async () => undefined),
-        );
-
-        /** Lands `hash`'s detail load, then lets the host's handler finish with it. */
-        async function settle(hash: string): Promise<void> {
-            pendingDetails.get(hash)?.({ hash } as unknown as CommitDetail);
-            await new Promise((resolve) => setImmediate(resolve));
-        }
-
-        return { commitGraph, sidebarGraph, commitPanel, settle };
-    }
-
     it("leaves the other graph's branch alone when a branch is picked in either graph", () => {
         const { commitGraph, sidebarGraph } = wireTwoGraphs();
 
@@ -395,6 +459,50 @@ describe("registerRepositoryViewEvents across the two graphs (#226)", () => {
     });
 });
 
+describe("registerRepositoryViewEvents for Compare Versions, parents and selections", () => {
+    it("loads what a graph or the Changed Files view asks for and fans it out to every view", async () => {
+        const { commitGraph, sidebarGraph, commitInfo, commitInfoChanges, gitOps, settle } =
+            wireTwoGraphs();
+        const versions: CommitChangesRequest = {
+            kind: "versions",
+            hash: "b2",
+            older: "b1",
+            newer: "b2",
+        };
+
+        commitGraph.changesRequested.fire(versions);
+        await settle("versions:b2");
+
+        expect(gitOps.getCommitChanges).toHaveBeenCalledWith(
+            versions,
+            expect.any(Function),
+            expect.any(AbortSignal),
+        );
+        expect(sidebarGraph.setCommitDetail).toHaveBeenCalledWith({ hash: "versions:b2" });
+        expect(commitInfo.setCommitDetail).toHaveBeenCalledWith({ hash: "versions:b2" });
+
+        commitInfoChanges.fire({ kind: "parent", hash: "m1", parent: 2 });
+        await settle("parent:m1");
+        expect(commitGraph.setCommitDetail).toHaveBeenLastCalledWith({ hash: "parent:m1" });
+    });
+
+    it("stops the Git reads of a comparison a newer pick replaced and drops its reply", async () => {
+        const { commitGraph, sidebarGraph, changeSignals, settle } = wireTwoGraphs();
+
+        sidebarGraph.changesRequested.fire({ kind: "selection", hash: "s2", hashes: ["s2", "s1"] });
+        commitGraph.commitSelected.fire("b1");
+
+        expect(changeSignals).toHaveLength(1);
+        expect(changeSignals[0].aborted, "the replaced selection's Git reads kept running").toBe(
+            true,
+        );
+        await settle("b1");
+        await settle("selection:s2");
+        expect(commitGraph.setCommitDetail).toHaveBeenCalledTimes(1);
+        expect(commitGraph.setCommitDetail).toHaveBeenCalledWith({ hash: "b1" });
+    });
+});
+
 describe("registerRepositoryViewEvents branch actions", () => {
     it("passes the branch kind on when a local branch shares a remote branch's name", async () => {
         const branchAction = fakeEmitter<unknown>();
@@ -408,6 +516,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
             onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+            onCommitChangesRequested: fakeEmitter<unknown>().event,
         });
         const branch = (name: string, isRemote: boolean): Branch => ({
             name,
@@ -435,6 +544,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
             } as unknown as CommitPanelViewProvider,
             commitInfo: {
                 onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
+                onCommitChangesRequested: fakeEmitter<unknown>().event,
                 setCommitDetail: vi.fn(),
                 clear: vi.fn(),
             } as unknown as CommitInfoViewProvider,
@@ -494,54 +604,10 @@ describe("registerRepositoryViewEvents branch actions", () => {
 
 describe("registerRepositoryViewEvents tag actions", () => {
     it("sends a tag action from either graph to the tag command with the active repository", async () => {
-        const commitGraphTags = fakeEmitter<unknown>();
-        const sidebarGraphTags = fakeEmitter<unknown>();
-        const fakeProvider = () => ({
-            onCommitSelected: fakeEmitter<string>().event,
-            onBranchFilterChanged: fakeEmitter<string | null>().event,
-            onBranchAction: fakeEmitter<unknown>().event,
-            onTagAction: fakeEmitter<unknown>().event,
-            onCommitAction: fakeEmitter<unknown>().event,
-            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
-            onRebaseDialogCancel: fakeEmitter<unknown>().event,
-            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
-        });
-        const deps: RepositoryViewEventDeps = {
-            context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
-            executor: {} as unknown as GitExecutor,
-            gitOps: {} as unknown as GitOps,
-            commitGraph: {
-                ...fakeProvider(),
-                onTagAction: commitGraphTags.event,
-            } as unknown as CommitGraphViewProvider,
-            sidebarGraph: {
-                ...fakeProvider(),
-                onTagAction: sidebarGraphTags.event,
-            } as unknown as CommitGraphViewProvider,
-            commitPanel: {
-                ...fakeProvider(),
-                onRebaseControl: fakeEmitter<unknown>().event,
-            } as unknown as CommitPanelViewProvider,
-            commitInfo: {
-                onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
-                setCommitDetail: vi.fn(),
-                clear: vi.fn(),
-            } as unknown as CommitInfoViewProvider,
-            getRepoRoot: () => "/repo",
-            getRepositoryChangeSeq: () => 0,
-            getCurrentBranches: () => [],
-            getCurrentWorktrees: () => [],
-            refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
-            pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
-            mutationGate: {} as unknown as RepositoryMutationGate,
-        };
-        registerRepositoryViewEvents(
-            deps,
-            vi.fn(async () => undefined),
-        );
+        const { commitGraph, sidebarGraph } = wireTwoGraphs();
 
-        commitGraphTags.fire({ action: "deleteTag", tagName: "v1.0" });
-        sidebarGraphTags.fire({
+        commitGraph.tagAction.fire({ action: "deleteTag", tagName: "v1.0" });
+        sidebarGraph.tagAction.fire({
             action: "mergeTagIntoCurrent",
             tagName: "release/v2",
             seenCurrentBranch: "main",
@@ -567,52 +633,10 @@ describe("registerRepositoryViewEvents tag actions", () => {
     });
 
     it("reports a failed tag command instead of leaving the promise unhandled", async () => {
-        const tags = fakeEmitter<unknown>();
+        const { commitGraph } = wireTwoGraphs();
         vscodeMock.commands.executeCommand.mockRejectedValueOnce(new Error("repository gone"));
-        const fakeProvider = () => ({
-            onCommitSelected: fakeEmitter<string>().event,
-            onBranchFilterChanged: fakeEmitter<string | null>().event,
-            onBranchAction: fakeEmitter<unknown>().event,
-            onTagAction: fakeEmitter<unknown>().event,
-            onCommitAction: fakeEmitter<unknown>().event,
-            onRebaseDialogSubmit: fakeEmitter<unknown>().event,
-            onRebaseDialogCancel: fakeEmitter<unknown>().event,
-            onOpenCommitFileDiff: fakeEmitter<{ commitHash: string; filePath: string }>().event,
-        });
-        registerRepositoryViewEvents(
-            {
-                context: { subscriptions: [] } as unknown as vscode.ExtensionContext,
-                executor: {} as unknown as GitExecutor,
-                gitOps: {} as unknown as GitOps,
-                commitGraph: {
-                    ...fakeProvider(),
-                    onTagAction: tags.event,
-                } as unknown as CommitGraphViewProvider,
-                sidebarGraph: fakeProvider() as unknown as CommitGraphViewProvider,
-                commitPanel: {
-                    ...fakeProvider(),
-                    onRebaseControl: fakeEmitter<unknown>().event,
-                } as unknown as CommitPanelViewProvider,
-                commitInfo: {
-                    onOpenCommitFileDiff: fakeEmitter<{
-                        commitHash: string;
-                        filePath: string;
-                    }>().event,
-                    setCommitDetail: vi.fn(),
-                    clear: vi.fn(),
-                } as unknown as CommitInfoViewProvider,
-                getRepoRoot: () => "/repo",
-                getRepositoryChangeSeq: () => 0,
-                getCurrentBranches: () => [],
-                getCurrentWorktrees: () => [],
-                refreshService: () => ({ refreshAll: vi.fn() }) as unknown as RefreshService,
-                pendingRebaseDialogRequests: {} as unknown as PendingRebaseDialogRequests,
-                mutationGate: {} as unknown as RepositoryMutationGate,
-            },
-            vi.fn(async () => undefined),
-        );
 
-        tags.fire({ action: "pushTag", tagName: "v1.0" });
+        commitGraph.tagAction.fire({ action: "pushTag", tagName: "v1.0" });
         await vi.waitFor(() =>
             expect(vscodeMock.window.showErrorMessage).toHaveBeenCalledWith(
                 "Tag action failed: repository gone",

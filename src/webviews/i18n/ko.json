@@ -132,6 +132,7 @@
     "commit.menu.createPatch": "패치를 생성하세요…",
     "commit.menu.cherryPick": "체리픽",
     "commit.menu.checkoutRevision": "리비전 체크아웃",
+    "commit.menu.compareVersions": "버전 비교",
     "commit.menu.resetCurrentToHere": "현재 분기를 여기로 재설정…",
     "commit.menu.revertCommit": "커밋 되돌리기",
     "commit.menu.pushAllUpToHere": "여기까지 모두 푸시…",
@@ -155,6 +156,17 @@
     "commit.compare.unavailable": "개수를 알 수 없음",
     "commit.compare.swap": "브랜치 바꾸기",
     "commit.compare.close": "비교 닫기",
+    "commit.compare.view": "비교 보기",
+    "commit.compare.view.log": "로그",
+    "commit.compare.view.files": "파일",
+    "commit.compare.files.loading": "변경된 파일을 나열하는 중…",
+    "commit.compare.files.none": "변경된 파일 없음",
+    "commit.compare.files.base": "병합 기준 {base} 이후",
+    "commit.compare.files.description": "{listed}이(가) {base}에서 {other}와(과) 갈라진 이후 변경된 파일",
+    "commit.compare.files.truncated": "표시된 것보다 많은 파일이 변경되었습니다. 경로 순으로 처음 {limit}개를 나열합니다.",
+    "commit.compare.files.unrelated": "{selected}와(과) {current}에 공통 커밋이 없어 변경 사항을 나열할 병합 기준이 없습니다.",
+    "commit.compare.files.noBase": "병합 기준 없음",
+    "commit.compare.files.failed": "변경된 파일을 나열할 수 없습니다",
     "commit.filter.group": "로그 필터",
     "commit.filter.select": "선택…",
     "commit.filter.user": "사용자",
@@ -252,6 +264,19 @@
     "commitInfo.emailOnDate": "{date}의 {email}",
     "commitInfo.filesChanged": {
         "other": "{count}개의 파일이 변경되었습니다."
+    },
+    "commitInfo.scope.changesTo": "비교 대상",
+    "commitInfo.scope.parent": "부모 {number} ({hash})",
+    "commitInfo.scope.versions": "{older}와 {newer} 사이의 변경 사항",
+    "commitInfo.scope.combined": {
+        "other": "커밋 {count}개의 변경 사항 합계 ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "other": "처음 {count}개의 파일만 표시됩니다."
+    },
+    "commitInfo.scope.versionsTitle": "버전 비교",
+    "commitInfo.scope.combinedTitle": {
+        "other": "선택한 커밋 {count}개"
     },
     "commitPanel.noChanges": "변경 사항 없음",
     "commitPanel.changes": "변경 사항",

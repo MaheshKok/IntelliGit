@@ -982,6 +982,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
         refreshActiveRepository,
         refreshService,
     } = deps;
+    const changelists = ChangelistStore.forStorage(context.workspaceState);
 
     context.subscriptions.push(
         vscode.commands.registerCommand("intelligit.openPartialChanges", async (ctx: unknown) => {
@@ -1027,6 +1028,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             await commitFileFromContext(
                 ctx,
                 gitOps,
+                changelists,
                 async (scopedGitOps, repoRoot, filePath, message) => {
                     await commitSelectedFromPanel(
                         {
@@ -1151,7 +1153,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             }
         }),
         vscode.commands.registerCommand("intelligit.fileMerge", async (ctx: unknown) => {
-            await mergeFileFromContext(ctx, gitOps, {
+            await mergeFileFromContext(ctx, gitOps, changelists, {
                 refresh: async (repoRoot) => {
                     await refreshService().refreshCommitPanels();
                     if (areSameRepositoryRoot(repoRoot, getRepoRoot())) {
@@ -1168,7 +1170,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             });
         }),
         vscode.commands.registerCommand("intelligit.fileRebase", async (ctx: unknown) => {
-            await rebaseFileFromContext(ctx, gitOps, {
+            await rebaseFileFromContext(ctx, gitOps, changelists, {
                 refresh: async (repoRoot) => {
                     await refreshService().refreshCommitPanels();
                     if (areSameRepositoryRoot(repoRoot, getRepoRoot())) {
@@ -1185,7 +1187,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             });
         }),
         vscode.commands.registerCommand("intelligit.fileBranches", async (ctx: unknown) => {
-            await branchesFileFromContext(ctx, gitOps, executor, async (repoRoot) => {
+            await branchesFileFromContext(ctx, gitOps, executor, changelists, async (repoRoot) => {
                 await refreshService().refreshCommitPanels();
                 if (areSameRepositoryRoot(repoRoot, getRepoRoot())) {
                     await refreshActiveRepository();
@@ -1209,7 +1211,7 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             });
         }),
         vscode.commands.registerCommand("intelligit.fileResetHead", async (ctx: unknown) => {
-            await resetHeadFileFromContext(ctx, gitOps, executor, async (repoRoot) => {
+            await resetHeadFileFromContext(ctx, gitOps, executor, changelists, async (repoRoot) => {
                 await refreshService().refreshCommitPanels();
                 if (areSameRepositoryRoot(repoRoot, getRepoRoot())) {
                     await refreshActiveRepository();
@@ -1293,21 +1295,26 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
             manageGitHubAccounts(),
         ),
         vscode.commands.registerCommand("intelligit.filePull", async (ctx: unknown) => {
-            await pullFileRepositoryFromContext(ctx, gitOps, async (scopedGitOps, repoRoot) => {
-                await runGitOperationFromPanel(
-                    {
-                        gitOps: scopedGitOps,
-                        refreshData: async () => {
-                            if (!areSameRepositoryRoot(repoRoot, getRepoRoot())) return;
-                            await refreshActiveRepository();
+            await pullFileRepositoryFromContext(
+                ctx,
+                gitOps,
+                changelists,
+                async (scopedGitOps, repoRoot) => {
+                    await runGitOperationFromPanel(
+                        {
+                            gitOps: scopedGitOps,
+                            refreshData: async () => {
+                                if (!areSameRepositoryRoot(repoRoot, getRepoRoot())) return;
+                                await refreshActiveRepository();
+                            },
+                            openConflictSession: async () =>
+                                deps.openConflictSessionForRepository(scopedGitOps, repoRoot, {}),
+                            fireWorkingTreeChanged: () => undefined,
                         },
-                        openConflictSession: async () =>
-                            deps.openConflictSessionForRepository(scopedGitOps, repoRoot, {}),
-                        fireWorkingTreeChanged: () => undefined,
-                    },
-                    "pull",
-                );
-            });
+                        "pull",
+                    );
+                },
+            );
         }),
         vscode.commands.registerCommand("intelligit.filePush", async (ctx: unknown) => {
             await pushFileRepositoryFromContext(ctx, gitOps, async (scopedGitOps, repoRoot) => {

@@ -134,6 +134,7 @@
     "commit.menu.createPatch": "Criar Patch…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Fazer Checkout da Revisão",
+    "commit.menu.compareVersions": "Comparar Versões",
     "commit.menu.resetCurrentToHere": "Redefinir o branch atual para cá…",
     "commit.menu.revertCommit": "Reverter Commit",
     "commit.menu.pushAllUpToHere": "Push de tudo até aqui…",
@@ -159,6 +160,17 @@
     "commit.compare.unavailable": "Contagem indisponível",
     "commit.compare.swap": "Trocar branches",
     "commit.compare.close": "Fechar comparação",
+    "commit.compare.view": "Vista da comparação",
+    "commit.compare.view.log": "Log",
+    "commit.compare.view.files": "Ficheiros",
+    "commit.compare.files.loading": "A listar ficheiros alterados…",
+    "commit.compare.files.none": "Nenhum ficheiro alterado",
+    "commit.compare.files.base": "desde a base de merge {base}",
+    "commit.compare.files.description": "Ficheiros alterados em {listed} desde que divergiu de {other} em {base}",
+    "commit.compare.files.truncated": "Foram alterados mais ficheiros do que os apresentados. São listados os primeiros {limit} por caminho.",
+    "commit.compare.files.unrelated": "{selected} e {current} não têm nenhum commit em comum, por isso não há base de merge a partir da qual listar alterações.",
+    "commit.compare.files.noBase": "Sem base de merge",
+    "commit.compare.files.failed": "Não foi possível listar os ficheiros alterados",
     "commit.filter.group": "Filtros do log",
     "commit.filter.select": "Selecionar…",
     "commit.filter.user": "Utilizador",
@@ -262,6 +274,25 @@
         "many": "Ficheiros {count} alterados",
         "one": "{count} arquivo alterado",
         "other": "{count} arquivos alterados"
+    },
+    "commitInfo.scope.changesTo": "Alterações em relação a",
+    "commitInfo.scope.parent": "Pai {number} ({hash})",
+    "commitInfo.scope.versions": "Alterações entre {older} e {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Alterações combinadas de {count} commit ({oldest}..{newest})",
+        "many": "Alterações combinadas de {count} commits ({oldest}..{newest})",
+        "other": "Alterações combinadas de {count} commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Apenas {count} ficheiro é listado.",
+        "many": "Apenas os primeiros {count} ficheiros são listados.",
+        "other": "Apenas os primeiros {count} ficheiros são listados."
+    },
+    "commitInfo.scope.versionsTitle": "Comparar Versões",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} commit selecionado",
+        "many": "{count} commits selecionados",
+        "other": "{count} commits selecionados"
     },
     "commitPanel.noChanges": "Sem alterações.",
     "commitPanel.changes": "Mudanças",

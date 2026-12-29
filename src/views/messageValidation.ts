@@ -1,9 +1,24 @@
 import * as vscode from "vscode";
 import type { BranchSelection } from "../git/branchRefs";
+import {
+    isCommitId,
+    MAX_COMBINED_COMMITS,
+    MAX_FILE_STATS_PATHS,
+    type CommitChangesRequest,
+} from "../git/commitChanges";
+import { isFullObjectId } from "../git/commitRange";
 import { isValidGitHash } from "../services/gitHelpers";
 import { assertRepoRelativePath } from "../utils/fileOps";
 import { assertValidBranchName } from "../utils/gitRefs";
+import { assertListedRepoRelativePath } from "../utils/repoRelativePath";
 import { isBranchAction, type BranchActionRequest } from "../webviews/protocol/commitGraphTypes";
+import type {
+    CommitFileStatsRequestFile,
+    OpenCommitFileDiffMessage,
+} from "../webviews/protocol/commitChanges";
+
+/** A validated `openCommitFileDiff` request, as the diff handlers receive it. */
+export type CommitFileDiffRequest = Omit<OpenCommitFileDiffMessage, "type">;
 import {
     isTagAction,
     MAX_TAG_FILTER_LENGTH,
@@ -251,11 +266,125 @@ export function assertShelfName(value: unknown, field: string): string {
     return name;
 }
 
+/** Validates a commit a webview names: a full SHA-1 or SHA-256 ID, or an abbreviation of 7+ digits. */
+function assertCommitId(value: unknown, field: string): string {
+    const id = assertString(value, field).trim();
+    if (!isCommitId(id)) throw new Error(`Invalid commit ID for '${field}'.`);
+    return id;
+}
+
+/** Validates a 1-based parent number of a merge commit; Git checks that the parent exists. */
+function assertParentNumber(value: unknown, field: string): number {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+        throw new Error(`Invalid parent number for '${field}'.`);
+    }
+    return value;
+}
+
+/**
+ * Reads `selectCommit.selection`: the selected rows when there are two or more distinct ones.
+ * A selection longer than the combined view reads is no error; the clicked commit shows alone.
+ */
+export function readCommitSelection(value: unknown): string[] | undefined {
+    if (value === undefined) return undefined;
+    const entries = assertStringArray(value, "selection");
+    if (entries.length > MAX_COMBINED_COMMITS) return undefined;
+    const ids = [
+        ...new Set(entries.map((entry, index) => assertCommitId(entry, `selection[${index}]`))),
+    ];
+    return ids.length >= 2 ? ids : undefined;
+}
+
+/** Validates a `selectCommit` message: the clicked row and, when several are selected, all of them. */
+export function readSelectCommitRequest(msg: Readonly<Record<string, unknown>>): {
+    hash: string;
+    selection?: string[];
+} {
+    const hash = assertGitHash(msg.hash, "hash");
+    const selection = readCommitSelection(msg.selection);
+    return selection ? { hash, selection } : { hash };
+}
+
+/** Validates Compare Versions: the row the panes show and the two compared rows. */
+export function readCompareVersionsRequest(
+    msg: Readonly<Record<string, unknown>>,
+): Extract<CommitChangesRequest, { kind: "versions" }> {
+    const older = assertCommitId(msg.older, "older");
+    const newer = assertCommitId(msg.newer, "newer");
+    if (older === newer) throw new Error("Compare Versions needs two different commits.");
+    return { kind: "versions", hash: assertCommitId(msg.hash, "hash"), older, newer };
+}
+
+/** Validates "Changes to Parents": a merge commit and the parent its files are compared with. */
+export function readSelectCommitParentRequest(
+    msg: Readonly<Record<string, unknown>>,
+): Extract<CommitChangesRequest, { kind: "parent" }> {
+    return {
+        kind: "parent",
+        hash: assertCommitId(msg.hash, "hash"),
+        parent: assertParentNumber(msg.parent, "parent"),
+    };
+}
+
+/**
+ * Validates an `openCommitFileDiff` message. The left side is a merge parent's number or a
+ * comparison's left revision, never both; every path must stay inside the repository.
+ */
+export function readOpenCommitFileDiffRequest(
+    msg: Readonly<Record<string, unknown>>,
+): CommitFileDiffRequest {
+    const commitHash = assertCommitId(msg.commitHash, "commitHash");
+    const filePath = assertRepoRelativePath(assertString(msg.filePath, "filePath"));
+    if (msg.parentNumber !== undefined && msg.fromHash !== undefined) {
+        throw new Error("A file diff names either a parent or a left revision, not both.");
+    }
+    return {
+        commitHash,
+        filePath,
+        ...(msg.oldPath !== undefined && {
+            oldPath: assertListedRepoRelativePath(assertString(msg.oldPath, "oldPath")),
+        }),
+        ...(msg.parentNumber !== undefined && {
+            parentNumber: assertParentNumber(msg.parentNumber, "parentNumber"),
+        }),
+        ...(msg.fromHash !== undefined && { fromHash: assertCommitId(msg.fromHash, "fromHash") }),
+    };
+}
+
 /** The latest instant a date filter may name: the last millisecond of the year 9999. */
 const MAX_LOG_FILTER_INSTANT_MS = 253_402_300_799_999;
 
 function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown>> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validates a line-count request: the two listed sides and a bounded batch of listed files. */
+export function readCommitFileStatsRequest(msg: Readonly<Record<string, unknown>>): {
+    from: string;
+    to: string;
+    files: CommitFileStatsRequestFile[];
+} {
+    const from = assertString(msg.from, "from");
+    const to = assertString(msg.to, "to");
+    if (!isFullObjectId(from) || !isFullObjectId(to)) {
+        throw new Error("Invalid object ID for line counts.");
+    }
+    if (!Array.isArray(msg.files) || msg.files.length > MAX_FILE_STATS_PATHS) {
+        throw new Error("Invalid file list for line counts.");
+    }
+    const files = msg.files.map((file: unknown, index): CommitFileStatsRequestFile => {
+        if (!isPlainRecord(file)) throw new Error(`Expected an object for 'files[${index}]'.`);
+        const path = assertListedRepoRelativePath(assertString(file.path, `files[${index}].path`));
+        return file.oldPath === undefined
+            ? { path }
+            : {
+                  path,
+                  oldPath: assertListedRepoRelativePath(
+                      assertString(file.oldPath, `files[${index}].oldPath`),
+                  ),
+              };
+    });
+    return { from, to, files };
 }
 
 /** Validates one end of a chosen date range: absent, or a whole millisecond instant. */

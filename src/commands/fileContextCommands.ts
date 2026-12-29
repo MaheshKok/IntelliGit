@@ -26,10 +26,17 @@ import {
 } from "../utils/notifications";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
 import { runRebaseCommand } from "./rebaseCommand";
-import { rejectWhenOperationInProgress } from "./operationFence";
+import {
+    rejectWhenChangelistOperationUnfinished,
+    rejectWhenOperationInProgress,
+} from "./operationFence";
 import { runResetWorkflow } from "./commitBasicActions";
 import { ManageRemotesPanel } from "../views/ManageRemotesPanel";
 import { getFileBlameAnnotations } from "../services/fileBlameAnnotations";
+import type { ChangelistStore } from "../changes/changelistStore";
+
+/** The changelists a command reads to wait while an operation into one is unfinished (#642). */
+type Changelists = Pick<ChangelistStore, "connect" | "get">;
 
 /** Immutable clicked-file ownership and repository scope captured before user interaction. */
 export interface ResolvedFileCommandContext {
@@ -55,6 +62,7 @@ interface FileMergeCallbacks {
 export async function mergeFileFromContext(
     ctx: unknown,
     gitOps: GitOps,
+    changelists: Changelists,
     callbacks: FileMergeCallbacks,
 ): Promise<void> {
     try {
@@ -92,6 +100,8 @@ export async function mergeFileFromContext(
                 callbacks.openConflictSession(scopedGitOps, repoRoot, labels),
             beforeMerge: async () => {
                 if (await rejectWhenOperationInProgress(scopedGitOps)) return false;
+                if (await rejectWhenChangelistOperationUnfinished(scopedGitOps, changelists))
+                    return false;
                 const current = await scopedGitOps.getMergeTarget();
                 if (current.head === target.head && current.oid === target.oid) return true;
                 await vscode.window.showErrorMessage(
@@ -115,6 +125,7 @@ export async function mergeFileFromContext(
 export async function rebaseFileFromContext(
     ctx: unknown,
     gitOps: GitOps,
+    changelists: Changelists,
     callbacks: FileMergeCallbacks,
 ): Promise<void> {
     try {
@@ -153,6 +164,8 @@ export async function rebaseFileFromContext(
                 callbacks.openConflictSession(scopedGitOps, repoRoot, labels),
             beforeRebase: async () => {
                 if (await rejectWhenOperationInProgress(scopedGitOps)) return false;
+                if (await rejectWhenChangelistOperationUnfinished(scopedGitOps, changelists))
+                    return false;
                 const current = await scopedGitOps.getMergeTarget();
                 if (current.head === target.head && current.oid === target.oid) return true;
                 await vscode.window.showErrorMessage(
@@ -173,11 +186,13 @@ export async function rebaseFileFromContext(
  * executor, and worktree inventory remain bound to that root across both native pickers;
  * cancellation is inert and Git checkout failures are reported without changing dirty files.
  * Worktree discovery failure leaves branch checkout available without worktree annotations.
+ * Checkout waits while an operation into a changelist of that repository is unfinished.
  */
 export async function branchesFileFromContext(
     ctx: unknown,
     gitOps: GitOps,
     executor: GitExecutor,
+    changelists: Changelists,
     refresh: (repoRoot: string) => Promise<void>,
 ): Promise<void> {
     try {
@@ -242,6 +257,7 @@ export async function branchesFileFromContext(
                     ),
                 );
             if (await rejectWhenOperationInProgress(scopedGitOps)) return;
+            if (await rejectWhenChangelistOperationUnfinished(scopedGitOps, changelists)) return;
             const result = await checkoutBranch(branch, current, scopedExecutor);
             if (result.kind === "openWorktree") {
                 const target = await vscode.window.showQuickPick(
@@ -420,6 +436,7 @@ export async function resetHeadFileFromContext(
     ctx: unknown,
     gitOps: GitOps,
     executor: GitExecutor,
+    changelists: Changelists,
     refresh: (repoRoot: string) => Promise<void>,
 ): Promise<void> {
     try {
@@ -479,7 +496,9 @@ export async function resetHeadFileFromContext(
                 short: validatedHash.slice(0, 8),
                 refreshAll: () => refresh(repoRoot),
             },
-            async () => !(await rejectWhenOperationInProgress(scopedGitOps)),
+            async () =>
+                !(await rejectWhenOperationInProgress(scopedGitOps)) &&
+                !(await rejectWhenChangelistOperationUnfinished(scopedGitOps, changelists)),
         );
     } catch (error) {
         await vscode.window.showErrorMessage(
@@ -989,6 +1008,7 @@ export async function fetchFile(ctx: unknown, gitOps: GitOps): Promise<string | 
 export async function pullFileRepositoryFromContext(
     ctx: unknown,
     gitOps: GitOps,
+    changelists: Changelists,
     runPull: (scopedGitOps: GitOps, repoRoot: string) => Promise<void>,
 ): Promise<void> {
     try {
@@ -999,6 +1019,8 @@ export async function pullFileRepositoryFromContext(
             );
             return;
         }
+        // Before Pull's own question about changed files, as for Update and Pull into.
+        if (await rejectWhenChangelistOperationUnfinished(resolved.gitOps, changelists)) return;
         await runPull(resolved.gitOps, resolved.repoRoot);
     } catch (error) {
         await vscode.window.showErrorMessage(
@@ -1140,6 +1162,7 @@ async function rejectFileCommitWhenOperationInProgress(gitOps: GitOps): Promise<
 export async function commitFileFromContext(
     ctx: unknown,
     gitOps: GitOps,
+    changelists: Changelists,
     runCommit: (
         scopedGitOps: GitOps,
         repoRoot: string,
@@ -1192,6 +1215,7 @@ export async function commitFileFromContext(
             return;
         }
         if (await rejectFileCommitWhenOperationInProgress(resolved.gitOps)) return;
+        if (await rejectWhenChangelistOperationUnfinished(resolved.gitOps, changelists)) return;
         await runCommit(resolved.gitOps, resolved.repoRoot, selectedPath, message);
     } catch (error) {
         await vscode.window.showErrorMessage(

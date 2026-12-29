@@ -133,6 +133,7 @@
     "commit.menu.createPatch": "Patch erstellen…",
     "commit.menu.cherryPick": "Cherry-pick",
     "commit.menu.checkoutRevision": "Checkout-Revision",
+    "commit.menu.compareVersions": "Versionen vergleichen",
     "commit.menu.resetCurrentToHere": "Aktuellen Branch hierher zurücksetzen…",
     "commit.menu.revertCommit": "Commit zurücknehmen",
     "commit.menu.pushAllUpToHere": "Alles bis hierher pushen…",
@@ -157,6 +158,17 @@
     "commit.compare.unavailable": "Anzahl nicht verfügbar",
     "commit.compare.swap": "Branches tauschen",
     "commit.compare.close": "Vergleich schließen",
+    "commit.compare.view": "Vergleichsansicht",
+    "commit.compare.view.log": "Log",
+    "commit.compare.view.files": "Dateien",
+    "commit.compare.files.loading": "Geänderte Dateien werden aufgelistet…",
+    "commit.compare.files.none": "Keine Dateien geändert",
+    "commit.compare.files.base": "seit Merge-Basis {base}",
+    "commit.compare.files.description": "Auf {listed} geänderte Dateien, seit es sich bei {base} von {other} getrennt hat",
+    "commit.compare.files.truncated": "Es wurden mehr Dateien geändert als angezeigt. Die ersten {limit} nach Pfad werden aufgelistet.",
+    "commit.compare.files.unrelated": "{selected} und {current} haben keinen gemeinsamen Commit, daher gibt es keine Merge-Basis, von der aus Änderungen aufgelistet werden können.",
+    "commit.compare.files.noBase": "Keine Merge-Basis",
+    "commit.compare.files.failed": "Geänderte Dateien konnten nicht aufgelistet werden",
     "commit.filter.group": "Log-Filter",
     "commit.filter.select": "Auswählen…",
     "commit.filter.user": "Benutzer",
@@ -257,6 +269,22 @@
     "commitInfo.filesChanged": {
         "one": "{count} Datei geändert",
         "other": "{count} geänderte Dateien"
+    },
+    "commitInfo.scope.changesTo": "Änderungen gegenüber",
+    "commitInfo.scope.parent": "Eltern-Commit {number} ({hash})",
+    "commitInfo.scope.versions": "Änderungen zwischen {older} und {newer}",
+    "commitInfo.scope.combined": {
+        "one": "Gemeinsame Änderungen von {count} Commit ({oldest}..{newest})",
+        "other": "Gemeinsame Änderungen von {count} Commits ({oldest}..{newest})"
+    },
+    "commitInfo.scope.truncated": {
+        "one": "Nur {count} Datei wird angezeigt.",
+        "other": "Nur die ersten {count} Dateien werden angezeigt."
+    },
+    "commitInfo.scope.versionsTitle": "Versionen vergleichen",
+    "commitInfo.scope.combinedTitle": {
+        "one": "{count} ausgewählter Commit",
+        "other": "{count} ausgewählte Commits"
     },
     "commitPanel.noChanges": "Keine Änderungen",
     "commitPanel.changes": "Änderungen",

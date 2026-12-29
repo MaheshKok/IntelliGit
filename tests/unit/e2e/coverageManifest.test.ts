@@ -49,6 +49,8 @@ const OUTBOUND_UNION_DECLARATIONS = [
     "src/webviews/protocol/branchWorkingTreeDiff.ts:WorkingTreeDiffOutbound",
     "src/webviews/protocol/changelists.ts:ChangelistOutbound",
     "src/webviews/protocol/changelists.ts:PartialEditorOutbound",
+    "src/webviews/protocol/commitChanges.ts:CommitChangesPaneOutbound",
+    "src/webviews/protocol/commitChanges.ts:CompareVersionsOutbound",
     "src/webviews/protocol/commitCiMessages.ts:CommitCiOutbound",
     "src/webviews/protocol/commitCompare.ts:CommitCompareOutbound",
     "src/webviews/protocol/commitGraphTypes.ts:CommitGraphOutbound",

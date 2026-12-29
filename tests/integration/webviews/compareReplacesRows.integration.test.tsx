@@ -49,6 +49,7 @@ function showCompare(direction: "selected" | "current", reloads: boolean): void 
             selectedIsRemote: false,
             current: "main",
             direction,
+            view: "log",
             count: { kind: "counted", selected: 1, current: 1 },
             boundary: [],
         },

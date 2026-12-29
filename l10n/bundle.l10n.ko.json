@@ -1075,6 +1075,7 @@
     "Wrote the commit-graph file.": "commit-graph 파일을 썼습니다.",
     "Writing the commit-graph failed: {message}": "commit-graph 쓰기 실패: {message}",
     "Comparison closed: {branch} no longer exists.": "비교를 닫았습니다: {branch}이(가) 더 이상 없습니다.",
+    "merge base {commit}": "병합 기준 {commit}",
     "Cannot compare {branch}: it is not in the branch list.": "{branch}을(를) 비교할 수 없습니다: 브랜치 목록에 없습니다.",
     "Cannot compare the current branch with itself.": "현재 브랜치를 자기 자신과 비교할 수 없습니다.",
     "An Undo Commit, Cherry-pick, Revert or Unshelve into a changelist is not finished yet. To finish or close it, run the command \"Complete Uncommitted History Action\".": "변경 목록으로의 커밋 취소, 체리픽, 되돌리기 또는 복원이 아직 완료되지 않았습니다. 완료하거나 닫으려면 \"커밋되지 않은 기록 작업 완료\" 명령을 실행하세요.",

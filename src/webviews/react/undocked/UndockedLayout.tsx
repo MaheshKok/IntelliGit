@@ -23,9 +23,10 @@ import type {
 } from "../../protocol/commitGraphTypes";
 import type { RepositoryViewIdentity } from "../../protocol/undockedMessages";
 import { BranchColumn } from "../BranchColumn";
-import type { CommitCompareView } from "../../protocol/commitCompare";
+import type { CommitCompareFilesRequest, CommitCompareView } from "../../protocol/commitCompare";
 import type { CommitLogFilters } from "../../protocol/logFilters";
-import { CommitList } from "../CommitList";
+import { CommitList, type CompareVersionsRequest } from "../CommitList";
+import type { OpenCommitFileDiffMessage } from "../../protocol/commitChanges";
 import { CommitInfoPane } from "../commit-info/CommitInfoPane";
 import { openChecksTab } from "../commit-info/checks/checksTabState";
 import { findCiBreakHandler } from "../commit-info/checks/ciBisect";
@@ -107,7 +108,8 @@ export interface UndockedLayoutProps {
     onRightCommitPanelDividerMouseDown: (e: React.MouseEvent) => void;
     onRightCommitPanelDividerKeyDown: (e: React.KeyboardEvent) => void;
     handleSelectRepository: (repositoryRoot: string) => void;
-    handleSelectCommit: (hash: string) => void;
+    handleSelectCommit: (hash: string, selection?: string[]) => void;
+    handleCompareVersions: (request: CompareVersionsRequest) => void;
     handleFilterText: (text: string) => void;
     handleLogFilters: (filters: CommitLogFilters) => void;
     handlePickLogPaths: () => void;
@@ -121,10 +123,11 @@ export interface UndockedLayoutProps {
     handleCompareWithCurrent: (branch: BranchRef) => void;
     handleSwapCompare: () => void;
     handleCloseCompare: () => void;
+    handleCompareRequest: (request: CommitCompareFilesRequest) => void;
     handleDeleteBranches: (branches: Branch[]) => void;
     handleWorktreeAction: (action: WorktreeAction, path: string) => void;
     handleCommitAction: (action: CommitAction, hash: string) => void;
-    handleOpenDiff: (commitHash: string, filePath: string) => void;
+    handleOpenDiff: (request: OpenCommitFileDiffMessage) => void;
     handleRequestCommitChecks: (hashes: string[], force?: boolean) => void;
     handleOpenCommitCheckUrl: (url: string) => void;
     handleSignInForCommitChecks: (host: string) => void;
@@ -215,6 +218,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         onRightCommitPanelDividerKeyDown,
         handleSelectRepository,
         handleSelectCommit,
+        handleCompareVersions,
         handleFilterText,
         handleLogFilters,
         handlePickLogPaths,
@@ -224,6 +228,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
         handleCompareWithCurrent,
         handleSwapCompare,
         handleCloseCompare,
+        handleCompareRequest,
         handleDeleteBranches,
         handleWorktreeAction,
         handleCommitAction,
@@ -419,6 +424,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         onFilterText={handleFilterText}
                                         onLoadMore={handleLoadMore}
                                         onCommitAction={handleCommitAction}
+                                        onCompareVersions={handleCompareVersions}
                                         commitChecks={commitChecks}
                                         onRequestCommitChecks={
                                             commitChecksEnabled
@@ -448,6 +454,7 @@ export function UndockedLayout(props: UndockedLayoutProps): React.ReactElement {
                                         compare={compare}
                                         onSwapCompare={handleSwapCompare}
                                         onCloseCompare={handleCloseCompare}
+                                        onCompareRequest={handleCompareRequest}
                                         logFilters={logFilters}
                                         onLogFiltersChange={handleLogFilters}
                                         onPickLogPaths={handlePickLogPaths}
