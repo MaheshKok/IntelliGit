@@ -111,6 +111,8 @@ export function useFileHistory() {
                     setState(snapshot.current);
                 }
             } else if (message.type === "historyLoading") {
+                // A search started again replaces the failed or cancelled first one.
+                if (!snapshot.current) setError(null);
                 setProgress({ message: message.message, cancellable: message.cancellable });
             } else if (message.type === "historyError") {
                 setError(message.message);

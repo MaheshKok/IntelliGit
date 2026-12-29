@@ -485,6 +485,27 @@ describe("selection and folder history in the shared window", () => {
         expect(document.querySelector(".file-history-more")).not.toBeNull();
     });
 
+    it("shows the progress and Cancel of a search started again after a cancelled first one", () => {
+        message({ type: "historyLoading", message: "Searching history…", cancellable: true });
+        button("Cancel");
+        message({ type: "historyError", message: "History search cancelled." });
+        message({ type: "historyLoading", message: "Searching again…", cancellable: true });
+        expect(
+            document.querySelector('[role="status"]')?.textContent,
+            "the new search shows its progress",
+        ).toContain("Searching again…");
+        expect(document.querySelector('[role="alert"]'), "the old cancel is gone").toBeNull();
+        button("Cancel");
+        expect(postMessage).toHaveBeenLastCalledWith({ type: "historyCancel" });
+    });
+
+    it("keeps a preview's error while more history loads beside it", () => {
+        message({ type: "historyState", state: { ...selectionState, hasMore: true } });
+        message({ type: "historyDiff", requestId: selection().requestId, error: "No preview" });
+        message({ type: "historyLoading", message: "Searching history…", cancellable: true });
+        expect(document.querySelector('[role="alert"]')?.textContent).toBe("No preview");
+    });
+
     it("lists a folder comparison's files and previews another file of the same comparison", () => {
         message({ type: "historyState", state: folderState });
         const first = selection();
