@@ -16,6 +16,7 @@ import {
 import { PUSH_TAG_MODES, type PushTagMode } from "../git/pushTypes";
 import { isRebaseablePushRejection, promptRebaseAfterPushRejection } from "../services/gitHelpers";
 import type { Commit } from "../types";
+import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { isValidBranchName } from "../utils/gitRefs";
 import {
@@ -106,10 +107,12 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
             await options.publish();
             return;
         }
-        vscode.window.showWarningMessage(
-            vscode.l10n.t(
-                "No remote is configured for branch '{branch}'. Publish the branch before pushing it.",
-                { branch },
+        detach(
+            vscode.window.showWarningMessage(
+                vscode.l10n.t(
+                    "No remote is configured for branch '{branch}'. Publish the branch before pushing it.",
+                    { branch },
+                ),
             ),
         );
         return;
@@ -702,11 +705,13 @@ async function runDialogPush(
         if (error instanceof PushBranchMovedError) return { kind: "moved" };
         if (error instanceof PushUpstreamNotSetError) {
             // The server branch has changed already; only the tracking setting is missing.
-            void vscode.window.showWarningMessage(
-                vscode.l10n.t("Pushed {branch}, but setting its upstream failed: {message}", {
-                    branch,
-                    message: getErrorMessage(error.cause),
-                }),
+            detach(
+                vscode.window.showWarningMessage(
+                    vscode.l10n.t("Pushed {branch}, but setting its upstream failed: {message}", {
+                        branch,
+                        message: getErrorMessage(error.cause),
+                    }),
+                ),
             );
             // A push that failed too, for a rejected tag say, is still reported as failed.
             if (error.pushError === undefined) return { kind: "pushed" };
@@ -717,7 +722,7 @@ async function runDialogPush(
                 "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
                 { target: `${target.remote}/${target.remoteBranch}` },
             );
-            vscode.window.showErrorMessage(message);
+            detach(vscode.window.showErrorMessage(message));
             return { kind: "failed", message };
         }
         if (
@@ -731,7 +736,7 @@ async function runDialogPush(
         const message = vscode.l10n.t("Push failed: {message}", {
             message: getErrorMessage(error),
         });
-        vscode.window.showErrorMessage(message);
+        detach(vscode.window.showErrorMessage(message));
         return { kind: "failed", message };
     }
 }
@@ -810,10 +815,12 @@ async function refreshAfterPush(refresh: () => Promise<void>): Promise<void> {
     try {
         await refresh();
     } catch (error) {
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Could not refresh after Push: {message}", {
-                message: getErrorMessage(error),
-            }),
+        detach(
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Could not refresh after Push: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            ),
         );
     }
 }
