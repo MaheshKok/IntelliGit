@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -672,6 +672,52 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
             forceWithLease: { expectedOid: lease },
         });
         expect(onServer("refs/heads/main")).toBe(rewritten);
+    });
+
+    it("pushes nothing it did not list when the server rewinds after the check", async () => {
+        const published = commit(mine, "p.txt", "previously published");
+        git(mine, "push", "-q");
+        const rewound = git(mine, "rev-parse", `${published}^`);
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        const end = afterServerCheck(() =>
+            git(mine, "push", "-q", "--force", "origin", `${rewound}:refs/heads/main`),
+        );
+        await pushAsReviewed({
+            branch: "main",
+            expectedOid: reviewed,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        })
+            .catch(() => undefined)
+            .finally(end);
+        expect(onServer("refs/heads/main"), "the listed commits only sat on the checked tip").toBe(
+            rewound,
+        );
+    });
+
+    it("names the pushed branch to a pre-push hook, as git push does", async () => {
+        const seen = path.join(mine, ".git", "pre-push-input");
+        writeFileSync(
+            path.join(mine, ".git", "hooks", "pre-push"),
+            `#!/bin/sh\ncat > '${seen}'\n`,
+            {
+                mode: 0o755,
+            },
+        );
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        await pushAsReviewed({
+            branch: "main",
+            expectedOid: reviewed,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        });
+        expect(readFileSync(seen, "utf8")).toMatch(
+            /^refs\/heads\/main [0-9a-f]+ refs\/heads\/main /,
+        );
     });
 
     it("refuses the force push once the server branch moved past the lease", async () => {
