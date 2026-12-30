@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The branch tree has a **Tags** section: local tags newest first, grouped by prefix and filtered by the branch search, read only while the section is open and shown 200 at a time. Clicking a tag shows its history; its menu checks it out, creates a branch from it, shows its diff with the working tree, merges it, pushes it, and deletes it locally or on the server. After a local delete, **Restore** brings back exactly the deleted tag.
 
+## [0.48.1] - 2026-12-30
+
+### Fixed
+
+- **Cancel** in selection and folder history now stops the search at once, even while IntelliGit is still looking up the branch and tag names of the commits it found.
+- The history of selected lines now shows a change that only adds or removes the line break at the end of the file, instead of showing the two sides as identical.
+- A folder comparison that changed thousands of files now opens and scrolls quickly, and the arrow, Home and End keys still move through the whole list.
+
 ## [0.48.0] - 2026-12-29
 
 ### Added

@@ -90,17 +90,20 @@ function hasFile(entry: HistoryListEntry): entry is FileHistoryEntry {
 
 /** The text of whole lines, as both sides of a range diff are compared. */
 /** One side of a range preview, in the form the shared diff budgets measure. */
-function rangeSide(lines: readonly string[]): {
+function rangeSide(
+    lines: readonly string[],
+    noFinalNewline = false,
+): {
     bytes: Uint8Array;
     lineCount: number;
     text: string;
 } {
-    const text = joinLines(lines);
+    const text = joinLines(lines, noFinalNewline);
     return { bytes: Buffer.from(text, "utf8"), lineCount: lines.length, text };
 }
 
-function joinLines(lines: readonly string[]): string {
-    return lines.length ? `${lines.join("\n")}\n` : "";
+function joinLines(lines: readonly string[], noFinalNewline: boolean): string {
+    return lines.length ? `${lines.join("\n")}${noFinalNewline ? "" : "\n"}` : "";
 }
 
 /** Names one side of a range diff by revision, file and lines, or ∅ when the lines did not exist. */
@@ -552,6 +555,7 @@ export class FileHistoryPanel {
         const newerChange = parseLineRangePatch(this.patches.get(newer.hash) ?? "");
         if (!newerChange) return undefined;
         let leftLines = newerChange.before;
+        let leftNoFinalNewline = newerChange.beforeNoFinalNewline;
         let leftLabel = rangeLabel(
             newer.parents[0],
             newer.previousPath ?? newer.pathAtRevision,
@@ -561,10 +565,11 @@ export class FileHistoryPanel {
             const olderChange = parseLineRangePatch(this.patches.get(older.hash) ?? "");
             if (!olderChange) return undefined;
             leftLines = olderChange.after;
+            leftNoFinalNewline = olderChange.afterNoFinalNewline;
             leftLabel = rangeLabel(older.hash, older.pathAtRevision, olderChange.newRange);
         }
-        const left = rangeSide(leftLines);
-        const right = rangeSide(newerChange.after);
+        const left = rangeSide(leftLines, leftNoFinalNewline);
+        const right = rangeSide(newerChange.after, newerChange.afterNoFinalNewline);
         if (exceedsDiffBudget(left, right))
             throw new Error(vscode.l10n.t("This file exceeds the diff viewer size limit."));
         const ignoreWhitespace = message.ignoreWhitespace === true;

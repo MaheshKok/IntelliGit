@@ -28,7 +28,7 @@ function folderPathspec(folderPath: string): string[] {
  * page costs one walk and the files of a commit are read only when it is selected.
  */
 export async function getFolderHistory(
-    executor: Pick<GitExecutor, "run" | "runBinary">,
+    executor: Pick<GitExecutor, "runBinary">,
     folderPath: string,
     options: { ref: string; limit: number; signal?: AbortSignal },
 ): Promise<{ entries: HistoryCommit[]; hasMore: boolean }> {
@@ -63,7 +63,7 @@ export async function getFolderHistory(
         history.push(readHistoryCommit(fields, offset));
     }
     const entries = history.slice(0, options.limit);
-    await decorateHistoryRefs(executor, entries);
+    await decorateHistoryRefs(executor, entries, options.signal);
     return { entries, hasMore: history.length > options.limit };
 }
 

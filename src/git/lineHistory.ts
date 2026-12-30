@@ -40,6 +40,9 @@ export interface LineHistoryPage {
 export interface LineRangeChange {
     before: string[];
     after: string[];
+    /** Set when that side's last line ends the file without a line break. */
+    beforeNoFinalNewline?: boolean;
+    afterNoFinalNewline?: boolean;
     /** Absent when the range did not exist in the parent, as in the commit that added it. */
     oldRange?: LineRange;
     newRange?: LineRange;
@@ -161,7 +164,7 @@ export async function resolveCommittedLineRange(
  * not stored as UTF-8; commit fields and file names are UTF-8 either way.
  */
 export async function getLineHistory(
-    executor: Pick<GitExecutor, "run" | "runBinary">,
+    executor: Pick<GitExecutor, "runBinary">,
     options: {
         filePath: string;
         range: LineRange;
@@ -203,7 +206,7 @@ export async function getLineHistory(
     const parsed = parseLineHistory(result.stdout.toString("utf8"), filePath, result.truncated);
     if (options.decode) await decodePatchHunks(result.stdout, parsed, options.decode);
     const entries = parsed.entries.slice(0, limit);
-    await decorateHistoryRefs(executor, entries);
+    await decorateHistoryRefs(executor, entries, options.signal);
     return {
         entries,
         patches: parsed.patches,
@@ -369,11 +372,15 @@ function readHunkLines(
     lines: readonly string[],
     index: number,
     counts: { old: number; new: number },
-    sides: { before: string[]; after: string[] },
+    sides: Omit<LineRangeChange, "oldRange" | "newRange">,
 ): number {
     let oldLeft = counts.old;
     let newLeft = counts.new;
-    while ((oldLeft > 0 || newLeft > 0) && index + 1 < lines.length) {
+    // A no-newline marker can follow the hunk's last counted line, so it is read too.
+    while (
+        index + 1 < lines.length &&
+        (oldLeft > 0 || newLeft > 0 || lines[index + 1].startsWith("\\"))
+    ) {
         const line = lines[index + 1];
         const marker = line[0];
         const context = (marker === " " || line === "") && oldLeft > 0 && newLeft > 0;
@@ -388,7 +395,12 @@ function readHunkLines(
             sides.after.push(line.slice(1));
             oldLeft--;
             newLeft--;
-        } else if (marker !== "\\") {
+        } else if (marker === "\\") {
+            // "\ No newline at end of file" follows the last line of each side that lacks one.
+            const previous = lines[index][0];
+            if (previous !== "+") sides.beforeNoFinalNewline = true;
+            if (previous !== "-") sides.afterNoFinalNewline = true;
+        } else {
             break;
         }
         index++;
@@ -408,7 +420,7 @@ function extendRange(range: LineRange | undefined, start: number, count: number)
  */
 export function parseLineRangePatch(patch: string): LineRangeChange | undefined {
     const lines = patch.split("\n");
-    const sides = { before: [] as string[], after: [] as string[] };
+    const sides: Omit<LineRangeChange, "oldRange" | "newRange"> = { before: [], after: [] };
     let oldRange: LineRange | undefined;
     let newRange: LineRange | undefined;
     let found = false;

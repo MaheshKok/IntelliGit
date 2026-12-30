@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileHistoryState } from "../../../src/webviews/protocol/fileHistory";
@@ -585,6 +587,196 @@ describe("selection and folder history in the shared window", () => {
             data: { leftLabel: "a-preview", segments: [] },
         });
         expect(notice(), "a whole list shows no notice").toBeNull();
+    });
+
+    it("mounts only the visible files of a long comparison and keeps keyboard focus on the chosen one", () => {
+        message({ type: "historyState", state: folderState });
+        const many = Array.from({ length: 10_000 }, (_, index) => ({
+            path: `src/f${String(index).padStart(5, "0")}.ts`,
+            status: "modified",
+        }));
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files: many,
+            file: many[0].path,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        const list = document.querySelector<HTMLElement>(
+            '[role="listbox"][aria-label="Changed files"]',
+        )!;
+        const options = () => list.querySelectorAll<HTMLElement>('[role="option"]');
+        expect(options().length, "only a window of rows is mounted").toBeLessThan(100);
+        expect(options()[0].textContent).toBe("Mf00000.ts");
+        expect(options()[0].getAttribute("aria-setsize")).toBe("10000");
+
+        act(() => list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        expect(selection()).toMatchObject({ file: "src/f09999.ts" });
+        expect(options().length, "still a window after jumping to the end").toBeLessThan(100);
+        const focused = document.activeElement as HTMLElement;
+        expect(focused.getAttribute("role"), "the last file has focus").toBe("option");
+        expect(focused.textContent).toBe("Mf09999.ts");
+        expect(focused.getAttribute("aria-selected")).toBe("true");
+        expect(focused.getAttribute("aria-posinset")).toBe("10000");
+
+        act(() =>
+            focused.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+        );
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf09998.ts");
+        act(() =>
+            (document.activeElement as HTMLElement).dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+            ),
+        );
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf00000.ts");
+    });
+
+    /** Lists `count` changed files for the selected commit and returns the file list. */
+    function listFiles(count: number): HTMLElement {
+        const files = Array.from({ length: count }, (_, index) => ({
+            path: `src/f${String(index).padStart(5, "0")}.ts`,
+            status: "modified",
+        }));
+        message({
+            type: "historyDiff",
+            requestId: selection().requestId,
+            files,
+            file: files[0].path,
+            data: { leftLabel: "a-preview", segments: [] },
+        });
+        return document.querySelector<HTMLElement>('[role="listbox"][aria-label="Changed files"]')!;
+    }
+
+    it("keeps the space of unmounted files inside the scroller, not on it", () => {
+        message({ type: "historyState", state: folderState });
+        const list = listFiles(10_000);
+        // Padding on the scroller would grow it past its max-height and push the viewer away.
+        expect(list.style.paddingTop, "the scroller carries no top padding").toBe("");
+        expect(list.style.paddingBottom, "the scroller carries no bottom padding").toBe("");
+        const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
+        const spacers = [...list.querySelectorAll<HTMLElement>('[aria-hidden="true"]')];
+        const spacerHeight = spacers.reduce(
+            (sum, spacer) => sum + parseFloat(spacer.style.height),
+            0,
+        );
+        const rowHeight = parseFloat(rows[0].style.height);
+        expect(rowHeight, "each row sets its own height").toBeGreaterThan(0);
+        expect(spacerHeight + rows.length * rowHeight, "spacers and rows span every file").toBe(
+            10_000 * rowHeight,
+        );
+    });
+
+    it("shows the files of a short comparison picked after scrolling a long one", () => {
+        message({ type: "historyState", state: folderState });
+        const long = listFiles(10_000);
+        act(() => long.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        row(1);
+        const short = listFiles(4);
+        expect(
+            [...short.querySelectorAll('[role="option"]')].map((option) => option.textContent),
+            "the short list starts at its first file",
+        ).toEqual(["Mf00000.ts", "Mf00001.ts", "Mf00002.ts", "Mf00003.ts"]);
+    });
+
+    it("keeps focus in the list when scrolling unmounts the focused file", () => {
+        message({ type: "historyState", state: folderState });
+        const list = listFiles(10_000);
+        act(() => list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })));
+        expect((document.activeElement as HTMLElement).textContent).toBe("Mf09999.ts");
+        act(() => {
+            list.scrollTop = 0;
+            list.dispatchEvent(new Event("scroll"));
+        });
+        expect(
+            list.querySelector('[aria-posinset="10000"]'),
+            "the focused file scrolled out of the window",
+        ).toBeNull();
+        expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+        // Exactly one tab stop: the list while its chosen file is unmounted, then that file.
+        const tabStops = () =>
+            [list, ...list.querySelectorAll<HTMLElement>("[tabindex]")].filter(
+                (element) => element.getAttribute("tabindex") === "0",
+            );
+        expect(list.getAttribute("tabindex"), "the list is the tab stop").toBe("0");
+        expect(tabStops(), "the only tab stop while the file is away").toEqual([list]);
+        act(() => {
+            list.scrollTop = 10_000 * 22;
+            list.dispatchEvent(new Event("scroll"));
+        });
+        const chosen = list.querySelector<HTMLElement>('[aria-posinset="10000"]');
+        expect(chosen, "the chosen file is back").not.toBeNull();
+        expect(list.getAttribute("tabindex"), "the focused list stays focusable").toBe("-1");
+        expect(chosen!.getAttribute("tabindex"), "the chosen file is the tab stop").toBe("0");
+        expect(tabStops(), "the only tab stop once the file is back").toEqual([chosen]);
+    });
+
+    it("keeps focus in the list when the list shrinks and unmounts the focused file", () => {
+        let height = 320;
+        const original = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!;
+        Object.defineProperty(Element.prototype, "clientHeight", {
+            configurable: true,
+            get(this: Element) {
+                return this.classList.contains("file-history-files") ? height : 0;
+            },
+        });
+        const observers: Array<{ callback: () => void; targets: Element[] }> = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                targets: Element[] = [];
+                constructor(callback: () => void) {
+                    observers.push({ callback, targets: this.targets });
+                }
+                observe(target: Element) {
+                    this.targets.push(target);
+                }
+                disconnect() {}
+            },
+        );
+        try {
+            message({ type: "historyState", state: folderState });
+            const list = listFiles(10_000);
+            act(() =>
+                list.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
+            );
+            // 180px up, the last file sits in the overscan below the visible rows.
+            act(() => {
+                list.scrollTop = 10_000 * 22 - 320 - 180;
+                list.dispatchEvent(new Event("scroll"));
+            });
+            expect((document.activeElement as HTMLElement).textContent).toBe("Mf09999.ts");
+            height = 208;
+            act(() =>
+                observers.filter((o) => o.targets.includes(list)).forEach((o) => o.callback()),
+            );
+            expect(
+                list.querySelector('[aria-posinset="10000"]'),
+                "the smaller list unmounts the focused file",
+            ).toBeNull();
+            expect(document.activeElement, "focus moves to the list, not the page").toBe(list);
+            act(() =>
+                list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
+            );
+            expect(selection(), "arrow keys still move through the files").toMatchObject({
+                file: "src/f09998.ts",
+            });
+        } finally {
+            vi.unstubAllGlobals();
+            Object.defineProperty(Element.prototype, "clientHeight", original);
+        }
+    });
+
+    it("sets the file row height only where the list measures it", () => {
+        const css = readFileSync(
+            resolve(__dirname, "../../../src/webviews/react/file-history/file-history.css"),
+            "utf8",
+        );
+        const rule = /\.file-history-file\s*\{([^}]*)\}/.exec(css)?.[1];
+        expect(rule, ".file-history-file is styled").toBeDefined();
+        // The windowing math uses the row height; a second copy in CSS could drift from it.
+        expect(rule, "no CSS height to drift from the list's row height").not.toMatch(
+            /(^|[;\s])height\s*:/,
+        );
     });
 
     it("says when a folder comparison changed no files under the folder", () => {
