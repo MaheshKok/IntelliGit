@@ -127,8 +127,12 @@ describe("VirtualFileTreeRows below other content", () => {
         rowsTop = 944;
         mounted = mount(panel(false));
         act(() => mounted!.root.render(panel(true)));
-        // A MutationObserver reports the new child in a microtask.
+        // A MutationObserver reports the new child in a microtask; its frame measures at once.
         await act(async () => undefined);
+        act(() => {
+            for (const frame of frames.splice(0)) frame(0);
+        });
+        expect(drawn(), "nothing is in view after the group mounts").toBe(0);
 
         rowsTop = 62;
         resize(mounted.container.querySelector('[data-testid="above"]')!);

@@ -213,7 +213,7 @@ export async function readComposedSpellings(
     const ignoreCase = await readBooleanConfig(executor, "core.ignoreCase");
     const fold = (value: string) => {
         const composed = value.normalize("NFC");
-        return ignoreCase ? composed.toLowerCase() : composed;
+        return ignoreCase ? foldAsciiCase(composed) : composed;
     };
     for (const batch of pathspecBatches(paths)) {
         const result = await executor.runBinary(
@@ -275,6 +275,11 @@ function listedPrefixes(
     return listed;
 }
 
+/** Lowercases ASCII letters only, as Git's `icase` pathspecs and `core.ignoreCase` do. */
+function foldAsciiCase(value: string): string {
+    return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 /** Reads a boolean Git setting; an unset one reads as off, as Git reads it. */
 async function readBooleanConfig(executor: GitExecutor, key: string): Promise<boolean> {
     const result = await executor.runBinary(["config", "--type=bool", "--get", key], {
@@ -303,7 +308,7 @@ export async function findTrackedPaths(
 ): Promise<string[]> {
     if (paths.length === 0) return [];
     const ignoreCase = await readBooleanConfig(executor, "core.ignoreCase");
-    const fold = (value: string) => (ignoreCase ? value.toLowerCase() : value);
+    const fold = (value: string) => (ignoreCase ? foldAsciiCase(value) : value);
     const listFiles = (selected: readonly string[]) =>
         ignoreCase
             ? ["ls-files", "-z", "--cached", "--", ...selected.map((p) => `:(literal,icase)${p}`)]

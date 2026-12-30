@@ -181,6 +181,28 @@ describe("Git's spelling of composed selections", () => {
             expect(spellings.get("e\u0301.log")).toBe("é.log");
         },
     );
+
+    it("folds only ASCII letter case, as Git's icase pathspecs do", async () => {
+        const { root, git, ops } = await repository();
+        await git.run(["config", "core.ignoreCase", "true"]);
+        await touch(root, "é.txt");
+
+        // `É.txt` is not on disk; only `é.txt`'s own pathspec lists anything.
+        const spellings = await ops.composedSpellings(["É.txt", "é.txt"]);
+
+        expect(spellings.get("é.txt")).toBe("é.txt");
+        expect(spellings.has("É.txt"), "É and é are different names to Git").toBe(false);
+    });
+
+    it("calls only an ASCII case variant of a tracked name tracked", async () => {
+        const { root, git, ops } = await repository();
+        await git.run(["config", "core.ignoreCase", "true"]);
+        await touch(root, "é.txt");
+        await git.run(["add", "--", "é.txt"]);
+        await git.run(["commit", "-qm", "tracked"]);
+
+        expect(await ops.findTrackedPaths(["É.txt", "é.txt"])).toEqual(["é.txt"]);
+    });
 });
 
 describe("Ignored Files listing", () => {
