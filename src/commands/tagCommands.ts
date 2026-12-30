@@ -458,8 +458,9 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
 /**
  * The local ref, other than a remote-tracking one, that a push deleting `ref` on `remote` would
  * delete too: after a push Git updates the refs the remote's fetch settings map the pushed ref to,
- * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. As Git does, a ref a
- * negative rule (`^refs/tags/v1`) names maps nowhere, and only the first rule that matches counts.
+ * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. As Git does, nothing is
+ * mapped when a negative rule (`^refs/tags/v1`) names what a rule's destination maps the ref back
+ * to, and only the first rule that matches counts.
  * A fetch from elsewhere after the last check, such as during the push's sign-in, still lands
  * before Git updates the mapped ref; Git has no lock that spans both.
  */
@@ -473,14 +474,23 @@ async function localRefDeletedWith(
     const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`], allowMissing);
     // Only the line break goes: a space at either end is part of the refspec, as Git reads it.
     const specs = fetchSpecs.split(/\r?\n/).map((line) => line.replace(/^\+/, ""));
+    const positive = specs
+        .filter((spec) => !spec.startsWith("^") && spec.includes(":"))
+        .map((spec) => {
+            const colon = spec.indexOf(":");
+            return { src: spec.slice(0, colon), dst: spec.slice(colon + 1) };
+        });
+    // Git tests a negative rule against what a positive rule's destination maps the pushed ref
+    // back to (refspec.c, query_matches_negative_refspec), not against the pushed ref itself.
+    const sources = positive.flatMap(({ src, dst }) => mapRefspec(dst, src, ref) ?? []);
     const excluded = specs.some(
-        (spec) => spec.startsWith("^") && mapRefspec(spec.slice(1), "", ref) !== undefined,
+        (spec) =>
+            spec.startsWith("^") &&
+            sources.some((source) => mapRefspec(spec.slice(1), "", source) !== undefined),
     );
     if (excluded) return undefined;
-    for (const spec of specs) {
-        const colon = spec.indexOf(":");
-        if (spec.startsWith("^") || colon < 0) continue;
-        const local = mapRefspec(spec.slice(0, colon), spec.slice(colon + 1), ref);
+    for (const { src, dst } of positive) {
+        const local = mapRefspec(src, dst, ref);
         if (local === undefined) continue;
         // Git updates the ref of the first rule that matches, and no other. An empty destination
         // matches too: it stores nothing, and the lookup below finds no ref by an empty name.

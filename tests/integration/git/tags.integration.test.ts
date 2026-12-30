@@ -488,6 +488,67 @@ describe("tag actions, with real Git and a bare origin", () => {
         },
     );
 
+    // Outcomes checked by hand with Git 2.54: Git tests a negative rule against what each positive
+    // rule's destination maps the pushed ref back to, not against the pushed ref or the local name.
+    it.each([
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
+            pushed: "v1.0",
+            local: "refs/tags/archive/v1.0",
+            deletes: true,
+        },
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/archive/v1.0"],
+            pushed: "v1.0",
+            local: "refs/tags/archive/v1.0",
+            deletes: true,
+        },
+        {
+            rules: ["+refs/tags/*:refs/tags/*", "^refs/tags/v1.0"],
+            pushed: "v1.0",
+            local: "refs/tags/v1.0",
+            deletes: false,
+        },
+        {
+            rules: ["+refs/tags/*:refs/tags/*"],
+            pushed: "v1.0",
+            local: "refs/tags/v1.0",
+            deletes: true,
+        },
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
+            pushed: "archive/v1.0",
+            local: "refs/tags/archive/archive/v1.0",
+            deletes: false,
+        },
+    ])(
+        "with fetch rules $rules, deleting $pushed on the server deletes $local here: $deletes",
+        async ({ rules, pushed, local, deletes }) => {
+            git(mine, "update-ref", `refs/tags/${pushed}`, first);
+            git(mine, "update-ref", local, first);
+            git(mine, "push", "-q", "origin", `refs/tags/${pushed}`);
+            git(mine, "config", "--unset-all", "remote.origin.fetch");
+            for (const rule of rules) git(mine, "config", "--add", "remote.origin.fetch", rule);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", pushed);
+            if (deletes) {
+                expect(
+                    ui.errors,
+                    `Git would delete ${local}, so Delete on Server must refuse`,
+                ).toEqual([
+                    "Deleting tag {tag} on origin would also delete {ref} here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted."
+                        .replace("{tag}", pushed)
+                        .replace("{ref}", local),
+                ]);
+                expect(refIn(origin, `refs/tags/${pushed}`)).toBe(first);
+            } else {
+                expect(ui.errors, `Git keeps ${local}, so the delete must go ahead`).toEqual([]);
+                expect(refIn(origin, `refs/tags/${pushed}`)).toBe("");
+            }
+            expect(refIn(mine, local)).toBe(first);
+        },
+    );
+
     it("deletes on the server when the first matching rule stores nothing", async () => {
         const object = refIn(mine, "refs/tags/v2.0");
         git(mine, "push", "-q", "origin", "refs/tags/v2.0");
