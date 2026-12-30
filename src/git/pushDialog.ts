@@ -19,6 +19,7 @@ import {
 } from "./parsers";
 import type { PushTagMode } from "./pushTypes";
 import {
+    findServerBranchOfTrackingRef,
     findTrackingRefOfServerBranch,
     readBranchMappingConfig,
     type BranchMappingConfig,
@@ -128,20 +129,30 @@ export async function readCheckedOutBranch(
 }
 
 /**
- * Rebases `branch` onto the server branch `target` while it is still the checked-out branch. The
- * check and the rebase share one turn of the repository lock, so nothing can check another branch
- * out between them. Returns the rebased tip, or undefined, with nothing changed, when another
- * branch or a detached HEAD is checked out.
+ * Rebases `branch` onto the server branch `target` while it is still the checked-out branch at
+ * `reviewedOid`. The checks and the rebase share one turn of the repository lock, so nothing can
+ * check another branch out or commit between them. Returns the rebased tip, or undefined, with
+ * nothing changed, when another branch or a detached HEAD is checked out or the branch moved.
  */
 export async function pullRebaseCheckedOut(
     executor: Pick<GitExecutor, "runWithinMutationGate">,
     branch: string,
     target: PushServerBranch,
+    reviewedOid: string,
 ): Promise<string | undefined> {
     assertValidRemoteName(target.remote);
     assertValidBranchName(target.remoteBranch, "remote branch name");
+    assertFullObjectId(reviewedOid);
     return executor.runWithinMutationGate(async (run) => {
         if ((await run(["branch", "--show-current"])).trim() !== branch) return undefined;
+        // A commit made while Rebase and Push was asked about was never reviewed.
+        const start = await run(
+            ["rev-parse", "--verify", "--quiet", `${HEADS}${branch}^{commit}`],
+            {
+                expectedExitCodes: [0, 1],
+            },
+        );
+        if (start.trim() !== reviewedOid) return undefined;
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
         // The full ref: a branch may be named like `refs/heads/other` itself.
         await run(["pull", "--rebase", target.remote, `${HEADS}${target.remoteBranch}`]);
@@ -240,14 +251,30 @@ export async function readPushTarget(
         ? await resolveCommitObjectId(executor, trackingRef)
         : undefined;
     if (trackingRef && trackingOid) return { remote, remoteBranch, trackingRef, trackingOid };
-    const remoteTips = await readRemoteTips(executor);
+    // Only this remote's tips: a commit another remote has is still sent to this one.
+    const remoteTips = await readRemoteTips(executor, (ref) => {
+        const match = findServerBranchOfTrackingRef(mapping, ref);
+        return match.kind === "found" && match.remote === remote;
+    });
     return { remote, remoteBranch, ...(trackingRef ? { trackingRef } : {}), remoteTips };
 }
 
-/** The distinct commits the remote-tracking refs point at. */
-async function readRemoteTips(executor: GitExecutor): Promise<string[]> {
-    const output = await executor.run(["for-each-ref", "--format=%(objectname)", "refs/remotes"]);
-    return [...new Set(output.split("\n").filter((line) => FULL_OID.test(line)))];
+/** The distinct commits the remote-tracking refs point at, those `keep` accepts when given. */
+async function readRemoteTips(
+    executor: GitExecutor,
+    keep: (ref: string) => boolean = () => true,
+): Promise<string[]> {
+    const output = await executor.run([
+        "for-each-ref",
+        "--format=%(objectname) %(refname)",
+        "refs/remotes",
+    ]);
+    const tips = output.split("\n").flatMap((line) => {
+        const space = line.indexOf(" ");
+        const oid = line.slice(0, space);
+        return space > 0 && FULL_OID.test(oid) && keep(line.slice(space + 1)) ? [oid] : [];
+    });
+    return [...new Set(tips)];
 }
 
 /**

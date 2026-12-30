@@ -716,7 +716,7 @@ async function runDialogPush(
             isRebaseablePushRejection(error) &&
             (await pullRebaseIntegratesTarget(gitOps, state, target))
         ) {
-            const outcome = await offerRebaseAndPush(gitOps, error, branch, target, push, inTurn);
+            const outcome = await offerRebaseAndPush(gitOps, error, state, target, push, inTurn);
             if (outcome) return outcome;
         }
         const message = vscode.l10n.t("Push failed: {message}", {
@@ -735,11 +735,12 @@ async function runDialogPush(
 async function offerRebaseAndPush(
     gitOps: GitOps,
     rejection: unknown,
-    branch: string,
+    state: PushBranchState,
     target: PushTargetState,
     push: (expectedOid: string) => Promise<string>,
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome | undefined> {
+    const { branch } = state;
     let failure: unknown;
     let rebasedTip: string | undefined;
     const recorded = async (work: () => Promise<void>): Promise<void> => {
@@ -765,7 +766,7 @@ async function offerRebaseAndPush(
             // and the rebase share one lock turn (#548).
             rebase: () =>
                 recorded(async () => {
-                    rebasedTip = await gitOps.pullRebaseCheckedOut(branch, target);
+                    rebasedTip = await gitOps.pullRebaseCheckedOut(branch, target, state.oid);
                     if (!rebasedTip) throw new PushBranchMovedError(branch);
                 }),
         },

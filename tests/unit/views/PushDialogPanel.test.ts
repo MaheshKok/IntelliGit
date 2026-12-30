@@ -575,6 +575,7 @@ describe("Push dialog host boundary", () => {
         expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledWith(
             "main",
             expect.objectContaining({ remote: "origin", remoteBranch: "main" }),
+            OID,
         );
         f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(undefined);
         await expect(options.rebase()).rejects.toThrow("Branch main moved");

@@ -25,9 +25,9 @@ The dialog shows:
   as `--set-upstream` would.
 - **Commits**: what the target's remote-tracking branch lacks
   (`<tracking tip>..<branch>`), or for a target without one the commits on no
-  remote-tracking branch (the Git log's unpushed rule), against the
-  remote-tracking tips read with the target, so a fetch between pages changes no
-  page. Pages of 500, like the Git log.
+  remote-tracking branch of the target's remote, so a commit only another remote
+  has is still listed, against the remote-tracking tips read with the target, so
+  a fetch between pages changes no page. Pages of 500, like the Git log.
 - **Changed files** of the selected commit, against its first parent.
 - **Push tags**: *Current branch* sends the annotated tags reachable from the
   pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
@@ -50,7 +50,8 @@ dialog stays bound to the repository it was opened for, even when IntelliGit
 switches to another repository while it is open. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers
 **Rebase and Push**, which rebases onto the dialog's server branch only while
-that branch is still checked out, checked under the same lock, and from the
+that branch is still checked out at the tip the dialog listed, checked under the
+same lock (a commit made meanwhile reloads the dialog instead), and from the
 branch menu waits for its turn behind earlier branch clicks.
 
 Without a remote, Push hands over to **Publish Branch**.

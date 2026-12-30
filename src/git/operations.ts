@@ -1022,9 +1022,16 @@ export class GitOps {
     readCheckedOutBranch(): Promise<string | undefined> {
         return readCheckedOutBranch(this.executor);
     }
-    /** Rebases `branch` onto `target` only while it is checked out, checked under the same lock. */
-    pullRebaseCheckedOut(branch: string, target: PushServerBranch): Promise<string | undefined> {
-        return pullRebaseCheckedOut(this.executor, branch, target);
+    /**
+     * Rebases `branch` onto `target` only while it is checked out at `reviewedOid`, checked under
+     * the same lock.
+     */
+    pullRebaseCheckedOut(
+        branch: string,
+        target: PushServerBranch,
+        reviewedOid: string,
+    ): Promise<string | undefined> {
+        return pullRebaseCheckedOut(this.executor, branch, target, reviewedOid);
     }
     /** Reads what the Push dialog shows about a local branch; `undefined` when it has no commit. */
     readPushBranchState(branch: string): Promise<PushBranchState | undefined> {
