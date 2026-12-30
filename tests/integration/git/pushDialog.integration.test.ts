@@ -515,6 +515,13 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
     });
 
+    it("points where push.default=current sends a branch whose upstream has another name", async () => {
+        git(mine, "checkout", "-q", "-b", "topic", "--track", "origin/main");
+        git(mine, "config", "push.default", "current");
+        const state = await gitOps.readPushBranchState("topic");
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "topic" });
+    });
+
     it("notes a wildcard push refspec that sends several branches", async () => {
         git(mine, "branch", "feature");
         git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/published/*");
@@ -1558,6 +1565,48 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(git(subServer, "rev-parse", "main"), "no submodule commit is pushed").not.toBe(
             subTip,
         );
+    });
+
+    it.each([
+        [
+            "a branch made after the notice",
+            () => {
+                git(mine, "checkout", "-q", "-b", "private");
+                commit(mine, "b.txt", "private");
+                git(mine, "checkout", "-q", "main");
+            },
+        ],
+        [
+            "a commit on another listed branch",
+            () => {
+                git(mine, "checkout", "-q", "feature");
+                commit(mine, "b.txt", "not reviewed");
+                git(mine, "checkout", "-q", "main");
+            },
+        ],
+    ])("pushes nothing from the notice after %s, and lists again", async (_name, change) => {
+        git(mine, "branch", "feature");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/published/*");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        change();
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/heads/published/main"), "nothing goes up").toBe("");
+        expect(onServer("refs/heads/published/private")).toBe("");
+        expect(onServer("refs/heads/published/feature")).toBe("");
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("offers no Git push when git push would force-update a branch", async () => {
+        const older = git(mine, "rev-parse", "main");
+        git(mine, "branch", "release", older);
+        const newer = commit(mine, "a.txt", "on the server only");
+        git(mine, "push", "-q", "origin", `${newer}:refs/heads/release`);
+        git(mine, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ forced: true, canPushAsGit: false });
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/heads/release"), "the server keeps its history").toBe(newer);
     });
 
     it("offers no Git push for a branch that is not checked out, since Git's push sends HEAD", async () => {

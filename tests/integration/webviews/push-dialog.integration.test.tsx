@@ -394,6 +394,23 @@ describe("Push dialog webview", () => {
         expect(posted("pushAsGit")).toHaveLength(1);
     });
 
+    it("says to push from a terminal when git push would force-update refs", () => {
+        send({
+            type: "state",
+            state: dialogState({
+                gitPush: {
+                    refs: ["refs/heads/release:refs/heads/release"],
+                    forced: true,
+                    canPushAsGit: false,
+                },
+            }),
+        });
+        expect(document.body.textContent).toContain(
+            "git push would force-update or delete refs here, so push those from a terminal.",
+        );
+        expect(document.body.textContent).not.toContain("Push as Git would");
+    });
+
     it("checks Push tags at the start when push.followTags is set", () => {
         send({ type: "state", state: dialogState({ followTags: true }) });
         expect(byText("label", "Push tags").querySelector("input")!.checked).toBe(true);
