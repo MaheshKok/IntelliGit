@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    rmSync,
     symlinkSync,
     writeFileSync,
 } from "node:fs";
@@ -696,7 +697,8 @@ describe("tag actions, with real Git and a bare origin", () => {
         git(origin, "update-ref", "refs/heads/keeper", first);
         git(origin, "symbolic-ref", "refs/tags/v1.0", "refs/heads/keeper");
         // Git's simple SSH passes no environment, so it falls back to protocol v0.
-        const ssh = path.join(base, "ssh");
+        // Git runs the command through a shell, which would eat a Windows path's backslashes.
+        const ssh = path.join(base, "ssh").replaceAll("\\", "/");
         hook(ssh, 'for last; do :; done\nexec sh -c "$last"');
         git(mine, "config", "remote.origin.pushurl", `somehost:${origin}`);
         ui.answers = ["Delete on Server"];
@@ -1041,6 +1043,8 @@ describe("tag actions, with real Git and a bare origin", () => {
         const admin = path.join(base, "tree-admin");
         cpSync(mineGit("worktrees/tree"), admin, { recursive: true });
         removeScratchDirectoriesSync(mineGit("worktrees/tree"));
+        // Git for Windows hides `.git`, and Windows refuses to overwrite a hidden file in place.
+        rmSync(path.join(tree, ".git"));
         writeFileSync(path.join(tree, ".git"), `gitdir: ${admin}\n`);
         writeFileSync(path.join(admin, "commondir"), `${mineGit("")}\n`);
         linkInto(admin, "refs/worktree/keeper", path.join(server, "refs/tags/v1.0"));
@@ -1622,8 +1626,9 @@ describe("tag actions, with real Git and a bare origin", () => {
     it("lets Git rewrite the address once, even when the result starts with the rewritten part again", async () => {
         const host = path.join(base, "host");
         mkdirSync(path.join(host, "team", "team"), { recursive: true });
-        const servers = ["repo.git", "team/repo.git", "team/team/repo.git"].map((repo) =>
-            path.join(host, repo),
+        // Joined with `/`, as the rule's `${host}/` is: Git matches the prefix byte for byte.
+        const servers = ["repo.git", "team/repo.git", "team/team/repo.git"].map(
+            (repo) => `${host}/${repo}`,
         );
         for (const server of servers) {
             git(base, "init", "-q", "--bare", "-b", "main", server);
@@ -1803,7 +1808,17 @@ describe("tag actions, with real Git and a bare origin", () => {
             shared: true,
             address: (server: string) => server,
         },
-        { case: "a file URL with a host", address: (server: string) => `file://host${server}` },
+        {
+            case: "a file URL with a host",
+            address: (server: string) => `file://host${server}`,
+            // Git for Windows reads the host as a network share, \\host\....
+            posixOnly: true,
+        },
+        {
+            // On Windows `file://C:/...`, which Git for Windows opens at the drive.
+            case: "a file URL with the drive or root after it",
+            address: (server: string) => `file://${server.replaceAll("\\", "/")}`,
+        },
         {
             case: "a name Git completes with .git",
             address: (server: string) => server.replace(/\.git$/, ""),
@@ -1813,7 +1828,8 @@ describe("tag actions, with real Git and a bare origin", () => {
             address: (server: string) => `${server.replace(/\.git$/, "")}/`,
         },
         { case: "~ for its home folder", address: () => "~/server.git", home: true },
-    ])("deletes at a server given as $case", async ({ shared, address, home }) => {
+    ])("deletes at a server given as $case", async ({ shared, address, home, posixOnly }, test) => {
+        if (posixOnly && process.platform === "win32") return test.skip();
         const server = path.join(base, "server.git");
         git(base, "clone", "-q", "--bare", ...(shared ? ["--shared"] : []), mine, server);
         git(mine, "config", "remote.origin.pushurl", address(server));
@@ -1837,8 +1853,9 @@ describe("tag actions, with real Git and a bare origin", () => {
     it("deletes at an SSH address without looking for a repository here", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
         // Runs the command Git sends over SSH here, whatever the host, and keeps GIT_PROTOCOL as
-        // OpenSSH's SendEnv would, so Git can speak protocol v2.
-        const ssh = path.join(base, "ssh");
+        // OpenSSH's SendEnv would, so Git can speak protocol v2. Git runs the command through a
+        // shell, which would eat a Windows path's backslashes.
+        const ssh = path.join(base, "ssh").replaceAll("\\", "/");
         hook(ssh, 'for last; do :; done\nexec sh -c "$last"');
         git(mine, "config", "remote.origin.pushurl", `somehost:${origin}`);
         ui.answers = ["Delete on Server"];

@@ -56,7 +56,9 @@ Right-clicking a tag opens its menu in JetBrains order:
     says which repository each name it would try opens; the address is pushed to
     only when Git finds another repository there. A `file://` address with a
     `[` before its path counts as this repository too, because Git skips a
-    bracketed part there that may itself hold slashes.
+    bracketed part there that may itself hold slashes. The folder checked is the
+    one Git opens: on Windows, `file://C:/...` is that drive and `file://host/...`
+    the network share `\\host\...`; elsewhere Git drops the host.
   - the repository there may keep its refs in a folder or file of this one: a
     folder or file in its `refs/`, `logs/` or `reftable/`, or its `packed-refs`
     (a push may pack or remove any of them, not only the tag's), is one of the

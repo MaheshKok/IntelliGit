@@ -794,10 +794,18 @@ async function sharesStore(theirs: string, stores: Set<string>): Promise<boolean
 }
 
 /** The path Git opens for a push address; none for a network address. */
-function localPath(address: string): string | undefined {
+export function localPath(
+    address: string,
+    platform: NodeJS.Platform = process.platform,
+): string | undefined {
     if (address.startsWith("file://")) {
         // Git decodes the URL, then drops any host before the path.
         const rest = percentDecoded(address.slice("file://".length));
+        if (platform === "win32" && !rest.startsWith("/")) {
+            // Git for Windows reads a host with a path as the share \\host\..., then keeps a drive.
+            if (!/^[A-Za-z]:/.test(rest) && /[\\/]/.test(rest)) return `//${rest}`;
+            if (/^[A-Za-z]:/.test(rest)) return rest;
+        }
         return rest.startsWith("/") ? rest : rest.slice(Math.max(rest.indexOf("/"), 0));
     }
     // Git reads a colon before any slash as `host:path` over SSH, or a scheme, except after a drive.
