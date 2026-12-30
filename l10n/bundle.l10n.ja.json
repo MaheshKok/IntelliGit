@@ -1132,5 +1132,9 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "タグ {tag} はコミットを指していないため、チェックアウト、比較、マージはできません。",
     "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "一覧を表示した後にタグ {tag} が変更されました。リポジトリを更新してから、もう一度お試しください。",
-    "Remote {remote} has no URL to push to. Nothing was deleted.": "リモート {remote} にはプッシュ先の URL がありません。何も削除されていません。"
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "リモート {remote} にはプッシュ先の URL がありません。何も削除されていません。",
+    "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "タグ {tag} がこのリポジトリに再び存在します。{remote} では何も削除されていません。",
+    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "タグ {tag} を {deleted} で削除しましたが、{remote} のすべてのアドレスでは削除されていません: {message}",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote} のプッシュ先アドレスがこのリポジトリなので、Git はサーバーではなくここでタグ {tag} を削除しました。IntelliGit が元に戻しました。",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote} のプッシュ先アドレスがこのリポジトリなので、Git はここでタグ {tag} を削除し、元に戻せませんでした: {message}。タグは {object} を指していました。git update-ref {ref} {object} で復元できます。"
 }

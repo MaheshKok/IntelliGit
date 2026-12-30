@@ -32,10 +32,16 @@ Right-clicking a tag opens its menu in JetBrains order:
   tag stays annotated), and **Delete on Server**.
 - **Delete on Server** deletes the tag on the remote you pick, after a question
   that names the remote and the tag. It runs
-  `git push --no-follow-tags --force-with-lease=refs/tags/<name>:<object> <remote> :refs/tags/<name>`
+  `git push --porcelain --no-follow-tags --force-with-lease=refs/tags/<name>:<object> <temporary remote> :refs/tags/<name>`
   with the object your tag holds (or held, after a local delete), so a server tag
   that someone moved, or that was another tag of that name, is kept and Git's
-  refusal is shown. Local tags are not changed.
+  refusal is shown. The temporary remote has the chosen remote's settings, passed
+  to Git in its environment, but none of its fetch, push or mirror rules. So Git
+  rewrites the addresses and tries every push address as a push to the remote
+  would, but changes no local tag. When some addresses delete the tag and others
+  refuse it, the message names both. From the note after a local delete, Delete
+  on Server stops if the tag exists here again. If a push address is this
+  repository itself, IntelliGit puts the local tag back and says so.
 
 Every action names the tag by its full ref, `refs/tags/<name>`, so a branch or a
 file with the same name is never used instead. The host checks each request

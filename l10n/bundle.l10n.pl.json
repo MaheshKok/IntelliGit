@@ -1132,5 +1132,9 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Wyewidencjonowano {branch} i ponownie oparto na {onto}. {branch} nie śledzi {remote}, więc może zawierać inne commity.",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Tag {tag} nie wskazuje na żaden commit, więc nie można go wyewidencjonować, porównać ani scalić.",
     "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "Tag {tag} zmienił się od wyświetlenia listy. Odśwież repozytorium i spróbuj ponownie.",
-    "Remote {remote} has no URL to push to. Nothing was deleted.": "Zdalne repozytorium {remote} nie ma adresu URL do wypychania. Nic nie zostało usunięte."
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "Zdalne repozytorium {remote} nie ma adresu URL do wypychania. Nic nie zostało usunięte.",
+    "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "Tag {tag} znów istnieje w tym repozytorium. Na {remote} nic nie zostało usunięte.",
+    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "Usunięto tag {tag} w {deleted}, ale nie pod każdym adresem {remote}: {message}",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "Adres wypychania {remote} wskazuje to repozytorium, więc Git usunął tag {tag} tutaj, a nie na serwerze. IntelliGit go przywrócił.",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "Adres wypychania {remote} wskazuje to repozytorium, więc Git usunął tag {tag} tutaj, a jego przywrócenie nie powiodło się: {message}. Tag wskazywał {object}; git update-ref {ref} {object} go przywróci."
 }

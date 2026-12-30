@@ -1132,5 +1132,9 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "标签 {tag} 没有指向提交，因此无法检出、比较或合并。",
     "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "自显示列表以来，标签 {tag} 已更改。请刷新仓库后重试。",
-    "Remote {remote} has no URL to push to. Nothing was deleted.": "远程 {remote} 没有可推送的 URL。未删除任何内容。"
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "远程 {remote} 没有可推送的 URL。未删除任何内容。",
+    "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "标签 {tag} 又出现在此仓库中。{remote} 上未删除任何内容。",
+    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "已在 {deleted} 删除标签 {tag}，但未在 {remote} 的所有地址删除：{message}",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote} 的一个推送地址就是此仓库，因此 Git 在这里而不是服务器上删除了标签 {tag}。IntelliGit 已将其恢复。",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote} 的一个推送地址就是此仓库，因此 Git 在这里删除了标签 {tag}，且恢复失败：{message}。该标签指向 {object}；git update-ref {ref} {object} 可将其恢复。"
 }

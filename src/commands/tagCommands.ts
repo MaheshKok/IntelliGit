@@ -2,6 +2,7 @@
 // tree, merge, push, and delete locally or on a remote. Every Git command names the tag by its full
 // ref, so a branch or file with the same name is never taken instead.
 
+import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import type { ChangelistStore } from "../changes/changelistStore";
 import type { GitExecutor } from "../git/executor";
@@ -343,6 +344,91 @@ async function tagMovedRefusal(run: GitRead, tag: GitTagRef): Promise<string | u
           );
 }
 
+/** The object `ref` holds in this repository, or "" when it does not exist. */
+async function localObject(run: GitRead, ref: string): Promise<string> {
+    const object = await run(["rev-parse", "--verify", "--quiet", "--end-of-options", ref], {
+        expectedExitCodes: [0, 1],
+    });
+    return object.trim();
+}
+
+/**
+ * The remote's own settings in Git's order, repeated keys included, without the fetch, push and
+ * mirror rules through which a push to it changes local refs.
+ */
+async function remoteSettings(read: GitRead, remote: string): Promise<Array<[string, string]>> {
+    const prefix = `remote.${remote}.`;
+    const output = await read(["config", "--null", "--get-regexp", "^remote\\."], {
+        expectedExitCodes: [0, 1],
+    });
+    return output.split("\0").flatMap((entry): Array<[string, string]> => {
+        const end = entry.indexOf("\n");
+        const key = end < 0 ? entry : entry.slice(0, end);
+        const setting = key.slice(prefix.length);
+        // A dot left means another remote, whose name starts with this one's and a dot.
+        if (!key.startsWith(prefix) || setting.includes(".")) return [];
+        if (setting === "fetch" || setting === "push" || setting === "mirror") return [];
+        // A key written without a value is a boolean that is on.
+        return [[setting, end < 0 ? "true" : entry.slice(end + 1)]];
+    });
+}
+
+/**
+ * Settings for `remote` as environment variables Git reads like `-c` options, after any the
+ * extension host already passes, so an address with a password stays out of the arguments.
+ */
+function remoteConfigEnv(
+    remote: string,
+    settings: Array<[string, string]>,
+): Record<string, string> {
+    const inherited = Number(process.env.GIT_CONFIG_COUNT) || 0;
+    const env: Record<string, string> = {
+        GIT_CONFIG_COUNT: String(inherited + settings.length),
+    };
+    settings.forEach(([setting, value], index) => {
+        env[`GIT_CONFIG_KEY_${inherited + index}`] = `remote.${remote}.${setting}`;
+        env[`GIT_CONFIG_VALUE_${inherited + index}`] = value;
+    });
+    return env;
+}
+
+/**
+ * For each address of a `git push --porcelain` of one ref: where Git deleted the ref, and Git's
+ * line for each address that refused. An address Git could not reach has no block at all.
+ */
+function readPushReport(stdout: string): { deleted: string[]; refused: string[] } {
+    const deleted: string[] = [];
+    const refused: string[] = [];
+    let address = "";
+    for (const line of stdout.split(/\r?\n/)) {
+        const [flag, , summary] = line.split("\t");
+        if (line.startsWith("To ")) address = line.slice(3);
+        else if (flag === "-") deleted.push(address);
+        else if (flag === "!") refused.push(`${address}: ${summary}`);
+    }
+    return { deleted, refused };
+}
+
+/** Puts back the local tag a push to this repository itself deleted, and says what happened. */
+async function putBack(
+    run: GitRead,
+    lost: { ref: string; object: string; tag: string; remote: string },
+): Promise<string> {
+    try {
+        // Create-only: a tag of that name made in the meantime is kept.
+        await run(["update-ref", "--no-deref", lost.ref, lost.object, ""]);
+        return vscode.l10n.t(
+            "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.",
+            lost,
+        );
+    } catch (err) {
+        return vscode.l10n.t(
+            "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.",
+            { ...lost, message: getErrorMessage(err) },
+        );
+    }
+}
+
 /** The note after a local delete, with Restore and, when there is a remote, Delete on Server. */
 async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     const restoreLabel = vscode.l10n.t("Restore");
@@ -361,7 +447,9 @@ async function offerAfterDelete(deps: TagCommandDeps, tag: GitTagRef): Promise<v
     );
     const inTurn = deps.inClickOrder ?? ((run) => run());
     if (action === restoreLabel) await inTurn(() => restoreTag(deps, tag));
-    else if (action === deleteOnServerLabel) await inTurn(() => deleteTagOnServer(deps, tag));
+    else if (action === deleteOnServerLabel) {
+        await inTurn(() => deleteTagOnServer(deps, tag, true));
+    }
 }
 
 /** Puts back exactly the tag object a local delete removed, unless a tag of that name exists again. */
@@ -384,11 +472,16 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
  * Deletes the tag on the remote the user picks, after a question that names the remote and the
  * tag. The delete is leased on the object the user's tag holds (or held, after a local delete), so
  * a server tag that someone moved, or that was another tag of the same name all along, is kept
- * and Git's refusal is shown. Local tags are not changed: the push goes to each of the remote's
- * push URLs, as a push to its name would, but by URL, so Git updates no local ref through the
- * remote's fetch settings afterwards.
+ * and Git's refusal is shown. Local tags are not changed: the push goes to a temporary remote with
+ * the chosen remote's settings but none of its fetch, push or mirror rules, so Git rewrites and
+ * tries every push address as a push to the remote would, yet updates no local ref afterwards.
+ * `afterLocalDelete` is set on the note after a local delete, which refuses once the tag is back.
  */
-async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
+async function deleteTagOnServer(
+    deps: TagCommandDeps,
+    tag: GitTagRef,
+    afterLocalDelete = false,
+): Promise<void> {
     const name = tag.name;
     const remote = await pickRemote(
         deps,
@@ -397,12 +490,18 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     if (!remote) return;
     const deleteLabel = vscode.l10n.t("Delete on Server");
     const ref = tagRef(name);
-    const urls = (await deps.executor.run(["remote", "get-url", "--push", "--all", remote]))
-        .split(/\r?\n/)
-        .filter(Boolean);
-    // With no URL set, Git prints the name back, and a push to it would go by name again.
-    const names = await deps.gitOps.getRemoteNames();
-    if (urls.length === 0 || urls.some((url) => names.includes(url))) {
+    const read: GitRead = async (args, options) =>
+        (await deps.executor.runBinary(args, options)).stdout.toString("utf8");
+    const backHere = vscode.l10n.t(
+        "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.",
+        { tag: name, remote },
+    );
+    if (afterLocalDelete && (await localObject(read, ref))) {
+        vscode.window.showErrorMessage(backHere);
+        return;
+    }
+    const settings = await remoteSettings(read, remote);
+    if (!settings.some(([key]) => key === "url" || key === "pushurl")) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Remote {remote} has no URL to push to. Nothing was deleted.", {
                 remote,
@@ -422,33 +521,53 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
         deleteLabel,
     );
     if (confirm !== deleteLabel) return;
+    const names = await deps.gitOps.getRemoteNames();
+    let temporary: string;
+    do temporary = `intelligit-delete-${randomBytes(8).toString("hex")}`;
+    while (names.includes(temporary));
+    const env = remoteConfigEnv(temporary, settings);
     try {
-        await runWithNotificationProgress(
+        const refused = await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
-            async () => {
-                // As a push to the remote's name does: every URL is tried, and any refusal fails it.
-                const failures: string[] = [];
-                for (const url of urls) {
-                    try {
-                        // No other tag either: push.followTags would also send annotated tags.
-                        await deps.executor.run([
+            () =>
+                deps.executor.runWithinMutationGate(async (run) => {
+                    const before = await localObject(run, ref);
+                    if (afterLocalDelete && before) return backHere;
+                    // No other tag either: push.followTags would also send annotated tags.
+                    const pushed = await deps.executor.runBinary(
+                        [
                             "push",
+                            "--porcelain",
                             "--no-follow-tags",
                             `--force-with-lease=${ref}:${tag.objectHash}`,
                             "--",
-                            url,
+                            temporary,
                             `:${ref}`,
-                        ]);
-                    } catch (err) {
-                        failures.push(getErrorMessage(err));
+                        ],
+                        { env, expectedExitCodes: [0, 1, 128] },
+                    );
+                    // Only a push address that is this repository itself deletes the local tag.
+                    if (before && !(await localObject(run, ref))) {
+                        return putBack(run, { ref, object: before, tag: name, remote });
                     }
-                }
-                if (failures.length > 0) throw new Error(failures.join("\n"));
-            },
+                    const report = readPushReport(pushed.stdout.toString("utf8"));
+                    const gitSaid = [...report.refused, pushed.stderr.toString("utf8").trim()]
+                        .filter(Boolean)
+                        .join("\n");
+                    if (report.deleted.length === 0) throw new Error(gitSaid);
+                    if (pushed.exitCode === 0 && report.refused.length === 0) return undefined;
+                    return vscode.l10n.t(
+                        "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
+                        { tag: name, deleted: report.deleted.join(", "), remote, message: gitSaid },
+                    );
+                }),
         );
-        showTimedInformationMessage(
-            vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
-        );
+        if (refused) vscode.window.showErrorMessage(refused);
+        else {
+            showTimedInformationMessage(
+                vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
+            );
+        }
     } catch (err) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),

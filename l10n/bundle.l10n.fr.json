@@ -1132,5 +1132,9 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} extrait et rebasé sur {onto}. {branch} ne suit pas {remote} et peut donc contenir d'autres commits.",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "L'étiquette {tag} ne pointe vers aucun commit : elle ne peut donc pas être extraite, comparée ni fusionnée.",
     "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "L'étiquette {tag} a changé depuis l'affichage de la liste. Actualisez le dépôt et réessayez.",
-    "Remote {remote} has no URL to push to. Nothing was deleted.": "Le dépôt distant {remote} n'a aucune URL vers laquelle pousser. Rien n'a été supprimé."
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "Le dépôt distant {remote} n'a aucune URL vers laquelle pousser. Rien n'a été supprimé.",
+    "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "Le tag {tag} existe de nouveau dans ce dépôt. Rien n'a été supprimé sur {remote}.",
+    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "Tag {tag} supprimé à {deleted}, mais pas à toutes les adresses de {remote} : {message}",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "Une adresse de push de {remote} est ce dépôt : Git a donc supprimé le tag {tag} ici plutôt que sur un serveur. IntelliGit l'a rétabli.",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "Une adresse de push de {remote} est ce dépôt : Git a donc supprimé le tag {tag} ici, et son rétablissement a échoué : {message}. Le tag pointait vers {object} ; git update-ref {ref} {object} le rétablit."
 }

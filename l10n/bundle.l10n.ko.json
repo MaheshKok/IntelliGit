@@ -1132,5 +1132,9 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃하고 {onto}로 리베이스했습니다. {branch}는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "{tag} 태그는 커밋을 가리키지 않으므로 체크아웃, 비교, 병합할 수 없습니다.",
     "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "목록을 표시한 뒤 {tag} 태그가 변경되었습니다. 저장소를 새로 고친 후 다시 시도하세요.",
-    "Remote {remote} has no URL to push to. Nothing was deleted.": "원격 {remote}에 푸시할 URL이 없습니다. 아무것도 삭제되지 않았습니다."
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "원격 {remote}에 푸시할 URL이 없습니다. 아무것도 삭제되지 않았습니다.",
+    "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "태그 {tag}이(가) 이 저장소에 다시 있습니다. {remote}에서는 아무것도 삭제되지 않았습니다.",
+    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "{deleted}에서 태그 {tag}을(를) 삭제했지만 {remote}의 모든 주소에서 삭제되지는 않았습니다: {message}",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote}의 푸시 주소가 이 저장소이므로 Git이 서버가 아닌 여기에서 태그 {tag}을(를) 삭제했습니다. IntelliGit이 다시 복원했습니다.",
+    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote}의 푸시 주소가 이 저장소이므로 Git이 여기에서 태그 {tag}을(를) 삭제했고 복원에 실패했습니다: {message}. 태그는 {object}을(를) 가리켰습니다. git update-ref {ref} {object}로 복원할 수 있습니다."
 }
