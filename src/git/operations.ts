@@ -1068,6 +1068,14 @@ export class GitOps {
     ): Promise<PushCommitFiles> {
         return readPushCommitFiles(this.executor, commit, signal);
     }
+    /**
+     * The repository root exactly as Git reports it, without its line end. Unlike
+     * {@link getRepositoryRoot}, it keeps a trailing space or no-break space, which a sibling
+     * directory's name can lack.
+     */
+    async getExactRepositoryRoot(): Promise<string> {
+        return (await this.executor.run(["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, "");
+    }
     /** Pushes a branch to a target while it still points at the commit the user reviewed. */
     pushToTarget(request: PushToTargetRequest): Promise<string> {
         return pushToTarget(this.executor, request);

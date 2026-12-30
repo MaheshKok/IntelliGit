@@ -736,6 +736,11 @@ export async function pushToTarget(
             }
         };
         const submodules = await readSubmodulePushMode(run);
+        // A failed push proves the branch landed only if its tracking ref moved onto the commit;
+        // one already there says nothing about this push.
+        const trackedBefore = request.trackingRef
+            ? await readExactRefCommit(run, request.trackingRef)
+            : undefined;
         let output = "";
         try {
             if (submodules) {
@@ -759,7 +764,13 @@ export async function pushToTarget(
                 );
             }
         } catch (error) {
-            if (request.setUpstream && (await landed(false))) await setUpstream(error);
+            if (
+                request.setUpstream &&
+                trackedBefore !== request.expectedOid &&
+                (await landed(false))
+            ) {
+                await setUpstream(error);
+            }
             throw error;
         }
         if (request.setUpstream && (await landed(submodules !== "only"))) await setUpstream();

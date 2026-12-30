@@ -80,7 +80,7 @@ export async function openPushDialog(options: OpenPushDialogOptions): Promise<vo
     // Taken before the first read: a later Push for this repository wins over this one, whichever
     // read finishes first.
     const opening = ++pushDialogOpeningSequence;
-    const repoRoot = (await options.gitOps.getRepositoryRoot()).trim();
+    const repoRoot = await options.gitOps.getExactRepositoryRoot();
     if (opening < (pushDialogOpenings.get(repoRoot) ?? 0)) return;
     pushDialogOpenings.set(repoRoot, opening);
     const superseded = (): boolean => pushDialogOpenings.get(repoRoot) !== opening;

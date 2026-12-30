@@ -118,7 +118,7 @@ function fixture(state: PushBranchState = branchState()) {
             async (_branch: string, _target: unknown): Promise<string | undefined> => REBASED,
         ),
         readPushBranchState: vi.fn(async (): Promise<PushBranchState | undefined> => state),
-        getRepositoryRoot: vi.fn(async () => "/repo-a"),
+        getExactRepositoryRoot: vi.fn(async () => "/repo-a"),
         readPushTarget: vi.fn(
             async (_mapping: unknown, target: { remote: string; remoteBranch: string }) =>
                 target.remoteBranch === "main"
@@ -513,7 +513,7 @@ describe("Push dialog host boundary", () => {
     it("keeps the latest Push of a repository when an earlier one's root read ends last", async () => {
         const f = fixture();
         let finishRoot!: (root: string) => void;
-        f.gitOps.getRepositoryRoot.mockImplementationOnce(
+        f.gitOps.getExactRepositoryRoot.mockImplementationOnce(
             () => new Promise<string>((resolve) => (finishRoot = resolve)),
         );
         const older = openPushDialog({ gitOps: f.ops, branch: "main", refresh: f.refresh });
