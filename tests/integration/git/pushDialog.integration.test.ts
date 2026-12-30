@@ -1670,6 +1670,19 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(ui.infos).toEqual([]);
     });
 
+    it("notes a mirror remote and pushes it as Git would, as the toolbar did", async () => {
+        git(mine, "config", "remote.origin.mirror", "true");
+        const tip = commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        expect(state.gitPush, "the dialog's own push cannot mirror").toMatchObject({
+            canPushAsGit: true,
+        });
+        expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
+        expect(onServer("refs/heads/main")).toBe(tip);
+        expect(ui.infos).toContain("Pushed successfully.");
+    });
+
     it("runs Git's own push from the notice, as the toolbar did", async () => {
         const tip = commit(mine, "a.txt", "reviewed");
         git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
