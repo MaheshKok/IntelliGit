@@ -1495,6 +1495,50 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
     });
 
+    it("sets no upstream when the push fails, though the server already had the commit", async () => {
+        git(mine, "checkout", "-q", "-b", "topic");
+        commit(mine, "t.txt", "published");
+        git(mine, "push", "-q", "origin", "topic");
+        git(mine, "fetch", "-q");
+        const { panel, state } = await open();
+        expect(state.setUpstream).toBe(true);
+        // Reading the server works; the push itself fails.
+        git(mine, "config", "remote.origin.receivepack", "false");
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "topic" });
+        expect(ui.errors.join("\n")).toContain("Push failed");
+        expect(
+            git(mine, "config", "--list"),
+            "a failed push sets no upstream, as git push -u does not",
+        ).not.toContain("branch.topic.merge=");
+    });
+
+    it("pushes from the repository it was asked for, though a sibling's path differs only by a trailing space", async () => {
+        const repos = ["proj", "proj "].map((name) => {
+            const server = path.join(base, `${name}.git`);
+            const work = path.join(base, name);
+            git(base, "init", "-q", "--bare", "-b", "main", server);
+            git(base, "clone", "-q", server, work);
+            commit(work, "base.txt", "base");
+            git(work, "push", "-q", "origin", "HEAD:main");
+            return { server, work, tip: commit(work, "own.txt", `${name} work`) };
+        });
+        const [sibling, asked] = repos;
+        const askedOps = new GitOps(new GitExecutor(asked.work, undefined, gitEnv));
+        await openPushDialog({ gitOps: askedOps, refresh: vi.fn(async () => undefined) });
+        const panel = ui.panels.at(-1)!;
+        await panel.receive({ type: "ready" });
+        const state = lastState(panel);
+        expect(
+            state.commits.map((row) => row.hash),
+            "the asked repository's commit",
+        ).toEqual([asked.tip]);
+        await panel.receive(pushReviewed(state.revision));
+        expect(git(asked.server, "rev-parse", "main")).toBe(asked.tip);
+        expect(git(sibling.server, "rev-parse", "main"), "the sibling's server stays").not.toBe(
+            sibling.tip,
+        );
+    });
+
     it("sets the upstream of a branch the server already has, with nothing to send", async () => {
         git(mine, "branch", "--unset-upstream");
         const { panel, state } = await open();
