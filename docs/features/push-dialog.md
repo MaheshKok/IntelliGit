@@ -28,7 +28,9 @@ The dialog shows:
   (`<tracking tip>..<branch>`), or for a target without one the commits on no
   remote-tracking branch of the target's remote, so a commit only another remote
   has is still listed, against the remote-tracking tips read with the target, so
-  a fetch between pages changes no page. Pages of 500, like the Git log.
+  a fetch between pages changes no page. Pages of 500, like the Git log; while
+  more are unlisted, the dialog names the total the push sends ("Pushes 502
+  commits, 500 listed").
 - **Changed files** of the selected commit, against its first parent.
 - **Push tags**: *Current branch* sends the annotated tags reachable from the
   pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
@@ -41,14 +43,25 @@ The dialog shows:
   says so. Force push is off for a new branch. With Force push checked, the
   dialog lists the commits the server branch has that the pushed branch does
   not (`<branch>..<tracking tip>`): what the push removes from the server. The
-  confirmation names them too.
+  confirmation names the first ten and how many there are in all, and in a
+  shallow clone warns that the list may be incomplete.
 - **Push** is off while there is nothing to send: no outgoing commits to a
   branch the remote has, without Force push or Push tags.
 
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing. The
 dialog stays bound to the repository it was opened for, even when IntelliGit
-switches to another repository while it is open. Errors read as for any
+switches to another repository while it is open. Branches and remote-tracking
+refs are read by their exact names, so a tag or branch named like a missing
+one (`refs/remotes/origin/x`, `refs/heads/x`) never stands in for it. A target
+whose remote-tracking ref is symbolic, such as `origin/HEAD`, is refused when
+the dialog reads it and again right before the push, also when a negative fetch
+refspec excludes it, since the push updates it anyway. Under
+`push.recurseSubmodules=on-demand` (or `submodule.recurse=true`) the dialog
+first pushes the submodules with `--recurse-submodules=only`, naming the
+branch, then the reviewed commit with `--recurse-submodules=no`; under `only` it
+pushes the submodules alone, and under `check` Git's own check refuses, as for
+`git push`. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers
 **Rebase and Push**, which rebases onto the dialog's server branch only while
 that branch is still checked out at the tip the dialog listed, checked under the
@@ -61,7 +74,8 @@ Without a remote, Push hands over to **Publish Branch**.
 
 Nothing is read until the dialog opens. Opening it runs `for-each-ref`, `git
 remote` and one `git config` read for the branch, one `rev-parse` for the target
-and one bounded `git log` page; a different target repeats the last two and
+and one bounded `git log` page, plus a `rev-list --count` when the list runs
+past one page; a different target repeats the last two and
 cancels reads still running. Changed files are read only for the selected
 commit (one `diff-tree`, bounded to 4 MB of output and 2,000 listed files).
 
