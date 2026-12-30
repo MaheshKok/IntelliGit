@@ -1628,7 +1628,22 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
         await panel.receive({ type: "pushAsGit", revision: lastState(panel).revision });
         expect(onServer("refs/heads/out/private"), "nothing the notice never listed").toBe("");
+        // The failed reload's own revision, which no notice ever showed.
+        await panel.receive({ type: "pushAsGit", revision: lastState(panel).revision + 1 });
+        expect(onServer("refs/heads/out/private"), "nor at the unshown revision").toBe("");
         expect(onServer("refs/heads/out/main")).toBe("");
+    });
+
+    it("runs no Git push from a notice an earlier revision showed", async () => {
+        git(mine, "branch", "other");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/out/*");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        await panel.receive({ type: "reload" });
+        expect(lastState(panel).revision, "control: listed again").toBeGreaterThan(state.revision);
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
+        expect(onServer("refs/heads/out/main")).toBe("");
+        expect(panel.disposed).toBe(false);
     });
 
     it("offers no Git push when git push would force-update a branch", async () => {

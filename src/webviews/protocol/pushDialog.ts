@@ -90,7 +90,7 @@ export type PushDialogOutbound =
     | { type: "reload" }
     | { type: "cancel" }
     /** Git's own push, for push settings the dialog cannot show as one branch. */
-    | { type: "pushAsGit" }
+    | { type: "pushAsGit"; revision: number }
     | { type: "setTarget"; remote: string; remoteBranch: string }
     | { type: "loadMore"; revision: number }
     | { type: "selectCommit"; revision: number; hash: string }

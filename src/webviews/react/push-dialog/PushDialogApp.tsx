@@ -751,8 +751,10 @@ export function PushDialogApp(): React.ReactElement {
             <GitPushNote
                 state={state}
                 targetName={targetName}
-                busy={busy}
-                onPush={() => api.postMessage({ type: "pushAsGit" })}
+                busy={busy || Boolean(view.error)}
+                onPush={() =>
+                    state && api.postMessage({ type: "pushAsGit", revision: state.revision })
+                }
             />
             {view.error && (
                 <div className="push-dialog__error" role="alert">

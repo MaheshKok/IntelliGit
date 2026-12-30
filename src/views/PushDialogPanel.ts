@@ -144,8 +144,11 @@ export function parsePushDialogRequest(raw: unknown): PushDialogOutbound | undef
         case "ready":
         case "reload":
         case "cancel":
-        case "pushAsGit":
             return keys === "type" ? { type: value.type } : undefined;
+        case "pushAsGit":
+            return keys === "revision,type" && isRevision(revision)
+                ? { type: "pushAsGit", revision }
+                : undefined;
         case "setTarget":
             return keys === "remote,remoteBranch,type" &&
                 typeof value.remote === "string" &&
@@ -317,7 +320,7 @@ class PushDialogPanel {
                     await this.reload();
                     break;
                 case "pushAsGit":
-                    await this.pushAsGit();
+                    await this.pushAsGit(request.revision);
                     break;
                 case "setTarget":
                     await this.setTarget(request.remote, request.remoteBranch);
@@ -621,10 +624,16 @@ class PushDialogPanel {
     }
 
     /** Git's own push, as the toolbar ran it, for push settings the dialog cannot show. */
-    private async pushAsGit(): Promise<void> {
+    private async pushAsGit(revision: number): Promise<void> {
+        // Only the notice on screen: a reload that failed shows the previous one, not this.
+        if (revision !== this.revision || !this.target) {
+            await this.reload(targetChangedMessage());
+            return;
+        }
         const { gitOps, state } = this.session;
         const { gitPush } = state;
         if (!gitPush?.checkedOut || gitPush.forced) return;
+        this.pushing = true;
         await this.post({ type: "pushing", pushing: true });
         try {
             await runWithNotificationProgress(vscode.l10n.t("Pushing..."), () =>
@@ -647,6 +656,8 @@ class PushDialogPanel {
             detach(vscode.window.showErrorMessage(message));
             await this.post({ type: "error", message });
             return;
+        } finally {
+            this.pushing = false;
         }
         showTimedInformationMessage(vscode.l10n.t("Pushed successfully."));
         this.panel.dispose();
