@@ -1147,5 +1147,6 @@
     "Remote {remote} sets {setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.": "远程 {remote} 设置了 {setting}，这会改变 Git 为它运行的程序，因此 IntelliGit 无法检查在那里删除会移除什么。未删除任何内容。",
     "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.": "运行 VS Code 的环境中设置了 GIT_NAMESPACE，因此 Git 会删除该命名空间内的标签。未删除任何内容。",
     "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "运行 VS Code 的环境中设置了 GIT_CONFIG，因此 IntelliGit 读取的配置可能与 Git 推送时使用的配置不同。未删除任何内容。",
-    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "此处的配置按远程地址包含（includeIf.hasconfig:remote.*.url），Git 推送时可能启用它，因此 IntelliGit 无法检查删除会作用到哪里。未删除任何内容。"
+    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "此处的配置按远程地址包含（includeIf.hasconfig:remote.*.url），Git 推送时可能启用它，因此 IntelliGit 无法检查删除会作用到哪里。未删除任何内容。",
+    "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "此仓库从那里的仓库借用对象，其标签删除后那些对象可能被移除，因此未向那里推送任何内容。"
 }

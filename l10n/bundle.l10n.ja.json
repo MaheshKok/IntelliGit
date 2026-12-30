@@ -1147,5 +1147,6 @@
     "Remote {remote} sets {setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.": "リモート {remote} は {setting} を設定しており、Git が実行するプログラムが変わるため、IntelliGit はそこでの削除が何を消すかを確認できません。何も削除していません。",
     "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.": "VS Code の実行環境で GIT_NAMESPACE が設定されているため、Git はその名前空間内のタグを削除します。何も削除していません。",
     "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "VS Code の実行環境で GIT_CONFIG が設定されているため、IntelliGit が読む設定と Git がプッシュに使う設定が異なる可能性があります。何も削除していません。",
-    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "ここではリモートのアドレスに応じて設定が読み込まれます（includeIf.hasconfig:remote.*.url）。Git がプッシュ時にこれを有効にする可能性があるため、IntelliGit は削除先を確認できません。何も削除していません。"
+    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "ここではリモートのアドレスに応じて設定が読み込まれます（includeIf.hasconfig:remote.*.url）。Git がプッシュ時にこれを有効にする可能性があるため、IntelliGit は削除先を確認できません。何も削除していません。",
+    "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "このリポジトリはそこのリポジトリからオブジェクトを借りています。タグがなくなるとそれらが削除される可能性があるため、そこには何もプッシュしていません。"
 }

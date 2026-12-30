@@ -52,7 +52,9 @@ Right-clicking a tag opens its menu in JetBrains order:
 - An address is skipped, and the message says why, when:
   - it may be this repository. For a local path or `file://` address, Git itself
     says which repository each name it would try opens; the address is pushed to
-    only when Git finds another repository there.
+    only when Git finds another repository there. A `file://` address with a
+    `[` before its path counts as this repository too, because Git skips a
+    bracketed part there that may itself hold slashes.
   - the repository there may keep its refs in a folder or file of this one: a
     folder or file in its `refs/`, `logs/` or `reftable/`, or its `packed-refs`
     (a push may pack or remove any of them, not only the tag's), is one of the
@@ -60,7 +62,17 @@ Right-clicking a tag opens its menu in JetBrains order:
     repository's Git folder or this worktree's own Git folder (the files in
     `objects/` aside), through links in either direction. When a folder there or
     here cannot be read, or those Git folders hold more than 10,000 folders and
-    files (a submodule's objects count too), that counts as shared too.
+    files (a submodule's objects count too), or a link there or here leads to
+    nothing (Git may still write through it), that counts as shared too.
+  - this repository borrows objects from the repository there, or shares its
+    object folder or a folder in it (such as `objects/pack`, through a link in
+    either direction), because once the tag is gone there, its `git gc` may remove
+    objects your tags and branches need. Git itself lists the folders this
+    repository uses (`git rev-parse --git-path objects`, then
+    `git count-objects -v`), so `objects/info/alternates` as `git clone --shared`
+    or `--reference` writes it, the lenders' own, `GIT_OBJECT_DIRECTORY` and
+    `GIT_ALTERNATE_OBJECT_DIRECTORIES` all count. When Git cannot list them, or
+    lists a path in quotes, that counts as borrowing too.
   - it names a remote helper (`<transport>::<address>`), a program Git would run
     for it.
   - a dry run of the same push, without the pre-push hook, shows Git would delete
@@ -87,6 +99,9 @@ Right-clicking a tag opens its menu in JetBrains order:
   repository: IntelliGit trusts it as Git does. Nor, on a file system that
   ignores letter case, is a server tag whose name differs only in case (say
   `V1.0` beside `v1.0`) and is a link to one of the server's own branches.
+- The push runs your pre-push hook with a temporary remote name
+  (`intelligit-delete-…`), not the remote's own, so a hook that decides by remote
+  name will not recognise it; the address it gets is the real one.
 - A change to the server, its hooks or your Git config between the dry run and
   the push is out of scope for these checks. The defence there is the lease,
   which keeps a moved tag, and a check after the push, which reports a push that

@@ -4,7 +4,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { ChangelistStore } from "../changes/changelistStore";
@@ -436,6 +436,8 @@ async function deleteAtAddress(
         own: BigIntStats;
         /** This repository's ref folders and files, by {@link refStores}; none when unclear. */
         stores: () => Promise<Set<string> | undefined>;
+        /** The object folders this repository borrows from, by {@link borrowedObjects}. */
+        borrowed: () => Promise<Set<string> | undefined>;
         ref: string;
         object: string;
         temporary: string;
@@ -475,6 +477,13 @@ async function deleteAtAddress(
         return notDeleted(
             vscode.l10n.t(
                 "the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.",
+            ),
+        );
+    }
+    if (risk === "borrows") {
+        return notDeleted(
+            vscode.l10n.t(
+                "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.",
             ),
         );
     }
@@ -580,8 +589,9 @@ function isV2Event(line: string): boolean {
 /**
  * How a push to `address` may change this repository, whose Git folder is `at.own`: "self" when a
  * name receive-pack tries there opens this repository, or none opens any; "shared" when a
- * repository opened there may keep refs in a folder or file of this one. None for a network
- * address, or when Git opens only other repositories with storage of their own.
+ * repository opened there may keep refs in a folder or file of this one; "borrows" when this one
+ * borrows objects from one opened there. None for a network address, or when Git opens only other
+ * repositories with storage of their own.
  */
 async function localRisk(
     executor: TagCommandDeps["executor"],
@@ -589,11 +599,20 @@ async function localRisk(
         root: string;
         own: BigIntStats;
         stores: () => Promise<Set<string> | undefined>;
+        borrowed: () => Promise<Set<string> | undefined>;
         ref: string;
     },
     address: string,
-): Promise<"self" | "shared" | undefined> {
+): Promise<"self" | "shared" | "borrows" | undefined> {
     const { root, own } = at;
+    // Git skips a `[...]` host before the path, which may hold slashes; that is not parsed here.
+    const host = address.slice("file://".length);
+    if (
+        address.startsWith("file://") &&
+        [host, percentDecoded(host)].some((text) => /^[^/]*(?:\[|%5b)/i.test(text))
+    ) {
+        return "self";
+    }
     let folder = localPath(address);
     if (folder === undefined) return undefined;
     if (folder.startsWith("~")) {
@@ -616,6 +635,7 @@ async function localRisk(
     folder = folder.replace(/(?<=.)\/+$/, "");
     let found = false;
     let shared = false;
+    let borrows = false;
     // Each name Git's receive-pack tries for the path; Git itself says which repository each opens.
     for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
         const opened = await executor.runBinary(
@@ -636,17 +656,65 @@ async function localRisk(
         if (!gitDir || (gitDir.dev === own.dev && gitDir.ino === own.ino)) return "self";
         const stores = await at.stores();
         if (!stores || (await sharesStore(theirs, stores))) shared = true;
+        // Once its tag is gone, its gc may remove objects this repository only borrows, or keeps
+        // in a folder of its object folder, such as a linked pack folder.
+        const borrowed = await at.borrowed();
+        const folders = path.join(theirs, "objects");
+        const objects = await refStores([folders], folders);
+        if (
+            !borrowed ||
+            !objects ||
+            [...objects].some((key) => borrowed.has(key) || stores?.has(key))
+        ) {
+            borrows = true;
+        }
     }
-    return !found ? "self" : shared ? "shared" : undefined;
+    return !found ? "self" : shared ? "shared" : borrows ? "borrows" : undefined;
 }
 
-/** `file`'s identity through links; null when it does not exist, undefined when unreadable. */
+/**
+ * The identities of this repository's object folder and of every one it borrows from, as Git
+ * itself finds them (alternates files, followed through the lenders', and the environment). None
+ * when Git cannot say, or a folder is unclear.
+ */
+async function borrowedObjects(read: GitRead): Promise<Set<string> | undefined> {
+    try {
+        const own = await read(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+        const listed = await read(["count-objects", "-v"]);
+        const found = new Set<string>();
+        for (const folder of [
+            own.replace(/\n$/, ""),
+            ...listed
+                .split("\n")
+                .flatMap((line) =>
+                    line.startsWith("alternate: ") ? [line.slice("alternate: ".length)] : [],
+                ),
+        ]) {
+            // A path Git prints in quotes, for its unusual characters, is no folder here: unclear.
+            const info = await identity(folder);
+            if (!info) return undefined;
+            found.add(identityKey(info));
+        }
+        return found;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * `file`'s identity through links; null when it does not exist, undefined when unreadable or a
+ * link to nothing, which Git may still write through.
+ */
 async function identity(file: string): Promise<BigIntStats | null | undefined> {
     try {
         return await stat(file, { bigint: true });
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        return code === "ENOENT" || code === "ENOTDIR" ? null : undefined;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
+        return lstat(file).then(
+            () => undefined,
+            () => null,
+        );
     }
 }
 
@@ -923,6 +991,8 @@ async function deleteTagOnServer(
                                 path.join(commonDir, "objects"),
                             ),
                         ));
+                    let borrowedRead: Promise<Set<string> | undefined> | undefined;
+                    const borrowed = () => (borrowedRead ??= borrowedObjects(run));
                     // Git's own list, rewritten as a push to the remote rewrites it.
                     const listed = await run(["remote", "get-url", "--push", "--all", remote]);
                     // One address a line, so a line break inside one would split it.
@@ -953,6 +1023,7 @@ async function deleteTagOnServer(
                                 root,
                                 own,
                                 stores,
+                                borrowed,
                                 ref,
                                 object: tag.objectHash,
                                 temporary,

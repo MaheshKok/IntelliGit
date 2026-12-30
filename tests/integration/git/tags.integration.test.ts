@@ -787,6 +787,153 @@ describe("tag actions, with real Git and a bare origin", () => {
         ]);
     });
 
+    it.each([
+        { case: "it", through: false, setup: () => ({}) },
+        { case: "a repository that borrows from it", through: true, setup: () => ({}) },
+        {
+            case: "it, named by a relative path",
+            through: false,
+            setup: () => {
+                writeFileSync(mineGit("objects/info/alternates"), "../../../origin.git/objects\n");
+                return {};
+            },
+        },
+        {
+            case: "it, named by a path with a link before its ..",
+            through: false,
+            setup: () => {
+                mkdirSync(path.join(base, "via"));
+                symlinkSync(mine, path.join(base, "via", "link"));
+                writeFileSync(
+                    mineGit("objects/info/alternates"),
+                    `${base}/via/link/../origin.git/objects\n`,
+                );
+                return {};
+            },
+        },
+        {
+            case: "it, from an object folder Git is told of",
+            through: false,
+            setup: () => {
+                const elsewhere = path.join(base, "elsewhere-objects");
+                cpSync(mineGit("objects"), elsewhere, { recursive: true });
+                removeScratchDirectoriesSync(mineGit("objects/info/alternates"));
+                return { GIT_OBJECT_DIRECTORY: elsewhere };
+            },
+        },
+        {
+            case: "its object folder, which Git is told is ours",
+            through: false,
+            setup: () => ({ GIT_OBJECT_DIRECTORY: path.join(origin, "objects") }),
+        },
+        {
+            case: "our pack folder, a link to its",
+            through: false,
+            setup: () => {
+                git(origin, "gc", "-q");
+                removeScratchDirectoriesSync(mineGit("objects/info/alternates"));
+                linkInto(mine, ".git/objects/pack", path.join(origin, "objects", "pack"));
+                return {};
+            },
+        },
+        {
+            case: "our object folder, a link to its",
+            through: false,
+            setup: () => {
+                linkInto(mine, ".git/objects", path.join(origin, "objects"));
+                return {};
+            },
+        },
+    ])(
+        "never deletes at a local server this repository borrows objects from, through $case",
+        async ({ through, setup }) => {
+            git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+            let lender = origin;
+            if (through) {
+                lender = path.join(base, "middle.git");
+                git(base, "clone", "-q", "--bare", "--shared", origin, lender);
+            }
+            const borrower = path.join(base, "borrower");
+            git(base, "clone", "-q", "--shared", lender, borrower);
+            git(borrower, "remote", "set-url", "origin", origin);
+            mine = borrower;
+            const env = { ...gitEnv, ...setup() };
+            const tagObject = refIn(origin, "refs/tags/v2.0");
+            const readable = () =>
+                spawnSync("git", ["-C", borrower, "cat-file", "-e", tagObject], { env }).status;
+            expect(readable(), "the local tag's object is there to begin with").toBe(0);
+            ui.answers = ["Delete on Server"];
+            await runTagAction(
+                { ...deps(), executor: new GitExecutor(mine, undefined, env) },
+                { action: "deleteTagOnServer", tagName: "v2.0" },
+            );
+            git(origin, "gc", "-q", "--prune=now");
+            expect(readable(), "the local tag's object is still there").toBe(0);
+            expect(refIn(origin, "refs/tags/v2.0"), "the server keeps the tag").toBe(tagObject);
+            expect(ui.errors).toEqual([
+                `Delete failed: ${origin}: this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.`,
+            ]);
+        },
+    );
+
+    it("never deletes at a local server this repository borrows from, when Git prints its path in quotes", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        const server = path.join(base, "tab\there.git");
+        git(base, "clone", "-q", "--bare", origin, server);
+        const borrower = path.join(base, "borrower");
+        git(base, "clone", "-q", "--shared", server, borrower);
+        mine = borrower;
+        const tagObject = refIn(server, "refs/tags/v2.0");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v2.0");
+        git(server, "gc", "-q", "--prune=now");
+        expect(
+            spawnSync("git", ["-C", borrower, "cat-file", "-e", tagObject]).status,
+            "the local tag's object is still there",
+        ).toBe(0);
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toContain("this repository borrows objects from the repository there");
+    });
+
+    it("refuses a file URL with brackets before its path, where Git may open this repository", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const decoy = `${base}/d]${mine}`;
+        git(base, "clone", "-q", "--bare", origin, decoy);
+        const address = `file://[${base}/d]${mine}`;
+        git(mine, "config", "remote.origin.pushurl", address);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
+        expect(refIn(decoy, "refs/tags/v1.0"), "the decoy keeps the tag").toBe(first);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${address}: it is this repository, or Git found no other repository there, so nothing was pushed there.`,
+        ]);
+    });
+
+    it("never deletes at a local server whose packed-refs links to a missing file here", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        // Git writes a clone's refs packed; written loose, they hold without packed-refs.
+        for (const line of git(mine, "for-each-ref", "--format=%(refname) %(objectname)").split(
+            "\n",
+        )) {
+            const [name = "", object = ""] = line.split(" ");
+            if (name) git(mine, "update-ref", name, object);
+        }
+        removeScratchDirectoriesSync(mineGit("packed-refs"));
+        for (let index = 0; index < 64; index++) {
+            git(origin, "update-ref", `refs/heads/loose-${index}`, first);
+        }
+        linkInto(origin, "packed-refs", mineGit("packed-refs"));
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(existsSync(mineGit("packed-refs")), "no packed-refs written here").toBe(false);
+        expect(existsSync(mineGit("packed-refs.lock")), "no lock left here").toBe(false);
+        expect(refIn(origin, "refs/tags/v1.0"), "the server keeps the tag").toBe(first);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${origin}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+        ]);
+    });
+
     it("refuses an address that names a remote helper program, and still deletes at the others", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
         const helper = `nosuch::${origin}`;
