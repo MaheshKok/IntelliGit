@@ -575,6 +575,24 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    it.runIf(process.platform === "linux")(
+        "does not call a composed name tracked because a decomposed one beside it is",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "cafe\u0301.md");
+            await git.run(["add", "--", "cafe\u0301.md"]);
+            await touch(root, "café.md");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext({ repositoryRoot: root, filePath: "café.md" }, value);
+
+            expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+            expect(await read(path.join(root, ".gitignore"))).toBe("/café.md\n");
+        },
+    );
+
     it("asks again when a selected file is staged while the destination picker is open", async () => {
         const root = await repository();
         await touch(root, "draft.txt");
@@ -620,6 +638,33 @@ describe("Add to .gitignore", () => {
         ]);
         expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
     });
+
+    it.runIf(process.platform === "darwin")(
+        "warns that a decomposed name tracked as is stays tracked when it opens composed",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            const decomposed = "cafe\u0301.md";
+            // A clone keeps the decomposed name a commit from elsewhere recorded.
+            await git.run(["config", "core.precomposeUnicode", "false"]);
+            await touch(root, decomposed);
+            await git.run(["add", "--", decomposed]);
+            await git.run(["commit", "-qm", "decomposed"]);
+            await git.run(["config", "core.precomposeUnicode", "true"]);
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, decomposed.normalize("NFC"))),
+                value,
+            );
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                `${decomposed} is tracked by Git, and an ignore rule won't untrack it.`,
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
 
     it.runIf(posix)("does not call a new hard link to a tracked file tracked", async () => {
         const root = await repository();

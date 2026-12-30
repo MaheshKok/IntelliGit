@@ -56,7 +56,11 @@ async function readSelection(repoRoot: string, relativePath: string): Promise<Ig
  * but Git matches rules against the stored name. The stored entry is the one with the same device
  * and inode, so no case or Unicode rule of the volume is guessed.
  */
-async function storedSpelling(repoRoot: string, relative: string): Promise<string> {
+async function storedSpelling(
+    repoRoot: string,
+    relative: string,
+    listings: Map<string, Promise<string[]>>,
+): Promise<string> {
     // Elsewhere a name that differs in case or Unicode form is a different file.
     if (process.platform !== "darwin") return relative;
     const fileId = async (file: string) => {
@@ -66,12 +70,18 @@ async function storedSpelling(repoRoot: string, relative: string): Promise<strin
     const parts: string[] = [];
     for (const part of relative.split("/")) {
         const folder = path.join(repoRoot, ...parts);
-        const names: string[] = await readdir(folder).catch((error: unknown) => {
-            // A missing name is reported once the selection is read.
-            const code = (error as NodeJS.ErrnoException).code;
-            if (code === "ENOENT" || code === "ENOTDIR") return [];
-            throw error;
-        });
+        // One listing per folder for the whole selection.
+        let listing = listings.get(folder);
+        if (!listing) {
+            listing = readdir(folder).catch((error: unknown) => {
+                // A missing name is reported once the selection is read.
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code === "ENOENT" || code === "ENOTDIR") return [];
+                throw error;
+            });
+            listings.set(folder, listing);
+        }
+        const names = await listing;
         const id = names.includes(part) ? undefined : await fileId(path.join(folder, part));
         let stored = part;
         if (id) {
@@ -321,13 +331,14 @@ async function addPathsToGitignore(
     }
     // A name read from disk can be decomposed (NFD); Git matches rules against its composed form.
     const compose = await gitOps.precomposesUnicode();
+    const listings = new Map<string, Promise<string[]>>();
     const paths = [
         ...new Set(
             await Promise.all(
                 request.paths.map(async (selected) => {
                     // Changes lists an untracked embedded repository as `name/`.
                     const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
-                    const stored = await storedSpelling(repoRoot, relative);
+                    const stored = await storedSpelling(repoRoot, relative, listings);
                     return compose ? stored.normalize("NFC") : stored;
                 }),
             ),

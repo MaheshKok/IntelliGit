@@ -301,8 +301,8 @@ export async function findTrackedAliases(
         return entry && `${entry.dev}:${entry.ino}`;
     };
     interface TrackedEntries {
-        /** Tracked names the folder's listing holds as is, by their last part. */
-        listed: Map<string, string>;
+        /** Tracked names the folder's listing holds as is, by their last part composed (NFC). */
+        listed: Map<string, string[]>;
         /** The other tracked names, grouped by the file id each one reaches on disk. */
         byFileId: Map<string, string[]>;
     }
@@ -314,15 +314,18 @@ export async function findTrackedAliases(
                 trackedNamesIn(folder),
                 readdir(path.join(root, folder)).catch(() => undefined),
             ]).then(async ([tracked, onDisk]) => {
-                const listed = new Map<string, string>();
+                const listed = new Map<string, string[]>();
                 // Nothing tracked under a folder spelling that is gone from disk is there.
                 if (!onDisk) return { listed, byFileId: new Map<string, string[]>() };
                 const names = new Set(onDisk);
                 const others: string[] = [];
                 for (const name of tracked) {
                     const last = path.posix.basename(name);
-                    if (names.has(last)) listed.set(last, name);
-                    else others.push(name);
+                    if (!names.has(last)) others.push(name);
+                    else {
+                        const key = last.normalize("NFC");
+                        listed.set(key, [...(listed.get(key) ?? []), name]);
+                    }
                 }
                 // A name the listing holds is its own entry, so only names missing from it, such
                 // as an old spelling, are looked up on disk. A tracked file deleted has no id.
@@ -344,9 +347,17 @@ export async function findTrackedAliases(
             trackedEntriesIn(folder),
             fileId(onDisk),
         ]);
-        const own = listed.get(path.posix.basename(onDisk));
-        const same = (id && byFileId.get(id)) || [];
-        return own === undefined ? same : [own, ...same];
+        const name = path.posix.basename(onDisk);
+        // The selection can be composed while the listing and the index keep a decomposed name, as
+        // in a clone of a commit made elsewhere; only the same file id makes that name this entry.
+        const listedAs = await Promise.all(
+            (listed.get(name.normalize("NFC")) ?? []).map(async (tracked) =>
+                path.posix.basename(tracked) === name || (id && (await fileId(tracked)) === id)
+                    ? [tracked]
+                    : [],
+            ),
+        );
+        return [...listedAs.flat(), ...((id && byFileId.get(id)) || [])];
     };
     const trackedAsIs = new Set(await findTrackedPaths(executor, paths));
     for (const selected of paths.filter((candidate) => !trackedAsIs.has(candidate))) {
