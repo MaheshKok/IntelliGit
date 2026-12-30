@@ -52,28 +52,40 @@ async function readSelection(repoRoot: string, relativePath: string): Promise<Ig
 
 /**
  * The name as stored on disk, one part at a time from each folder's listing, so a link stays a
- * link. A macOS volume opens a decomposed `café.md` by its composed name, but Git with
- * `core.precomposeUnicode` off matches rules against the stored bytes.
+ * link. A macOS volume opens `é.log` as `É.LOG` and a decomposed `café.md` by its composed name,
+ * but Git matches rules against the stored name. The stored entry is the one with the same device
+ * and inode, so no case or Unicode rule of the volume is guessed.
  */
 async function storedSpelling(repoRoot: string, relative: string): Promise<string> {
-    // Elsewhere two Unicode forms are two different files, so the name is taken as given.
-    if (process.platform !== "darwin" || !/[^\x00-\x7f]/.test(relative)) return relative;
+    // Elsewhere a name that differs in case or Unicode form is a different file.
+    if (process.platform !== "darwin") return relative;
+    const fileId = async (file: string) => {
+        const entry = await lstat(file, { bigint: true }).catch(() => undefined);
+        return entry && `${entry.dev}:${entry.ino}`;
+    };
     const parts: string[] = [];
     for (const part of relative.split("/")) {
-        const names: string[] = await readdir(path.join(repoRoot, ...parts)).catch(
-            (error: unknown) => {
-                // A missing name is reported once the selection is read.
-                const code = (error as NodeJS.ErrnoException).code;
-                if (code === "ENOENT" || code === "ENOTDIR") return [];
-                throw error;
-            },
-        );
-        const composed = part.normalize("NFC");
-        parts.push(
-            names.includes(part)
-                ? part
-                : (names.find((name) => name.normalize("NFC") === composed) ?? part),
-        );
+        const folder = path.join(repoRoot, ...parts);
+        const names: string[] = await readdir(folder).catch((error: unknown) => {
+            // A missing name is reported once the selection is read.
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === "ENOENT" || code === "ENOTDIR") return [];
+            throw error;
+        });
+        const id = names.includes(part) ? undefined : await fileId(path.join(folder, part));
+        let stored = part;
+        if (id) {
+            // Look-alike names first; the rest only when the volume folds names differently.
+            const folded = (name: string) => name.normalize("NFC").toLowerCase();
+            const likely = names.filter((name) => folded(name) === folded(part));
+            for (const name of [...likely, ...names.filter((name) => !likely.includes(name))]) {
+                if ((await fileId(path.join(folder, name))) === id) {
+                    stored = name;
+                    break;
+                }
+            }
+        }
+        parts.push(stored);
     }
     return parts.join("/");
 }
@@ -315,7 +327,8 @@ async function addPathsToGitignore(
                 request.paths.map(async (selected) => {
                     // Changes lists an untracked embedded repository as `name/`.
                     const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
-                    return compose ? relative.normalize("NFC") : storedSpelling(repoRoot, relative);
+                    const stored = await storedSpelling(repoRoot, relative);
+                    return compose ? stored.normalize("NFC") : stored;
                 }),
             ),
         ),
@@ -356,10 +369,15 @@ async function addPathsToGitignore(
     if (!(await confirmTrackedPaths(before.paths, pending, before.names))) return;
     const target = await pickTarget(await ignoreTargets(repoRoot, gitOps, pending), pending);
     if (!target) return;
-    // A path staged while the picker was open gets the same question.
-    const after = await findTracked();
-    const staged = after.paths.filter((candidate) => !before.paths.includes(candidate));
-    if (!(await confirmTrackedPaths(staged, pending, after.names))) return;
+    // A path staged while the picker or a question was open gets the same question, once.
+    let confirmed = before.paths;
+    for (;;) {
+        const after = await findTracked();
+        const staged = after.paths.filter((candidate) => !confirmed.includes(candidate));
+        if (staged.length === 0) break;
+        if (!(await confirmTrackedPaths(staged, pending, after.names))) return;
+        confirmed = [...confirmed, ...staged];
+    }
     await assertWritableTarget(repoRoot, target);
     if (await hasDirtyDocument(target.filePath)) {
         throw new Error(

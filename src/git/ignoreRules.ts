@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import type { GitExecutor } from "./executor";
 
@@ -300,28 +300,53 @@ export async function findTrackedAliases(
         );
         return entry && `${entry.dev}:${entry.ino}`;
     };
-    const byFileId = new Map<string, Promise<Map<string, string[]>>>();
-    /** The tracked names in `folder`, grouped by the file id each one reaches on disk. */
-    const trackedByFileId = (folder: string) => {
-        let names = byFileId.get(folder);
-        if (!names) {
-            names = trackedNamesIn(folder).then(async (tracked) => {
-                const grouped = new Map<string, string[]>();
+    interface TrackedEntries {
+        /** Tracked names the folder's listing holds as is, by their last part. */
+        listed: Map<string, string>;
+        /** The other tracked names, grouped by the file id each one reaches on disk. */
+        byFileId: Map<string, string[]>;
+    }
+    const entriesByFolder = new Map<string, Promise<TrackedEntries>>();
+    const trackedEntriesIn = (folder: string) => {
+        let entries = entriesByFolder.get(folder);
+        if (!entries) {
+            entries = Promise.all([
+                trackedNamesIn(folder),
+                readdir(path.join(root, folder)).catch(() => undefined),
+            ]).then(async ([tracked, onDisk]) => {
+                const listed = new Map<string, string>();
+                // Nothing tracked under a folder spelling that is gone from disk is there.
+                if (!onDisk) return { listed, byFileId: new Map<string, string[]>() };
+                const names = new Set(onDisk);
+                const others: string[] = [];
                 for (const name of tracked) {
-                    // A tracked file deleted from disk has no id.
-                    const id = await fileId(name);
-                    if (id) grouped.set(id, [...(grouped.get(id) ?? []), name]);
+                    const last = path.posix.basename(name);
+                    if (names.has(last)) listed.set(last, name);
+                    else others.push(name);
                 }
-                return grouped;
+                // A name the listing holds is its own entry, so only names missing from it, such
+                // as an old spelling, are looked up on disk. A tracked file deleted has no id.
+                const ids = await Promise.all(others.map(fileId));
+                const byFileId = new Map<string, string[]>();
+                others.forEach((name, index) => {
+                    const id = ids[index];
+                    if (id) byFileId.set(id, [...(byFileId.get(id) ?? []), name]);
+                });
+                return { listed, byFileId };
             });
-            byFileId.set(folder, names);
+            entriesByFolder.set(folder, entries);
         }
-        return names;
+        return entries;
     };
     /** The tracked names in `folder` that are the same entry on disk as `onDisk`. */
     const sameEntriesIn = async (folder: string, onDisk: string) => {
-        const id = await fileId(onDisk);
-        return (id && (await trackedByFileId(folder)).get(id)) || [];
+        const [{ listed, byFileId }, id] = await Promise.all([
+            trackedEntriesIn(folder),
+            fileId(onDisk),
+        ]);
+        const own = listed.get(path.posix.basename(onDisk));
+        const same = (id && byFileId.get(id)) || [];
+        return own === undefined ? same : [own, ...same];
     };
     const trackedAsIs = new Set(await findTrackedPaths(executor, paths));
     for (const selected of paths.filter((candidate) => !trackedAsIs.has(candidate))) {

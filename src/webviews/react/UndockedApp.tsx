@@ -410,10 +410,11 @@ function App(): React.ReactElement {
         }
     });
     // The host keeps the last selection after its repository is removed; that one lists nothing.
-    const showIgnoredFiles =
+    const selectedRepositoryOffered =
         selectedRepositoryRoot !== null &&
-        repositories.some((repository) => repository.root === selectedRepositoryRoot) &&
-        showIgnoredFilesByRepository[selectedRepositoryRoot] === true;
+        repositories.some((repository) => repository.root === selectedRepositoryRoot);
+    const showIgnoredFiles =
+        selectedRepositoryOffered && showIgnoredFilesByRepository[selectedRepositoryRoot] === true;
 
     const [commitPanelPosition, setCommitPanelPosition] = useState<"left" | "right">(
         () => getSettings().commitWindowPosition,
@@ -606,12 +607,12 @@ function App(): React.ReactElement {
     }, []);
 
     const onToggleShowIgnoredFiles = useCallback(() => {
-        if (selectedRepositoryRoot === null) return;
+        if (!selectedRepositoryOffered) return;
         setShowIgnoredFilesByRepository((byRepository) => ({
             ...byRepository,
             [selectedRepositoryRoot]: byRepository[selectedRepositoryRoot] !== true,
         }));
-    }, [selectedRepositoryRoot]);
+    }, [selectedRepositoryOffered, selectedRepositoryRoot]);
 
     // --- Render ---
     return (

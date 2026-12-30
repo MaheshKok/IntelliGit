@@ -1,4 +1,5 @@
 import {
+    link,
     mkdir,
     mkdtemp,
     readFile,
@@ -251,24 +252,28 @@ describe("Add to .gitignore", () => {
         },
     );
 
-    it.runIf(process.platform === "darwin")(
-        "writes the decomposed name stored on disk when a composed name opens it and core.precomposeUnicode is off",
-        async () => {
+    it.runIf(process.platform === "darwin").each([
+        { precompose: "false", stored: "cafe\u0301.md", opened: "café.md" },
+        { precompose: "false", stored: "cafe\u0301.md", opened: "Café.md" },
+        { precompose: "false", stored: "cafe\u0301.md", opened: "CAFÉ.md" },
+        { precompose: "false", stored: "e\u0301.log", opened: "É.LOG" },
+        { precompose: "true", stored: "é.log", opened: "É.LOG" },
+        { precompose: "false", stored: "ς.md", opened: "Σ.md" },
+    ])(
+        "writes the name stored on disk, $stored, when $opened opens it and core.precomposeUnicode is $precompose",
+        async ({ precompose, stored, opened }) => {
             const root = await repository();
-            await new GitExecutor(root).run(["config", "core.precomposeUnicode", "false"]);
-            const decomposed = "cafe\u0301.md";
-            await touch(root, decomposed);
+            await new GitExecutor(root).run(["config", "core.precomposeUnicode", precompose]);
+            await touch(root, stored);
             const { value } = deps(root);
             pickLabel(".gitignore");
 
-            await addToGitignoreFromContext(
-                new mocks.FileUri(path.join(root, decomposed.normalize("NFC"))),
-                value,
-            );
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, opened)), value);
 
-            expect(await read(path.join(root, ".gitignore"))).toBe(`/${decomposed}\n`);
+            const listed = precompose === "true" ? stored.normalize("NFC") : stored;
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${listed}\n`);
             const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
-            expect(status.split("\0")).not.toContain(`?? ${decomposed}`);
+            expect(status.split("\0")).not.toContain(`?? ${listed}`);
         },
     );
 
@@ -586,6 +591,46 @@ describe("Add to .gitignore", () => {
             "draft.txt is tracked by Git, and an ignore rule won't untrack it.",
         );
         expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
+
+    it("asks about a file staged while the tracked-file question is open, and only once about each", async () => {
+        const root = await repository();
+        await touch(root, "a.txt", "b.txt");
+        const git = new GitExecutor(root);
+        const { value } = deps(root);
+        mocks.showQuickPick.mockImplementationOnce(async (items: PickItem[]) => {
+            await git.run(["add", "a.txt"]);
+            return items.find((item) => item.label === ".gitignore");
+        });
+        mocks.showWarningMessage
+            .mockImplementationOnce(async () => {
+                await git.run(["add", "b.txt"]);
+                return "Add Anyway";
+            })
+            .mockResolvedValueOnce(undefined);
+
+        await addToGitignoreFromContext(
+            { repositoryRoot: root, filePaths: ["a.txt", "b.txt"] },
+            value,
+        );
+
+        expect(mocks.showWarningMessage.mock.calls.map(([message]) => message)).toEqual([
+            "a.txt is tracked by Git, and an ignore rule won't untrack it.",
+            "b.txt is tracked by Git, and an ignore rule won't untrack it.",
+        ]);
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
+
+    it.runIf(posix)("does not call a new hard link to a tracked file tracked", async () => {
+        const root = await repository();
+        await link(path.join(root, "tracked.txt"), path.join(root, "copy.txt"));
+        const { value } = deps(root);
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "copy.txt")), value);
+
+        expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+        expect(await read(path.join(root, ".gitignore"))).toBe("/copy.txt\n");
     });
 
     it("says when a rule still leaves a folder holding tracked files un-ignored", async () => {

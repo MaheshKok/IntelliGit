@@ -978,6 +978,9 @@ describe("UndockedApp integration", () => {
             );
         });
         await shown("false", "no group for a removed repository");
+        act(() => toggle()!.click());
+        select("/repo-a");
+        await shown("true", "a click while no repository is offered leaves A's choice alone");
     });
 
     it.each(["left", "right"])(
