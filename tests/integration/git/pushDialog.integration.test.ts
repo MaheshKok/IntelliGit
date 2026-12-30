@@ -1259,6 +1259,86 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/early"), "the older target is never pushed").toBe("");
     });
 
+    it("keeps a reopened dialog's target when the previous session's check finishes last", async () => {
+        git(mine, "branch", "topic");
+        await open();
+        const proto = Object.getPrototypeOf(gitOps) as GitOps;
+        const original = proto.readPushTarget;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const spy = vi.spyOn(proto, "readPushTarget").mockImplementation(async function (
+            this: GitOps,
+            mapping,
+            target,
+        ) {
+            if (target.remoteBranch === "early") await held;
+            return original.call(this, mapping, target);
+        });
+        const panel = ui.panels.at(-1)!;
+        try {
+            const early = panel.receive({
+                type: "setTarget",
+                remote: "origin",
+                remoteBranch: "early",
+            });
+            await openPushDialog({
+                gitOps,
+                refresh: vi.fn(async () => undefined),
+                branch: "topic",
+            });
+            await vi.waitFor(() => expect(lastState(panel).branch).toBe("topic"));
+            release();
+            await early;
+        } finally {
+            spy.mockRestore();
+        }
+        expect(lastState(panel).target?.remoteBranch, "the reopened target stays").toBe("topic");
+    });
+
+    for (const key of ["branch.main.pushRemote", "remote.pushDefault"]) {
+        it(`refuses ${key}=. instead of pushing to origin, as git push stays local`, async () => {
+            commit(mine, "a.txt", "reviewed");
+            git(mine, "config", key, ".");
+            await expect(
+                openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+            ).rejects.toThrow("'.'");
+            expect(ui.panels, "no dialog opens").toEqual([]);
+        });
+    }
+
+    it("refuses push refspecs with a negative refspec instead of pushing where it excludes", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/heads/review");
+        git(mine, "config", "--add", "remote.origin.push", "^refs/heads/review");
+        await expect(
+            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+        ).rejects.toThrow("refs/heads/review");
+        expect(onServer("refs/heads/review"), "git push creates nothing").toBe("");
+    });
+
+    it("pushes the checked-out branch whose name ends in a no-break space, not its sibling", async () => {
+        const name = "feat\u00a0";
+        git(mine, "branch", "feat");
+        git(mine, "checkout", "-q", "-b", name);
+        const tip = commit(mine, "nbsp.txt", "no-break space branch");
+        const { panel, state } = await open();
+        expect(state.branch, "the exact checked-out branch").toBe(name);
+        expect(state.commits.map((row) => row.hash)).toEqual([tip]);
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: name });
+        expect(onServer(`refs/heads/${name}`)).toBe(tip);
+        expect(onServer("refs/heads/feat"), "the sibling stays off the server").toBe("");
+    });
+
+    it("sets the upstream of a branch the server already has, with nothing to send", async () => {
+        git(mine, "branch", "--unset-upstream");
+        const { panel, state } = await open();
+        expect(state.commits, "nothing to send").toEqual([]);
+        expect(state.setUpstream).toBe(true);
+        await panel.receive(pushReviewed(state.revision));
+        expect(ui.errors).toEqual([]);
+        expect(git(mine, "rev-parse", "--abbrev-ref", "main@{upstream}")).toBe("origin/main");
+    });
+
     it("refuses to publish a tag whose submodule commit the server lacks under on-demand", async () => {
         // A release tag points at a superproject commit whose submodule commit is on no branch.
         const { tip } = addUnpublishedSubmoduleCommit();

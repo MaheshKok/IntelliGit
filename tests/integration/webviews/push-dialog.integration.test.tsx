@@ -316,6 +316,32 @@ describe("Push dialog webview", () => {
         expect((byText("button", "Force Push…") as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("offers Push to set the upstream of a branch the server already has", () => {
+        send({
+            type: "state",
+            state: dialogState({
+                commits: [],
+                hasMore: false,
+                upstream: undefined,
+                setUpstream: true,
+            }),
+        });
+        expect(document.body.textContent).toContain("No commits to push.");
+        expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("keeps a branch name ending in a no-break space as the host read it", () => {
+        const name = "feat\u00a0";
+        send({
+            type: "state",
+            state: dialogState({ target: { remote: "origin", remoteBranch: name, isNew: false } }),
+        });
+        act(() => vi.advanceTimersByTime(1000));
+        expect(posted("setTarget"), "no other target is asked for").toEqual([]);
+        act(() => byText("button", "Push").click());
+        expect(posted("push")[0]).toMatchObject({ remoteBranch: name });
+    });
+
     it("keeps Push off after a read that failed, until the host lists the commits again", () => {
         send({ type: "state", state: dialogState() });
         send({ type: "loading" });
