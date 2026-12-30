@@ -1029,6 +1029,131 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "the superproject stays").toBe(before);
     });
 
+    /** Whether the bare repository at `repo` has the object `oid`. */
+    function hasObject(repo: string, oid: string): boolean {
+        try {
+            git(repo, "cat-file", "-e", oid);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    for (const force of [false, true]) {
+        it(`publishes no other submodule commit when the submodule is detached${force ? ", forcing" : ""}, as git push does`, async () => {
+            const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+            const sub = path.join(mine, "sub");
+            // The submodule's own main runs past the commit the superproject points at.
+            const unrelated = commit(sub, "private.txt", "private submodule work");
+            git(sub, "checkout", "-q", "--detach", subTip);
+            if (force) {
+                git(collaborator, "pull", "-q");
+                commit(collaborator, "theirs.txt", "collaborator work");
+                git(collaborator, "push", "-q");
+                git(mine, "fetch", "-q");
+                ui.answer = "Force Push";
+            }
+            const before = onServer("refs/heads/main");
+            git(mine, "config", "push.recurseSubmodules", "on-demand");
+            const { panel, state } = await open({ force });
+            await panel.receive(pushReviewed(state.revision, force));
+            expect(hasObject(subServer, unrelated), "the unrelated commit stays local").toBe(false);
+            expect(onServer("refs/heads/main"), "the superproject is not pushed").toBe(before);
+            expect(ui.errors, "the push is refused").not.toEqual([]);
+        });
+    }
+
+    it("refuses to publish a tag whose submodule commit the server lacks under on-demand", async () => {
+        // A release tag points at a superproject commit whose submodule commit is on no branch.
+        const { tip } = addUnpublishedSubmoduleCommit();
+        const sub = path.join(mine, "sub");
+        git(sub, "checkout", "-q", "-b", "side");
+        commit(sub, "release.txt", "release-only submodule work");
+        git(mine, "add", "sub");
+        git(mine, "commit", "-qm", "release");
+        git(mine, "tag", "-a", "-m", "release", "v1");
+        git(mine, "reset", "-q", "--hard", tip);
+        git(sub, "checkout", "-q", "main");
+        git(mine, "config", "push.recurseSubmodules", "on-demand");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushReviewed(state.revision), tags: "all" });
+        expect(ui.errors.at(-1), "the push is refused").toContain("not be found on any remote");
+        expect(onServer("refs/tags/v1"), "the tag is not pushed").toBe("");
+    });
+
+    it("lists a commit that only another remote has, though origin/HEAD points at that remote", async () => {
+        git(mine, "checkout", "-q", "-b", "feature");
+        commit(mine, "f.txt", "fork-only work");
+        const fork = path.join(base, "fork.git");
+        git(base, "init", "-q", "--bare", "-b", "main", fork);
+        git(mine, "remote", "add", "fork", fork);
+        git(mine, "push", "-q", "fork", "feature:main");
+        git(mine, "fetch", "-q", "fork");
+        git(mine, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/fork/main");
+        const { state } = await open();
+        expect(state.target).toMatchObject({
+            remote: "origin",
+            remoteBranch: "feature",
+            isNew: true,
+        });
+        expect(
+            state.commits.map((row) => row.subject),
+            "origin lacks the commit, whatever its HEAD alias points at",
+        ).toEqual(["fork-only work"]);
+    });
+
+    it("pushes nothing when a changed fetch mapping makes the reviewed target's tracking ref symbolic", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "remote", "set-head", "origin", "main");
+        const tracked = git(mine, "rev-parse", "refs/remotes/origin/main");
+        const { panel } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "team/HEAD" });
+        const state = lastState(panel);
+        expect(state.target.remoteBranch, "control: the target was reviewed").toBe("team/HEAD");
+        git(mine, "config", "--unset-all", "remote.origin.fetch");
+        git(
+            mine,
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/team/*:refs/remotes/origin/*",
+        );
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "team/HEAD" });
+        expect(onServer("refs/heads/team/HEAD"), "nothing may be pushed").toBe("");
+        expect(git(mine, "rev-parse", "refs/remotes/origin/main"), "origin/main stays").toBe(
+            tracked,
+        );
+    });
+
+    it("refuses an upstream on a remote IntelliGit cannot pass to Git instead of picking another", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "remote", "add", "my@fork", path.join(base, "elsewhere.git"));
+        git(mine, "config", "branch.main.remote", "my@fork");
+        await expect(
+            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+            "the dialog never points at origin instead",
+        ).rejects.toThrow("my@fork");
+        expect(ui.panels, "no dialog opens").toEqual([]);
+    });
+
+    it("refuses HEAD as the server branch also when it is the default target", async () => {
+        commit(mine, "a.txt", "reviewed");
+        try {
+            git(mine, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+        } catch {
+            // The fixture clone may have no origin/HEAD.
+        }
+        git(mine, "config", "branch.main.merge", "refs/heads/HEAD");
+        await openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) });
+        const panel = ui.panels.at(-1)!;
+        await panel.receive({ type: "ready" });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "error",
+            message: "Invalid branch name 'HEAD'.",
+        });
+        expect(onServer("refs/heads/HEAD")).toBe("");
+    });
+
     it("refuses an unpublished submodule commit under push.recurseSubmodules=check, as git push does", async () => {
         const { subServer, subTip } = addUnpublishedSubmoduleCommit();
         const before = onServer("refs/heads/main");
