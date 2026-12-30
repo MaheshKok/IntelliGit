@@ -1830,34 +1830,16 @@ describe("tag actions, with real Git and a bare origin", () => {
         },
     );
 
-    it.each([
-        {
-            case: "a bare clone that shares this repository's objects",
-            shared: true,
-            address: (server: string) => server,
-        },
-        {
-            case: "a file URL with a host",
-            address: (server: string) => `file://host${server}`,
-            // Git for Windows reads the host as a network share, \\host\....
-            posixOnly: true,
-        },
-        {
-            // On Windows `file://C:/...`, which Git for Windows opens at the drive.
-            case: "a file URL with the drive or root after it",
-            address: (server: string) => `file://${server.replaceAll("\\", "/")}`,
-        },
-        {
-            case: "a name Git completes with .git",
-            address: (server: string) => server.replace(/\.git$/, ""),
-        },
-        {
-            case: "a name Git completes with .git, with a trailing slash",
-            address: (server: string) => `${server.replace(/\.git$/, "")}/`,
-        },
-        { case: "~ for its home folder", address: () => "~/server.git", home: true },
-    ])("deletes at a server given as $case", async ({ shared, address, home, posixOnly }, test) => {
-        if (posixOnly && process.platform === "win32") return test.skip();
+    /** Runs Delete on Server at `address(server)` and expects the server, only, to lose the tag. */
+    async function deletesAt({
+        shared,
+        address,
+        home,
+    }: {
+        shared?: boolean;
+        address: (server: string) => string;
+        home?: boolean;
+    }): Promise<void> {
         const server = path.join(base, "server.git");
         git(base, "clone", "-q", "--bare", ...(shared ? ["--shared"] : []), mine, server);
         git(mine, "config", "remote.origin.pushurl", address(server));
@@ -1876,7 +1858,35 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ui.errors).toEqual([]);
         expect(refIn(server, "refs/tags/v1.0"), "the server loses the tag").toBe("");
         expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
-    });
+    }
+
+    // Git for Windows reads the host as a network share, \\host\....
+    it.skipIf(process.platform === "win32")(
+        "deletes at a server given as a file URL with a host",
+        () => deletesAt({ address: (server) => `file://host${server}` }),
+    );
+
+    it.each([
+        {
+            case: "a bare clone that shares this repository's objects",
+            shared: true,
+            address: (server: string) => server,
+        },
+        {
+            // On Windows `file://C:/...`, which Git for Windows opens at the drive.
+            case: "a file URL with the drive or root after it",
+            address: (server: string) => `file://${server.replaceAll("\\", "/")}`,
+        },
+        {
+            case: "a name Git completes with .git",
+            address: (server: string) => server.replace(/\.git$/, ""),
+        },
+        {
+            case: "a name Git completes with .git, with a trailing slash",
+            address: (server: string) => `${server.replace(/\.git$/, "")}/`,
+        },
+        { case: "~ for its home folder", address: () => "~/server.git", home: true },
+    ])("deletes at a server given as $case", (row) => deletesAt(row));
 
     it("deletes at an SSH address without looking for a repository here", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
