@@ -383,10 +383,13 @@ export async function readPushBranchState(
         remotes,
     );
     let gitPush: GitPushPreview | undefined;
-    if (targetRemote && (pushRefspecs.length > 0 || pushMode.at(-1) === "matching")) {
+    // The dialog's push names its ref, which Git refuses for a mirror remote.
+    const mirror = targetRemote ? await isMirrorRemote(executor, targetRemote) : false;
+    if (targetRemote && (pushRefspecs.length > 0 || pushMode.at(-1) === "matching" || mirror)) {
         const followed = await followPushSettings(executor, {
             branch,
             remote: targetRemote,
+            mirror,
             pushRef,
             pushRefspecs,
             remotes,
@@ -463,6 +466,7 @@ async function followPushSettings(
     settings: {
         branch: string;
         remote: string;
+        mirror: boolean;
         pushRef: string;
         pushRefspecs: readonly string[];
         remotes: readonly string[];
@@ -470,6 +474,7 @@ async function followPushSettings(
     },
 ): Promise<{ target: PushServerBranch } | { gitPush: GitPushPreview }> {
     const { branch, remote, pushRefspecs, remotes, checkedOut } = settings;
+    if (settings.mirror) return { gitPush: await previewGitPush(executor, remote, checkedOut) };
     const resolved = pushRefspecs.length === 1 ? refspecTarget(settings) : undefined;
     if (resolved) return { target: resolved };
     // Git's own answer, as for a short destination that may name a tag on the server.
@@ -506,6 +511,18 @@ function refspecTarget(settings: {
         : undefined;
     const ref = pushRef || named;
     return ref ? toServerBranch(remote, ref, remotes) : undefined;
+}
+
+/** Whether `remote.<name>.mirror` makes a plain push mirror every ref. */
+async function isMirrorRemote(
+    executor: Pick<GitExecutor, "runBinary">,
+    remote: string,
+): Promise<boolean> {
+    const result = await executor.runBinary(
+        ["config", "--type=bool", "--get", `remote.${remote}.mirror`],
+        { expectedExitCodes: [0, 1] },
+    );
+    return result.stdout.toString("utf8").trim() === "true";
 }
 
 /** The names a refspec can give the branch as its source. */

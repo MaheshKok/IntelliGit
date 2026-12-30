@@ -71,7 +71,8 @@ only the listed branch to the listed target, which is then the upstream (or the
 same-named branch). That covers several push refspecs, a refspec to a ref that
 is not a branch (`HEAD:refs/for/main`), a short destination Git resolves to a
 tag, a negative refspec, a `HEAD` refspec for a branch that is not checked
-out, and `push.default=matching`. For the checked-out branch the notice offers
+out, `push.default=matching`, and a mirror remote (`remote.<name>.mirror`),
+whose push the dialog's own Push cannot make. For the checked-out branch the notice offers
 **Push as Git would**, which runs a plain `git push`, exactly what the notice
 describes, and reports Git's own result, without the dialog's server check. It
 runs only while the branch is still checked out at the commit the dialog listed
