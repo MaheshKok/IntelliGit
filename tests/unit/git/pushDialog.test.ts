@@ -47,7 +47,7 @@ function fakeExecutor(outputs: Record<string, string>) {
 }
 
 describe("buildPushArguments", () => {
-    it("pushes the reviewed commit to the target's full ref after --end-of-options", () => {
+    it("pushes the branch by its full name to the target's full ref after --end-of-options", () => {
         const pushed = request({ remoteBranch: "review/main" });
         expect(buildPushArguments(pushed)).toEqual([
             "push",
@@ -55,11 +55,11 @@ describe("buildPushArguments", () => {
             "--no-follow-tags",
             "--end-of-options",
             "origin",
-            `${pushed.expectedOid}^{commit}:refs/heads/review/main`,
+            `refs/heads/${pushed.branch}:refs/heads/review/main`,
         ]);
     });
 
-    it("pushes the reviewed commit for a new upstream too, and maps the tag modes to --follow-tags and --tags", () => {
+    it("pushes the branch by name for a new upstream too, and maps the tag modes to --follow-tags and --tags", () => {
         // The upstream is configured after the push; `--set-upstream` would need the branch name.
         expect(buildPushArguments(request({ setUpstream: true, tags: "follow" }))).toEqual([
             "push",
@@ -67,7 +67,7 @@ describe("buildPushArguments", () => {
             "--follow-tags",
             "--end-of-options",
             "origin",
-            `${OID}^{commit}:refs/heads/main`,
+            "refs/heads/main:refs/heads/main",
         ]);
         expect(buildPushArguments(request({ tags: "all" }))).toContain("--tags");
     });

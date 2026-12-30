@@ -899,13 +899,12 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
             `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
         );
     }
-    // The reviewed commit, never the branch name, which another process could move meanwhile.
-    // Peeled, because Git matches a bare source against ref names first, and a tag or branch can
-    // be named like the object ID.
+    // The branch by its full name, as `git push` names it to pre-push hooks; pushToTarget checks
+    // under the mutation gate that it is at the reviewed commit right before.
     args.push(
         "--end-of-options",
         request.remote,
-        `${request.expectedOid}^{commit}:${HEADS}${request.remoteBranch}`,
+        `${HEADS}${request.branch}:${HEADS}${request.remoteBranch}`,
     );
     return args;
 }
@@ -944,6 +943,36 @@ async function readSubmodulePushMode(
             ? "on-demand"
             : "");
     return mode === "on-demand" || mode === "only" ? mode : undefined;
+}
+
+/**
+ * Pins a plain push to the server tip the check just read, when that tip is behind the reviewed
+ * commit: a server rewound in between then refuses the push, rather than taking back commits the
+ * dialog never listed. The lease cannot force anything there, since the push is a fast-forward of
+ * that tip; a tip the commit does not contain is left to Git's own fast-forward refusal.
+ */
+async function pinServerTip(
+    run: (args: string[], options?: { expectedExitCodes: number[] }) => Promise<string>,
+    request: PushToTargetRequest,
+    args: string[],
+): Promise<string[]> {
+    const tip = request.serverOid;
+    if (request.forceWithLease || !tip) return args;
+    const base = await run(["merge-base", tip, request.expectedOid], { expectedExitCodes: [0, 1] });
+    if (withoutLineEnd(base) !== tip) return args;
+    const end = args.indexOf("--end-of-options");
+    return [
+        ...args.slice(0, end),
+        `--force-with-lease=${HEADS}${request.remoteBranch}:${tip}`,
+        ...args.slice(end),
+    ];
+}
+
+/** Git refused a leased ref because the server moved: `[rejected] (stale info)`. */
+function isStaleLease(caught: unknown): boolean {
+    const stdout = (caught as { stdout?: unknown } | undefined)?.stdout;
+    const text = Buffer.isBuffer(stdout) ? stdout.toString("utf8") : "";
+    return /^!\t[^\t\n]*\t\[rejected\] \(stale info\)$/m.test(text);
 }
 
 const SUBMODULES_ONLY =
@@ -1128,10 +1157,15 @@ export async function pushToTarget(
             // The reviewed branch follows, under `only` too, which the click on Push asked for.
             // After the submodule step, `check` still refuses a pushed tag whose submodule
             // commit the server lacks, and it needs no ref name.
+            const pinned = await pinServerTip(run, request, args);
             output += await run(
-                submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
+                submodules ? ["push", "--recurse-submodules=check", ...pinned.slice(1)] : pinned,
             );
         } catch (caught) {
+            // The pinned tip moved after the check: list again rather than report a rejection.
+            if (!request.forceWithLease && isStaleLease(caught)) {
+                throw new PushBranchMovedError(request.branch);
+            }
             const error = withPushReport(caught, request.remoteBranch, urls.length);
             if (
                 request.setUpstream &&
