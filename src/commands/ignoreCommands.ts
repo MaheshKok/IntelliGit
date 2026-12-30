@@ -340,10 +340,10 @@ async function addPathsToGitignore(
         return;
     }
     const selected = pending.map((selection) => selection.path);
-    const findTracked = async () => {
+    const findTracked = async (known?: ReadonlyMap<string, string>) => {
         const [paths, names] = await Promise.all([
             gitOps.findTrackedPaths(selected),
-            gitOps.findTrackedAliases(repoRoot, selected),
+            known ?? gitOps.findTrackedAliases(repoRoot, selected),
         ]);
         const tracked = new Set(paths);
         return {
@@ -351,7 +351,8 @@ async function addPathsToGitignore(
             paths: selected.filter((candidate) => tracked.has(candidate) || names.has(candidate)),
         };
     };
-    const before = await findTracked();
+    // The aliases just read still hold; only the check after the picker reads them again.
+    const before = await findTracked(aliases);
     if (!(await confirmTrackedPaths(before.paths, pending, before.names))) return;
     const target = await pickTarget(await ignoreTargets(repoRoot, gitOps, pending), pending);
     if (!target) return;
