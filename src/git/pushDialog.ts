@@ -469,6 +469,44 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
     return args;
 }
 
+/**
+ * The submodule half of a push under `push.recurseSubmodules=on-demand` or `only`: Git pushes the
+ * submodules with the superproject's refspec, and an object ID names no ref in them, so this step
+ * names the branch, which {@link pushToTarget} has just checked is at the reviewed commit. The
+ * superproject is left alone; the lease only keeps a force push from being refused here.
+ */
+function buildSubmodulePushArguments(request: PushToTargetRequest): string[] {
+    const args = ["push", "--recurse-submodules=only"];
+    if (request.forceWithLease) {
+        args.push(
+            `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
+        );
+    }
+    args.push(
+        "--end-of-options",
+        request.remote,
+        `${HEADS}${request.branch}:${HEADS}${request.remoteBranch}`,
+    );
+    return args;
+}
+
+/**
+ * Whether Git would push the submodules first (`on-demand`, also what `submodule.recurse=true`
+ * means for push) or only the submodules (`only`); `undefined` for `check`, `no` or unset.
+ */
+async function readSubmodulePushMode(
+    run: (args: string[], options: { expectedExitCodes: number[] }) => Promise<string>,
+): Promise<"on-demand" | "only" | undefined> {
+    const read = async (args: string[]) => (await run(args, { expectedExitCodes: [0, 1] })).trim();
+    const configured = await read(["config", "--get", "push.recurseSubmodules"]);
+    const mode =
+        configured ||
+        ((await read(["config", "--type=bool", "--get", "submodule.recurse"])) === "true"
+            ? "on-demand"
+            : "");
+    return mode === "on-demand" || mode === "only" ? mode : undefined;
+}
+
 /** The push landed, but the branch could not be set to track the server branch. */
 export class PushUpstreamNotSetError extends Error {
     /**
@@ -540,14 +578,21 @@ export async function pushToTarget(
                 throw new PushUpstreamNotSetError(request.branch, error, pushError);
             }
         };
+        const submodules = await readSubmodulePushMode(run);
         let output: string;
         try {
-            output = await run(args);
+            output = submodules ? await run(buildSubmodulePushArguments(request)) : "";
+            // Under `only`, a plain `git push` leaves the superproject alone too.
+            if (submodules !== "only") {
+                output += await run(
+                    submodules ? ["push", "--recurse-submodules=no", ...args.slice(1)] : args,
+                );
+            }
         } catch (error) {
             if (request.setUpstream && (await landed(false))) await setUpstream(error);
             throw error;
         }
-        if (request.setUpstream && (await landed(true))) await setUpstream();
+        if (request.setUpstream && (await landed(submodules !== "only"))) await setUpstream();
         return output;
     });
 }
