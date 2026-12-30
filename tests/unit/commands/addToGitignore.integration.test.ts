@@ -328,6 +328,55 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    it.runIf(process.platform === "darwin")(
+        "ignores what later lands in a tracked decomposed folder renamed only in letter case",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "cafe\u0301/kept.txt");
+            await git.run(["add", "--", "cafe\u0301"]);
+            await git.run(["commit", "-qm", "folder"]);
+            await rename(path.join(root, "cafe\u0301"), path.join(root, "Cafe\u0301"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, "Cafe\u0301")),
+                value,
+            );
+            await touch(root, "Cafe\u0301/later.txt");
+
+            const status = await git.run(["status", "--porcelain=v1", "-z", "-uall"]);
+            expect(status.split("\0").filter((entry) => entry.startsWith("??"))).toEqual([
+                "?? .gitignore",
+            ]);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "asks Git once for the spelling of many decomposed selections",
+        async () => {
+            const root = await repository();
+            const files = Array.from(
+                { length: 30 },
+                (_, index) => `re\u0301sume\u0301/${index}.txt`,
+            );
+            await touch(root, ...files);
+            const { value } = deps(root);
+            const runBinary = vi.spyOn(GitExecutor.prototype, "runBinary");
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext({ repositoryRoot: root, filePaths: files }, value);
+
+            const listings = runBinary.mock.calls.filter(([args]) => args.includes("--directory"));
+            expect(listings).toHaveLength(1);
+            expect((await read(path.join(root, ".gitignore"))).split("\n")[0]).toBe(
+                "/résumé/0.txt",
+            );
+        },
+    );
+
     // Windows file names can't hold `*`.
     it.runIf(posix)(
         "does not report a literal glob name as overridden when a tracked name matches the glob",

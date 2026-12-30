@@ -332,22 +332,22 @@ async function addPathsToGitignore(
     // A name read from disk can be decomposed (NFD); Git matches rules against its composed form.
     const compose = await gitOps.precomposesUnicode();
     const listings = new Map<string, Promise<string[]>>();
-    const paths = [
-        ...new Set(
-            await Promise.all(
-                request.paths.map(async (selected) => {
-                    // Changes lists an untracked embedded repository as `name/`.
-                    const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
-                    const stored = await storedSpelling(repoRoot, relative, listings);
-                    // Only Git knows which characters it composes, so a name NFC would change is
-                    // spelled the way Git lists it.
-                    return compose && stored !== stored.normalize("NFC")
-                        ? gitOps.composedSpelling(stored)
-                        : stored;
-                }),
+    const stored = await Promise.all(
+        request.paths.map((selected) =>
+            // Changes lists an untracked embedded repository as `name/`.
+            storedSpelling(
+                repoRoot,
+                assertRepoRelativePath(selected.replace(/\/+$/, "")),
+                listings,
             ),
         ),
-    ];
+    );
+    // Only Git knows which characters it composes, so a name NFC would change is spelled the way
+    // Git lists it, in one listing for the whole selection.
+    const spelled = compose
+        ? await gitOps.composedSpellings(stored.filter((name) => name !== name.normalize("NFC")))
+        : new Map<string, string>();
+    const paths = [...new Set(stored.map((name) => spelled.get(name) ?? name))];
     if (paths.some((selected) => selected === ".git" || selected.startsWith(".git/"))) {
         throw new Error(vscode.l10n.t("Files inside .git can't be ignored."));
     }

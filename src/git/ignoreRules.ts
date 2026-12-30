@@ -198,32 +198,60 @@ export async function readPrecomposesUnicode(executor: GitExecutor): Promise<boo
 }
 
 /**
- * The spelling Git reads for an on-disk path while `core.precomposeUnicode` is on, taken from its
+ * The spelling Git reads for each on-disk path while `core.precomposeUnicode` is on, taken from its
  * own listing: it composes decomposed letters, but unlike `String.normalize("NFC")` it keeps
- * characters such as U+FA10 or the Ångström sign U+212B as they are.
+ * characters such as U+FA10 or the Ångström sign U+212B as they are. A path Git lists no entry
+ * for is gone, which reading the selection reports next, so it is left out.
  */
-export async function readComposedSpelling(
+export async function readComposedSpellings(
     executor: GitExecutor,
-    relative: string,
-): Promise<string> {
-    const result = await executor.runBinary(
-        [
-            "--literal-pathspecs",
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--directory",
-            "--",
-            relative,
-        ],
-        { maxOutputBytes: MAX_TRACKED_LISTING_BYTES },
-    );
-    const [listed] = result.stdout.toString("utf8").split("\0");
-    // `--directory` lists an empty folder too, so only a path that is gone lists nothing, and
-    // reading the selection reports that next.
-    if (!listed) return relative;
-    return listed.split("/").slice(0, relative.split("/").length).join("/");
+    paths: readonly string[],
+): Promise<Map<string, string>> {
+    const spellings = new Map<string, string>();
+    if (paths.length === 0) return spellings;
+    // A tracked folder renamed only in letter case lists under its index spelling.
+    const ignoreCase = await readBooleanConfig(executor, "core.ignoreCase");
+    const fold = (value: string) => {
+        const composed = value.normalize("NFC");
+        return ignoreCase ? composed.toLowerCase() : composed;
+    };
+    for (const batch of pathspecBatches(paths)) {
+        const result = await executor.runBinary(
+            ignoreCase
+                ? ["ls-files", "-z", "--cached", "--others", "--directory", "--"].concat(
+                      batch.map((selected) => `:(literal,icase)${selected}`),
+                  )
+                : [
+                      "--literal-pathspecs",
+                      "ls-files",
+                      "-z",
+                      "--cached",
+                      "--others",
+                      "--directory",
+                      "--",
+                      ...batch,
+                  ],
+        );
+        const fields = result.stdout.toString("utf8").split("\0");
+        fields.pop();
+        // `--directory` lists an empty folder too, as `name/`.
+        const byDepth = new Map<number, Map<string, string>>();
+        for (const selected of batch) {
+            const depth = selected.split("/").length;
+            let listed = byDepth.get(depth);
+            if (!listed) {
+                listed = new Map();
+                for (const field of fields) {
+                    const prefix = field.split("/").slice(0, depth).join("/");
+                    if (!listed.has(fold(prefix))) listed.set(fold(prefix), prefix);
+                }
+                byDepth.set(depth, listed);
+            }
+            const spelled = listed.get(fold(selected));
+            if (spelled !== undefined) spellings.set(selected, spelled);
+        }
+    }
+    return spellings;
 }
 
 /** Reads a boolean Git setting; an unset one reads as off, as Git reads it. */
