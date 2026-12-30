@@ -266,33 +266,26 @@ export async function findTrackedAliases(
     paths: readonly string[],
 ): Promise<Map<string, string>> {
     const aliases = new Map<string, string>();
-    const listings = new Map<string, Promise<string[]>>();
+    let children: Promise<Map<string, Set<string>>> | undefined;
     /** Tracked names directly in `folder`: files, and the folders tracked files sit in. */
-    const trackedNamesIn = (folder: string) => {
-        let names = listings.get(folder);
-        if (!names) {
-            names = executor
-                .runBinary([
-                    "--literal-pathspecs",
-                    "ls-files",
-                    "-z",
-                    "--cached",
-                    "--",
-                    folder || ".",
-                ])
-                .then((result) => {
-                    const fields = result.stdout.toString("utf8").split("\0");
-                    fields.pop();
-                    const depth = folder ? folder.split("/").length + 1 : 1;
-                    return [
-                        ...new Set(
-                            fields.map((listed) => listed.split("/").slice(0, depth).join("/")),
-                        ),
-                    ];
-                });
-            listings.set(folder, names);
-        }
-        return names;
+    const trackedNamesIn = async (folder: string) => {
+        // One index listing for the whole call, however many folders the selection spans.
+        children ??= executor.runBinary(["ls-files", "-z", "--cached"]).then((result) => {
+            const byFolder = new Map<string, Set<string>>();
+            const fields = result.stdout.toString("utf8").split("\0");
+            fields.pop();
+            for (const listed of fields) {
+                const parts = listed.split("/");
+                for (let depth = 1; depth <= parts.length; depth++) {
+                    const parent = parts.slice(0, depth - 1).join("/");
+                    const names = byFolder.get(parent) ?? new Set<string>();
+                    names.add(parts.slice(0, depth).join("/"));
+                    byFolder.set(parent, names);
+                }
+            }
+            return byFolder;
+        });
+        return [...((await children).get(folder) ?? [])];
     };
     // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
     const fileId = async (relative: string) => {

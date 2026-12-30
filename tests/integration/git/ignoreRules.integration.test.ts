@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitExecutor } from "../../../src/git/executor";
 import {
     MAX_IGNORED_ENTRIES,
@@ -139,6 +139,27 @@ describe("Add to .gitignore rules", () => {
             "cache/y.bin",
             ...colon,
         ]);
+    });
+});
+
+describe("Tracked spellings of selected paths", () => {
+    it("reads the index once for a selection spread over many tracked folders", async () => {
+        const { root, git, ops } = await repository();
+        const folders = Array.from({ length: 40 }, (_, index) => `pkg${index}`);
+        await touch(root, ...folders.map((folder) => `${folder}/kept.ts`));
+        await git.run(["add", "--", ...folders]);
+        await touch(root, ...folders.map((folder) => `${folder}/generated.ts`));
+        const runBinary = vi.spyOn(git, "runBinary");
+
+        const aliases = await ops.findTrackedAliases(
+            root,
+            folders.map((folder) => `${folder}/generated.ts`),
+        );
+
+        expect(aliases.size).toBe(0);
+        const listings = runBinary.mock.calls.filter(([args]) => args.includes("ls-files"));
+        // One listing for the selection's own spellings (one batch), one for the whole index.
+        expect(listings.length).toBeLessThanOrEqual(2);
     });
 });
 
