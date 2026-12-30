@@ -121,7 +121,8 @@ function pickLabel(label: string | undefined): () => PickItem[] {
 const read = (file: string) => readFile(file, "utf8");
 
 beforeEach(() => {
-    vi.clearAllMocks();
+    // Reset, not clear: a one-time answer a failed test never used must not reach the next test.
+    vi.resetAllMocks();
     mocks.textDocuments = [];
 });
 afterEach(async () => {
@@ -283,6 +284,61 @@ describe("Add to .gitignore", () => {
             "kept.log is tracked by Git, and an ignore rule won't untrack it.",
         );
         expect(mocks.showTimedInformationMessage).not.toHaveBeenCalled();
+    });
+
+    // macOS volumes are case-insensitive by default, and `git init` there sets core.ignorecase.
+    it.runIf(process.platform === "darwin")(
+        "treats a tracked file renamed only in letter case as tracked, not as already ignored",
+        async () => {
+            const root = await repository();
+            await touch(root, "Kept.LOG");
+            await new GitExecutor(root).run(["add", "Kept.LOG"]);
+            await writeFile(path.join(root, ".gitignore"), "*.log\n");
+            await rename(path.join(root, "Kept.LOG"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "kept.log"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "kept.log")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "kept.log is tracked by Git, and an ignore rule won't untrack it.",
+            );
+            expect(mocks.showTimedInformationMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it("says when a rule still leaves a folder holding tracked files un-ignored", async () => {
+        const root = await repository();
+        await touch(root, "lib/kept.ts", "lib/new.ts");
+        await new GitExecutor(root).run(["add", "lib/kept.ts"]);
+        // A working-tree .gitignore outranks info/exclude.
+        await writeFile(path.join(root, ".gitignore"), "!/lib/\n");
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".git/info/exclude");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "lib")), value);
+
+        expect(await read(path.join(root, ".git/info/exclude"))).toMatch(/\n?\/lib\/\n$/);
+        expect(mocks.showWarningMessage.mock.calls[1]?.[0]).toBe(
+            "lib is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.",
+        );
+    });
+
+    it("does not call a working rule overridden for a folder holding tracked files", async () => {
+        const root = await repository();
+        await touch(root, "lib/kept.ts", "lib/new.ts");
+        await new GitExecutor(root).run(["add", "lib/kept.ts"]);
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".git/info/exclude");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "lib")), value);
+
+        expect(await read(path.join(root, ".git/info/exclude"))).toMatch(/\n?\/lib\/\n$/);
+        // Only the tracked-files notice; no claim that the new rule is overridden.
+        expect(mocks.showWarningMessage).toHaveBeenCalledTimes(1);
     });
 
     it("ignores an untracked embedded repository, which Changes lists with a trailing slash", async () => {

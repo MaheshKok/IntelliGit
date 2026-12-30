@@ -1262,8 +1262,9 @@ export class UndockedViewProvider {
     }
 
     /**
-     * Lists the selected repository's ignored paths. A request naming another repository is
-     * dropped: it can arrive just after a switch, and the group asks again with the new root.
+     * Lists the selected repository's ignored paths. A request naming another repository, or one
+     * the panel no longer offers, is dropped: it can arrive just after a switch or a removal, and
+     * the group asks again with the new root.
      */
     private async loadIgnoredFiles(
         msg: Extract<UnifiedOutbound, { type: "loadIgnoredFiles" }>,
@@ -1271,7 +1272,11 @@ export class UndockedViewProvider {
         gitOps: GitOps,
         canRefresh: () => boolean,
     ): Promise<void> {
-        if (msg.repositoryRoot !== undefined && msg.repositoryRoot !== root) return;
+        if (
+            msg.repositoryRoot !== undefined &&
+            (msg.repositoryRoot !== root || !this.findRepository(root))
+        )
+            return;
         await this.ignoredFiles.load(msg.requestId, root, gitOps, this.iconTheme, (reply) => {
             if (canRefresh()) this.postToWebview(reply);
         });

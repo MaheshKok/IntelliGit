@@ -194,11 +194,15 @@ export async function readInfoExcludePath(executor: GitExecutor, root: string): 
  */
 export async function readPrecomposesUnicode(executor: GitExecutor): Promise<boolean> {
     if (process.platform !== "darwin") return false;
-    const result = await executor.runBinary(
-        ["config", "--type=bool", "--get", "core.precomposeUnicode"],
-        // 1 means the setting is unset, which Git reads as off.
-        { expectedExitCodes: [0, 1] },
-    );
+    return readBooleanConfig(executor, "core.precomposeUnicode");
+}
+
+/** Reads a boolean Git setting; an unset one reads as off, as Git reads it. */
+async function readBooleanConfig(executor: GitExecutor, key: string): Promise<boolean> {
+    const result = await executor.runBinary(["config", "--type=bool", "--get", key], {
+        // 1 means the setting is unset.
+        expectedExitCodes: [0, 1],
+    });
     return result.stdout.toString("utf8").trim() === "true";
 }
 
@@ -212,28 +216,34 @@ function isAtOrBelow(listed: string, selected: string): boolean {
  *
  * One literal-pathspec listing answers the usual case; when a tracked folder's listing exceeds
  * the byte budget, paths it did not prove tracked are probed one at a time for a single byte.
+ * With `core.ignoreCase` on, the match ignores letter case as Git does, so a tracked `Kept.LOG`
+ * renamed on disk to `kept.log` still counts.
  */
 export async function findTrackedPaths(
     executor: GitExecutor,
     paths: readonly string[],
 ): Promise<string[]> {
     if (paths.length === 0) return [];
-    const listing = await executor.runBinary(
-        ["--literal-pathspecs", "ls-files", "-z", "--cached", "--", ...paths],
-        { maxOutputBytes: MAX_TRACKED_LISTING_BYTES },
-    );
+    const ignoreCase = await readBooleanConfig(executor, "core.ignoreCase");
+    const fold = (value: string) => (ignoreCase ? value.toLowerCase() : value);
+    const listFiles = (selected: readonly string[]) =>
+        ignoreCase
+            ? ["ls-files", "-z", "--cached", "--", ...selected.map((p) => `:(literal,icase)${p}`)]
+            : ["--literal-pathspecs", "ls-files", "-z", "--cached", "--", ...selected];
+    const listing = await executor.runBinary(listFiles(paths), {
+        maxOutputBytes: MAX_TRACKED_LISTING_BYTES,
+    });
     const fields = listing.stdout.toString("utf8").split("\0");
     fields.pop();
     const tracked = new Set(
-        paths.filter((selected) => fields.some((listed) => isAtOrBelow(listed, selected))),
+        paths.filter((selected) =>
+            fields.some((listed) => isAtOrBelow(fold(listed), fold(selected))),
+        ),
     );
     if (listing.truncated) {
         for (const selected of paths) {
             if (tracked.has(selected)) continue;
-            const probe = await executor.runBinary(
-                ["--literal-pathspecs", "ls-files", "-z", "--cached", "--", selected],
-                { maxOutputBytes: 1 },
-            );
+            const probe = await executor.runBinary(listFiles([selected]), { maxOutputBytes: 1 });
             if (probe.stdout.length > 0) tracked.add(selected);
         }
     }
@@ -241,14 +251,14 @@ export async function findTrackedPaths(
 }
 
 /**
- * Returns the selected paths an ignore rule already covers, including through an ignored parent.
+ * Returns the selected paths whose last matching ignore rule ignores them, tracked or not,
+ * including through an ignored parent.
  *
  * `check-ignore` parses its arguments as pathspecs and refuses `--literal-pathspecs`, so each path
- * is sent as `./path`: a name starting with `:` then cannot be read as pathspec magic. Its own
- * tracked-path check would read `*`, `?` and `[` in a name as globs, so it runs with `--no-index`
- * and tracked paths are dropped through the literal `findTrackedPaths` instead.
+ * is sent as `./path`: a name starting with `:` then cannot be read as pathspec magic. It runs with
+ * `--no-index`, because its own tracked-path check reads `*`, `?` and `[` in a name as globs.
  */
-export async function findIgnoredPaths(
+export async function findRuleMatchedPaths(
     executor: GitExecutor,
     paths: readonly string[],
 ): Promise<string[]> {
@@ -261,7 +271,18 @@ export async function findIgnoredPaths(
     const fields = result.stdout.toString("utf8").split("\0");
     fields.pop();
     const ignored = new Set(fields.map((field) => field.replace(/^\.\//, "")));
-    const candidates = paths.filter((selected) => ignored.has(selected));
+    return paths.filter((selected) => ignored.has(selected));
+}
+
+/**
+ * Returns the selected paths Git ignores: a rule covers them and they neither are nor contain a
+ * tracked file, which is the rule `git check-ignore` applies, with names read literally.
+ */
+export async function findIgnoredPaths(
+    executor: GitExecutor,
+    paths: readonly string[],
+): Promise<string[]> {
+    const candidates = await findRuleMatchedPaths(executor, paths);
     const tracked = new Set(await findTrackedPaths(executor, candidates));
     return candidates.filter((selected) => !tracked.has(selected));
 }

@@ -144,6 +144,7 @@ import {
 } from "./workingFileStats";
 import {
     findIgnoredPaths,
+    findRuleMatchedPaths,
     findTrackedPaths,
     listIgnoredEntries,
     readInfoExcludePath,
@@ -1281,6 +1282,11 @@ export class GitOps {
     /** Returns the given paths an ignore rule already covers. */
     findIgnoredPaths(paths: readonly string[]): Promise<string[]> {
         return findIgnoredPaths(this.executor, paths);
+    }
+
+    /** Returns the given paths an ignore rule now ignores, whether or not they are tracked. */
+    findRuleMatchedPaths(paths: readonly string[]): Promise<string[]> {
+        return findRuleMatchedPaths(this.executor, paths);
     }
 
     /** Resolves this repository's `info/exclude` file against its root. */

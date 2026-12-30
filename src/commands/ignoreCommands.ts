@@ -323,12 +323,10 @@ async function addPathsToGitignore(
     reportAppended(target, added, present);
     if (added.length > 0) await refresh();
     // Git decides: a rule in a file it reads later, such as a deeper .gitignore with a negation,
-    // can still keep an untracked path in.
-    const untracked = pending
-        .map((selection) => selection.path)
-        .filter((selected) => !tracked.includes(selected));
-    const ignoredNow = new Set(await gitOps.findIgnoredPaths(untracked));
-    const overridden = untracked.find((selected) => !ignoredNow.has(selected));
+    // can still keep a path in, also a folder that holds tracked files next to untracked ones.
+    const selected = pending.map((selection) => selection.path);
+    const matchedNow = new Set(await gitOps.findRuleMatchedPaths(selected));
+    const overridden = selected.find((candidate) => !matchedNow.has(candidate));
     if (overridden !== undefined) {
         void vscode.window.showWarningMessage(
             vscode.l10n.t(

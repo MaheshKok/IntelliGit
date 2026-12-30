@@ -144,7 +144,8 @@ describe("findTrackedPaths", () => {
             "docs",
             "docsy.txt",
         ]);
-        expect(executor.runBinary.mock.calls[0]?.[0]).toEqual([
+        // The first call reads core.ignoreCase, which this executor answers as unset.
+        expect(executor.runBinary.mock.calls[1]?.[0]).toEqual([
             "--literal-pathspecs",
             "ls-files",
             "-z",
@@ -167,7 +168,8 @@ describe("findTrackedPaths", () => {
             "big",
             "late.txt",
         ]);
-        expect(executor.runBinary).toHaveBeenCalledTimes(3);
+        // core.ignoreCase, the batch listing and two single-path probes.
+        expect(executor.runBinary).toHaveBeenCalledTimes(4);
     });
 });
 

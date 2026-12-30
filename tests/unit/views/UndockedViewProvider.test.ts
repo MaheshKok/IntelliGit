@@ -912,6 +912,25 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });
+    it("drops an ignored-files request for a repository no longer in the panel", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        // With no repository left, the panel keeps its last root but no longer offers it.
+        provider.setRepositories([]);
+
+        await panel
+            .receiveMessage({ type: "loadIgnoredFiles", repositoryRoot: root, requestId: 4 })
+            .catch(() => undefined);
+
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
     it("stops a running ignored listing when a reloaded document sends ready", async () => {
         const { provider, root, gitOps } = createBridgeProvider();
         const panel = openTestPanel(provider);
