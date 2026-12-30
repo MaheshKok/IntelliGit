@@ -400,10 +400,12 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
         );
     }
     // The reviewed commit, never the branch name, which another process could move meanwhile.
+    // Peeled, because Git matches a bare source against ref names first, and a tag or branch can
+    // be named like the object ID.
     args.push(
         "--end-of-options",
         request.remote,
-        `${request.expectedOid}:${HEADS}${request.remoteBranch}`,
+        `${request.expectedOid}^{commit}:${HEADS}${request.remoteBranch}`,
     );
     return args;
 }

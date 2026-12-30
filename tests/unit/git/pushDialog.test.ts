@@ -54,7 +54,7 @@ describe("buildPushArguments", () => {
             "--no-follow-tags",
             "--end-of-options",
             "origin",
-            `${pushed.expectedOid}:refs/heads/review/main`,
+            `${pushed.expectedOid}^{commit}:refs/heads/review/main`,
         ]);
     });
 
@@ -65,7 +65,7 @@ describe("buildPushArguments", () => {
             "--follow-tags",
             "--end-of-options",
             "origin",
-            `${OID}:refs/heads/main`,
+            `${OID}^{commit}:refs/heads/main`,
         ]);
         expect(buildPushArguments(request({ tags: "all" }))).toContain("--tags");
     });
