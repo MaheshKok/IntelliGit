@@ -326,6 +326,54 @@ describe("Add to .gitignore", () => {
         );
     });
 
+    it("does not repeat a working rule that an unrelated later negation leaves alone", async () => {
+        const root = await repository();
+        await touch(root, "config.local");
+        await new GitExecutor(root).run(["add", "config.local"]);
+        const rules = "/config.local\n*.log\n!important.log\n";
+        await writeFile(path.join(root, ".gitignore"), rules);
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "config.local")), value);
+
+        expect(await read(path.join(root, ".gitignore"))).toBe(rules);
+        expect(mocks.showTimedInformationMessage).toHaveBeenCalledWith(
+            ".gitignore already contains /config.local.",
+        );
+    });
+
+    it("writes the rule to the chosen file when only another file holds the deciding rule", async () => {
+        const root = await repository();
+        await touch(root, "config.local");
+        await new GitExecutor(root).run(["add", "config.local"]);
+        await writeFile(path.join(root, ".git/info/exclude"), "/config.local\n");
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "config.local")), value);
+
+        expect(await read(path.join(root, ".gitignore"))).toBe("/config.local\n");
+    });
+
+    it("adds a rule again when a later negation re-includes the path", async () => {
+        const root = await repository();
+        await touch(root, "config.local");
+        await new GitExecutor(root).run(["add", "config.local"]);
+        await writeFile(path.join(root, ".gitignore"), "/config.local\n!config.local\n");
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "config.local")), value);
+
+        expect(await read(path.join(root, ".gitignore"))).toBe(
+            "/config.local\n!config.local\n/config.local\n",
+        );
+    });
+
     it("does not call a working rule overridden for a folder holding tracked files", async () => {
         const root = await repository();
         await touch(root, "lib/kept.ts", "lib/new.ts");

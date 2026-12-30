@@ -111,6 +111,8 @@ function CommitTabLayout({
                 onOpenShelfMenu={controller.handleOpenShelfMenu}
                 onShowDiff={controller.handleShowDiff}
                 hasFiles={props.files.length > 0}
+                // Collapse All also closes the Ignored Files group, which lists no changes.
+                canCollapse={props.files.length > 0 || props.showIgnoredFiles}
                 onExpandAll={controller.onExpandAll}
                 onCollapseAll={controller.onCollapseAll}
                 showAbortMerge={controller.hasMergeConflicts}
