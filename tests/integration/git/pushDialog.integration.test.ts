@@ -913,6 +913,91 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(ui.errors.at(-1)).toContain("symbolic ref");
     });
 
+    /**
+     * Gives `mine` a submodule on its own bare server, then one submodule commit that server lacks
+     * and a superproject commit that points at it. Returns the two new commits.
+     */
+    function addUnpublishedSubmoduleCommit(): { subServer: string; subTip: string; tip: string } {
+        const subServer = path.join(base, "sub.git");
+        const subWork = path.join(base, "subwork");
+        git(base, "init", "-q", "--bare", "-b", "main", subServer);
+        git(base, "clone", "-q", subServer, subWork);
+        commit(subWork, "s.txt", "sub base");
+        git(subWork, "push", "-q", "origin", "HEAD:main");
+        git(mine, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subServer, "sub");
+        git(mine, "commit", "-qm", "add sub");
+        git(mine, "push", "-q", "origin", "main");
+        git(mine, "fetch", "-q");
+        const subTip = commit(path.join(mine, "sub"), "s2.txt", "sub work");
+        git(mine, "add", "sub");
+        git(mine, "commit", "-qm", "bump sub");
+        return { subServer, subTip, tip: git(mine, "rev-parse", "HEAD") };
+    }
+
+    const pushReviewed = (revision: number, force = false) => ({
+        type: "push",
+        revision,
+        remote: "origin",
+        remoteBranch: "main",
+        tags: "none",
+        force,
+    });
+
+    for (const [key, value] of [
+        ["push.recurseSubmodules", "on-demand"],
+        ["submodule.recurse", "true"],
+    ] as const) {
+        it(`pushes the submodule commit first under ${key}=${value}, as git push does`, async () => {
+            const { subServer, subTip, tip } = addUnpublishedSubmoduleCommit();
+            git(mine, "config", key, value);
+            const { panel, state } = await open();
+            await panel.receive(pushReviewed(state.revision));
+            expect(ui.errors, "the push succeeds").toEqual([]);
+            expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(
+                subTip,
+            );
+            expect(onServer("refs/heads/main"), "then the reviewed commit").toBe(tip);
+        });
+    }
+
+    it("force-pushes under push.recurseSubmodules=on-demand without forcing the submodule", async () => {
+        const { subServer, subTip, tip } = addUnpublishedSubmoduleCommit();
+        // The server branch gains a commit the force push removes.
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        git(mine, "config", "push.recurseSubmodules", "on-demand");
+        const { panel, state } = await open({ force: true });
+        ui.answer = "Force Push";
+        await panel.receive(pushReviewed(state.revision, true));
+        expect(ui.errors, "the push succeeds").toEqual([]);
+        expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
+        expect(onServer("refs/heads/main"), "the reviewed commit is forced").toBe(tip);
+    });
+
+    it("pushes only the submodule under push.recurseSubmodules=only, as git push does", async () => {
+        const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+        const before = onServer("refs/heads/main");
+        git(mine, "config", "push.recurseSubmodules", "only");
+        const { panel, state } = await open();
+        await panel.receive(pushReviewed(state.revision));
+        expect(ui.errors, "the push succeeds").toEqual([]);
+        expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
+        expect(onServer("refs/heads/main"), "the superproject stays").toBe(before);
+    });
+
+    it("refuses an unpublished submodule commit under push.recurseSubmodules=check, as git push does", async () => {
+        const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+        const before = onServer("refs/heads/main");
+        git(mine, "config", "push.recurseSubmodules", "check");
+        const { panel, state } = await open();
+        await panel.receive(pushReviewed(state.revision));
+        expect(ui.errors.at(-1), "the push is refused").toContain("not be found on any remote");
+        expect(onServer("refs/heads/main"), "nothing is pushed").toBe(before);
+        expect(git(subServer, "rev-parse", "main"), "the submodule stays").not.toBe(subTip);
+    });
+
     it("promises no new upstream for a branch that tracks a local branch", async () => {
         git(mine, "branch", "parent");
         git(mine, "checkout", "-q", "--track", "-b", "feature", "parent");
