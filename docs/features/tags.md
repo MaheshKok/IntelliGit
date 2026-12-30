@@ -25,9 +25,10 @@ Right-clicking a tag opens its menu in JetBrains order:
 - **Push Tag** pushes `refs/tags/<name>` to the repository's remote, or to the
   one you pick when there are several (`origin` first), and only that tag, even
   with `push.followTags` set. Git refuses to replace a different tag of the same
-  name on the remote. The push goes to the remote's addresses under a temporary
-  remote name without its fetch rules, so no local ref moves, even where a rule
-  such as `+refs/tags/*:refs/heads/*` maps tags onto branches.
+  name on the remote. The push names the remote itself, so your pre-push hook
+  gets its own name and address. Known limit: as with `git push origin <tag>`, a
+  fetch rule that maps tags onto branches (`+refs/tags/*:refs/heads/*`) lets Git
+  move a local branch named like the tag after the push.
 - **Delete** (Delete or ⌫ on a focused tag) deletes the local tag after a
   question that says a remote keeps its copy. Afterwards a note offers
   **Restore**, which brings back exactly the tag that was deleted (an annotated
@@ -104,8 +105,11 @@ Right-clicking a tag opens its menu in JetBrains order:
   ignores letter case, is a server tag whose name differs only in case (say
   `V1.0` beside `v1.0`) and is a link to one of the server's own branches.
 - The push runs your pre-push hook with a temporary remote name
-  (`intelligit-delete-…`), not the remote's own, so a hook that decides by remote
-  name will not recognise it; the address it gets is the real one.
+  (`intelligit-delete-…`) as its first argument, not the remote's own, so a hook
+  that decides by remote name will not recognise it; the address, its second
+  argument, is the real one. The temporary remote is what pins the push to one
+  checked address, and Git 2.31, the oldest IntelliGit supports, has no way to
+  run the hook with the remote's name instead (`git hook run` came in 2.36).
 - A change to the server, its hooks or your Git config between the dry run and
   the push is out of scope for these checks. The defence there is the lease,
   which keeps a moved tag, and a check after the push, which reports a push that

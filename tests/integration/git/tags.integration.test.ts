@@ -372,13 +372,27 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
     });
 
-    it("moves no local ref, even where the remote's fetch rule maps tags onto branches", async () => {
-        git(mine, "branch", "v1.0", second);
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/heads/*");
+    it("runs the pre-push hook with the remote's own name and address", async () => {
+        const log = path.join(base, "pre-push-args.log");
+        hook(path.join(mine, ".git", "hooks", "pre-push"), `echo "$1 $2" >> "${log}"`);
         await run("pushTag", "v1.0");
+        expect(readFileSync(log, "utf8")).toBe(
+            `origin ${git(mine, "config", "remote.origin.url").trim()}\n`,
+        );
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
-        expect(refIn(mine, "refs/heads/v1.0"), "the local branch stays").toBe(second);
-        expect(ui.infos).toEqual(["Pushed tag v1.0 to origin."]);
+    });
+
+    it("pushes nothing when the pre-push hook refuses, and shows its refusal", async () => {
+        hook(
+            path.join(mine, ".git", "hooks", "pre-push"),
+            'echo "no tags for $1 today" >&2\nexit 1',
+        );
+        await run("pushTag", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0"), "the server gets no tag").toBe("");
+        expect(ui.infos).toEqual([]);
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(/^Push failed: /);
+        expect(ui.errors[0]).toContain("no tags for origin today");
     });
 
     it("pushes to every push address of the remote, as a push to the remote does", async () => {
@@ -1612,6 +1626,20 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ran, "pre-push hook runs").toBe(runs);
         if (runs === 0)
             expect(refIn(mine, "refs/tags/log"), "no local ref the hook makes").toBe("");
+    });
+
+    it("gives the pre-push hook a temporary remote name but the real address", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const log = path.join(base, "pre-push-args.log");
+        hook(path.join(mine, ".git", "hooks", "pre-push"), `echo "$1 $2" >> "${log}"`);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0"), "the server loses the tag").toBe("");
+        const line = readFileSync(log, "utf8");
+        const space = line.indexOf(" ");
+        expect(line.slice(0, space), "$1").toMatch(/^intelligit-delete-[0-9a-f]{16}$/);
+        expect(line.slice(space + 1), "$2, once").toBe(`${origin}\n`);
     });
 
     it("deletes an annotated tag on the server, leased on the tag object", async () => {
