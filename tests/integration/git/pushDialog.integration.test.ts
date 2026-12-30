@@ -481,12 +481,41 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
 
     it.each([
         ["HEAD:refs/heads/release", "release"],
-        ["main:release", "release"],
         ["+refs/heads/main:refs/heads/release", "release"],
     ])("points where remote.origin.push %s sends the branch", async (refspec, remoteBranch) => {
         git(mine, "config", "remote.origin.push", refspec);
         await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
             defaultTarget: { remote: "origin", remoteBranch },
+        });
+    });
+
+    // A short destination can be a tag or another ref on the server, and a refspec for another
+    // source sends something else; Git would push elsewhere than the dialog could show.
+    it.each([
+        [["main:release"]],
+        [["HEAD:heads/release"]],
+        [["heads/main:release"]],
+        [["other:deploy"]],
+        [["HEAD", "^refs/heads/main"]],
+    ])(
+        "refuses push refspecs %j rather than guess where Git sends the branch",
+        async (refspecs) => {
+            for (const refspec of refspecs)
+                git(mine, "config", "--add", "remote.origin.push", refspec);
+            await expect(gitOps.readPushBranchState("main")).rejects.toThrow(
+                "The push refspecs of origin",
+            );
+        },
+    );
+
+    it("refuses a HEAD push refspec for a branch that is not checked out", async () => {
+        git(mine, "branch", "work");
+        git(mine, "config", "remote.origin.push", "HEAD");
+        await expect(gitOps.readPushBranchState("work")).rejects.toThrow(
+            "The push refspecs of origin",
+        );
+        await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
+            defaultTarget: { remote: "origin", remoteBranch: "main" },
         });
     });
 
@@ -1883,6 +1912,24 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/topic")).toBe(tip);
     });
 
+    it("forgets the server's tip on Retry, so a branch deleted since can be pushed", async () => {
+        git(mine, "checkout", "-q", "-b", "topic");
+        commit(mine, "t.txt", "topic work");
+        git(mine, "push", "-q", "-u", "origin", "topic");
+        git(collaborator, "fetch", "-q");
+        git(collaborator, "checkout", "-q", "topic");
+        commit(collaborator, "c.txt", "a commit this repository never fetches");
+        git(collaborator, "push", "-q");
+        const tip = commit(mine, "t2.txt", "more topic work");
+        const { panel, state } = await open({ branch: "topic" });
+        await panel.receive(pushTopic(state.revision));
+        git(collaborator, "push", "-q", "origin", "--delete", "topic");
+        git(mine, "fetch", "-q", "--prune");
+        await panel.receive({ type: "reload" });
+        await panel.receive(pushTopic(lastState(panel).revision));
+        expect(onServer("refs/heads/topic"), "the branch is created again").toBe(tip);
+    });
+
     it("creates a branch the server deleted though its remote-tracking ref stayed", async () => {
         git(mine, "checkout", "-q", "-b", "topic");
         commit(mine, "t.txt", "topic work");
@@ -1913,6 +1960,19 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(ui.warnings).toEqual([
             `${first}: Pushed main. Tags published: v1.\n${second}: Pushed main. Tags refused: v1.`,
         ]);
+    });
+
+    it("names no destination for a hook line that starts like Git's", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "tag", "v1", tip);
+        writeFileSync(
+            path.join(mine, ".git", "hooks", "pre-push"),
+            "#!/bin/sh\necho 'To run checks again, use npm test'\n",
+            { mode: 0o755 },
+        );
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(ui.infos).toEqual(["Pushed main. Tags published: v1."]);
     });
 
     it("keeps a hook's output and Git's raw stdout out of a failed push's message", async () => {
