@@ -364,7 +364,6 @@ describe("useShelfDrag", () => {
                         { path: "new.ts", status: "?", staged: false, additions: 1, deletions: 0 },
                     ]}
                     groupByDir={false}
-                    showIgnoredFiles={false}
                     checkedPaths={new Set()}
                     onToggleFile={vi.fn()}
                     onToggleFolder={vi.fn()}

@@ -46,17 +46,21 @@ function renderCommitTab({
     activeOperation = "none",
     rebaseControl = undefined,
     checkedPaths = new Set(["src/a.ts"]),
+    workingFiles = files,
+    showIgnoredFiles = false,
 }: {
     commitMessage?: string;
     activeOperation?: "none" | "merge" | "cherry-pick" | "revert" | "rebase";
     rebaseControl?: "owned" | "unowned" | "foreign";
     checkedPaths?: Set<string>;
+    workingFiles?: WorkingFile[];
+    showIgnoredFiles?: boolean;
 } = {}) {
     return mount(
         <ChakraProvider theme={theme}>
             <CommitTab
                 repositoryRoot="/repo"
-                files={files}
+                files={workingFiles}
                 commitMessage={commitMessage}
                 isAmend={false}
                 amendBranchCommits={[]}
@@ -78,7 +82,7 @@ function renderCommitTab({
                 currentBranchName={null}
                 currentBranchUpstream={null}
                 groupByDir={false}
-                showIgnoredFiles={false}
+                showIgnoredFiles={showIgnoredFiles}
                 onToggleGroupBy={vi.fn()}
                 onToggleShowIgnoredFiles={vi.fn()}
                 catalogGeneration={12}
@@ -88,6 +92,25 @@ function renderCommitTab({
         </ChakraProvider>,
     );
 }
+
+describe("CommitTab Collapse All", () => {
+    it.each([
+        [true, false],
+        [false, true],
+    ])(
+        "with no changes, the shown Ignored Files group (%s) decides whether Collapse All is disabled (%s)",
+        (showIgnoredFiles, disabled) => {
+            const { root, container } = renderCommitTab({ workingFiles: [], showIgnoredFiles });
+            const button = (label: string) =>
+                container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+            expect(button("Collapse All")?.disabled).toBe(disabled);
+            // Nothing else has rows to expand or diff.
+            expect(button("Expand All")?.disabled).toBe(true);
+            unmount(root, container);
+        },
+    );
+});
 
 describe("CommitTab shelving", () => {
     it("one changelist keeps the plain panel with only a New changelist entry", () => {

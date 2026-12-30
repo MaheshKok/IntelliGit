@@ -184,6 +184,7 @@ export function activateNoRepositoryMode(
         "intelligit.fileRollback",
         "intelligit.fileCommit",
         "intelligit.fileAddToVcs",
+        "intelligit.fileAddToGitignore",
         "intelligit.fileFetch",
         "intelligit.filePull",
         "intelligit.filePush",

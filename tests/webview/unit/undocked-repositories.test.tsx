@@ -303,6 +303,58 @@ describe("undocked repository selector", () => {
         ).toEqual(["resetRepository", "clearCommitDetail"]);
     });
 
+    it("passes on a host repository switch that keeps the selected root", async () => {
+        vi.doMock("../../../src/webviews/react/shared/vscodeApi", () => ({
+            getVsCodeApi: () => ({ postMessage, getState: vi.fn(), setState: vi.fn() }),
+        }));
+        const { useUnifiedMessages } =
+            await import("../../../src/webviews/react/undocked/useUnifiedMessages");
+        const cpDispatch = vi.fn();
+        const params = {
+            graphDispatch: vi.fn(),
+            cpDispatch,
+            applyCommitPanelAction: vi.fn(),
+            cpStateRef: { current: {} as never },
+            loadingMore: { current: false },
+            setRepositories: vi.fn(),
+            setSelectedRepositoryRoot: vi.fn(),
+            markWidthsHydrated: vi.fn(),
+            setSectionWidths: vi.fn(),
+            layoutRef: { current: null },
+            setCommitPanelPosition: vi.fn(),
+            setViewVisible: vi.fn(),
+            onShowRebaseDialog: vi.fn(),
+        };
+        function Harness(): null {
+            useUnifiedMessages({
+                ...params,
+                selectedHash: null,
+                selectedRepositoryRoot: "/repo-a",
+            });
+            return null;
+        }
+        await render(<Harness />);
+
+        act(() => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        type: "repositories",
+                        repositories: [{ root: "/repo-a", label: "A" }],
+                        selectedRepositoryRoot: "/repo-a",
+                        repositorySwitch: 3,
+                    },
+                }),
+            );
+        });
+
+        expect(cpDispatch).not.toHaveBeenCalledWith({ type: "RESET_REPOSITORY" });
+        expect(cpDispatch).toHaveBeenCalledWith({
+            type: "REPOSITORY_SWITCHED",
+            repositorySwitch: 3,
+        });
+    });
+
     it("renders a Dock action in the existing transport row only when requested", async () => {
         installWebviewI18n();
         const onDock = vi.fn();

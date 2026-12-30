@@ -111,10 +111,10 @@ describe("native Reset HEAD repository contract", () => {
             title: "%command.fileResetHead%",
             category: "%intelligit%",
         });
-        expect(manifest.contributes.commands).toHaveLength(113);
+        expect(manifest.contributes.commands).toHaveLength(116);
         for (const menu of ["intelligit.fileContext", "intelligit.editorContext"]) {
             const entries = manifest.contributes.menus[menu];
-            expect(entries).toHaveLength(menu === "intelligit.editorContext" ? 25 : 23);
+            expect(entries).toHaveLength(menu === "intelligit.editorContext" ? 25 : 24);
             const tag = entries.findIndex(
                 (entry: { command?: string }) => entry.command === "intelligit.fileNewTag",
             );

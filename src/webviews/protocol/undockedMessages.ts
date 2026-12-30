@@ -77,6 +77,12 @@ export type UnifiedInbound =
           repositories: RepositoryViewIdentity[];
           /** Repository root currently bound to the undocked runtime. */
           selectedRepositoryRoot: string;
+          /**
+           * Raised by each host repository switch, also one that keeps the selected root, such as
+           * removing the last repository, and when that root returns; the switch stops an open
+           * Ignored Files listing, so the group asks again.
+           */
+          repositorySwitch?: number;
       }
     | {
           /** Layout setting event resolved from IntelliGit/workbench configuration. */

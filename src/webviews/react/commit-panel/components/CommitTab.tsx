@@ -4,6 +4,7 @@ import { AmendContextSection } from "./AmendContextSection";
 import { CommitArea } from "./CommitArea";
 import { ChangelistGroups } from "./ChangelistGroups";
 import { FileTree } from "./FileTree";
+import { IgnoredFilesSection } from "./IgnoredFilesSection";
 import { ShelveDialog } from "./ShelveDialog";
 import { Toolbar } from "./Toolbar";
 import { ContextMenu } from "../../shared/components/ContextMenu";
@@ -72,7 +73,6 @@ function CommitTabLayout({
         repositoryRoot: props.repositoryRoot,
         files: workflow.files,
         groupByDir: props.groupByDir,
-        showIgnoredFiles: props.showIgnoredFiles,
         folderIcon: props.folderIcon,
         folderExpandedIcon: props.folderExpandedIcon,
         folderIconsByName: props.folderIconsByName,
@@ -111,6 +111,8 @@ function CommitTabLayout({
                 onOpenShelfMenu={controller.handleOpenShelfMenu}
                 onShowDiff={controller.handleShowDiff}
                 hasFiles={props.files.length > 0}
+                // Collapse All also closes the Ignored Files group, which lists no changes.
+                canCollapse={props.files.length > 0 || props.showIgnoredFiles}
                 onExpandAll={controller.onExpandAll}
                 onCollapseAll={controller.onCollapseAll}
                 showAbortMerge={controller.hasMergeConflicts}
@@ -160,6 +162,18 @@ function CommitTabLayout({
                 ) : (
                     <FileTree {...tree} />
                 )}
+                <IgnoredFilesSection
+                    shown={props.showIgnoredFiles}
+                    repositoryRoot={props.repositoryRoot}
+                    files={props.files}
+                    groupByDir={props.groupByDir}
+                    folderIcon={props.folderIcon}
+                    folderExpandedIcon={props.folderExpandedIcon}
+                    folderIconsByName={props.folderIconsByName}
+                    refreshSignal={controller.refreshSignal}
+                    repositorySelection={props.repositorySelection}
+                    collapseAllSignal={controller.collapseAllSignal}
+                />
             </Box>
             <CommitResizeHandle onDragMouseDown={onDragMouseDown} onDragKeyDown={onDragKeyDown} />
             <Box

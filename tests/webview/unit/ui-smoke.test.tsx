@@ -1579,7 +1579,6 @@ describe("webview ui smoke", () => {
             <FileTree
                 files={files}
                 groupByDir={false}
-                showIgnoredFiles={false}
                 checkedPaths={new Set()}
                 onToggleFile={noop}
                 onToggleFolder={noop}
@@ -1631,7 +1630,6 @@ describe("webview ui smoke", () => {
     // callback on identity alone and make a stale-dependency bug unreachable.
     const STABLE_FILE_TREE_PROPS = {
         groupByDir: false,
-        showIgnoredFiles: false,
         checkedPaths: new Set<string>(),
         onToggleFile: () => {},
         onToggleFolder: () => {},
@@ -1775,58 +1773,46 @@ describe("webview ui smoke", () => {
         }
     });
 
-    it("shows ignored files only when view option is enabled", () => {
+    it("keeps ignored rows out of the working-tree tree and offers Add to .gitignore on unversioned folders", () => {
         const noop = vi.fn();
         const files: WorkingFile[] = [
             { path: "src/a.ts", status: "M", staged: false, additions: 1, deletions: 0 },
             { path: "dist/bundle.js", status: "!", staged: false, additions: 0, deletions: 0 },
+            { path: "notes/todo.txt", status: "?", staged: false, additions: 0, deletions: 0 },
         ];
-        const renderTree = (showIgnoredFiles: boolean) =>
-            renderUi(
-                <FileTree
-                    files={files}
-                    groupByDir={false}
-                    showIgnoredFiles={showIgnoredFiles}
-                    checkedPaths={new Set()}
-                    onToggleFile={noop}
-                    onToggleFolder={noop}
-                    onToggleSection={noop}
-                    isAllChecked={() => false}
-                    isSomeChecked={() => false}
-                    onFileClick={noop}
-                    onTrackUnversionedFiles={noop}
-                    expandAllSignal={0}
-                    collapseAllSignal={0}
-                />,
-            );
+        const html = renderUi(
+            <FileTree
+                repositoryRoot="/repo"
+                files={files}
+                groupByDir={true}
+                checkedPaths={new Set()}
+                onToggleFile={noop}
+                onToggleFolder={noop}
+                onToggleSection={noop}
+                isAllChecked={() => false}
+                isSomeChecked={() => false}
+                onFileClick={noop}
+                onTrackUnversionedFiles={noop}
+                expandAllSignal={0}
+                collapseAllSignal={0}
+            />,
+        );
 
-        const hiddenHtml = renderTree(false);
-        expect(hiddenHtml).not.toContain("Ignored Files");
-        expect(hiddenHtml).not.toContain("bundle.js");
-
-        const shownHtml = renderTree(true);
-        expect(shownHtml).toContain("Ignored Files");
-        expect(shownHtml).toContain("bundle.js");
-        expect(shownHtml).toContain("Ignored");
+        expect(html).not.toContain("Ignored Files");
+        expect(html).not.toContain("bundle.js");
         const container = document.createElement("div");
-        container.innerHTML = shownHtml;
-        expect(container.querySelector('input[aria-label="dist/bundle.js"]')).toBeNull();
-        expect(container.querySelector('input[aria-label="Ignored Files"]')).toBeNull();
+        container.innerHTML = html;
         const contexts = Array.from(
             container.querySelectorAll<HTMLElement>("[data-vscode-context]"),
         ).map((row) => JSON.parse(row.dataset.vscodeContext ?? "{}") as Record<string, unknown>);
-        expect(contexts).toContainEqual(
-            expect.objectContaining({
-                filePath: "src/a.ts",
-                webviewIgnoredFile: false,
-            }),
-        );
-        expect(contexts).toContainEqual(
-            expect.objectContaining({
-                filePath: "dist/bundle.js",
-                webviewIgnoredFile: true,
-            }),
-        );
+        expect(contexts).toContainEqual({
+            webviewSection: "unversionedFolder",
+            repositoryRoot: "/repo",
+            folderPath: "notes",
+            preventDefaultContextMenuItems: true,
+        });
+        // Tracked folders keep the shelf menu: only the unversioned section names its folders.
+        expect(contexts).not.toContainEqual(expect.objectContaining({ folderPath: "src" }));
     });
 
     it("serializes Add to VCS context from command selection, never commit checkboxes", () => {
@@ -1836,10 +1822,8 @@ describe("webview ui smoke", () => {
                 { path: "second.ts", status: "?", staged: false, additions: 0, deletions: 0 },
                 { path: "checked-only.ts", status: "?", staged: false, additions: 0, deletions: 0 },
                 { path: "tracked.ts", status: "M", staged: false, additions: 0, deletions: 0 },
-                { path: "ignored.ts", status: "!", staged: false, additions: 0, deletions: 0 },
             ],
             groupByDir: false,
-            showIgnoredFiles: true,
             checkedPaths: new Set(["checked-only.ts"]),
             onToggleFile: vi.fn(),
             onToggleFolder: vi.fn(),
@@ -1877,7 +1861,6 @@ describe("webview ui smoke", () => {
             webviewUnversionedFile: true,
         });
         expect(contextFor("tracked.ts").webviewUnversionedFile).toBe(false);
-        expect(contextFor("ignored.ts").webviewUnversionedFile).toBe(false);
 
         act(() => {
             rowFor("checked-only.ts").dispatchEvent(
@@ -1911,7 +1894,6 @@ describe("webview ui smoke", () => {
             <FileTree
                 files={[{ path: fullPath, status: "?", staged: false, additions: 0, deletions: 0 }]}
                 groupByDir={false}
-                showIgnoredFiles={false}
                 checkedPaths={new Set()}
                 onToggleFile={noop}
                 onToggleFolder={noop}
@@ -1998,7 +1980,6 @@ describe("webview ui smoke", () => {
                     },
                 ]}
                 groupByDir={true}
-                showIgnoredFiles={false}
                 checkedPaths={new Set()}
                 onToggleFile={vi.fn()}
                 onToggleFolder={vi.fn()}
@@ -2050,7 +2031,6 @@ describe("webview ui smoke", () => {
             <FileTree
                 files={samePathFiles}
                 groupByDir={false}
-                showIgnoredFiles={false}
                 checkedPaths={new Set()}
                 onToggleFile={vi.fn()}
                 onToggleFolder={vi.fn()}
