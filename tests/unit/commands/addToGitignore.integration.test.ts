@@ -251,6 +251,27 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    it.runIf(process.platform === "darwin")(
+        "writes the decomposed name stored on disk when a composed name opens it and core.precomposeUnicode is off",
+        async () => {
+            const root = await repository();
+            await new GitExecutor(root).run(["config", "core.precomposeUnicode", "false"]);
+            const decomposed = "cafe\u0301.md";
+            await touch(root, decomposed);
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, decomposed.normalize("NFC"))),
+                value,
+            );
+
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${decomposed}\n`);
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain(`?? ${decomposed}`);
+        },
+    );
+
     // Windows file names can't hold `*`.
     it.runIf(posix)(
         "does not report a literal glob name as overridden when a tracked name matches the glob",
@@ -307,6 +328,72 @@ describe("Add to .gitignore", () => {
             expect(mocks.showTimedInformationMessage).not.toHaveBeenCalled();
         },
     );
+
+    // Git's case folding covers ASCII letters only; the volume folds É to é as well.
+    it.runIf(process.platform === "darwin")(
+        "warns that a file renamed only in the case of a non-English letter stays tracked under its old name",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "É.LOG");
+            await git.run(["add", "É.LOG"]);
+            await git.run(["commit", "-qm", "accented"]);
+            await rename(path.join(root, "É.LOG"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "é.log"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "é.log")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "É.LOG is tracked by Git, and an ignore rule won't untrack it.",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+            await writeFile(path.join(root, "é.log"), "changed\n");
+            const status = await git.run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).toContain(" M É.LOG");
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "does not call a non-English case rename already ignored when a rule matches the new name",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "É.LOG");
+            await git.run(["add", "É.LOG"]);
+            await writeFile(path.join(root, ".gitignore"), "*.log\n");
+            await rename(path.join(root, "É.LOG"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "é.log"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "é.log")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "É.LOG is tracked by Git, and an ignore rule won't untrack it.",
+            );
+            expect(mocks.showTimedInformationMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it("asks again when a selected file is staged while the destination picker is open", async () => {
+        const root = await repository();
+        await touch(root, "draft.txt");
+        const { value } = deps(root);
+        mocks.showQuickPick.mockImplementationOnce(async (items: PickItem[]) => {
+            await new GitExecutor(root).run(["add", "draft.txt"]);
+            return items.find((item) => item.label === ".gitignore");
+        });
+        mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "draft.txt")), value);
+
+        expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+            "draft.txt is tracked by Git, and an ignore rule won't untrack it.",
+        );
+        expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+    });
 
     it("says when a rule still leaves a folder holding tracked files un-ignored", async () => {
         const root = await repository();

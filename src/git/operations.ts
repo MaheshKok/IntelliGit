@@ -145,6 +145,7 @@ import {
 import {
     findIgnoredPaths,
     findRuleMatchedPaths,
+    findTrackedAliases,
     findTrackedPaths,
     listIgnoredEntries,
     readInfoExcludePath,
@@ -1277,6 +1278,11 @@ export class GitOps {
     /** Returns the given paths that are, or contain, files in the index. */
     findTrackedPaths(paths: readonly string[]): Promise<string[]> {
         return findTrackedPaths(this.executor, paths);
+    }
+
+    /** Maps given paths to the index spelling of the same entry when only non-ASCII case differs. */
+    findTrackedAliases(root: string, paths: readonly string[]): Promise<Map<string, string>> {
+        return findTrackedAliases(this.executor, root, paths);
     }
 
     /** Returns the given paths an ignore rule already covers. */

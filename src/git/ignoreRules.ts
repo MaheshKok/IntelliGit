@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { GitExecutor } from "./executor";
 
@@ -250,6 +250,52 @@ export async function findTrackedPaths(
         }
     }
     return paths.filter((selected) => tracked.has(selected));
+}
+
+/**
+ * Maps each selected path with a non-ASCII letter to the index spelling of the same file or folder
+ * when the two names differ only in letter case, such as a tracked `É.LOG` renamed on disk to
+ * `é.log`. Git folds ASCII letters only, so it lists `é.log` as untracked while edits to it still
+ * show up as changes to `É.LOG`. Only with `core.ignoreCase` on, where the volume folds case.
+ */
+export async function findTrackedAliases(
+    executor: GitExecutor,
+    root: string,
+    paths: readonly string[],
+): Promise<Map<string, string>> {
+    const aliases = new Map<string, string>();
+    const candidates = paths.filter((selected) => /[^\x00-\x7f]/.test(selected));
+    if (candidates.length === 0 || !(await readBooleanConfig(executor, "core.ignoreCase"))) {
+        return aliases;
+    }
+    const fold = (value: string) => value.normalize("NFC").toLowerCase();
+    for (const selected of candidates) {
+        // Git's glob compares bytes, so each run of non-ASCII letters is left to `*`.
+        const glob = selected.replace(/[*?[\]\\]/g, "\\$&").replace(/[^\x00-\x7f]+/g, "*");
+        const listing = await executor.runBinary(
+            ["ls-files", "-z", "--cached", "--", `:(glob,icase)${glob}`, `:(glob,icase)${glob}/**`],
+            { maxOutputBytes: MAX_TRACKED_LISTING_BYTES },
+        );
+        const fields = listing.stdout.toString("utf8").split("\0");
+        fields.pop();
+        const depth = selected.split("/").length;
+        const spellings = new Set(
+            fields
+                .map((listed) => listed.split("/").slice(0, depth).join("/"))
+                .filter((listed) => listed !== selected && fold(listed) === fold(selected)),
+        );
+        if (spellings.size === 0) continue;
+        // The same entry on disk, not just a look-alike name; lstat keeps a link a link.
+        const entry = await lstat(path.join(root, selected));
+        for (const spelling of spellings) {
+            const other = await lstat(path.join(root, spelling)).catch(() => undefined);
+            if (other?.ino === entry.ino && other.dev === entry.dev) {
+                aliases.set(selected, spelling);
+                break;
+            }
+        }
+    }
+    return aliases;
 }
 
 // Windows caps a whole command line at 32,767 characters; the rest is left for Git's own path.

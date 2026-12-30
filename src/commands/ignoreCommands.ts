@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { appendIgnorePatterns, gitignorePattern } from "../git/ignoreRules";
@@ -48,6 +48,33 @@ async function readSelection(repoRoot: string, relativePath: string): Promise<Ig
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         throw new Error(vscode.l10n.t("{path} no longer exists.", { path: relativePath }));
     }
+}
+
+/**
+ * The name as stored on disk, one part at a time from each folder's listing, so a link stays a
+ * link. A macOS volume opens a decomposed `café.md` by its composed name, but Git with
+ * `core.precomposeUnicode` off matches rules against the stored bytes.
+ */
+async function storedSpelling(repoRoot: string, relative: string): Promise<string> {
+    if (!/[^\x00-\x7f]/.test(relative)) return relative;
+    const parts: string[] = [];
+    for (const part of relative.split("/")) {
+        const names: string[] = await readdir(path.join(repoRoot, ...parts)).catch(
+            (error: unknown) => {
+                // A missing name is reported once the selection is read.
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code === "ENOENT" || code === "ENOTDIR") return [];
+                throw error;
+            },
+        );
+        const composed = part.normalize("NFC");
+        parts.push(
+            names.includes(part)
+                ? part
+                : (names.find((name) => name.normalize("NFC") === composed) ?? part),
+        );
+    }
+    return parts.join("/");
 }
 
 async function isRegularFile(filePath: string): Promise<boolean> {
@@ -207,16 +234,18 @@ async function hasDirtyDocument(filePath: string): Promise<boolean> {
 async function confirmTrackedPaths(
     tracked: readonly string[],
     selections: readonly IgnoreSelection[],
+    aliases: ReadonlyMap<string, string>,
 ): Promise<boolean> {
     if (tracked.length === 0) return true;
-    const [first] = tracked;
+    // A file renamed only in letter case stays tracked under the name the index holds.
+    const first = aliases.get(tracked[0]) ?? tracked[0];
     const message =
         tracked.length > 1
             ? vscode.l10n.t(
                   "{count} of the selected paths are tracked by Git, and an ignore rule won't untrack them.",
                   { count: tracked.length },
               )
-            : selections.find((selection) => selection.path === first)?.directory
+            : selections.find((selection) => selection.path === tracked[0])?.directory
               ? vscode.l10n.t(
                     "{path} contains files tracked by Git, and an ignore rule won't untrack them.",
                     { path: first },
@@ -281,11 +310,13 @@ async function addPathsToGitignore(
     const compose = await gitOps.precomposesUnicode();
     const paths = [
         ...new Set(
-            request.paths.map((selected) => {
-                // Changes lists an untracked embedded repository as `name/`.
-                const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
-                return compose ? relative.normalize("NFC") : relative;
-            }),
+            await Promise.all(
+                request.paths.map(async (selected) => {
+                    // Changes lists an untracked embedded repository as `name/`.
+                    const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
+                    return compose ? relative.normalize("NFC") : storedSpelling(repoRoot, relative);
+                }),
+            ),
         ),
     ];
     if (paths.some((selected) => selected === ".git" || selected.startsWith(".git/"))) {
@@ -294,8 +325,11 @@ async function addPathsToGitignore(
     const selections = await Promise.all(
         paths.map((selected) => readSelection(repoRoot, selected)),
     );
+    const aliases = await gitOps.findTrackedAliases(repoRoot, paths);
     const ignored = new Set(await gitOps.findIgnoredPaths(paths));
-    const pending = selections.filter((selection) => !ignored.has(selection.path));
+    const pending = selections.filter(
+        (selection) => aliases.has(selection.path) || !ignored.has(selection.path),
+    );
     if (pending.length === 0) {
         showTimedInformationMessage(
             paths.length === 1
@@ -304,10 +338,18 @@ async function addPathsToGitignore(
         );
         return;
     }
-    const tracked = await gitOps.findTrackedPaths(pending.map((selection) => selection.path));
-    if (!(await confirmTrackedPaths(tracked, pending))) return;
+    const selected = pending.map((selection) => selection.path);
+    const findTracked = async () => {
+        const tracked = new Set(await gitOps.findTrackedPaths(selected));
+        return selected.filter((candidate) => tracked.has(candidate) || aliases.has(candidate));
+    };
+    const tracked = await findTracked();
+    if (!(await confirmTrackedPaths(tracked, pending, aliases))) return;
     const target = await pickTarget(await ignoreTargets(repoRoot, gitOps, pending), pending);
     if (!target) return;
+    // A path staged while the picker was open gets the same question.
+    const staged = (await findTracked()).filter((candidate) => !tracked.includes(candidate));
+    if (!(await confirmTrackedPaths(staged, pending, aliases))) return;
     await assertWritableTarget(repoRoot, target);
     if (await hasDirtyDocument(target.filePath)) {
         throw new Error(
@@ -324,7 +366,6 @@ async function addPathsToGitignore(
     if (added.length > 0) await refresh();
     // Git decides: a rule in a file it reads later, such as a deeper .gitignore with a negation,
     // can still keep a path in, also a folder that holds tracked files next to untracked ones.
-    const selected = pending.map((selection) => selection.path);
     const matchedNow = new Set(await gitOps.findRuleMatchedPaths(selected));
     const overridden = selected.find((candidate) => !matchedNow.has(candidate));
     if (overridden !== undefined) {
