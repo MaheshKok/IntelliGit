@@ -1193,6 +1193,72 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
     }
 
+    it("follows the remote's push refspec for a branch that tracks nothing", async () => {
+        git(mine, "branch", "--unset-upstream");
+        commit(mine, "a.txt", "reviewed");
+        const before = onServer("refs/heads/main");
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/for/main");
+        await expect(
+            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+            "a review destination is no branch the dialog can show",
+        ).rejects.toThrow("refs/for/main");
+        expect(onServer("refs/heads/main"), "main stays").toBe(before);
+    });
+
+    for (const value of ["path", "gone"] as const) {
+        it(`refuses an upstream remote set to ${value === "path" ? "a repository path" : "a missing remote"} instead of pushing to origin`, async () => {
+            commit(mine, "a.txt", "reviewed");
+            const destination = value === "path" ? path.join(base, "fork.git") : value;
+            if (value === "path") git(base, "init", "-q", "--bare", destination);
+            git(mine, "config", "branch.main.remote", destination);
+            await expect(
+                openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+            ).rejects.toThrow(destination);
+            expect(ui.panels, "no dialog opens").toEqual([]);
+        });
+    }
+
+    it("pushes to the latest target typed, though an older target's check finishes last", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        const { panel } = await open();
+        const proto = Object.getPrototypeOf(gitOps) as GitOps;
+        const original = proto.readPushTarget;
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const spy = vi.spyOn(proto, "readPushTarget").mockImplementation(async function (
+            this: GitOps,
+            mapping,
+            target,
+        ) {
+            if (target.remoteBranch === "early") await held;
+            return original.call(this, mapping, target);
+        });
+        try {
+            const early = panel.receive({
+                type: "setTarget",
+                remote: "origin",
+                remoteBranch: "early",
+            });
+            await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "latest" });
+            release();
+            await early;
+        } finally {
+            spy.mockRestore();
+        }
+        const shown = lastState(panel);
+        expect(shown.target?.remoteBranch, "the latest target stays shown").toBe("latest");
+        await panel.receive({
+            type: "push",
+            revision: shown.revision,
+            remote: "origin",
+            remoteBranch: "latest",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/latest")).toBe(tip);
+        expect(onServer("refs/heads/early"), "the older target is never pushed").toBe("");
+    });
+
     it("refuses to publish a tag whose submodule commit the server lacks under on-demand", async () => {
         // A release tag points at a superproject commit whose submodule commit is on no branch.
         const { tip } = addUnpublishedSubmoduleCommit();
