@@ -235,23 +235,44 @@ export async function readComposedSpellings(
         const fields = result.stdout.toString("utf8").split("\0");
         fields.pop();
         // `--directory` lists an empty folder too, as `name/`.
-        const byDepth = new Map<number, Map<string, string>>();
+        const byDepth = new Map<number, ListedPrefixes>();
         for (const selected of batch) {
             const depth = selected.split("/").length;
             let listed = byDepth.get(depth);
             if (!listed) {
-                listed = new Map();
-                for (const field of fields) {
-                    const prefix = field.split("/").slice(0, depth).join("/");
-                    if (!listed.has(fold(prefix))) listed.set(fold(prefix), prefix);
-                }
+                listed = listedPrefixes(fields, depth, fold);
                 byDepth.set(depth, listed);
             }
-            const spelled = listed.get(fold(selected));
+            // An entry in the same letter case wins over one that differs only in case.
+            const spelled =
+                listed.composed.get(selected.normalize("NFC")) ?? listed.folded.get(fold(selected));
             if (spelled !== undefined) spellings.set(selected, spelled);
         }
     }
     return spellings;
+}
+
+interface ListedPrefixes {
+    /** The first listed spelling of each composed (NFC) prefix. */
+    composed: Map<string, string>;
+    /** The first listed spelling of each prefix as `fold` reads it. */
+    folded: Map<string, string>;
+}
+
+/** The first `depth` parts of each listed path, keyed as composed and as folded. */
+function listedPrefixes(
+    fields: readonly string[],
+    depth: number,
+    fold: (value: string) => string,
+): ListedPrefixes {
+    const listed: ListedPrefixes = { composed: new Map(), folded: new Map() };
+    for (const field of fields) {
+        const prefix = field.split("/").slice(0, depth).join("/");
+        const composed = prefix.normalize("NFC");
+        if (!listed.composed.has(composed)) listed.composed.set(composed, prefix);
+        if (!listed.folded.has(fold(prefix))) listed.folded.set(fold(prefix), prefix);
+    }
+    return listed;
 }
 
 /** Reads a boolean Git setting; an unset one reads as off, as Git reads it. */

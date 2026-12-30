@@ -766,6 +766,49 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    it.runIf(process.platform === "darwin").each([
+        // Both names reach one file, so neither is the one meant; the name given stands.
+        {
+            kind: "a Changes row",
+            tracked: "STRASSE.txt",
+            renamed: "straße.txt",
+            written: "STRASSE.txt",
+        },
+        {
+            kind: "an editor",
+            tracked: "STRASSE.txt",
+            renamed: "straße.txt",
+            written: "STRASSE.txt",
+        },
+        { kind: "a Changes row", tracked: "Σ.md", renamed: "ς.md", written: "Σ.md" },
+        // A look-alike on the same file is still the name meant.
+        { kind: "a Changes row", tracked: "Kept.LOG", renamed: "kept.log", written: "kept.log" },
+    ])(
+        "writes $written for $tracked from $kind when its renamed file $renamed has a hard link beside it",
+        async ({ kind, tracked, renamed, written }) => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, tracked);
+            await git.run(["add", "--", tracked]);
+            await git.run(["commit", "-qm", "tracked"]);
+            await rename(path.join(root, tracked), path.join(root, renamed));
+            await writeFile(path.join(root, renamed), "changed\n");
+            await link(path.join(root, renamed), path.join(root, "backup.txt"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce("Add Anyway");
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                kind === "an editor"
+                    ? new mocks.FileUri(path.join(root, tracked))
+                    : { repositoryRoot: root, filePath: tracked },
+                value,
+            );
+
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${written}\n`);
+        },
+    );
+
     it.runIf(posix)("does not call a new hard link to a tracked file tracked", async () => {
         const root = await repository();
         await link(path.join(root, "tracked.txt"), path.join(root, "copy.txt"));

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -161,6 +161,26 @@ describe("Tracked spellings of selected paths", () => {
         // One listing for the selection's own spellings (one batch), one for the whole index.
         expect(listings.length).toBeLessThanOrEqual(2);
     });
+});
+
+describe("Git's spelling of composed selections", () => {
+    it.runIf(process.platform === "darwin")(
+        "keeps an exact composed match ahead of one that differs only in letter case",
+        async () => {
+            const { root, git, ops } = await repository();
+            await git.run(["config", "core.precomposeUnicode", "true"]);
+            await git.run(["config", "core.ignoreCase", "true"]);
+            await touch(root, "E\u0301.log");
+            await git.run(["add", "--", "E\u0301.log"]);
+            await git.run(["commit", "-qm", "upper"]);
+            await rename(path.join(root, "E\u0301.log"), path.join(root, "e\u0301.log"));
+
+            const spellings = await ops.composedSpellings(["E\u0301.log", "e\u0301.log"]);
+
+            expect(spellings.get("E\u0301.log")).toBe("É.log");
+            expect(spellings.get("e\u0301.log")).toBe("é.log");
+        },
+    );
 });
 
 describe("Ignored Files listing", () => {

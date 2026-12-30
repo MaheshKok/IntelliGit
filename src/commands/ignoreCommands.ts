@@ -85,15 +85,33 @@ async function storedSpelling(
         const id = names.includes(part) ? undefined : await fileId(path.join(folder, part));
         let stored = part;
         if (id) {
-            // Look-alike names first; the rest only when the volume folds names differently.
-            const folded = (name: string) => name.normalize("NFC").toLowerCase();
-            const likely = names.filter((name) => folded(name) === folded(part));
-            for (const name of [...likely, ...names.filter((name) => !likely.includes(name))]) {
-                if ((await fileId(path.join(folder, name))) === id) {
-                    stored = name;
+            const composed = (name: string) => name.normalize("NFC");
+            const folded = (name: string) => composed(name).toLowerCase();
+            const sameEntry = async (name: string) =>
+                (await fileId(path.join(folder, name))) === id;
+            // A look-alike on the same entry is the name meant, the same form before another case.
+            const lookAlikes = [
+                ...names.filter((name) => composed(name) === composed(part)),
+                ...names.filter(
+                    (name) => composed(name) !== composed(part) && folded(name) === folded(part),
+                ),
+            ];
+            let found: string | undefined;
+            for (const name of lookAlikes) {
+                if (await sameEntry(name)) {
+                    found = name;
                     break;
                 }
             }
+            if (found === undefined) {
+                // Otherwise the one other name on the same entry. Hard links share an entry, and
+                // with two such names neither is known to be meant, so the name given stands.
+                const others = names.filter((name) => !lookAlikes.includes(name));
+                const same = await Promise.all(others.map(sameEntry));
+                const matches = others.filter((_, index) => same[index]);
+                if (matches.length === 1) found = matches[0];
+            }
+            stored = found ?? part;
         }
         parts.push(stored);
     }
