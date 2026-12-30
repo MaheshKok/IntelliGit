@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
     warning: vi.fn(),
     error: vi.fn(),
     info: vi.fn(),
-    rebaseOffer: vi.fn(async () => false),
 }));
 
 vi.mock("vscode", () => ({
@@ -70,7 +69,6 @@ vi.mock("../../../src/utils/notifications", () => ({
 }));
 vi.mock("../../../src/services/gitHelpers", () => ({
     isRebaseablePushRejection: (error: unknown) => String(error).includes("non-fast-forward"),
-    promptRebaseAfterPushRejection: mocks.rebaseOffer,
 }));
 
 import {
@@ -82,6 +80,13 @@ import { PushUpstreamNotSetError } from "../../../src/git/pushDialog";
 
 const OID = "a".repeat(40);
 const TRACKING = "b".repeat(40);
+/** The Rebase and Push questions the host asked. */
+function rebaseQuestions(): unknown[][] {
+    return mocks.warning.mock.calls.filter(([message]) =>
+        String(message).startsWith("Push rejected because"),
+    );
+}
+
 const REBASED = "e".repeat(40);
 
 function commitRow(index: number): Commit {
@@ -172,8 +177,6 @@ beforeEach(() => {
     mocks.warning.mockReset();
     mocks.error.mockReset();
     mocks.info.mockReset();
-    mocks.rebaseOffer.mockReset();
-    mocks.rebaseOffer.mockResolvedValue(false);
 });
 afterEach(() => {
     for (const panel of mocks.panels) if (!panel.disposed) panel.close();
@@ -424,33 +427,20 @@ describe("Push dialog host boundary", () => {
         const panel = await openReady(f);
         await panel.receive({ type: "setTarget", remote: "fork", remoteBranch: "main" });
         await panel.receive(pushRequest(states(panel).at(-1)!.revision, { remote: "fork" }));
-        expect(mocks.rebaseOffer).not.toHaveBeenCalled();
+        expect(rebaseQuestions()).toHaveLength(0);
         await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "main" });
-        mocks.rebaseOffer.mockResolvedValueOnce(true);
+        mocks.warning.mockResolvedValueOnce("Rebase and Push");
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
-        expect(mocks.rebaseOffer).toHaveBeenCalledOnce();
-        expect(panel.disposed).toBe(true);
+        expect(rebaseQuestions()).toHaveLength(1);
+        expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledOnce();
+        expect(panel.disposed, "the rebased commits are listed, not pushed").toBe(false);
     });
 
     it("reloads the review, with no second failure, when the checkout changed before Rebase and Push", async () => {
         const f = fixture();
         f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
         f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(undefined);
-        mocks.rebaseOffer.mockImplementationOnce(
-            async (
-                _error: unknown,
-                _gitOps: unknown,
-                _retry: unknown,
-                options: { rebase: () => Promise<void> },
-            ) => {
-                try {
-                    await options.rebase();
-                    return true;
-                } catch {
-                    return false;
-                }
-            },
-        );
+        mocks.warning.mockResolvedValueOnce("Rebase and Push");
         const panel = await openReady(f);
         const reads = f.gitOps.readPushBranchState.mock.calls.length;
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
@@ -459,35 +449,21 @@ describe("Push dialog host boundary", () => {
         expect(f.gitOps.readPushBranchState.mock.calls.length).toBeGreaterThan(reads);
     });
 
-    it("retries with the tip the rebase made, and reloads when that retry fails", async () => {
+    it("pushes nothing after the rebase and lists the rebased branch again", async () => {
         const f = fixture();
         f.gitOps.pushToTarget.mockRejectedValue(new Error("rejected (non-fast-forward)"));
-        mocks.rebaseOffer.mockImplementationOnce(
-            async (
-                _error: unknown,
-                _gitOps: unknown,
-                retry: () => Promise<void>,
-                options: { rebase: () => Promise<void> },
-            ) => {
-                try {
-                    await options.rebase();
-                    await retry();
-                    return true;
-                } catch {
-                    return false;
-                }
-            },
-        );
+        mocks.warning.mockResolvedValueOnce("Rebase and Push");
         const panel = await openReady(f);
         const reads = f.gitOps.readPushBranchState.mock.calls.length;
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
-        expect(f.gitOps.pushToTarget).toHaveBeenLastCalledWith(
-            expect.objectContaining({ expectedOid: REBASED }),
-        );
-        expect(f.gitOps.resolveCommitObjectId).not.toHaveBeenCalled();
+        expect(f.gitOps.pushToTarget, "only the rejected push ran").toHaveBeenCalledOnce();
         expect(mocks.error).not.toHaveBeenCalled();
         expect(panel.disposed).toBe(false);
         expect(f.gitOps.readPushBranchState.mock.calls.length).toBeGreaterThan(reads);
+        const last = panel.messages.at(-1) as { type: string; error?: string };
+        expect(last.error).toBe(
+            "Rebased main onto origin/main. Review the commits and push again.",
+        );
     });
 
     it("still reports a push that failed for a tag when its upstream could not be set either", async () => {
@@ -566,20 +542,14 @@ describe("Push dialog host boundary", () => {
         await openPushDialog({ gitOps: f.ops, refresh: f.refresh, inTurn });
         const panel = mocks.panels.at(-1)!;
         await panel.receive({ type: "ready" });
+        mocks.warning.mockResolvedValueOnce("Rebase and Push");
         await panel.receive(pushRequest(states(panel).at(-1)!.revision));
-        const options = mocks.rebaseOffer.mock.calls[0]?.[3] as {
-            inTurn: typeof inTurn;
-            rebase: () => Promise<void>;
-        };
-        expect(options.inTurn).toBe(inTurn);
-        await options.rebase();
+        expect(inTurn).toHaveBeenCalledOnce();
         expect(f.gitOps.pullRebaseCheckedOut).toHaveBeenCalledWith(
             "main",
             expect.objectContaining({ remote: "origin", remoteBranch: "main" }),
             OID,
         );
-        f.gitOps.pullRebaseCheckedOut.mockResolvedValueOnce(undefined);
-        await expect(options.rebase()).rejects.toThrow("Branch main moved");
     });
 
     it("names the commits a force push removes in its question", async () => {

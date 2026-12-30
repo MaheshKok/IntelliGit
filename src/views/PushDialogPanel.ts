@@ -16,7 +16,7 @@ import {
     type RemovedCommits,
 } from "../git/pushDialog";
 import { PUSH_TAG_MODES, type PushTagMode } from "../git/pushTypes";
-import { isRebaseablePushRejection, promptRebaseAfterPushRejection } from "../services/gitHelpers";
+import { isRebaseablePushRejection } from "../services/gitHelpers";
 import type { Commit } from "../types";
 import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
@@ -205,6 +205,7 @@ type PushOutcome =
     | { kind: "pushed" }
     | { kind: "moved" }
     | { kind: "serverMoved" }
+    | { kind: "rebased" }
     | { kind: "failed"; message: string };
 
 /** Owns one repository's Push dialog and its untrusted message boundary. */
@@ -571,6 +572,18 @@ class PushDialogPanel {
             await this.reload(targetChangedMessage());
             return;
         }
+        if (outcome.kind === "rebased") {
+            await this.reload(
+                vscode.l10n.t(
+                    "Rebased {branch} onto {target}. Review the commits and push again.",
+                    {
+                        branch: state.branch,
+                        target: `${target.remote}/${target.remoteBranch}`,
+                    },
+                ),
+            );
+            return;
+        }
         if (outcome.kind === "serverMoved") {
             // Reading the server does not update the remote-tracking ref, so a fetch comes first.
             await this.reload(
@@ -725,7 +738,7 @@ async function runDialogPush(
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome> {
     const { branch } = state;
-    const push = (expectedOid: string, serverOid: string | undefined): Promise<string> =>
+    const push = (expectedOid: string): Promise<string> =>
         gitOps.pushToTarget({
             branch,
             expectedOid,
@@ -735,12 +748,12 @@ async function runDialogPush(
             ...(target.trackingRef ? { trackingRef: target.trackingRef } : {}),
             ...(target.pushedTrackingRef ? { pushedTrackingRef: target.pushedTrackingRef } : {}),
             tags,
-            serverOid,
+            serverOid: target.trackingOid,
             ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
         });
     try {
         await runWithNotificationProgress(vscode.l10n.t("Pushing {branch}...", { branch }), () =>
-            push(state.oid, target.trackingOid),
+            push(state.oid),
         );
         showTimedInformationMessage(vscode.l10n.t("Pushed {branch}", { branch }));
         return { kind: "pushed" };
@@ -775,7 +788,7 @@ async function runDialogPush(
             isRebaseablePushRejection(error) &&
             (await pullRebaseIntegratesTarget(gitOps, state, target))
         ) {
-            const outcome = await offerRebaseAndPush(gitOps, error, state, target, push, inTurn);
+            const outcome = await offerRebaseAndPush(gitOps, state, target, inTurn);
             if (outcome) return outcome;
         }
         const message = vscode.l10n.t("Push failed: {message}", {
@@ -787,62 +800,49 @@ async function runDialogPush(
 }
 
 /**
- * Offers Rebase and Push after a rejected push of the checked-out branch to its upstream. Undefined
- * when the user declined it, so the rejection is reported as usual; the helper reports a failed
- * rebase or retry itself.
+ * Offers Rebase and Push after a rejected push of the checked-out branch to its upstream. A rebase
+ * that succeeds pushes nothing: the dialog lists the rebased commits, and only the next Push sends
+ * them. Undefined when the user declined, so the rejection is reported as usual; a failed rebase
+ * is reported here.
  */
 async function offerRebaseAndPush(
     gitOps: GitOps,
-    rejection: unknown,
     state: PushBranchState,
     target: PushTargetState,
-    push: (expectedOid: string, serverOid: string | undefined) => Promise<string>,
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome | undefined> {
     const { branch } = state;
-    let failure: unknown;
-    let rebasedTip: string | undefined;
-    const recorded = async (work: () => Promise<void>): Promise<void> => {
-        try {
-            await work();
-        } catch (error) {
-            failure = error;
-            throw error;
-        }
-    };
-    const rebased = await promptRebaseAfterPushRejection(
-        rejection,
-        gitOps,
-        // The tip the rebase made, never one a later commit moved the branch to.
-        () =>
-            recorded(async () => {
-                if (!rebasedTip) throw new PushBranchMovedError(branch);
-                // The rebase fetched and built on the server branch's new tip, so the push is
-                // checked against that one.
-                const fetched = await gitOps.readPushTarget(state.mapping, target);
-                await push(rebasedTip, fetched.trackingOid);
-            }),
-        {
-            ...(inTurn ? { inTurn } : {}),
-            // The question may have stood open while another branch was checked out; the check
-            // and the rebase share one lock turn (#548).
-            rebase: () =>
-                recorded(async () => {
-                    rebasedTip = await gitOps.pullRebaseCheckedOut(branch, target, state.oid);
-                    if (!rebasedTip) throw new PushBranchMovedError(branch);
-                }),
-        },
+    const targetName = `${target.remote}/${target.remoteBranch}`;
+    const label = vscode.l10n.t("Rebase and Push");
+    const choice = await vscode.window.showWarningMessage(
+        vscode.l10n.t(
+            "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.",
+            { target: targetName, branch },
+        ),
+        { modal: true },
+        label,
     );
-    if (rebased) return { kind: "pushed" };
-    // A moved or rebased branch reloads the review; another failure was shown already.
-    if (failure instanceof PushBranchMovedError || rebasedTip) return { kind: "moved" };
-    if (failure === undefined) return undefined;
-    return {
-        kind: "failed",
-        message: vscode.l10n.t("Rebase and push failed: {message}", {
-            message: getErrorMessage(failure),
-        }),
-    };
+    if (choice !== label) return undefined;
+    let rebasedTip: string | undefined;
+    try {
+        // The question may have stood open while another branch was checked out; the check and
+        // the rebase share one lock turn (#548).
+        await (inTurn ?? ((run) => run()))(() =>
+            runWithNotificationProgress(
+                vscode.l10n.t("Rebasing {branch}...", { branch }),
+                async () => {
+                    rebasedTip = await gitOps.pullRebaseCheckedOut(branch, target, state.oid);
+                },
+            ),
+        );
+    } catch (error) {
+        const message = vscode.l10n.t("Rebase failed: {message}", {
+            message: getErrorMessage(error),
+        });
+        detach(vscode.window.showErrorMessage(message));
+        return { kind: "failed", message };
+    }
+    return rebasedTip ? { kind: "rebased" } : { kind: "moved" };
 }
 
 /** Rebase and Push pulls the checked-out branch's upstream, so it only fits a push to that. */

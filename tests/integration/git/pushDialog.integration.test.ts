@@ -1724,24 +1724,24 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "other"), "the checkout's branch must not be rebased").toBe(
             otherTip,
         );
-        expect(onServer("refs/heads/main"), "the rebase must run before the checkout").toBe(
-            git(mine, "rev-parse", "main"),
+        expect(git(mine, "rev-parse", "main^"), "the rebase must run before the checkout").toBe(
+            onServer("refs/heads/main"),
         );
         expect(git(mine, "branch", "--show-current"), "then the checkout runs").toBe("other");
     });
 
-    it("leaves no rejection unhandled when its refusal toast fails", async () => {
+    it("leaves no rejection unhandled when a failed rebase's toast fails", async () => {
         divergeFromServer();
         const { panel, state } = await open();
         ui.answer = "Rebase and Push";
-        // Another branch is checked out while the question stands open, so the rebase refuses.
-        ui.onQuestion = () => git(mine, "checkout", "-q", "-b", "elsewhere");
+        // The server cannot be read while the question stands open, so the rebase's pull fails.
+        ui.onQuestion = () => git(mine, "config", "remote.origin.uploadpack", "false");
         ui.failErrors = true;
         const unhandled = await unhandledRejectionsDuring(() =>
             panel.receive(pushMain(state.revision)),
         );
-        expect(ui.errors, "control: the refusal was reported").toEqual([
-            expect.stringContaining("Rebase and push failed"),
+        expect(ui.errors, "control: the failure was reported").toEqual([
+            expect.stringContaining("Rebase failed"),
         ]);
         expect(unhandled, "no rejection may be left unhandled").toEqual([]);
     });

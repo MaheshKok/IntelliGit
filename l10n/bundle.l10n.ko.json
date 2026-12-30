@@ -1123,5 +1123,8 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃하고 {onto}로 리베이스했습니다. {branch}는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
     "Total removed: {count}": "제거되는 총 개수: {count}",
     "This clone is shallow, so the removed commits listed may be incomplete.": "이 복제본은 얕은 복제본이므로 제거되는 커밋 목록이 불완전할 수 있습니다.",
-    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "커밋 목록을 만든 후 서버의 {target}이(가) 변경되었습니다. 페치한 다음 커밋을 검토하고 다시 푸시하세요."
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "커밋 목록을 만든 후 서버의 {target}이(가) 변경되었습니다. 페치한 다음 커밋을 검토하고 다시 푸시하세요.",
+    "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "{target}에 {branch}에 없는 커밋이 있어 푸시가 거부되었습니다. {branch}을(를) 그 위로 리베이스할까요? 대화 상자에 리베이스된 커밋이 표시되며, Push를 다시 클릭할 때까지 아무것도 푸시되지 않습니다.",
+    "Rebasing {branch}...": "{branch} 리베이스 중...",
+    "Rebased {branch} onto {target}. Review the commits and push again.": "{branch}을(를) {target}(으)로 리베이스했습니다. 커밋을 검토하고 다시 푸시하세요."
 }

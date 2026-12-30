@@ -1123,5 +1123,8 @@
     "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.",
     "Select a local folder to show Git history.": "Select a local folder to show Git history.",
     "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository.",
-    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again."
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.",
+    "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.",
+    "Rebasing {branch}...": "Rebasing {branch}...",
+    "Rebased {branch} onto {target}. Review the commits and push again.": "Rebased {branch} onto {target}. Review the commits and push again."
 }

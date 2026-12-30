@@ -1123,5 +1123,8 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。",
     "Total removed: {count}": "共移除：{count}",
     "This clone is shallow, so the removed commits listed may be incomplete.": "这是浅克隆，因此列出的移除提交可能不完整。",
-    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "自列出提交以来，服务器上的 {target} 已更改。请先获取，然后检查提交并重新推送。"
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "自列出提交以来，服务器上的 {target} 已更改。请先获取，然后检查提交并重新推送。",
+    "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "推送被拒绝，因为 {target} 包含 {branch} 中没有的提交。要将 {branch} 变基到其上吗？随后对话框会列出变基后的提交，在您再次单击 Push 之前不会推送任何内容。",
+    "Rebasing {branch}...": "正在变基 {branch}...",
+    "Rebased {branch} onto {target}. Review the commits and push again.": "已将 {branch} 变基到 {target}。请检查提交并重新推送。"
 }

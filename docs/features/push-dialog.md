@@ -84,7 +84,10 @@ push; a rejected fast-forward of the checked-out branch to its upstream offers
 **Rebase and Push**, which rebases onto the dialog's server branch only while
 that branch is still checked out at the tip the dialog listed, checked under the
 same lock (a commit made meanwhile reloads the dialog instead), and from the
-branch menu waits for its turn behind earlier branch clicks.
+branch menu waits for its turn behind earlier branch clicks. A rebase that
+succeeds pushes nothing: the dialog lists the rebased commits, and only the next
+click on Push sends them, after the usual server check. A rebase that fails,
+stops on conflicts or is declined pushes nothing either.
 
 Without a remote, Push hands over to **Publish Branch**.
 
