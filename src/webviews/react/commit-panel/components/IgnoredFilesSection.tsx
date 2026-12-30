@@ -168,17 +168,20 @@ function IgnoredFilesGroup({
     const fileWiring = useCallback(
         (file: WorkingFile) => {
             const directory = directories.has(file.path);
+            const open = () => {
+                if (directory) return;
+                getVsCodeApi<IgnoredFilesOutbound>().postMessage({
+                    type: "openIgnoredFile",
+                    path: file.path,
+                    ...(repositoryRoot ? { repositoryRoot } : {}),
+                });
+            };
             return {
                 isSelected: false,
                 onSelect: () => undefined,
-                onSelectWithEvent: () => {
-                    if (directory) return;
-                    getVsCodeApi<IgnoredFilesOutbound>().postMessage({
-                        type: "openIgnoredFile",
-                        path: file.path,
-                        ...(repositoryRoot ? { repositoryRoot } : {}),
-                    });
-                },
+                onSelectWithEvent: open,
+                // Enter on a focused row, as a click.
+                onActivate: open,
                 vscodeContext: rowContext(file.path, directory),
                 dataAttributes: { "ignored-path": file.path },
                 checkboxVisibility: "hidden" as const,
@@ -218,6 +221,8 @@ function IgnoredFilesGroup({
                         <StatusRow role="status">{t("commitPanel.ignoredFiles.empty")}</StatusRow>
                     ) : (
                         <VirtualFileTreeRows
+                            // The windowed rows carry the tree's Tab stop, arrow keys and Enter.
+                            virtualize
                             entries={entries}
                             depth={0}
                             folderIcon={folderIcon}

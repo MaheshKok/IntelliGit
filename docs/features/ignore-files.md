@@ -42,8 +42,9 @@ tracked files) and adds it only after **Add Anyway**. It never runs
 
 ## Ignored Files
 
-Turn on **View Options → Ignored Files** in the Changes toolbar (off by default,
-saved per repository) to show an **Ignored Files** group under the changes. The
+Turn on **View Options → Ignored Files** in the Changes toolbar (off by default;
+the Commit panel remembers it per repository, the undocked window once for all
+its repositories) to show an **Ignored Files** group under the changes. The
 group starts collapsed. Its rows only open a file (click, or **Open File**) or
 reveal a file or folder in the Explorer view (**Reveal in Explorer View**); they
 cannot be checked, committed, rolled back or shelved.

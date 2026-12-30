@@ -156,6 +156,44 @@ describe("Ignored Files group", () => {
         ]);
     });
 
+    it("reaches ignored rows from the keyboard and opens a file on Enter", async () => {
+        mounted = mount(section());
+        act(() => header().click());
+        reply({
+            files: [
+                { path: "build", directory: true },
+                { path: "logs/app.log", directory: false },
+            ],
+        });
+        const rows = Array.from(
+            mounted.container.querySelectorAll<HTMLElement>("[data-virtual-row-index]"),
+        );
+        // One Tab stop for the group, on its first row.
+        expect(rows.map((row) => row.tabIndex)).toEqual([0, -1]);
+
+        act(() => rows[0]!.focus());
+        act(() => {
+            rows[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        // A folder row only reveals, as a click does.
+        expect(posted("openIgnoredFile")).toEqual([]);
+
+        act(() => {
+            rows[0]!.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+            );
+        });
+        await vi.waitFor(() => expect(document.activeElement).toBe(rows[1]));
+        act(() => {
+            document.activeElement!.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+            );
+        });
+        expect(posted("openIgnoredFile")).toEqual([
+            { type: "openIgnoredFile", path: "logs/app.log", repositoryRoot: root },
+        ]);
+    });
+
     it("draws a folder glyph for an ignored folder when the theme has no folder icon", () => {
         mounted = mount(section({ folderIcon: undefined }));
         act(() => header().click());
