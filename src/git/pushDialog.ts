@@ -125,6 +125,14 @@ export class PushBranchMovedError extends Error {
     }
 }
 
+/**
+ * Git's output without its line end. `trim` would also drop a no-break space, which a branch name
+ * may end in, and so name another branch.
+ */
+function withoutLineEnd(output: string): string {
+    return output.replace(/\r?\n$/, "");
+}
+
 /** The checked-out local branch, or `undefined` for a detached HEAD. */
 export async function readCheckedOutBranch(
     executor: Pick<GitExecutor, "runBinary">,
@@ -132,7 +140,7 @@ export async function readCheckedOutBranch(
     const result = await executor.runBinary(["symbolic-ref", "--quiet", "HEAD"], {
         expectedExitCodes: [0, 1],
     });
-    const ref = result.stdout.toString("utf8").trim();
+    const ref = withoutLineEnd(result.stdout.toString("utf8"));
     if (result.exitCode !== 0 || !ref.startsWith(HEADS)) return undefined;
     return ref.slice(HEADS.length);
 }
@@ -153,7 +161,7 @@ export async function pullRebaseCheckedOut(
     assertValidBranchName(target.remoteBranch, "remote branch name");
     assertFullObjectId(reviewedOid);
     return executor.runWithinMutationGate(async (run) => {
-        if ((await run(["branch", "--show-current"])).trim() !== branch) return undefined;
+        if (withoutLineEnd(await run(["branch", "--show-current"])) !== branch) return undefined;
         // A commit made while Rebase and Push was asked about was never reviewed.
         if ((await readExactRefCommit(run, `${HEADS}${branch}`)) !== reviewedOid) return undefined;
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
@@ -218,12 +226,13 @@ export async function readPushBranchState(
         .map((name) => name.trim())
         .filter(Boolean);
     const remotes = configured.filter(isValidRemoteName);
-    assertNamedPushRemotes(branch, remotes, [
+    assertNamedPushRemotes(
+        branch,
+        remotes,
         // The raw setting: Git reports no upstream for a path or a missing remote, yet pushes there.
-        mapping.remotes.get(branch),
-        upstreamRemote,
+        [mapping.remotes.get(branch), upstreamRemote],
         branchPushRemote.at(-1) ?? pushDefault.at(-1),
-    ]);
+    );
     const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
     const fallbackRemote = remotes.includes("origin") ? "origin" : remotes[0];
@@ -234,7 +243,9 @@ export async function readPushBranchState(
     let defaultTarget: PushServerBranch | undefined;
     if (targetRemote && pushRefspecs.length > 0) {
         // `git push` follows the remote's push refspecs; the dialog points where they send it.
-        defaultTarget = toServerBranch(targetRemote, pushRef, remotes);
+        // Git reports a destination a negative refspec excludes, then pushes nothing there.
+        const excludes = pushRefspecs.some((refspec) => refspec.startsWith("^"));
+        defaultTarget = excludes ? undefined : toServerBranch(targetRemote, pushRef, remotes);
         if (!defaultTarget) {
             throw new Error(
                 `The push refspecs of ${targetRemote} send ${branch} to ${pushRef || "no branch"}, which the Push dialog cannot show.`,
@@ -263,15 +274,17 @@ export async function readPushBranchState(
 /**
  * Refuses a destination the branch is set to push to but the dialog cannot name, such as a remote
  * name IntelliGit refuses, a repository path or a deleted remote: the dialog would otherwise point
- * at another remote without a word. `.`, the repository itself, is a local upstream.
+ * at another remote without a word. `.`, the repository itself, is allowed as a local upstream
+ * only: as a push remote, `git push` stays in the repository.
  */
 function assertNamedPushRemotes(
     branch: string,
     remotes: readonly string[],
-    configured: readonly (string | undefined)[],
+    tracking: readonly (string | undefined)[],
+    push: string | undefined,
 ): void {
-    for (const remote of configured) {
-        if (remote && remote !== "." && !remotes.includes(remote)) {
+    for (const remote of [...tracking.filter((name) => name !== "."), push]) {
+        if (remote && !remotes.includes(remote)) {
             throw new Error(
                 `IntelliGit cannot push to '${remote}', where ${branch} is set to push.`,
             );
@@ -632,7 +645,9 @@ export async function pushToTarget(
     assertFullObjectId(request.expectedOid);
     if (request.forceWithLease) assertFullObjectId(request.forceWithLease.expectedOid);
     for (const ref of [request.trackingRef, request.pushedTrackingRef]) {
-        if (ref !== undefined && !/^refs\/[^\s\0]+$/.test(ref)) {
+        // Git refuses control characters and ASCII spaces in a ref; `\s` would also refuse a
+        // no-break space, which a branch name may hold.
+        if (ref !== undefined && !/^refs\/[^\0-\x20\x7f]+$/.test(ref)) {
             throw new Error("Invalid remote-tracking ref for a push.");
         }
     }
@@ -694,7 +709,7 @@ export async function pushToTarget(
                 // branch name, where Git refuses a submodule not on the same-named branch, and
                 // the branch for a plain push to the same name.
                 const named = request.forceWithLease || request.remoteBranch !== request.branch;
-                const source = named && head.trim() === branchRef ? "HEAD" : branchRef;
+                const source = named && withoutLineEnd(head) === branchRef ? "HEAD" : branchRef;
                 output = await run(buildSubmodulePushArguments(request, source));
             }
             // Under `only`, a plain `git push` leaves the superproject alone too. After the

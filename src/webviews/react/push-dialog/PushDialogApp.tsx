@@ -596,7 +596,8 @@ export function PushDialogApp(): React.ReactElement {
     const revision = state?.revision;
 
     const draftRemote = view.draftRemote;
-    const draftBranch = view.draftBranch.trim();
+    // ASCII spaces only: a branch name may end in a no-break space, which `trim` drops.
+    const draftBranch = view.draftBranch.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
     const draftValid = isValidBranchName(draftBranch);
     const draftChanged =
         !!state &&
@@ -631,10 +632,15 @@ export function PushDialogApp(): React.ReactElement {
     const cancel = useCallback(() => api.postMessage({ type: "cancel" }), [api]);
 
     const { force, tagMode, tagsEnabled } = view;
-    // With nothing to send there is nothing to push, unless it overwrites the target, creates it
-    // or sends tags, which --follow-tags does for an unchanged tip too.
+    // With nothing to send there is nothing to push, unless it overwrites the target, creates it,
+    // sets the branch's upstream or sends tags, which --follow-tags does for an unchanged tip too.
     const nothingToPush =
-        !!state && state.commits.length === 0 && !state.target.isNew && !force && !tagsEnabled;
+        !!state &&
+        state.commits.length === 0 &&
+        !state.target.isNew &&
+        !state.setUpstream &&
+        !force &&
+        !tagsEnabled;
     const canPush =
         !!state &&
         view.reviewed &&

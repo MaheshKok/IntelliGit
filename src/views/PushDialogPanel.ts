@@ -276,6 +276,8 @@ class PushDialogPanel {
         existing.session = session;
         existing.selected = session.target;
         existing.sessionId += 1;
+        // A target typed in the replaced session must not land in this one.
+        existing.targetRequests += 1;
         if (existing.ready) void existing.run(() => existing.load());
     }
 

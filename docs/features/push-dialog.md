@@ -46,12 +46,14 @@ The dialog shows:
   confirmation names the first ten and how many there are in all, and in a
   shallow clone warns that the list may be incomplete.
 - **Push** is off while there is nothing to send: no outgoing commits to a
-  branch the remote has, without Force push or Push tags.
+  branch the remote has, without Force push or Push tags, unless the push also
+  sets the branch's upstream.
 
 The dialog points where `git push` would: a remote's configured push refspecs
 win, and a push destination the dialog cannot show (a refspec to a ref that is
 not a branch, a repository path, or a remote that is not configured) makes it
-refuse to open, naming that destination, rather than choose another remote.
+refuse to open, naming that destination, rather than choose another remote. A
+push remote of `.` and push refspecs with a negative refspec are refused too.
 
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing. The
