@@ -381,6 +381,18 @@ describe("Add to .gitignore", () => {
     it.runIf(process.platform === "darwin").each([
         { name: "final sigma", tracked: "Σ.md", renamed: "ς.md", config: [] },
         {
+            name: "a plain-letter spelling",
+            tracked: "Straße.txt",
+            renamed: "Strasse.txt",
+            config: [],
+        },
+        {
+            name: "an ASCII case change with core.ignoreCase off",
+            tracked: "Kept.LOG",
+            renamed: "kept.log",
+            config: [["core.ignoreCase", "false"]],
+        },
+        {
             name: "core.ignoreCase off",
             tracked: "É.LOG",
             renamed: "é.log",

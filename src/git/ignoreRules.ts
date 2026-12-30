@@ -253,11 +253,12 @@ export async function findTrackedPaths(
 }
 
 /**
- * Maps each selected path with a non-ASCII letter to the index spelling of the same file or folder
- * on disk, such as a tracked `É.LOG` renamed to `é.log` on a case-insensitive volume. Git compares
- * such names byte for byte (its case folding covers ASCII only), so it lists `é.log` as untracked
- * while edits to it still show up as changes to `É.LOG`. The tracked names in the selection's
- * folder are compared by device and inode, so no case or Unicode rule of the volume is guessed.
+ * Maps each selected path that Git does not track under its own spelling to the index spelling of
+ * the same file or folder on disk, such as a tracked `É.LOG` renamed to `é.log`, or `Straße.txt`
+ * to `Strasse.txt`, on a volume that folds names. Git compares such names byte for byte (its case
+ * folding covers ASCII only), so it lists the new name as untracked while edits still show up as
+ * changes to the old one. Tracked names are compared by device and inode, so no case or Unicode
+ * rule of the volume is guessed.
  */
 export async function findTrackedAliases(
     executor: GitExecutor,
@@ -293,20 +294,38 @@ export async function findTrackedAliases(
         }
         return names;
     };
+    // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
+    const fileId = async (relative: string) => {
+        const entry = await lstat(path.join(root, relative), { bigint: true }).catch(
+            () => undefined,
+        );
+        return entry && `${entry.dev}:${entry.ino}`;
+    };
+    const byFileId = new Map<string, Promise<Map<string, string[]>>>();
+    /** The tracked names in `folder`, grouped by the file id each one reaches on disk. */
+    const trackedByFileId = (folder: string) => {
+        let names = byFileId.get(folder);
+        if (!names) {
+            names = trackedNamesIn(folder).then(async (tracked) => {
+                const grouped = new Map<string, string[]>();
+                for (const name of tracked) {
+                    // A tracked file deleted from disk has no id.
+                    const id = await fileId(name);
+                    if (id) grouped.set(id, [...(grouped.get(id) ?? []), name]);
+                }
+                return grouped;
+            });
+            byFileId.set(folder, names);
+        }
+        return names;
+    };
     /** The tracked names in `folder` that are the same entry on disk as `onDisk`. */
     const sameEntriesIn = async (folder: string, onDisk: string) => {
-        // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
-        const entry = await lstat(path.join(root, onDisk), { bigint: true });
-        const same: string[] = [];
-        for (const name of await trackedNamesIn(folder)) {
-            const other = await lstat(path.join(root, name), { bigint: true }).catch(
-                () => undefined,
-            );
-            if (other?.ino === entry.ino && other.dev === entry.dev) same.push(name);
-        }
-        return same;
+        const id = await fileId(onDisk);
+        return (id && (await trackedByFileId(folder)).get(id)) || [];
     };
-    for (const selected of paths.filter((candidate) => /[^\x00-\x7f]/.test(candidate))) {
+    const trackedAsIs = new Set(await findTrackedPaths(executor, paths));
+    for (const selected of paths.filter((candidate) => !trackedAsIs.has(candidate))) {
         // One part at a time, following every tracked spelling of each folder on the way: a folder
         // renamed in letter case can hold files under its old and its new name at once.
         const parts = selected.split("/");
