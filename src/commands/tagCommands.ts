@@ -255,16 +255,36 @@ async function pushTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     try {
         await runWithNotificationProgress(
             vscode.l10n.t("Pushing tag {tag} to {remote}...", { tag: tag.name, remote }),
-            // The object the tag held when it was chosen, under the tag's name, even if the tag moved;
-            // ^{object} keeps a ref named like that id from being pushed instead.
-            // Only this tag: push.followTags would also send other annotated tags.
-            () =>
-                deps.executor.run([
-                    "push",
-                    "--no-follow-tags",
-                    remote,
-                    `${tag.objectHash}^{object}:${tagRef(tag.name)}`,
-                ]),
+            async () => {
+                const read: GitRead = async (args, options) =>
+                    (await deps.executor.runBinary(args, options)).stdout.toString("utf8");
+                // The remote's addresses and transport settings without its fetch rules, which
+                // Git would otherwise follow after the push to update local refs.
+                const settings = await remoteSettings(read, remote);
+                const names = await deps.gitOps.getRemoteNames();
+                let temporary: string;
+                do temporary = `intelligit-push-${randomBytes(8).toString("hex")}`;
+                while (names.includes(temporary));
+                // The object the tag held when it was chosen, under the tag's name, even if the tag
+                // moved; ^{object} keeps a ref named like that id from being pushed instead.
+                // Only this tag: push.followTags would also send other annotated tags.
+                await deps.executor.run(
+                    [
+                        "push",
+                        "--no-follow-tags",
+                        temporary,
+                        `${tag.objectHash}^{object}:${tagRef(tag.name)}`,
+                    ],
+                    {
+                        env: configEnv(
+                            settings.map(([key, value]): [string, string] => [
+                                `remote.${temporary}.${key}`,
+                                value,
+                            ]),
+                        ),
+                    },
+                );
+            },
         );
         showTimedInformationMessage(
             vscode.l10n.t("Pushed tag {tag} to {remote}.", { tag: tag.name, remote }),

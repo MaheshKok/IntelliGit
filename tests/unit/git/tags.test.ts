@@ -124,6 +124,80 @@ describe("readTagRefs", () => {
     });
 });
 
+describe("tags of tags", () => {
+    const OUTER = "4".repeat(40);
+    const TREE = "3".repeat(40);
+
+    /** An executor whose for-each-ref peels a tag of a tag once, as Git before 2.44 does. */
+    function peelingOnce(rows: string[], peeled: string) {
+        return {
+            runBinary: vi.fn(async (args: string[]) => ({
+                stdout: Buffer.from(args[0] === "cat-file" ? peeled : rows.join("\n")),
+                stderr: Buffer.alloc(0),
+                truncated: false,
+            })),
+        };
+    }
+
+    it("peels an annotated tag of an annotated tag to the commit at its end", async () => {
+        const executor = peelingOnce(
+            [row("refs/tags/outer", OUTER, "tag", TAG_OBJECT, "tag")],
+            `${COMMIT} commit\n`,
+        );
+        await expect(readTagRefs(executor)).resolves.toEqual({
+            tags: [{ name: "outer", objectHash: OUTER, hash: COMMIT, annotated: true }],
+            truncated: false,
+        });
+        expect(executor.runBinary).toHaveBeenLastCalledWith(
+            ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+            { input: Buffer.from(`${OUTER}^{}\n`), signal: undefined },
+        );
+        await expect(readTagRef(executor, "outer")).resolves.toEqual({
+            name: "outer",
+            objectHash: OUTER,
+            hash: COMMIT,
+            annotated: true,
+        });
+    });
+
+    it("keeps what a tag of a tag ends at when it is no commit", async () => {
+        const executor = peelingOnce(
+            [row("refs/tags/outer", OUTER, "tag", TAG_OBJECT, "tag")],
+            `${TREE} tree\n`,
+        );
+        await expect(readTagRef(executor, "outer")).resolves.toEqual({
+            name: "outer",
+            objectHash: OUTER,
+            hash: TREE,
+            annotated: true,
+            targetType: "tree",
+        });
+    });
+
+    it("keeps a tag of a tag whose end Git cannot name as a tag, which no commit action takes", async () => {
+        const executor = peelingOnce(
+            [row("refs/tags/outer", OUTER, "tag", TAG_OBJECT, "tag")],
+            `${OUTER}^{} missing\n`,
+        );
+        await expect(readTagRef(executor, "outer")).resolves.toEqual({
+            name: "outer",
+            objectHash: OUTER,
+            hash: TAG_OBJECT,
+            annotated: true,
+            targetType: "tag",
+        });
+    });
+
+    it("asks Git nothing more when every tag is peeled", async () => {
+        const executor = peelingOnce(
+            [row("refs/tags/v2", TAG_OBJECT, "tag", COMMIT, "commit")],
+            "",
+        );
+        await readTagRefs(executor);
+        expect(executor.runBinary).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("readTagRef", () => {
     it("takes only the exact tag, not the refs a pattern also matches below it", async () => {
         const executor = executorAnswering(

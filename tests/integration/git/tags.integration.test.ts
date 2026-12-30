@@ -14,6 +14,10 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS,
+    supportsUnreadableDirectories,
+} from "../../helpers/platformCapabilities";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
 // The Tags section against real Git and a bare origin: what the list reads, the history filter
@@ -365,6 +369,24 @@ describe("tag actions, with real Git and a bare origin", () => {
 
         await run("pushTag", "v1.0");
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+    });
+
+    it("moves no local ref, even where the remote's fetch rule maps tags onto branches", async () => {
+        git(mine, "branch", "v1.0", second);
+        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/heads/*");
+        await run("pushTag", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+        expect(refIn(mine, "refs/heads/v1.0"), "the local branch stays").toBe(second);
+        expect(ui.infos).toEqual(["Pushed tag v1.0 to origin."]);
+    });
+
+    it("pushes to every push address of the remote, as a push to the remote does", async () => {
+        git(base, "init", "-q", "--bare", "-b", "main", "mirror.git");
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        git(mine, "config", "--add", "remote.origin.pushurl", path.join(base, "mirror.git"));
+        await run("pushTag", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+        expect(refIn(path.join(base, "mirror.git"), "refs/tags/v1.0")).toBe(first);
     });
 
     it("pushes only the chosen tag, even where push.followTags is set", async () => {
@@ -876,39 +898,49 @@ describe("tag actions, with real Git and a bare origin", () => {
         },
     );
 
-    it("never deletes at a local server this repository borrows from, when Git prints its path in quotes", async () => {
-        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
-        const server = path.join(base, "tab\there.git");
-        git(base, "clone", "-q", "--bare", origin, server);
-        const borrower = path.join(base, "borrower");
-        git(base, "clone", "-q", "--shared", server, borrower);
-        mine = borrower;
-        const tagObject = refIn(server, "refs/tags/v2.0");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v2.0");
-        git(server, "gc", "-q", "--prune=now");
-        expect(
-            spawnSync("git", ["-C", borrower, "cat-file", "-e", tagObject]).status,
-            "the local tag's object is still there",
-        ).toBe(0);
-        expect(ui.errors).toHaveLength(1);
-        expect(ui.errors[0]).toContain("this repository borrows objects from the repository there");
-    });
+    // A tab in a folder name, which Windows does not allow.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "never deletes at a local server this repository borrows from, when Git prints its path in quotes",
+        async () => {
+            git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+            const server = path.join(base, "tab\there.git");
+            git(base, "clone", "-q", "--bare", origin, server);
+            const borrower = path.join(base, "borrower");
+            git(base, "clone", "-q", "--shared", server, borrower);
+            mine = borrower;
+            const tagObject = refIn(server, "refs/tags/v2.0");
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v2.0");
+            git(server, "gc", "-q", "--prune=now");
+            expect(
+                spawnSync("git", ["-C", borrower, "cat-file", "-e", tagObject]).status,
+                "the local tag's object is still there",
+            ).toBe(0);
+            expect(ui.errors).toHaveLength(1);
+            expect(ui.errors[0]).toContain(
+                "this repository borrows objects from the repository there",
+            );
+        },
+    );
 
-    it("refuses a file URL with brackets before its path, where Git may open this repository", async () => {
-        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        const decoy = `${base}/d]${mine}`;
-        git(base, "clone", "-q", "--bare", origin, decoy);
-        const address = `file://[${base}/d]${mine}`;
-        git(mine, "config", "remote.origin.pushurl", address);
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
-        expect(refIn(decoy, "refs/tags/v1.0"), "the decoy keeps the tag").toBe(first);
-        expect(ui.errors).toEqual([
-            `Delete failed: ${address}: it is this repository, or Git found no other repository there, so nothing was pushed there.`,
-        ]);
-    });
+    // The decoy's folder name holds this repository's whole path, a drive's colon too on Windows.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "refuses a file URL with brackets before its path, where Git may open this repository",
+        async () => {
+            git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+            const decoy = `${base}/d]${mine}`;
+            git(base, "clone", "-q", "--bare", origin, decoy);
+            const address = `file://[${base}/d]${mine}`;
+            git(mine, "config", "remote.origin.pushurl", address);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
+            expect(refIn(decoy, "refs/tags/v1.0"), "the decoy keeps the tag").toBe(first);
+            expect(ui.errors).toEqual([
+                `Delete failed: ${address}: it is this repository, or Git found no other repository there, so nothing was pushed there.`,
+            ]);
+        },
+    );
 
     it("never deletes at a local server whose packed-refs links to a missing file here", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
@@ -1209,22 +1241,39 @@ describe("tag actions, with real Git and a bare origin", () => {
         },
     );
 
-    it.each([
+    /** Runs Delete on Server after `setup`, and expects the local address refused as unclear. */
+    async function refusedAsUnclear(setup: () => () => void, tag = "v1.0"): Promise<void> {
+        git(mine, "push", "-q", "origin", `refs/tags/${tag}`);
+        const kept = refIn(origin, `refs/tags/${tag}`);
+        const restore = setup();
+        try {
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", tag);
+        } finally {
+            restore();
+        }
+        expect(refIn(origin, `refs/tags/${tag}`), "the server keeps the tag").toBe(kept);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${origin}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+        ]);
+    }
+
+    it("refuses a local address when it finds more folders of ours than it reads, as unclear", () =>
+        refusedAsUnclear(() => {
+            for (let index = 0; index <= 10_000; index++) {
+                mkdirSync(mineGit(`info/many/${index}`), { recursive: true });
+            }
+            return () => undefined;
+        }));
+
+    // chmod makes no folder unreadable on Windows, nor for root.
+    it.skipIf(!supportsUnreadableDirectories).each([
         {
             case: "a folder of ours it cannot read",
             setup: () => {
                 mkdirSync(mineGit("info/unread"), { recursive: true });
                 chmodSync(mineGit("info/unread"), 0o000);
                 return () => chmodSync(mineGit("info/unread"), 0o755);
-            },
-        },
-        {
-            case: "more folders of ours than it reads",
-            setup: () => {
-                for (let index = 0; index <= 10_000; index++) {
-                    mkdirSync(mineGit(`info/many/${index}`), { recursive: true });
-                }
-                return () => undefined;
             },
         },
         {
@@ -1244,41 +1293,31 @@ describe("tag actions, with real Git and a bare origin", () => {
             },
             tag: "release/side",
         },
-    ])(
-        "refuses a local address when it finds $case, as unclear",
-        async ({ setup, tag = "v1.0" }) => {
-            git(mine, "push", "-q", "origin", `refs/tags/${tag}`);
-            const kept = refIn(origin, `refs/tags/${tag}`);
-            const restore = setup();
-            try {
-                ui.answers = ["Delete on Server"];
-                await run("deleteTagOnServer", tag);
-            } finally {
-                restore();
-            }
-            expect(refIn(origin, `refs/tags/${tag}`), "the server keeps the tag").toBe(kept);
+    ])("refuses a local address when it finds $case, as unclear", ({ setup, tag }) =>
+        refusedAsUnclear(setup, tag),
+    );
+
+    // Windows drops a trailing space from a folder name.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "checks the server at the path Git gives, a trailing space and all",
+        async () => {
+            git(mine, "branch", "v1.0", first);
+            const spaced = path.join(base, "s.git ");
+            git(base, "clone", "-q", "--bare", mine, spaced);
+            git(base, "clone", "-q", "--bare", mine, path.join(base, "s.git"));
+            linkInto(spaced, "refs/tags", mineGit("refs/heads"));
+            git(mine, "config", "remote.origin.pushurl", spaced);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(refIn(mine, "refs/heads/v1.0"), "the local branch stays").toBe(first);
             expect(ui.errors).toEqual([
-                `Delete failed: ${origin}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+                `Delete failed: ${spaced}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
             ]);
         },
     );
 
-    it("checks the server at the path Git gives, a trailing space and all", async () => {
-        git(mine, "branch", "v1.0", first);
-        const spaced = path.join(base, "s.git ");
-        git(base, "clone", "-q", "--bare", mine, spaced);
-        git(base, "clone", "-q", "--bare", mine, path.join(base, "s.git"));
-        linkInto(spaced, "refs/tags", mineGit("refs/heads"));
-        git(mine, "config", "remote.origin.pushurl", spaced);
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(mine, "refs/heads/v1.0"), "the local branch stays").toBe(first);
-        expect(ui.errors).toEqual([
-            `Delete failed: ${spaced}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
-        ]);
-    });
-
-    it.each([
+    // Windows allows neither a trailing space nor a carriage return in a folder name.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS).each([
         { case: "a space", end: " " },
         { case: "a carriage return", end: "\r" },
     ])("pushes from a worktree whose path ends in $case, as Git does", async ({ end }) => {
@@ -1871,37 +1910,52 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ui.errors[0], "no query in the message").not.toMatch(/FAKE|words/);
     });
 
-    it("shows no query with a space in it where the tag was deleted, nor in a hook's output", async () => {
-        const queried = path.join(base, "q.git?scope=two words&token=FAKE");
-        git(base, "clone", "-q", "--bare", mine, queried);
-        git(mine, "config", "--add", "remote.origin.pushurl", `file://${queried}`);
-        git(mine, "config", "--add", "remote.origin.pushurl", origin);
-        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        // Git gives the hook the address; this one prints it and refuses the push to origin.
-        hook(
-            path.join(mine, ".git", "hooks", "pre-push"),
-            `case "$2" in *q.git*) exit 0;; esac\necho "fatal: '${queried}' and '$2'" >&2\nexit 1`,
-        );
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(queried, "refs/tags/v1.0"), "the address with a query loses the tag").toBe("");
-        expect(ui.errors).toHaveLength(1);
-        expect(ui.errors[0]).toContain(`Deleted tag v1.0 at file://${path.join(base, "q.git")}, `);
-        expect(ui.errors[0], "no query in the message").not.toMatch(/FAKE|words/);
-    });
+    // A `?` in a folder name, which Windows does not allow.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "shows no query with a space in it where the tag was deleted, nor in a hook's output",
+        async () => {
+            const queried = path.join(base, "q.git?scope=two words&token=FAKE");
+            git(base, "clone", "-q", "--bare", mine, queried);
+            git(mine, "config", "--add", "remote.origin.pushurl", `file://${queried}`);
+            git(mine, "config", "--add", "remote.origin.pushurl", origin);
+            git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+            // Git gives the hook the address; this one prints it and refuses the push to origin.
+            hook(
+                path.join(mine, ".git", "hooks", "pre-push"),
+                `case "$2" in *q.git*) exit 0;; esac\necho "fatal: '${queried}' and '$2'" >&2\nexit 1`,
+            );
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(refIn(queried, "refs/tags/v1.0"), "the address with a query loses the tag").toBe(
+                "",
+            );
+            expect(ui.errors).toHaveLength(1);
+            expect(ui.errors[0]).toContain(
+                `Deleted tag v1.0 at file://${path.join(base, "q.git")}, `,
+            );
+            expect(ui.errors[0], "no query in the message").not.toMatch(/FAKE|words/);
+        },
+    );
 
-    it("shows no query of an address where the tag was deleted", async () => {
-        const queried = path.join(base, "q.git?token=FAKE");
-        git(base, "clone", "-q", "--bare", mine, queried);
-        git(mine, "config", "--add", "remote.origin.pushurl", `file://${queried}`);
-        git(mine, "config", "--add", "remote.origin.pushurl", "https://127.0.0.1:1/repo.git");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(queried, "refs/tags/v1.0"), "the address with a query loses the tag").toBe("");
-        expect(ui.errors).toHaveLength(1);
-        expect(ui.errors[0]).toContain(`Deleted tag v1.0 at file://${path.join(base, "q.git")}, `);
-        expect(ui.errors[0], "no query in the message").not.toContain("FAKE");
-    });
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "shows no query of an address where the tag was deleted",
+        async () => {
+            const queried = path.join(base, "q.git?token=FAKE");
+            git(base, "clone", "-q", "--bare", mine, queried);
+            git(mine, "config", "--add", "remote.origin.pushurl", `file://${queried}`);
+            git(mine, "config", "--add", "remote.origin.pushurl", "https://127.0.0.1:1/repo.git");
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(refIn(queried, "refs/tags/v1.0"), "the address with a query loses the tag").toBe(
+                "",
+            );
+            expect(ui.errors).toHaveLength(1);
+            expect(ui.errors[0]).toContain(
+                `Deleted tag v1.0 at file://${path.join(base, "q.git")}, `,
+            );
+            expect(ui.errors[0], "no query in the message").not.toContain("FAKE");
+        },
+    );
 
     it("leaves a local tag deleted that another process removes during the push", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");

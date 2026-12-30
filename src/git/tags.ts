@@ -22,7 +22,7 @@ export interface GitTagRef {
     readonly name: string;
     /** What the ref holds: an annotated tag's own object, else the commit it names. */
     readonly objectHash: string;
-    /** The commit the tag points to: an annotated tag peeled once, else `objectHash`. */
+    /** The commit the tag points to: an annotated tag peeled to its end, else `objectHash`. */
     readonly hash: string;
     readonly annotated: boolean;
     /** What `hash` is when it is no commit, such as a tag of a tree; absent for a commit. */
@@ -101,7 +101,41 @@ export async function readTagRefs(
     const output = result.stdout.toString("utf8");
     // A stopped stream ends inside a row, which is dropped with whatever it cut.
     const complete = result.truncated ? output.slice(0, output.lastIndexOf("\n") + 1) : output;
-    return { tags: parseTagRefs(complete), truncated: result.truncated };
+    return {
+        tags: await peeledFully(executor, parseTagRefs(complete), signal),
+        truncated: result.truncated,
+    };
+}
+
+/**
+ * `tags` with each tag of a tag peeled to the object at its end. Git before 2.44 peels such a tag
+ * only once for `%(*objecttype)`, which leaves "tag" as its target. One `cat-file` reads them all;
+ * a tag whose end Git cannot name keeps "tag", so the commit actions still refuse it.
+ */
+async function peeledFully(
+    executor: Pick<GitExecutor, "runBinary">,
+    tags: GitTagRef[],
+    signal?: AbortSignal,
+): Promise<GitTagRef[]> {
+    const nested = tags.filter((tag) => tag.targetType === "tag");
+    if (nested.length === 0) return tags;
+    const result = await executor.runBinary(
+        ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        { input: Buffer.from(nested.map((tag) => `${tag.objectHash}^{}\n`).join("")), signal },
+    );
+    const lines = result.stdout.toString("utf8").split("\n");
+    const ends = new Map(nested.map((tag, index) => [tag, lines[index]?.split(" ") ?? []]));
+    return tags.map((tag) => {
+        const [hash, type] = ends.get(tag) ?? [];
+        if (!hash || !type || type === "missing") return tag;
+        return {
+            name: tag.name,
+            objectHash: tag.objectHash,
+            hash,
+            annotated: tag.annotated,
+            ...(type !== "commit" ? { targetType: type } : {}),
+        };
+    });
 }
 
 /** Reads one local tag by its exact name, or `undefined` when the repository has no such tag. */
@@ -116,5 +150,6 @@ export async function readTagRef(
         ["for-each-ref", `--format=${TAG_FORMAT}`, tagRef(name)],
         { signal },
     );
-    return parseTagRefs(result.stdout.toString("utf8")).find((tag) => tag.name === name);
+    const tag = parseTagRefs(result.stdout.toString("utf8")).find((found) => found.name === name);
+    return tag && (await peeledFully(executor, [tag], signal))[0];
 }

@@ -25,7 +25,9 @@ Right-clicking a tag opens its menu in JetBrains order:
 - **Push Tag** pushes `refs/tags/<name>` to the repository's remote, or to the
   one you pick when there are several (`origin` first), and only that tag, even
   with `push.followTags` set. Git refuses to replace a different tag of the same
-  name on the remote.
+  name on the remote. The push goes to the remote's addresses under a temporary
+  remote name without its fetch rules, so no local ref moves, even where a rule
+  such as `+refs/tags/*:refs/heads/*` maps tags onto branches.
 - **Delete** (Delete or ⌫ on a focused tag) deletes the local tag after a
   question that says a remote keeps its copy. Afterwards a note offers
   **Restore**, which brings back exactly the tag that was deleted (an annotated
