@@ -58,8 +58,10 @@ whose remote-tracking ref is symbolic, such as `origin/HEAD`, is refused when
 the dialog reads it and again right before the push, also when a negative fetch
 refspec excludes it, since the push updates it anyway. Under
 `push.recurseSubmodules=on-demand` (or `submodule.recurse=true`) the dialog
-first pushes the submodules with `--recurse-submodules=only`, naming the
-branch, then the reviewed commit with `--recurse-submodules=no`; under `only` it
+first pushes the submodules with `--recurse-submodules=only`, naming `HEAD`
+for the checked-out branch as `git push` does (a detached submodule is refused),
+then the reviewed commit with `--recurse-submodules=check`, which still refuses a
+pushed tag whose submodule commit the server lacks; under `only` it
 pushes the submodules alone, and under `check` Git's own check refuses, as for
 `git push`. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers

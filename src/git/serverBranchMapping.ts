@@ -35,15 +35,22 @@ export type TrackingMatch =
 const MAPPING_KEYS = String.raw`^(remote\..+\.fetch|branch\..+\.(remote|merge))$`;
 const HEADS = "refs/heads/";
 
+/** The Git call that reads the mapping settings; it exits with 1 when none of them exists. */
+export const BRANCH_MAPPING_CONFIG_ARGS: readonly string[] = [
+    "config",
+    "--null",
+    "--get-regexp",
+    "--",
+    MAPPING_KEYS,
+];
+
 /** Reads every fetch refspec and branch tracking setting with one Git call. */
 export async function readBranchMappingConfig(
     executor: Pick<GitExecutor, "runBinary">,
 ): Promise<BranchMappingConfig> {
-    // Git exits with 1 when none of the settings exists.
-    const { stdout } = await executor.runBinary(
-        ["config", "--null", "--get-regexp", "--", MAPPING_KEYS],
-        { expectedExitCodes: [0, 1] },
-    );
+    const { stdout } = await executor.runBinary([...BRANCH_MAPPING_CONFIG_ARGS], {
+        expectedExitCodes: [0, 1],
+    });
     return parseBranchMappingConfig(stdout.toString("utf8"));
 }
 

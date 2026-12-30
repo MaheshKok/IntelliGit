@@ -102,7 +102,12 @@ import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordina
 import { RepositoryLock } from "../../../src/git/repositoryLock";
 import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { GitOps } from "../../../src/git/operations";
-import { isStaleLeaseRejection, PushBranchMovedError } from "../../../src/git/pushDialog";
+import {
+    isStaleLeaseRejection,
+    PushBranchMovedError,
+    type PushToTargetRequest,
+} from "../../../src/git/pushDialog";
+import { readBranchMappingConfig } from "../../../src/git/serverBranchMapping";
 import { openPushDialog, setPushDialogExtensionUri } from "../../../src/views/PushDialogPanel";
 import type { PushDialogInbound, PushDialogState } from "../../../src/webviews/protocol/pushDialog";
 
@@ -151,6 +156,20 @@ function commitMany(repo: string, count: number): string {
     }).join("");
     execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, env: gitEnv, input: stream });
     return git(repo, "rev-parse", "HEAD");
+}
+
+/**
+ * Pushes `request` with the remote-tracking refs the dialog reads for its target, as the dialog's
+ * own requests carry them.
+ */
+async function pushAsReviewed(request: PushToTargetRequest): Promise<string> {
+    const mapping = await readBranchMappingConfig(new GitExecutor(mine, undefined, gitEnv));
+    const { trackingRef, pushedTrackingRef } = await gitOps.readPushTarget(mapping, request);
+    return gitOps.pushToTarget({
+        ...(trackingRef ? { trackingRef } : {}),
+        ...(pushedTrackingRef ? { pushedTrackingRef } : {}),
+        ...request,
+    });
 }
 
 /** The commit of a ref on the server, or "" when it has none. */
@@ -301,7 +320,7 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
     it("pushes a new branch's reviewed commit and then sets its upstream", async () => {
         git(mine, "checkout", "-q", "-b", "feature");
         const tip = commit(mine, "feature.txt", "feature work");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "feature",
             expectedOid: tip,
             remote: "origin",
@@ -321,7 +340,7 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         const state = await gitOps.readPushBranchState("feature");
         const target = await gitOps.readPushTarget(state!.mapping, state!.defaultTarget!);
         await expect(
-            gitOps.pushToTarget({
+            pushAsReviewed({
                 branch: "feature",
                 expectedOid: tip,
                 remote: "origin",
@@ -426,7 +445,7 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
 describe("Push dialog pushes, with real Git and a bare origin", () => {
     it("pushes the reviewed tip to the upstream", async () => {
         const tip = commit(mine, "a.txt", "local");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "main",
             expectedOid: tip,
             remote: "origin",
@@ -440,7 +459,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
     it("publishes a branch without upstream under another name and makes it the upstream", async () => {
         git(mine, "checkout", "-q", "-b", "feature");
         const tip = commit(mine, "feature.txt", "feature work");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "feature",
             expectedOid: tip,
             remote: "origin",
@@ -469,9 +488,9 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
             remoteBranch: "main",
             setUpstream: false,
         };
-        await gitOps.pushToTarget({ ...request, tags: "follow" });
+        await pushAsReviewed({ ...request, tags: "follow" });
         expect(git(origin, "tag", "--list")).toBe("v1");
-        await gitOps.pushToTarget({ ...request, tags: "all" });
+        await pushAsReviewed({ ...request, tags: "all" });
         expect(git(origin, "tag", "--list").split("\n")).toEqual(["light", "v-other", "v1"]);
     });
 
@@ -479,7 +498,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         const tip = commit(mine, "a.txt", "tagged");
         git(mine, "tag", "-a", "-m", "release", "v1", tip);
         git(mine, "config", "push.followTags", "true");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "main",
             expectedOid: tip,
             remote: "origin",
@@ -497,7 +516,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
         git(mine, "commit", "-q", "--amend", "-m", "rewritten");
         const rewritten = git(mine, "rev-parse", "HEAD");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "main",
             expectedOid: rewritten,
             remote: "origin",
@@ -517,17 +536,15 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         git(collaborator, "pull", "-q");
         const theirs = commit(collaborator, "theirs.txt", "collaborator work");
         git(collaborator, "push", "-q");
-        const error = await gitOps
-            .pushToTarget({
-                branch: "main",
-                expectedOid: git(mine, "rev-parse", "HEAD"),
-                remote: "origin",
-                remoteBranch: "main",
-                setUpstream: false,
-                tags: "none",
-                forceWithLease: { expectedOid: lease },
-            })
-            .catch((failure: unknown) => failure);
+        const error = await pushAsReviewed({
+            branch: "main",
+            expectedOid: git(mine, "rev-parse", "HEAD"),
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+            forceWithLease: { expectedOid: lease },
+        }).catch((failure: unknown) => failure);
         expect(isStaleLeaseRejection(error)).toBe(true);
         expect(onServer("refs/heads/main")).toBe(theirs);
     });
@@ -536,7 +553,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         git(mine, "branch", "parent");
         git(mine, "checkout", "-q", "--track", "-b", "feature", "parent");
         const tip = commit(mine, "feature.txt", "feature work");
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "feature",
             expectedOid: tip,
             remote: "origin",
@@ -558,7 +575,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         const tip = git(mine, "rev-parse", "HEAD");
         // Git matches a push source against ref names before object IDs.
         git(mine, "tag", tip, older);
-        await gitOps.pushToTarget({
+        await pushAsReviewed({
             branch: "main",
             expectedOid: tip,
             remote: "origin",
@@ -580,7 +597,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
             const reviewed = commit(mine, "a.txt", "reviewed");
             git(mine, "update-ref", impostor, reviewed);
             await expect(
-                gitOps.pushToTarget({
+                pushAsReviewed({
                     branch: "feature",
                     expectedOid: reviewed,
                     remote: "origin",
@@ -597,7 +614,7 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         const reviewed = commit(mine, "a.txt", "reviewed");
         commit(mine, "b.txt", "added after review");
         await expect(
-            gitOps.pushToTarget({
+            pushAsReviewed({
                 branch: "main",
                 expectedOid: reviewed,
                 remote: "origin",
@@ -866,14 +883,15 @@ describe("Push dialog host, with real Git and a bare origin", () => {
     it("refuses a target whose remote-tracking ref is symbolic, even as the default", async () => {
         commit(mine, "a.txt", "reviewed");
         git(mine, "remote", "set-head", "origin", "main");
-        // An upstream Git accepts, whose tracking ref is origin/HEAD, which points at origin/main.
-        git(mine, "config", "branch.main.merge", "refs/heads/HEAD");
+        // An upstream whose tracking ref is a symbolic alias of origin/main.
+        git(mine, "symbolic-ref", "refs/remotes/origin/alias", "refs/remotes/origin/main");
+        git(mine, "config", "branch.main.merge", "refs/heads/alias");
         await openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) });
         const panel = ui.panels.at(-1)!;
         await panel.receive({ type: "ready" });
         expect(panel.messages.at(-1)).toMatchObject({
             type: "error",
-            message: expect.stringContaining("origin/HEAD"),
+            message: expect.stringContaining("origin/alias"),
         });
     });
 

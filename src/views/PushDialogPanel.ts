@@ -340,6 +340,12 @@ class PushDialogPanel {
         await this.post({ type: "loading" });
         const { gitOps, state } = this.session;
         try {
+            // Refused as a default target too, as setTarget refuses it when typed.
+            if (this.selected.remoteBranch === "HEAD") {
+                throw new Error(
+                    vscode.l10n.t("Invalid branch name '{branch}'.", { branch: "HEAD" }),
+                );
+            }
             const target = await gitOps.readPushTarget(state.mapping, this.selected);
             const [page, removed] = await Promise.all([
                 gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {

@@ -22,6 +22,8 @@ import {
     findPushedTrackingRef,
     findServerBranchOfTrackingRef,
     findTrackingRefOfServerBranch,
+    BRANCH_MAPPING_CONFIG_ARGS,
+    parseBranchMappingConfig,
     readBranchMappingConfig,
     type BranchMappingConfig,
 } from "./serverBranchMapping";
@@ -201,11 +203,20 @@ export async function readPushBranchState(
         throw new Error("Unexpected git for-each-ref output for a push.");
     }
     const [, oid, upstreamRemote, upstreamRef, pushRemote, pushRef] = row;
-    const remotes = remoteList.stdout
+    const configured = remoteList.stdout
         .toString("utf8")
         .split(/\r?\n/)
         .map((name) => name.trim())
-        .filter(isValidRemoteName);
+        .filter(Boolean);
+    const remotes = configured.filter(isValidRemoteName);
+    // A branch set to push to such a remote would otherwise point at another one without a word.
+    for (const remote of [upstreamRemote, pushRemote]) {
+        if (configured.includes(remote) && !remotes.includes(remote)) {
+            throw new Error(
+                `IntelliGit cannot push to the remote '${remote}' that ${branch} uses.`,
+            );
+        }
+    }
     const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
     let defaultTarget: PushServerBranch | undefined;
@@ -320,20 +331,22 @@ async function assertNotSymbolicTrackingRef(
     }
 }
 
-/** The distinct commits the remote-tracking refs point at, those `keep` accepts when given. */
+/**
+ * The distinct commits the remote-tracking refs point at, those `keep` accepts when given. A
+ * symbolic one is left out: `origin/HEAD` can point at another remote's branch.
+ */
 async function readRemoteTips(
     executor: GitExecutor,
     keep: (ref: string) => boolean = () => true,
 ): Promise<string[]> {
     const output = await executor.run([
         "for-each-ref",
-        "--format=%(objectname) %(refname)",
+        "--format=%(objectname)%00%(symref)%00%(refname)",
         "refs/remotes",
     ]);
     const tips = output.split("\n").flatMap((line) => {
-        const space = line.indexOf(" ");
-        const oid = line.slice(0, space);
-        return space > 0 && FULL_OID.test(oid) && keep(line.slice(space + 1)) ? [oid] : [];
+        const [oid = "", symref, ref = ""] = line.split("\0");
+        return FULL_OID.test(oid) && !symref && keep(ref) ? [oid] : [];
     });
     return [...new Set(tips)];
 }
@@ -514,21 +527,19 @@ export function buildPushArguments(request: PushToTargetRequest): string[] {
 /**
  * The submodule half of a push under `push.recurseSubmodules=on-demand` or `only`: Git pushes the
  * submodules with the superproject's refspec, and an object ID names no ref in them, so this step
- * names the branch, which {@link pushToTarget} has just checked is at the reviewed commit. The
- * superproject is left alone; the lease only keeps a force push from being refused here.
+ * names `source`: `HEAD` for the checked-out branch, as `git push` does, so a detached submodule is
+ * refused rather than having its same-named branch pushed, or else the branch, which
+ * {@link pushToTarget} has just checked is at the reviewed commit. The superproject is left
+ * alone; the lease only keeps a force push from being refused here.
  */
-function buildSubmodulePushArguments(request: PushToTargetRequest): string[] {
+function buildSubmodulePushArguments(request: PushToTargetRequest, source: string): string[] {
     const args = ["push", "--recurse-submodules=only"];
     if (request.forceWithLease) {
         args.push(
             `--force-with-lease=${HEADS}${request.remoteBranch}:${request.forceWithLease.expectedOid}`,
         );
     }
-    args.push(
-        "--end-of-options",
-        request.remote,
-        `${HEADS}${request.branch}:${HEADS}${request.remoteBranch}`,
-    );
+    args.push("--end-of-options", request.remote, `${source}:${HEADS}${request.remoteBranch}`);
     return args;
 }
 
@@ -591,6 +602,19 @@ export async function pushToTarget(
     return executor.runWithinMutationGate(async (run) => {
         const tip = await readExactRefCommit(run, `${HEADS}${request.branch}`);
         if (tip !== request.expectedOid) throw new PushBranchMovedError(request.branch);
+        // The fetch refspecs decide which tracking refs the push moves; changed since the review,
+        // the dialog reads the target again.
+        const mapping = parseBranchMappingConfig(
+            await run([...BRANCH_MAPPING_CONFIG_ARGS], { expectedExitCodes: [0, 1] }),
+        );
+        if (
+            findTrackingRefOfServerBranch(mapping, request.remote, request.remoteBranch) !==
+                request.trackingRef ||
+            findPushedTrackingRef(mapping, request.remote, request.remoteBranch) !==
+                request.pushedTrackingRef
+        ) {
+            throw new PushBranchMovedError(request.branch);
+        }
         // A symbolic ref can appear after the dialog read the target.
         if (request.pushedTrackingRef) {
             await assertNotSymbolicTrackingRef(run, request, request.pushedTrackingRef);
@@ -621,13 +645,22 @@ export async function pushToTarget(
             }
         };
         const submodules = await readSubmodulePushMode(run);
-        let output: string;
+        let output = "";
         try {
-            output = submodules ? await run(buildSubmodulePushArguments(request)) : "";
-            // Under `only`, a plain `git push` leaves the superproject alone too.
+            if (submodules) {
+                const head = await run(["symbolic-ref", "-q", "HEAD"], {
+                    expectedExitCodes: [0, 1],
+                });
+                const branchRef = `${HEADS}${request.branch}`;
+                const source = head.trim() === branchRef ? "HEAD" : branchRef;
+                output = await run(buildSubmodulePushArguments(request, source));
+            }
+            // Under `only`, a plain `git push` leaves the superproject alone too. After the
+            // submodule step, `check` still refuses a pushed tag whose submodule commit the
+            // server lacks, and it needs no ref name.
             if (submodules !== "only") {
                 output += await run(
-                    submodules ? ["push", "--recurse-submodules=no", ...args.slice(1)] : args,
+                    submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
                 );
             }
         } catch (error) {
