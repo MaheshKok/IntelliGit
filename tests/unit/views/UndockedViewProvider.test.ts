@@ -964,11 +964,15 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         // Removing the last repository keeps the root but stops its listing; re-adding keeps it too.
         provider.setRepositories([]);
         provider.setRepositories(repositories);
+        // A list refresh that keeps the root offered is no switch.
+        provider.setRepositories(repositories);
 
-        const [before, removed, readded] = switches();
+        const [before, removed, readded, refreshed] = switches();
         expect(before).toEqual(expect.any(Number));
         expect(removed).toBeGreaterThan(before as number);
-        expect(readded).toBe(removed);
+        // The webview's request while no repository was offered was dropped, so it must ask again.
+        expect(readded).toBeGreaterThan(removed as number);
+        expect(refreshed).toBe(readded);
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });

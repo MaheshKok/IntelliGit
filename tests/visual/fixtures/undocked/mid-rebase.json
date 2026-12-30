@@ -27,7 +27,8 @@
                         "label": "workspace"
                     }
                 ],
-                "selectedRepositoryRoot": "<ROOT>"
+                "selectedRepositoryRoot": "<ROOT>",
+                "repositorySwitch": 0
             }
         },
         {

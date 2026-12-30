@@ -548,6 +548,7 @@ export class UndockedViewProvider {
         repositories: RepositoryViewIdentity[],
         selectedRepositoryRoot = this.selectedRepositoryRoot,
     ): void {
+        const wasOffered = this.findRepository(this.selectedRepositoryRoot) !== undefined;
         this.repositories = repositories;
         this.syncBridgeRoots();
         const selected =
@@ -565,6 +566,8 @@ export class UndockedViewProvider {
         }
         const changed = selected.root !== this.selectedRepositoryRoot;
         const shouldContinue = changed ? this.beginRepositorySwitch() : undefined;
+        // The root returns after a removal; what the webview asked for meanwhile was dropped.
+        if (!changed && !wasOffered) this.beginRepositorySwitch();
         if (changed) {
             this.commitMessageGenerationCoordinator?.dropHostRoot(
                 this.commitMessageGenerationHost,
