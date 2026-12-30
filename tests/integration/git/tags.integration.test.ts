@@ -468,6 +468,40 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
     });
 
+    it.each([
+        ["an exact negative rule", "^refs/tags/release/side"],
+        ["a pattern negative rule", "^refs/tags/release/*"],
+    ])(
+        "deletes on the server when %s keeps the tag out of the mirror rule",
+        async (_case, negative) => {
+            git(mine, "push", "-q", "origin", "refs/tags/release/side");
+            git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+            git(mine, "config", "--add", "remote.origin.fetch", negative);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "release/side");
+            expect(
+                ui.errors,
+                "Git skips a ref a negative rule names, so nothing local is deleted",
+            ).toEqual([]);
+            expect(refIn(origin, "refs/tags/release/side")).toBe("");
+            expect(refIn(mine, "refs/tags/release/side")).toBe(third);
+        },
+    );
+
+    it("deletes on the server when the first matching rule stores nothing", async () => {
+        const object = refIn(mine, "refs/tags/v2.0");
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
+        git(mine, "config", "--add", "remote.origin.fetch", "refs/tags/v2.0:");
+        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v2.0");
+        expect(ui.errors, "a rule with no destination is the match, and it maps to no ref").toEqual(
+            [],
+        );
+        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
+        expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
+    });
+
     it.each(["checkoutTag", "pushTag", "deleteTag"] as const)(
         "refuses %s when the tag was moved after its row was shown",
         async (action) => {

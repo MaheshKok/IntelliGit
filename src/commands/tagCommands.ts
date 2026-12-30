@@ -458,8 +458,10 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
 /**
  * The local ref, other than a remote-tracking one, that a push deleting `ref` on `remote` would
  * delete too: after a push Git updates the refs the remote's fetch settings map the pushed ref to,
- * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. Negative refspecs are not
- * read, so a mapping one of them excludes still counts, and the delete is refused needlessly.
+ * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. As Git does, a ref a
+ * negative rule (`^refs/tags/v1`) names maps nowhere, and only the first rule that matches counts.
+ * A fetch from elsewhere after the last check, such as during the push's sign-in, still lands
+ * before Git updates the mapped ref; Git has no lock that spans both.
  */
 async function localRefDeletedWith(
     read: GitRead,
@@ -470,13 +472,18 @@ async function localRefDeletedWith(
     const allowMissing = { expectedExitCodes: [0, 1] };
     const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`], allowMissing);
     // Only the line break goes: a space at either end is part of the refspec, as Git reads it.
-    for (const line of fetchSpecs.split(/\r?\n/)) {
-        const spec = line.replace(/^\+/, "");
+    const specs = fetchSpecs.split(/\r?\n/).map((line) => line.replace(/^\+/, ""));
+    const excluded = specs.some(
+        (spec) => spec.startsWith("^") && mapRefspec(spec.slice(1), "", ref) !== undefined,
+    );
+    if (excluded) return undefined;
+    for (const spec of specs) {
         const colon = spec.indexOf(":");
         if (spec.startsWith("^") || colon < 0) continue;
         const local = mapRefspec(spec.slice(0, colon), spec.slice(colon + 1), ref);
-        if (!local) continue;
-        // Git updates the ref of the first rule that matches, and no other.
+        if (local === undefined) continue;
+        // Git updates the ref of the first rule that matches, and no other. An empty destination
+        // matches too: it stores nothing, and the lookup below finds no ref by an empty name.
         if (local.startsWith("refs/remotes/")) return undefined;
         const held = await read(
             ["rev-parse", "--verify", "--quiet", "--end-of-options", local],

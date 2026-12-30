@@ -167,8 +167,15 @@ export function readTagActionRequest(msg: Readonly<Record<string, unknown>>): Ta
             : { seenCurrentBranch: assertString(msg.seenCurrentBranch, "seenCurrentBranch") }),
         ...(msg.seenObjectHash === undefined
             ? {}
-            : { seenObjectHash: assertGitHash(msg.seenObjectHash, "seenObjectHash") }),
+            : { seenObjectHash: readShownObjectId(msg.seenObjectHash) }),
     };
+}
+
+/** The whole object ID a tag row showed: 40 characters, or 64 in a SHA-256 repository. */
+function readShownObjectId(value: unknown): string {
+    const id = assertString(value, "seenObjectHash").toLowerCase();
+    if (!isFullObjectId(id)) throw new Error("Invalid object ID for 'seenObjectHash'.");
+    return id;
 }
 
 /**

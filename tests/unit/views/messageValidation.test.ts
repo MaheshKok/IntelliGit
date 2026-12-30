@@ -164,7 +164,18 @@ describe("readTagActionRequest", () => {
                 seenObjectHash: "a".repeat(40),
             }),
         ).toEqual({ action: "pushTag", tagName: "v1", seenObjectHash: "a".repeat(40) });
-        for (const seenObjectHash of ["", "HEAD", "--all", 42, "g".repeat(40)]) {
+        // A SHA-256 repository names its objects with 64 characters.
+        for (const [sent, kept] of [
+            ["b".repeat(64), "b".repeat(64)],
+            ["C".repeat(40), "c".repeat(40)],
+        ]) {
+            expect(
+                readTagActionRequest({ action: "pushTag", tagName: "v1", seenObjectHash: sent }),
+                `${sent.length} characters name a whole object`,
+            ).toEqual({ action: "pushTag", tagName: "v1", seenObjectHash: kept });
+        }
+        const shortened = ["a".repeat(7), "a".repeat(39), "a".repeat(41), "a".repeat(63)];
+        for (const seenObjectHash of ["", "HEAD", "--all", 42, "g".repeat(40), ...shortened]) {
             expect(
                 () => readTagActionRequest({ action: "pushTag", tagName: "v1", seenObjectHash }),
                 `${String(seenObjectHash)} is no object id`,
