@@ -1329,6 +1329,87 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/feat"), "the sibling stays off the server").toBe("");
     });
 
+    it("pushes nothing when the server branch moved after the dialog listed its commits, and lists again", async () => {
+        const base0 = git(mine, "rev-parse", "HEAD");
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        commit(mine, "b.txt", "listed");
+        const { panel, state } = await open();
+        // The server branch goes back to an older commit; a push would now also send "published".
+        git(collaborator, "push", "-q", "--force", "origin", `${base0}:refs/heads/main`);
+        await panel.receive(pushReviewed(state.revision));
+        expect(onServer("refs/heads/main"), "nothing is pushed").toBe(base0);
+        const last = panel.messages.at(-1) as { type: string; error?: string };
+        expect(last.type, "the dialog lists the commits again").toBe("state");
+        expect(last.error).toContain("changed on the server");
+    });
+
+    it("pushes nothing to a branch the dialog took for new that the server already has", async () => {
+        git(collaborator, "push", "-q", "origin", "HEAD:refs/heads/feature");
+        git(mine, "checkout", "-q", "-b", "feature");
+        commit(mine, "f.txt", "feature work");
+        const { panel, state } = await open();
+        expect(state.target.isNew, "never fetched, so taken for new").toBe(true);
+        const before = onServer("refs/heads/feature");
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "feature" });
+        expect(onServer("refs/heads/feature"), "nothing is pushed").toBe(before);
+        const last = panel.messages.at(-1) as { type: string; error?: string };
+        expect(last.error).toContain("changed on the server");
+    });
+
+    it("pushes a new branch the server does not have, as both sides say none", async () => {
+        git(mine, "checkout", "-q", "-b", "fresh");
+        const tip = commit(mine, "f.txt", "fresh work");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "fresh" });
+        expect(ui.errors).toEqual([]);
+        expect(onServer("refs/heads/fresh")).toBe(tip);
+    });
+
+    it("pushes nothing when the server check fails", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const before = onServer("refs/heads/main");
+        const { panel, state } = await open();
+        // Only reading the server fails; Git's push itself would still work.
+        git(mine, "config", "remote.origin.uploadpack", "false");
+        await panel.receive(pushReviewed(state.revision));
+        expect(onServer("refs/heads/main"), "nothing is pushed").toBe(before);
+        expect(ui.errors.join("\n"), "the failure is shown").toContain("Push failed");
+    });
+
+    it("checks the server right before a force push and pins the lease to the oid it read", async () => {
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        const calls: string[][] = [];
+        const original = GitExecutor.prototype.runWithinMutationGate;
+        const spy = vi
+            .spyOn(GitExecutor.prototype, "runWithinMutationGate")
+            .mockImplementation(function (this: GitExecutor, operation) {
+                return original.call(this, (run) =>
+                    operation(async (args, options) => {
+                        calls.push(args);
+                        return run(args, options);
+                    }),
+                );
+            } as typeof original);
+        try {
+            ui.answer = "Force Push";
+            const { panel, state } = await open({ force: true });
+            await panel.receive(pushReviewed(state.revision, true));
+        } finally {
+            spy.mockRestore();
+        }
+        const check = calls.findIndex((args) => args[0] === "ls-remote");
+        const push = calls.findIndex((args) => args[0] === "push");
+        expect(check, "the server is read in the push's lock turn").toBeGreaterThanOrEqual(0);
+        expect(check, "before the push").toBeLessThan(push);
+        expect(calls[check]).toContain("refs/heads/main");
+        expect(calls[push]).toContain(`--force-with-lease=refs/heads/main:${lease}`);
+        expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
+    });
+
     it("sets the upstream of a branch the server already has, with nothing to send", async () => {
         git(mine, "branch", "--unset-upstream");
         const { panel, state } = await open();
