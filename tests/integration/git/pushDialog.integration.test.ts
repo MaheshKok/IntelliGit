@@ -482,6 +482,8 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
     it.each([
         ["HEAD:refs/heads/release", "release"],
         ["+refs/heads/main:refs/heads/release", "release"],
+        ["main:release", "release"],
+        ["heads/main:release", "release"],
     ])("points where remote.origin.push %s sends the branch", async (refspec, remoteBranch) => {
         git(mine, "config", "remote.origin.push", refspec);
         await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
@@ -489,39 +491,55 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         });
     });
 
-    // A short destination can be a tag or another ref on the server, and a refspec for another
-    // source sends something else; Git would push elsewhere than the dialog could show.
+    // Git would push elsewhere than one listed branch, or nowhere: the dialog says so, points at
+    // the upstream and offers Git's own push.
     it.each([
-        [["main:release"]],
-        [["HEAD:heads/release"]],
-        [["heads/main:release"]],
         [["other:deploy"]],
         [["HEAD", "^refs/heads/main"]],
-    ])(
-        "refuses push refspecs %j rather than guess where Git sends the branch",
-        async (refspecs) => {
-            for (const refspec of refspecs)
-                git(mine, "config", "--add", "remote.origin.push", refspec);
-            await expect(gitOps.readPushBranchState("main")).rejects.toThrow(
-                "The push refspecs of origin",
-            );
-        },
-    );
+        [["HEAD:refs/for/main"]],
+        [["HEAD:refs/heads/review", "refs/heads/main:refs/heads/release"]],
+    ])("notes what git push would do under push refspecs %j", async (refspecs) => {
+        for (const refspec of refspecs) git(mine, "config", "--add", "remote.origin.push", refspec);
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
+        expect(state?.gitPush, "Git's own push is described").toBeDefined();
+    });
 
-    it("refuses a HEAD push refspec for a branch that is not checked out", async () => {
-        git(mine, "branch", "work");
-        git(mine, "config", "remote.origin.push", "HEAD");
-        await expect(gitOps.readPushBranchState("work")).rejects.toThrow(
-            "The push refspecs of origin",
-        );
-        await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
-            defaultTarget: { remote: "origin", remoteBranch: "main" },
+    it("lists the refs git push would update under several push refspecs", async () => {
+        git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
+        git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.gitPush).toEqual({
+            refs: ["HEAD:refs/heads/review", "refs/heads/main:refs/heads/release"],
+            checkedOut: true,
         });
     });
 
-    it("refuses a push refspec that sends the branch to a ref that is not a branch", async () => {
-        git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
-        await expect(gitOps.readPushBranchState("main")).rejects.toThrow("refs/for/main");
+    it("notes git push for a short destination the server has as a tag", async () => {
+        git(collaborator, "tag", "release");
+        git(collaborator, "push", "-q", "origin", "refs/tags/release");
+        git(mine, "config", "remote.origin.push", "main:release");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
+        expect(state?.gitPush?.refs).toEqual(["refs/heads/main:refs/tags/release"]);
+    });
+
+    it("notes git push under push.default=matching with several matching branches", async () => {
+        git(mine, "push", "-q", "origin", "main:refs/heads/feature");
+        git(mine, "branch", "feature");
+        git(mine, "config", "push.default", "matching");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.gitPush?.refs).toHaveLength(2);
+    });
+
+    it("notes git push for a HEAD push refspec on a branch that is not checked out", async () => {
+        git(mine, "branch", "work");
+        git(mine, "config", "remote.origin.push", "HEAD");
+        const work = await gitOps.readPushBranchState("work");
+        expect(work?.gitPush?.checkedOut, "Git's push would send main, not work").toBe(false);
+        const main = await gitOps.readPushBranchState("main");
+        expect(main?.gitPush).toBeUndefined();
+        expect(main?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
     });
 
     it("reads a single-branch clone's upstream from its configuration", async () => {
@@ -1191,16 +1209,17 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "the reviewed commit is forced").toBe(tip);
     });
 
-    it("pushes the submodule, then the reviewed branch, under push.recurseSubmodules=only", async () => {
+    it("refuses push.recurseSubmodules=only and pushes nothing", async () => {
         const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+        const before = onServer("refs/heads/main");
         git(mine, "config", "push.recurseSubmodules", "only");
         const { panel, state } = await open();
         await panel.receive(pushReviewed(state.revision));
-        expect(ui.errors, "the push succeeds").toEqual([]);
-        expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
-        expect(onServer("refs/heads/main"), "the reviewed branch is pushed too").toBe(
-            git(mine, "rev-parse", "main"),
+        expect(ui.errors.join("\n")).toContain("push.recurseSubmodules is set to only");
+        expect(git(subServer, "rev-parse", "main"), "no submodule commit is pushed").not.toBe(
+            subTip,
         );
+        expect(onServer("refs/heads/main"), "the superproject stays").toBe(before);
     });
 
     /** Whether the bare repository at `repo` has the object `oid`. */
@@ -1462,14 +1481,27 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
     }
 
-    it("refuses push refspecs with a negative refspec instead of pushing where it excludes", async () => {
+    it("notes push refspecs with a negative refspec instead of pushing where it excludes", async () => {
         commit(mine, "a.txt", "reviewed");
         git(mine, "config", "remote.origin.push", "refs/heads/main:refs/heads/review");
         git(mine, "config", "--add", "remote.origin.push", "^refs/heads/review");
-        await expect(
-            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
-        ).rejects.toThrow("refs/heads/review");
+        const { state } = await open();
+        expect(state.gitPush, "the dialog says what git push would do").toBeDefined();
+        expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
         expect(onServer("refs/heads/review"), "git push creates nothing").toBe("");
+    });
+
+    it("runs Git's own push from the notice, as the toolbar did", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
+        git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/heads/review")).toBe(tip);
+        expect(onServer("refs/heads/release")).toBe(tip);
+        expect(ui.infos).toContain("Pushed successfully.");
+        expect(panel.disposed).toBe(true);
     });
 
     it("pushes the checked-out branch whose name ends in a no-break space, not its sibling", async () => {
@@ -1886,6 +1918,43 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         await panel.receive(pushMain(state.revision));
         expect(ui.errors).toContain(`${first}: Pushed main.\n${second}: The server refused main.`);
+    });
+
+    it("reports a failure, not success, when one push URL gave no report", async () => {
+        const first = pushUrlRepository("first");
+        const second = pushUrlRepository("second");
+        git(mine, "remote", "set-url", "--push", "origin", first);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", second);
+        writeFileSync(
+            path.join(mine, ".git", "hooks", "pre-push"),
+            '#!/bin/sh\ncase "$2" in *second*) exit 1;; esac\n',
+            { mode: 0o755 },
+        );
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "tag", "v1", tip);
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(git(first, "rev-parse", "main"), "control: the first URL took it").toBe(tip);
+        expect([...ui.infos, ...ui.warnings], "no success is claimed").toEqual([]);
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("offers no Rebase and Push when the push URL is not where the branch fetches", async () => {
+        const pushed = pushUrlRepository("pushed");
+        git(mine, "checkout", "-q", "-b", "side");
+        const theirs = commit(mine, "theirs.txt", "only on the push URL");
+        git(mine, "push", "-q", pushed, "side:refs/heads/main");
+        git(mine, "checkout", "-q", "main");
+        git(mine, "branch", "-D", "-q", "side");
+        git(mine, "remote", "set-url", "--push", "origin", pushed);
+        commit(mine, "a.txt", "mine");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        // Listed against the push URL's tip now; the next push is a rejected fast-forward.
+        await panel.receive(pushMain(lastState(panel).revision));
+        expect(git(pushed, "rev-parse", "main"), "control: nothing pushed").toBe(theirs);
+        expect(ui.errors.join("\n"), "control: the push was rejected").toContain("Push failed");
+        expect(ui.questions.filter((question) => question.includes("Rebase"))).toEqual([]);
     });
 
     it("pushes nothing when a push URL cannot be read", async () => {

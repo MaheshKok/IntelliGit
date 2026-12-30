@@ -377,6 +377,23 @@ describe("Push dialog webview", () => {
         expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("says what git push would update, and offers Git's own push", () => {
+        send({
+            type: "state",
+            state: dialogState({
+                gitPush: {
+                    refs: ["HEAD:refs/heads/review", "refs/heads/main:refs/heads/release"],
+                    canPushAsGit: true,
+                },
+            }),
+        });
+        expect(document.body.textContent).toContain(
+            "git push would update HEAD → review, main → release here.",
+        );
+        byText("button", "Push as Git would").click();
+        expect(posted("pushAsGit")).toHaveLength(1);
+    });
+
     it("checks Push tags at the start when push.followTags is set", () => {
         send({ type: "state", state: dialogState({ followTags: true }) });
         expect(byText("label", "Push tags").querySelector("input")!.checked).toBe(true);
