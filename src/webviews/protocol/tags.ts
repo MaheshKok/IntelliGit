@@ -4,8 +4,11 @@
 
 /** Rows one window adds; "Show more" asks for the next window. */
 export const TAG_WINDOW_SIZE = 200;
-/** Largest window a webview may ask for, so a forged request cannot ask the host for everything. */
-export const MAX_TAG_WINDOW = 50_000;
+/**
+ * Largest window a webview may ask for: a forged request cannot ask the host for everything, and the
+ * section never renders more rows than stay quick; a search finds the rest.
+ */
+export const MAX_TAG_WINDOW = 2_000;
 /** Longest branch-search text the host filters tags by. */
 export const MAX_TAG_FILTER_LENGTH = 255;
 
@@ -20,6 +23,8 @@ export interface TagRow {
     readonly hash: string;
     /** Whether the tag is an annotated tag object rather than a plain ref. */
     readonly annotated: boolean;
+    /** What `hash` is when it is no commit, such as `tree`; the commit actions do not apply. */
+    readonly targetType?: string;
 }
 
 /**
@@ -102,4 +107,6 @@ export type TagsInbound = {
     repoKey?: string;
     /** Set when the tags could not be read; the counts are then zero. */
     failed?: true;
+    /** Set when Git was stopped at the output budget; the counts cover the newest tags only. */
+    truncated?: true;
 };

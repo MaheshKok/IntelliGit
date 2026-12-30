@@ -243,11 +243,26 @@ describe("tag reads, with real Git", () => {
     it("lists annotated and lightweight tags newest first, each with the commit it points to", async () => {
         const v2Object = refIn(mine, "refs/tags/v2.0");
         expect(v2Object).not.toBe(second);
-        await expect(gitOps.listTagRefs()).resolves.toEqual([
-            { name: "release/side", objectHash: third, hash: third, annotated: false },
-            { name: "v2.0", objectHash: v2Object, hash: second, annotated: true },
-            { name: "v1.0", objectHash: first, hash: first, annotated: false },
+        await expect(gitOps.listTagRefs()).resolves.toEqual({
+            tags: [
+                { name: "release/side", objectHash: third, hash: third, annotated: false },
+                { name: "v2.0", objectHash: v2Object, hash: second, annotated: true },
+                { name: "v1.0", objectHash: first, hash: first, annotated: false },
+            ],
+            truncated: false,
+        });
+    });
+
+    it("keeps a tag of a tree, plain or annotated, with what it points at", async () => {
+        const tree = git(mine, "rev-parse", "HEAD^{tree}").trim();
+        git(mine, "tag", "snapshot", tree);
+        git(mine, "tag", "-a", "-m", "tree", "annotated-snapshot", tree);
+        const { tags } = await gitOps.listTagRefs();
+        expect(tags.filter((tag) => tag.name.endsWith("snapshot"))).toEqual([
+            expect.objectContaining({ name: "annotated-snapshot", hash: tree, targetType: "tree" }),
+            expect.objectContaining({ name: "snapshot", hash: tree, targetType: "tree" }),
         ]);
+        await expect(gitOps.readTagRef("snapshot")).resolves.toMatchObject({ targetType: "tree" });
     });
 
     it("looks up exactly one tag", async () => {
@@ -267,6 +282,28 @@ describe("tag reads, with real Git", () => {
 });
 
 describe("tag actions, with real Git and a bare origin", () => {
+    it.each([
+        "checkoutTag",
+        "newBranchFromTag",
+        "showTagDiffWithWorkingTree",
+        "mergeTagIntoCurrent",
+    ] as const)(
+        "refuses %s for a tag of a tree instead of calling the tag gone",
+        async (action) => {
+            const head = git(mine, "rev-parse", "HEAD").trim();
+            git(mine, "tag", "snapshot", "HEAD^{tree}");
+            ui.input = "from-snapshot";
+            await run(action, "snapshot", "main");
+            expect(ui.errors, "a tag of a tree is there, it only names no commit").toEqual([
+                "Tag snapshot points at no commit, so it cannot be checked out, compared or merged.",
+            ]);
+            expect(ui.questions).toEqual([]);
+            expect(diffs).toEqual([]);
+            expect(git(mine, "rev-parse", "HEAD").trim()).toBe(head);
+            expect(git(mine, "branch", "--list", "from-snapshot")).toBe("");
+        },
+    );
+
     it("pushes refs/tags/<name> to the only remote, annotated tags with their tag object", async () => {
         await run("pushTag", "v2.0");
         expect(refIn(origin, "refs/tags/v2.0")).toBe(refIn(mine, "refs/tags/v2.0"));
@@ -309,6 +346,50 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(ui.errors).toHaveLength(1);
         expect(ui.errors[0]).toMatch(/^Push failed: /);
         expect(refIn(origin, "refs/tags/v1.0")).toBe(second);
+    });
+
+    it("asks which remote whenever there are several, even if only one has a name it can pass", async () => {
+        git(base, "init", "-q", "--bare", "-b", "main", "team.git");
+        git(mine, "remote", "add", "team/private", path.join(base, "team.git"));
+        await run("pushTag", "v1.0");
+        expect(ui.picks, "two remotes exist, so Push must ask instead of choosing").toEqual([
+            { items: ["origin"], placeHolder: "Push tag v1.0 to which remote?" },
+        ]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+    });
+
+    it("pushes the tag's own object even when another tag is named like that object's id", async () => {
+        git(mine, "tag", first, third);
+        await run("pushTag", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0"), "the object v1.0 holds, not the tag named so").toBe(
+            first,
+        );
+    });
+
+    it("refuses Delete on Server when the remote's fetch settings would delete the local tag too", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays, as the question says").toBe(
+            first,
+        );
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+        expect(ui.questions).toEqual([]);
+        expect(ui.errors).toEqual([
+            "Deleting tag v1.0 on origin would also delete refs/tags/v1.0 here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted.",
+        ]);
+    });
+
+    it("still deletes on the server after a local delete, when the fetch mapping has no local tag left", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+        ui.answers = ["Delete", "Delete on Server"];
+        ui.noteAnswer = "Delete on Server";
+        await run("deleteTag", "v1.0");
+        await followUp();
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+        expect(ui.errors).toEqual([]);
     });
 
     it("deletes only the local tag after a question, then restores exactly the tag object", async () => {
@@ -512,6 +593,21 @@ describe("tag actions, with real Git and a bare origin", () => {
         await run("mergeTagIntoCurrent", "release/side", "main");
         expect(git(mine, "log", "-1", "--format=%s")).toBe("Merge tag 'release/side'");
         expect(git(mine, "rev-parse", "HEAD^2")).toBe(third);
+    });
+
+    it.each([
+        ["ends in a no-break space", "v1.0\u00a0"],
+        ["is spelled like another commit's id", "<first>"],
+    ])("merges the chosen tag when its name %s", async (_case, spelled) => {
+        const name = spelled === "<first>" ? first : spelled;
+        // v1.0 and the commit `first` are on main already; the chosen tag is on side.
+        git(mine, "tag", name, third);
+        ui.answers = ["Merge"];
+        await run("mergeTagIntoCurrent", name, "main");
+        expect(
+            git(mine, "branch", "--contains", third, "--format=%(refname:short)").split("\n"),
+            "main must now contain the commit the chosen tag points at",
+        ).toContain("main");
     });
 
     it("refuses the merge once another branch is checked out than the menu named", async () => {

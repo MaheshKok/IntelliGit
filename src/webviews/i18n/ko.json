@@ -689,5 +689,8 @@
     "commit.menu.findCiBreak": "CI가 깨진 지점 찾기",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud 토큰으로는 파이프라인을 중지할 수 없습니다. 중지하려면 pipeline:write 범위를 추가하세요.",
     "commit.checks.tab.pipelineScopeHint": "단계를 보려면 pipeline 범위가 필요합니다.",
-    "commit.checks.tab.scopeHelpLink": "범위를 추가하는 방법"
+    "commit.checks.tab.scopeHelpLink": "범위를 추가하는 방법",
+    "branch.tag.noCommit": "커밋이 아닌 {hash}의 태그",
+    "branch.tags.truncated": "최신 태그 {count}개만 표시할 수 있습니다",
+    "branch.tags.searchForMore": "나머지 태그 {count}개는 검색으로 찾으세요"
 }

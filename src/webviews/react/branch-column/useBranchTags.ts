@@ -56,6 +56,7 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
                 total: data.total,
                 ...(data.repoKey === undefined ? {} : { repoKey: data.repoKey }),
                 ...(data.failed ? { failed: true as const } : {}),
+                ...(data.truncated ? { truncated: true as const } : {}),
             });
         };
         window.addEventListener("message", onMessage);

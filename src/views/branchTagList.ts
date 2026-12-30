@@ -5,7 +5,7 @@
 
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
-import { tagNameOfRef, type GitTagRef } from "../git/tags";
+import { tagNameOfRef, type GitTagList, type GitTagRef } from "../git/tags";
 import type { TagRow, TagsInbound, TagsOutbound } from "../webviews/protocol/tags";
 import { readTagListRequest } from "./messageValidation";
 
@@ -22,7 +22,12 @@ export interface BranchTagListHost {
 }
 
 function toRow(tag: GitTagRef): TagRow {
-    return { name: tag.name, hash: tag.hash, annotated: tag.annotated };
+    return {
+        name: tag.name,
+        hash: tag.hash,
+        annotated: tag.annotated,
+        ...(tag.targetType ? { targetType: tag.targetType } : {}),
+    };
 }
 
 /** One graph host's Tags section: the tag list it read last and the webview's requests for it. */
@@ -31,10 +36,11 @@ export class BranchTagListController {
     private refsVersion = 0;
     /** Advances on a repository switch or a closed view; their pending answers are dropped. */
     private generation = 0;
-    private cache?: { readonly version: number; readonly tags: readonly GitTagRef[] };
+    private cache?: { readonly version: number; readonly list: GitTagList };
     private pending?: {
         readonly version: number;
-        readonly read: Promise<readonly GitTagRef[]>;
+        readonly read: Promise<GitTagList>;
+        readonly stop: AbortController;
     };
     private reads = new AbortController();
 
@@ -47,11 +53,14 @@ export class BranchTagListController {
         const generation = this.generation;
         const repoKey = this.host.repoKey();
         const scope = repoKey === undefined ? {} : { repoKey };
-        let tags: readonly GitTagRef[];
+        const version = this.refsVersion;
+        let list: GitTagList;
         try {
-            tags = await this.readTags();
+            list = await this.readTags();
         } catch (error) {
             if (generation !== this.generation) return;
+            // The branch lists changed meanwhile, which stops the read; answer from a new one.
+            if (version !== this.refsVersion) return this.handleMessage(message);
             logGitOpsWarning("Reading the tags for the branch tree failed", error);
             this.host.post({
                 type: "setTags",
@@ -65,6 +74,8 @@ export class BranchTagListController {
             return;
         }
         if (generation !== this.generation) return;
+        if (version !== this.refsVersion) return this.handleMessage(message);
+        const { tags, truncated } = list;
         const needle = filter.trim().toLowerCase();
         const matches = needle
             ? tags.filter((tag) => tag.name.toLowerCase().includes(needle))
@@ -75,6 +86,7 @@ export class BranchTagListController {
             tags: matches.slice(0, limit).map(toRow),
             matched: matches.length,
             total: tags.length,
+            ...(truncated ? { truncated: true as const } : {}),
             ...scope,
         });
     }
@@ -86,6 +98,9 @@ export class BranchTagListController {
     branchesChanged(): void {
         this.refsVersion += 1;
         this.cache = undefined;
+        // Its answer would be dropped; the requests waiting for it read again.
+        this.pending?.stop.abort();
+        this.pending = undefined;
     }
 
     /** Drops the list and every pending answer, for a repository switch. */
@@ -111,9 +126,12 @@ export class BranchTagListController {
     async isTagHistoryFilter(filter: string): Promise<boolean> {
         const name = tagNameOfRef(filter);
         if (name === undefined) return false;
-        if (this.cache) return this.cache.tags.some((tag) => tag.name === name);
+        // A list cut short at its budget does not have every tag.
+        if (this.cache && !this.cache.list.truncated) {
+            return this.cache.list.tags.some((tag) => tag.name === name);
+        }
         try {
-            return (await this.host.git().readTagRef(name)) !== undefined;
+            return (await this.host.git().readTagRef(name, this.reads.signal)) !== undefined;
         } catch (error) {
             logGitOpsWarning("Looking up the tag the Git log is filtered by failed", error);
             return true;
@@ -121,18 +139,19 @@ export class BranchTagListController {
     }
 
     /** The current list: the cached one, the read already running for it, or a new read. */
-    private readTags(): Promise<readonly GitTagRef[]> {
+    private readTags(): Promise<GitTagList> {
         const version = this.refsVersion;
-        if (this.cache?.version === version) return Promise.resolve(this.cache.tags);
+        if (this.cache?.version === version) return Promise.resolve(this.cache.list);
         if (this.pending?.version === version) return this.pending.read;
+        const stop = new AbortController();
         const read = this.host
             .git()
-            .listTagRefs(this.reads.signal)
-            .then((tags) => {
-                if (this.refsVersion === version) this.cache = { version, tags };
-                return tags;
+            .listTagRefs(AbortSignal.any([this.reads.signal, stop.signal]))
+            .then((list) => {
+                if (this.refsVersion === version) this.cache = { version, list };
+                return list;
             });
-        const pending = { version, read };
+        const pending = { version, read, stop };
         this.pending = pending;
         const settle = (): void => {
             if (this.pending === pending) this.pending = undefined;

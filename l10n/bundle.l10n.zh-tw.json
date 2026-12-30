@@ -1129,5 +1129,7 @@
     "Select a local folder to show Git history.": "選擇本機資料夾以顯示 Git 歷史記錄。",
     "The selected folder is outside its Git repository.": "所選資料夾位於其 Git 存放庫之外。",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已檢出 {branch}。它沒有追蹤 {remote}，因此可能包含其他提交。",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已檢出 {branch} 並變基到 {onto}。{branch} 沒有追蹤 {remote}，因此可能包含其他提交。"
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已檢出 {branch} 並變基到 {onto}。{branch} 沒有追蹤 {remote}，因此可能包含其他提交。",
+    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "在 {remote} 上刪除標籤 {tag} 也會刪除這裡的 {ref}，因為 {remote} 的 fetch 設定把伺服器的標籤對應到它。未刪除任何內容。",
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "標籤 {tag} 沒有指向提交，因此無法簽出、比較或合併。"
 }

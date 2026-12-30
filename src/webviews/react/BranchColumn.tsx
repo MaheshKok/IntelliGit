@@ -600,7 +600,7 @@ export function BranchColumn({
                 <ContextMenu
                     x={tagContextMenu.x}
                     y={tagContextMenu.y}
-                    items={getTagMenuItems(tagContextMenu.tag.name, currentBranchName)}
+                    items={getTagMenuItems(tagContextMenu.tag, currentBranchName)}
                     minWidth={260}
                     focusFirstItem={tagContextMenu.fromKeyboard}
                     onSelect={handleTagContextMenuAction}

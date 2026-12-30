@@ -12,7 +12,7 @@ import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../utils/gitRefs";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
-import type { TagActionRequest } from "../webviews/protocol/tags";
+import type { TagAction, TagActionRequest } from "../webviews/protocol/tags";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
 import {
     rejectWhenChangelistOperationUnfinished,
@@ -28,7 +28,7 @@ export const TAG_ACTION_COMMAND = "intelligit.tagAction";
 
 /** Repository services one tag action runs with, all bound to the repository of the clicked row. */
 export interface TagCommandDeps {
-    executor: Pick<GitExecutor, "run" | "runWithinMutationGate">;
+    executor: Pick<GitExecutor, "run" | "runBinary" | "runWithinMutationGate">;
     gitOps: Pick<
         GitOps,
         | "readTagRef"
@@ -52,6 +52,14 @@ export interface TagCommandDeps {
     inClickOrder?: (run: () => Promise<void>) => Promise<void>;
 }
 
+/** Actions that need the tag to name a commit; a tag of a tree or a blob gets none of them. */
+const COMMIT_ACTIONS: ReadonlySet<TagAction> = new Set([
+    "checkoutTag",
+    "newBranchFromTag",
+    "showTagDiffWithWorkingTree",
+    "mergeTagIntoCurrent",
+]);
+
 /**
  * Runs one tag action. The tag is looked up again first, so a tag deleted or renamed since the
  * list was shown is reported instead of acted on.
@@ -64,6 +72,15 @@ export async function runTagAction(deps: TagCommandDeps, request: TagActionReque
             vscode.l10n.t("Tag {tag} no longer exists. Refresh the repository and try again.", {
                 tag: name,
             }),
+        );
+        return;
+    }
+    if (tag.targetType && COMMIT_ACTIONS.has(request.action)) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.",
+                { tag: name },
+            ),
         );
         return;
     }
@@ -192,8 +209,18 @@ async function mergeTagIntoCurrent(
                 if (refused) return refused;
                 // Git writes the name it is given into the merge message ("Merge tag 'v1.0'") and
                 // the conflict markers, so it gets the shortest one that still means only this tag.
-                const shortName = await run(["rev-parse", "--abbrev-ref=strict", tagRef(tag.name)]);
-                await run(["merge", shortName.trim()]);
+                const shortName = (
+                    await run(["rev-parse", "--abbrev-ref=strict", tagRef(tag.name)])
+                ).replace(/\r?\n$/, "");
+                // A short name spelled like an object id names that object instead.
+                const named = await run(
+                    ["rev-parse", "--verify", "--quiet", "--end-of-options", shortName],
+                    { expectedExitCodes: [0, 1] },
+                );
+                await run([
+                    "merge",
+                    named.trim() === tag.objectHash ? shortName : tagRef(tag.name),
+                ]);
                 return undefined;
             }),
         refresh: deps.refresh,
@@ -212,14 +239,15 @@ async function pushTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     try {
         await runWithNotificationProgress(
             vscode.l10n.t("Pushing tag {tag} to {remote}...", { tag: tag.name, remote }),
-            // The object the tag held when it was chosen, under the tag's name, even if the tag moved.
+            // The object the tag held when it was chosen, under the tag's name, even if the tag moved;
+            // ^{object} keeps a ref named like that id from being pushed instead.
             // Only this tag: push.followTags would also send other annotated tags.
             () =>
                 deps.executor.run([
                     "push",
                     "--no-follow-tags",
                     remote,
-                    `${tag.objectHash}:${tagRef(tag.name)}`,
+                    `${tag.objectHash}^{object}:${tagRef(tag.name)}`,
                 ]),
         );
         showTimedInformationMessage(
@@ -352,6 +380,16 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     if (!remote) return;
     const deleteLabel = vscode.l10n.t("Delete on Server");
     const ref = tagRef(name);
+    const local = await localRefDeletedWith(deps, remote, ref);
+    if (local) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.",
+                { tag: name, remote, ref: local },
+            ),
+        );
+        return;
+    }
     const confirm = await vscode.window.showWarningMessage(
         vscode.l10n.t("Delete tag {tag} on {remote}?", { tag: name, remote }),
         {
@@ -387,21 +425,69 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     }
 }
 
-/** The repository's remotes with names IntelliGit passes to Git, `origin` first. */
-async function readRemotes(deps: TagCommandDeps): Promise<string[]> {
-    const remotes = (await deps.gitOps.getRemoteNames()).filter(isValidRemoteName);
+/**
+ * The local ref, other than a remote-tracking one, that a push deleting `ref` on `remote` would
+ * delete too: after a push Git updates the refs the remote's fetch settings map the pushed ref to,
+ * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. Negative refspecs are not
+ * read, so a mapping one of them excludes still counts, and the delete is refused needlessly.
+ */
+async function localRefDeletedWith(
+    deps: TagCommandDeps,
+    remote: string,
+    ref: string,
+): Promise<string | undefined> {
+    // Exit 1: no such setting, or no such ref.
+    const read = async (args: string[]): Promise<string> =>
+        (await deps.executor.runBinary(args, { expectedExitCodes: [0, 1] })).stdout.toString(
+            "utf8",
+        );
+    const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`]);
+    for (const line of fetchSpecs.split(/\r?\n/)) {
+        const spec = line.trim().replace(/^\+/, "");
+        const colon = spec.indexOf(":");
+        if (spec.startsWith("^") || colon < 0) continue;
+        const local = mapRefspec(spec.slice(0, colon), spec.slice(colon + 1), ref);
+        if (!local || local.startsWith("refs/remotes/")) continue;
+        const held = await read(["rev-parse", "--verify", "--quiet", "--end-of-options", local]);
+        if (held.trim()) return local;
+    }
+    return undefined;
+}
+
+/** Where a refspec `src:dst` maps `ref`, with at most one `*` on each side as Git allows. */
+function mapRefspec(src: string, dst: string, ref: string): string | undefined {
+    const star = src.indexOf("*");
+    if (star < 0) return src === ref ? dst : undefined;
+    const head = src.slice(0, star);
+    const tail = src.slice(star + 1);
+    if (ref.length < head.length + tail.length || !ref.startsWith(head) || !ref.endsWith(tail))
+        return undefined;
+    return dst.replace("*", ref.slice(head.length, ref.length - tail.length));
+}
+
+/** `remotes` with `origin` first. */
+function originFirst(remotes: string[]): string[] {
     return remotes.includes("origin")
         ? ["origin", ...remotes.filter((remote) => remote !== "origin")]
         : remotes;
 }
 
-/** The only remote, or the one picked from several; `undefined` when there is none or no pick. */
+/** The repository's remotes with names IntelliGit passes to Git, `origin` first. */
+async function readRemotes(deps: TagCommandDeps): Promise<string[]> {
+    return originFirst((await deps.gitOps.getRemoteNames()).filter(isValidRemoteName));
+}
+
+/**
+ * The repository's only remote, or the one picked; `undefined` when there is none or no pick. With
+ * several remotes the user always picks, even when only one has a name IntelliGit passes to Git.
+ */
 async function pickRemote(deps: TagCommandDeps, placeHolder: string): Promise<string | undefined> {
-    const remotes = await readRemotes(deps);
+    const names = await deps.gitOps.getRemoteNames();
+    const remotes = originFirst(names.filter(isValidRemoteName));
     if (remotes.length === 0) {
         vscode.window.showErrorMessage(vscode.l10n.t("This repository has no remotes."));
         return undefined;
     }
-    if (remotes.length === 1) return remotes[0];
+    if (names.length === 1) return remotes[0];
     return vscode.window.showQuickPick(remotes, { placeHolder });
 }

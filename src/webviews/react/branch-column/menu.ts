@@ -8,7 +8,7 @@ import {
     type WorktreeAction,
 } from "../../protocol/commitGraphTypes";
 import type { MenuItem } from "../shared/components/ContextMenu";
-import type { TagAction } from "../../protocol/tags";
+import type { TagAction, TagRow } from "../../protocol/tags";
 import { t } from "../shared/i18n";
 import { isMacWebview } from "../shared/platform";
 import { resolveIconColor } from "../shared/settings";
@@ -217,27 +217,38 @@ export function getWorktreeMenuItems(worktree: GitWorktree): WorktreeMenuItem[] 
  * host validates before it runs anything.
  */
 export function getTagMenuItems(
-    tagName: string,
+    tag: Pick<TagRow, "name" | "targetType">,
     currentBranchName: string,
     isMac: boolean = isMacWebview,
 ): TagMenuItem[] {
-    const selected = quoted(tagName);
+    const selected = quoted(tag.name);
     const current = quoted(currentBranchName);
+    // A tag of a tree or a blob names no commit to check out, compare or merge.
+    const commitGroups: TagMenuItem[][] = tag.targetType
+        ? []
+        : [
+              [
+                  { label: t("branch.menu.checkout"), action: "checkoutTag" },
+                  {
+                      label: t("branch.menu.newBranchFrom", { branch: selected }),
+                      action: "newBranchFromTag",
+                  },
+              ],
+              [
+                  {
+                      label: t("branch.menu.showDiffWithWorkingTree"),
+                      action: "showTagDiffWithWorkingTree",
+                  },
+              ],
+              [
+                  {
+                      label: t("branch.menu.mergeInto", { selected, current }),
+                      action: "mergeTagIntoCurrent",
+                  },
+              ],
+          ];
     return composeGroups<TagAction>([
-        [
-            { label: t("branch.menu.checkout"), action: "checkoutTag" },
-            {
-                label: t("branch.menu.newBranchFrom", { branch: selected }),
-                action: "newBranchFromTag",
-            },
-        ],
-        [{ label: t("branch.menu.showDiffWithWorkingTree"), action: "showTagDiffWithWorkingTree" }],
-        [
-            {
-                label: t("branch.menu.mergeInto", { selected, current }),
-                action: "mergeTagIntoCurrent",
-            },
-        ],
+        ...commitGroups,
         [{ label: t("branch.menu.pushTag"), action: "pushTag", icon: pushBranchIcon() }],
         [
             {

@@ -44,7 +44,10 @@ export function useTagRowHandlers({
     runTagAction,
 }: TagRowHandlerOptions) {
     const handleSelectTag = useCallback(
-        (tag: TagRow): void => onSelectTag(tagHistoryFilter(tag.name)),
+        (tag: TagRow): void => {
+            // A tag of a tree or a blob has no commit history to show.
+            if (!tag.targetType) onSelectTag(tagHistoryFilter(tag.name));
+        },
         [onSelectTag],
     );
 
@@ -72,7 +75,7 @@ export function useTagRowHandlers({
                 openTagContextMenu({ x: anchorX, y: anchorY, tag, fromKeyboard: true });
                 return;
             }
-            const match = getTagMenuItems(tag.name, currentBranchName).find(
+            const match = getTagMenuItems(tag, currentBranchName).find(
                 (item) =>
                     !item.separator &&
                     item.shortcut !== undefined &&

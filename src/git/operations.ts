@@ -68,7 +68,7 @@ import {
 } from "./logQuery";
 import { PartialChanges } from "./partialChanges";
 import { GitExecutor } from "./executor";
-import { readTagRef, readTagRefs, type GitTagRef } from "./tags";
+import { readTagRef, readTagRefs, type GitTagList, type GitTagRef } from "./tags";
 import {
     readMergeResolutionSnapshot,
     applyMergeResolution,
@@ -982,12 +982,12 @@ export class GitOps {
         return parseCommitLog(result);
     }
     /** Reads every local tag for the branch tree's Tags section, newest first. */
-    listTagRefs(signal?: AbortSignal): Promise<GitTagRef[]> {
+    listTagRefs(signal?: AbortSignal): Promise<GitTagList> {
         return readTagRefs(this.executor, signal);
     }
     /** Reads one local tag by its exact name, or `undefined` when there is no such tag. */
-    readTagRef(name: string): Promise<GitTagRef | undefined> {
-        return readTagRef(this.executor, name);
+    readTagRef(name: string, signal?: AbortSignal): Promise<GitTagRef | undefined> {
+        return readTagRef(this.executor, name, signal);
     }
     /** Lists the authors of the newest commits for the User filter; a bounded read. */
     getRecentAuthors(signal?: AbortSignal): Promise<RecentAuthor[]> {

@@ -689,5 +689,8 @@
     "commit.menu.findCiBreak": "查找 CI 出错的位置",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "你的 Bitbucket Cloud 令牌无法停止流水线。请添加 pipeline:write 范围以停止流水线。",
     "commit.checks.tab.pipelineScopeHint": "步骤需要 pipeline 范围。",
-    "commit.checks.tab.scopeHelpLink": "如何添加范围"
+    "commit.checks.tab.scopeHelpLink": "如何添加范围",
+    "branch.tag.noCommit": "{hash} 上的标签，它不是提交",
+    "branch.tags.truncated": "只能列出最新的 {count} 个标签",
+    "branch.tags.searchForMore": "搜索以查找其余 {count} 个标签"
 }

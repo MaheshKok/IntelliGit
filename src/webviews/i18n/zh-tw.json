@@ -689,5 +689,8 @@
     "commit.menu.findCiBreak": "尋找 CI 出錯的位置",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "你的 Bitbucket Cloud 權杖無法停止管線。請新增 pipeline:write 範圍以停止管線。",
     "commit.checks.tab.pipelineScopeHint": "步驟需要 pipeline 範圍。",
-    "commit.checks.tab.scopeHelpLink": "如何新增範圍"
+    "commit.checks.tab.scopeHelpLink": "如何新增範圍",
+    "branch.tag.noCommit": "{hash} 上的標籤，它不是提交",
+    "branch.tags.truncated": "只能列出最新的 {count} 個標籤",
+    "branch.tags.searchForMore": "搜尋以尋找其餘 {count} 個標籤"
 }

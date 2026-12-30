@@ -689,5 +689,8 @@
     "commit.menu.findCiBreak": "CI が壊れた箇所を探す",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud トークンではパイプラインを停止できません。停止するには pipeline:write スコープを追加してください。",
     "commit.checks.tab.pipelineScopeHint": "ステップには pipeline スコープが必要です。",
-    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法"
+    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法",
+    "branch.tag.noCommit": "コミットではない {hash} のタグ",
+    "branch.tags.truncated": "一覧に表示できるのは最新の {count} 個のタグだけです",
+    "branch.tags.searchForMore": "残りの {count} 個のタグは検索で探してください"
 }

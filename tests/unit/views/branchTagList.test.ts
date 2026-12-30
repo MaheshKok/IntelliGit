@@ -4,7 +4,7 @@ vi.mock("vscode", () => ({ l10n: { t: (message: string) => message } }));
 const warnings = vi.hoisted(() => ({ logGitOpsWarning: vi.fn() }));
 vi.mock("../../../src/git/operationSupport", () => warnings);
 
-import type { GitTagRef } from "../../../src/git/tags";
+import type { GitTagList, GitTagRef } from "../../../src/git/tags";
 import { BranchTagListController } from "../../../src/views/branchTagList";
 import type { TagsInbound } from "../../../src/webviews/protocol/tags";
 
@@ -19,19 +19,23 @@ function tag(name: string, annotated = false): GitTagRef {
 /** A controller over a fake Git whose tag reads the test resolves by hand. */
 function harness(initial: GitTagRef[] = []) {
     let tags = initial;
+    let truncated = false;
     const posted: TagsInbound[] = [];
     const pending: Array<() => void> = [];
     let hold = false;
     const git = {
         listTagRefs: vi.fn(
-            (_signal?: AbortSignal) =>
-                new Promise<GitTagRef[]>((resolve) => {
-                    const answer = (): void => resolve(tags);
-                    if (hold) pending.push(answer);
-                    else answer();
+            (signal?: AbortSignal) =>
+                new Promise<GitTagList>((resolve, reject) => {
+                    // Read now, as Git would: a later change is not in this answer.
+                    const answer = { tags, truncated };
+                    // Like the executor, a stopped read rejects.
+                    signal?.addEventListener("abort", () => reject(new Error("aborted")));
+                    if (hold) pending.push(() => resolve(answer));
+                    else resolve(answer);
                 }),
         ),
-        readTagRef: vi.fn(async (name: string) =>
+        readTagRef: vi.fn(async (name: string, _signal?: AbortSignal) =>
             tags.find((candidate) => candidate.name === name),
         ),
     };
@@ -45,8 +49,9 @@ function harness(initial: GitTagRef[] = []) {
         controller,
         git,
         posted,
-        setTags: (next: GitTagRef[]) => {
+        setTags: (next: GitTagRef[], cut = false) => {
             tags = next;
+            truncated = cut;
         },
         setRepoKey: (next: string | undefined) => {
             repoKey = next;
@@ -144,6 +149,62 @@ describe("BranchTagListController", () => {
         expect(posted).toEqual([expect.objectContaining({ requestId: 2, repoKey: "/other" })]);
     });
 
+    it("says the list stops short when Git was stopped at the output budget", async () => {
+        const { posted, request, setTags } = harness();
+        setTags([tag("v2"), tag("v1")], true);
+        await request(1);
+        expect(posted).toEqual([
+            expect.objectContaining({ requestId: 1, matched: 2, total: 2, truncated: true }),
+        ]);
+    });
+
+    it("sends what a tag points at when that is no commit", async () => {
+        const { posted, request } = harness([
+            { ...tag("snapshot"), targetType: "tree" },
+            tag("v1"),
+        ]);
+        await request(1);
+        expect(posted.at(-1)?.tags).toEqual([
+            { name: "snapshot", hash: tag("snapshot").hash, annotated: false, targetType: "tree" },
+            { name: "v1", hash: tag("v1").hash, annotated: false },
+        ]);
+    });
+
+    it("stops a read the branch lists made stale and answers from a new one", async () => {
+        const { controller, git, posted, request, hold, release, setTags } = harness([tag("v1")]);
+        hold();
+        const waiting = request(1);
+        setTags([tag("v2"), tag("v1")]);
+        controller.branchesChanged();
+        expect(
+            git.listTagRefs.mock.calls[0]?.[0]?.aborted,
+            "a read nobody can use any more must be stopped",
+        ).toBe(true);
+        release();
+        await vi.waitFor(() => expect(git.listTagRefs).toHaveBeenCalledTimes(2));
+        release();
+        await waiting;
+        expect(posted, "the answer must come from the read after the change").toEqual([
+            expect.objectContaining({ requestId: 1, total: 2 }),
+        ]);
+        expect(warnings.logGitOpsWarning).not.toHaveBeenCalled();
+    });
+
+    it("reads again when the branch lists change while a read finishes", async () => {
+        const { controller, git, posted, request, hold, release, setTags } = harness([tag("v1")]);
+        hold();
+        const waiting = request(1);
+        release();
+        // The read has answered, but the request has not posted it yet.
+        setTags([tag("v2"), tag("v1")]);
+        controller.branchesChanged();
+        await waiting;
+        expect(git.listTagRefs).toHaveBeenCalledTimes(2);
+        expect(posted, "a list read before the change must not be posted").toEqual([
+            expect.objectContaining({ requestId: 1, total: 2 }),
+        ]);
+    });
+
     it("answers a failed read as failed and logs why", async () => {
         const { git, posted, request } = harness();
         git.listTagRefs.mockRejectedValueOnce(new Error("broken refs"));
@@ -185,7 +246,11 @@ describe("BranchTagListController", () => {
             const { controller, git } = harness([tag("v1")]);
             await expect(controller.isTagHistoryFilter("refs/tags/v1")).resolves.toBe(true);
             await expect(controller.isTagHistoryFilter("refs/tags/gone")).resolves.toBe(false);
-            expect(git.readTagRef.mock.calls).toEqual([["v1"], ["gone"]]);
+            expect(git.readTagRef.mock.calls).toEqual([
+                ["v1", expect.any(AbortSignal)],
+                ["gone", expect.any(AbortSignal)],
+            ]);
+            expect(git.readTagRef.mock.calls[0]?.[1]?.aborted).toBe(false);
             expect(git.listTagRefs).not.toHaveBeenCalled();
         });
 
@@ -195,6 +260,18 @@ describe("BranchTagListController", () => {
             await expect(controller.isTagHistoryFilter("refs/tags/v1")).resolves.toBe(true);
             await expect(controller.isTagHistoryFilter("refs/tags/v2")).resolves.toBe(false);
             expect(git.readTagRef).not.toHaveBeenCalled();
+        });
+
+        it("looks a tag up when the list the section read was cut short", async () => {
+            const { controller, git, request, setTags } = harness();
+            setTags([tag("v2")], true);
+            await request(1);
+            setTags([tag("v2"), tag("v1")], true);
+            await expect(
+                controller.isTagHistoryFilter("refs/tags/v1"),
+                "a tag past the cut is still a tag",
+            ).resolves.toBe(true);
+            expect(git.readTagRef).toHaveBeenCalledTimes(1);
         });
 
         it("is no tag filter for a branch name or an invalid ref", async () => {

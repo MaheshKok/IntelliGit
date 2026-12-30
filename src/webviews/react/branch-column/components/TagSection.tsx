@@ -101,6 +101,20 @@ export function TagSection({
                         ) : (
                             <div style={NO_MATCH_STYLE}>{status}</div>
                         )}
+                        {answer?.truncated ? (
+                            <div style={NO_MATCH_STYLE}>
+                                {t("branch.tags.truncated", { count: answer.total })}
+                            </div>
+                        ) : null}
+                        {answer &&
+                        answer.matched > answer.tags.length &&
+                        answer.tags.length >= MAX_TAG_WINDOW ? (
+                            <div style={NO_MATCH_STYLE}>
+                                {t("branch.tags.searchForMore", {
+                                    count: answer.matched - answer.tags.length,
+                                })}
+                            </div>
+                        ) : null}
                         {answer &&
                         answer.matched > answer.tags.length &&
                         answer.tags.length < MAX_TAG_WINDOW ? (
@@ -203,9 +217,17 @@ function TagTreeNodeRow({
             type="button"
             className={`branch-row${selected ? " selected" : ""}`}
             data-tag-name={tag.name}
-            title={t(tag.annotated ? "branch.tag.annotated" : "branch.tag.lightweight", {
-                hash: tag.hash.slice(0, 8),
-            })}
+            // The row shows only the last part of the name, which other folders may share.
+            aria-label={tag.name}
+            aria-pressed={selected}
+            title={t(
+                tag.targetType
+                    ? "branch.tag.noCommit"
+                    : tag.annotated
+                      ? "branch.tag.annotated"
+                      : "branch.tag.lightweight",
+                { hash: tag.hash.slice(0, 8) },
+            )}
             onClick={() => onSelectTag(tag)}
             onContextMenu={(event) => onTagContextMenu(event, tag)}
             onKeyDown={(event) => onTagKeyDown(event, tag)}

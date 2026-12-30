@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseTagRefs, readTagRef, readTagRefs, tagNameOfRef, tagRef } from "../../../src/git/tags";
+import {
+    MAX_TAG_LIST_BYTES,
+    parseTagRefs,
+    readTagRef,
+    readTagRefs,
+    tagNameOfRef,
+    tagRef,
+} from "../../../src/git/tags";
 
+const FORMAT = "%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)";
 const COMMIT = "1".repeat(40);
 const TAG_OBJECT = "2".repeat(40);
 
@@ -10,7 +18,11 @@ function row(...fields: string[]): string {
 
 function executorAnswering(stdout: string) {
     return {
-        runBinary: vi.fn(async () => ({ stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) })),
+        runBinary: vi.fn(async () => ({
+            stdout: Buffer.from(stdout),
+            stderr: Buffer.alloc(0),
+            truncated: false,
+        })),
     };
 }
 
@@ -43,6 +55,22 @@ describe("parseTagRefs", () => {
     it("reads nothing from empty output", () => {
         expect(parseTagRefs("")).toEqual([]);
     });
+
+    it("keeps the type of what a tag points at when it is no commit", () => {
+        const TREE = "3".repeat(40);
+        const output = [
+            row("refs/tags/snapshot", TREE, "tree", "", ""),
+            row("refs/tags/annotated-snapshot", TAG_OBJECT, "tag", TREE, "tree"),
+            row("refs/tags/v1", COMMIT, "commit", "", ""),
+            row("refs/tags/v2", TAG_OBJECT, "tag", COMMIT, "commit"),
+        ].join("\n");
+        expect(parseTagRefs(output).map((tag) => [tag.name, tag.targetType])).toEqual([
+            ["snapshot", "tree"],
+            ["annotated-snapshot", "tree"],
+            ["v1", undefined],
+            ["v2", undefined],
+        ]);
+    });
 });
 
 describe("tag refs", () => {
@@ -61,19 +89,38 @@ describe("tag refs", () => {
 
 describe("readTagRefs", () => {
     it("lets Git sort newest first, then by name, and passes the signal on", async () => {
-        const executor = executorAnswering(row("refs/tags/v1", COMMIT, "commit", ""));
+        const executor = executorAnswering(row("refs/tags/v1", COMMIT, "commit", "", ""));
         const controller = new AbortController();
-        await expect(readTagRefs(executor, controller.signal)).resolves.toHaveLength(1);
+        await expect(readTagRefs(executor, controller.signal)).resolves.toEqual({
+            tags: [expect.objectContaining({ name: "v1" })],
+            truncated: false,
+        });
         expect(executor.runBinary).toHaveBeenCalledWith(
             [
                 "for-each-ref",
                 "--sort=refname",
                 "--sort=-creatordate",
-                "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)",
+                `--format=${FORMAT}`,
                 "refs/tags/",
             ],
-            { signal: controller.signal },
+            { signal: controller.signal, maxOutputBytes: MAX_TAG_LIST_BYTES },
         );
+    });
+
+    it("stops at the output budget and keeps the newest tags, without the row it cut off", async () => {
+        const executor = {
+            runBinary: vi.fn(async () => ({
+                stdout: Buffer.from(
+                    `${row("refs/tags/v2", COMMIT, "commit", "", "")}\n${row("refs/tags/v1", "1".repeat(12))}`,
+                ),
+                stderr: Buffer.alloc(0),
+                truncated: true,
+            })),
+        };
+        await expect(readTagRefs(executor)).resolves.toEqual({
+            tags: [expect.objectContaining({ name: "v2" })],
+            truncated: true,
+        });
     });
 });
 
@@ -85,12 +132,14 @@ describe("readTagRef", () => {
                 row("refs/tags/v1", COMMIT, "commit", ""),
             ].join("\n"),
         );
-        await expect(readTagRef(executor, "v1")).resolves.toMatchObject({ name: "v1" });
-        expect(executor.runBinary).toHaveBeenCalledWith([
-            "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)",
-            "refs/tags/v1",
-        ]);
+        const controller = new AbortController();
+        await expect(readTagRef(executor, "v1", controller.signal)).resolves.toMatchObject({
+            name: "v1",
+        });
+        expect(executor.runBinary).toHaveBeenCalledWith(
+            ["for-each-ref", `--format=${FORMAT}`, "refs/tags/v1"],
+            { signal: controller.signal },
+        );
     });
 
     it("answers undefined for a tag the repository does not have", async () => {

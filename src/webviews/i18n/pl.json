@@ -737,5 +737,8 @@
     "commit.menu.findCiBreak": "Znajdź, gdzie CI przestało działać",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Twój token Bitbucket Cloud nie może zatrzymywać potoków. Dodaj zakres pipeline:write, aby zatrzymać potok.",
     "commit.checks.tab.pipelineScopeHint": "Kroki wymagają zakresu pipeline.",
-    "commit.checks.tab.scopeHelpLink": "Jak dodać zakres"
+    "commit.checks.tab.scopeHelpLink": "Jak dodać zakres",
+    "branch.tag.noCommit": "Tag na {hash}, który nie jest commitem",
+    "branch.tags.truncated": "Można wyświetlić tylko {count} najnowszych tagów",
+    "branch.tags.searchForMore": "Użyj wyszukiwania, aby znaleźć pozostałe tagi ({count})"
 }

@@ -279,6 +279,69 @@ describe("BranchColumn Tags section", () => {
         unmount(root, container);
     });
 
+    it("names each tag row by its full name and says which one is selected", () => {
+        const { root, container, rerender } = renderColumn({
+            selectedBranch: "refs/tags/release/v1",
+        });
+        answer({ tags: [tagRow("release/v1"), tagRow("preview/v1")], matched: 2, total: 2 });
+        act(() => sectionHeader(container, "release").click());
+        act(() => sectionHeader(container, "preview").click());
+        const release = tagButton(container, "release/v1");
+        const preview = tagButton(container, "preview/v1");
+        expect(
+            [release.getAttribute("aria-label"), preview.getAttribute("aria-label")],
+            "two rows that both read v1 must not sound the same",
+        ).toEqual(["release/v1", "preview/v1"]);
+        expect(
+            [release.getAttribute("aria-pressed"), preview.getAttribute("aria-pressed")],
+            "the selected row must say so to a screen reader, not only in colour",
+        ).toEqual(["true", "false"]);
+        rerender({ selectedBranch: null });
+        expect(tagButton(container, "release/v1").getAttribute("aria-pressed")).toBe("false");
+        unmount(root, container);
+    });
+
+    it("offers only Push and Delete for a tag of a tree, and shows no history for it", () => {
+        const { root, container, onSelectBranch } = renderColumn();
+        const snapshot: TagRow = { ...tagRow("snapshot"), targetType: "tree" };
+        answer({ tags: [snapshot, tagRow("v1.0")], matched: 2, total: 2, repoKey: "/repo" });
+        const row = tagButton(container, "snapshot");
+        expect(row.title).toBe(`Tag on ${"8".repeat(8)}, which is not a commit`);
+        act(() => row.click());
+        expect(onSelectBranch, "a tree has no history to show").not.toHaveBeenCalled();
+        act(() => {
+            row.dispatchEvent(
+                new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }),
+            );
+        });
+        const deleteHint = /Mac/.test(navigator.platform) ? "⌫" : "Delete";
+        expect(menuLayout(), "the commit actions must be gone for a tag of a tree").toEqual([
+            "Push Tag",
+            "|",
+            `Delete${deleteHint}`,
+            "Delete on Server",
+        ]);
+        unmount(root, container);
+    });
+
+    it("says when only the newest tags could be listed", () => {
+        const { root, container } = renderColumn();
+        answer({ tags: TAGS, matched: 4, total: 4, truncated: true });
+        expect(container.textContent).toContain("Only the newest 4 tags can be listed");
+        answer({ tags: TAGS, matched: 4, total: 4 });
+        expect(container.textContent).not.toContain("Only the newest");
+        unmount(root, container);
+    });
+
+    it("points to the search once the largest window is shown", () => {
+        const { root, container } = renderColumn();
+        const many = Array.from({ length: MAX_TAG_WINDOW }, (_, index) => tagRow(`t${index}`));
+        answer({ tags: many, matched: MAX_TAG_WINDOW + 5, total: MAX_TAG_WINDOW + 5 });
+        expect(container.querySelector("[data-tag-show-more]")).toBeNull();
+        expect(container.textContent).toContain("Search to find the other 5 tags");
+        unmount(root, container);
+    });
+
     it("says when there are no tags or they could not be read", () => {
         const { root, container } = renderColumn();
         answer({ tags: [], matched: 0, total: 0 });

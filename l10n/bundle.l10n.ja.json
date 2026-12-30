@@ -1129,5 +1129,7 @@
     "Select a local folder to show Git history.": "Git 履歴を表示するローカルフォルダーを選択してください。",
     "The selected folder is outside its Git repository.": "選択したフォルダーは Git リポジトリの外にあります。",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。"
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
+    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "{remote} のタグ {tag} を削除すると、ここにある {ref} も削除されます。{remote} の fetch 設定がサーバーのタグをそこに対応付けているためです。何も削除されていません。",
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "タグ {tag} はコミットを指していないため、チェックアウト、比較、マージはできません。"
 }

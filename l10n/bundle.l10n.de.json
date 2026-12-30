@@ -1129,5 +1129,7 @@
     "Select a local folder to show Git history.": "Wählen Sie einen lokalen Ordner aus, um den Git-Verlauf anzuzeigen.",
     "The selected folder is outside its Git repository.": "Der ausgewählte Ordner befindet sich außerhalb seines Git-Repositorys.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt. Der Branch folgt {remote} nicht und kann daher andere Commits enthalten.",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt und auf {onto} rebased. {branch} folgt {remote} nicht und kann daher andere Commits enthalten."
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} ausgecheckt und auf {onto} rebased. {branch} folgt {remote} nicht und kann daher andere Commits enthalten.",
+    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "Das Löschen von Tag {tag} auf {remote} würde hier auch {ref} löschen, weil die Fetch-Einstellungen von {remote} das Tag des Servers darauf abbilden. Es wurde nichts gelöscht.",
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Tag {tag} zeigt auf keinen Commit und kann daher weder ausgecheckt noch verglichen oder gemergt werden."
 }

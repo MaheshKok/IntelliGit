@@ -446,6 +446,8 @@
     "This repository has no remotes.": "This repository has no remotes.",
     "Tag action failed: {message}": "Tag action failed: {message}",
     "Tag {tag} no longer exists.": "Tag {tag} no longer exists.",
+    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.",
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.",
     "Failed to create tag: {message}": "Failed to create tag: {message}",
     "Undo": "Undo",
     "Undo {count} commit(s) up to {short} (soft reset)?": "Undo {count} commit(s) up to {short} (soft reset)?",
