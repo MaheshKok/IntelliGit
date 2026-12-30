@@ -25,8 +25,9 @@ describe("file history parser input", () => {
                 name,
                 "",
             ].join("\0");
-            const run = vi.fn().mockResolvedValueOnce(output).mockResolvedValue("");
-            const result = await getFileHistory({ run }, name);
+            const run = vi.fn().mockResolvedValue(output);
+            const runBinary = vi.fn().mockResolvedValue({ stdout: Buffer.alloc(0) });
+            const result = await getFileHistory({ run, runBinary }, name);
             expect(
                 result.entries.map((entry) => [entry.hash, entry.pathAtRevision, entry.status]),
             ).toEqual([[hash, name, "added"]]);
