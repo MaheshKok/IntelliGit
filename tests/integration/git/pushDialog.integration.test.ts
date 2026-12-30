@@ -13,6 +13,8 @@ const ui = vi.hoisted(() => ({
     questions: [] as string[],
     /** The button pressed on the next modal question. */
     answer: undefined as string | undefined,
+    /** Runs while a modal question stands open, before it is answered. */
+    onQuestion: undefined as (() => void) | undefined,
     panels: [] as Array<{
         messages: unknown[];
         receive: (message: unknown) => Promise<void>;
@@ -38,6 +40,7 @@ vi.mock("vscode", () => ({
                 return undefined;
             }
             ui.questions.push([message, options.detail].filter(Boolean).join("\n"));
+            ui.onQuestion?.();
             return ui.answer;
         },
         showInformationMessage: async (message: string) => void ui.infos.push(message),
@@ -158,6 +161,7 @@ beforeEach(() => {
         list.length = 0;
     }
     ui.answer = undefined;
+    ui.onQuestion = undefined;
 });
 
 afterEach(() => {
@@ -233,6 +237,28 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect([...first.commits, ...second.commits].map((row) => row.hash)).toEqual(
             [...mineCommits].reverse(),
         );
+    });
+
+    it("lists a new target's commits against that remote's tips, not another remote's", async () => {
+        git(base, "init", "-q", "--bare", "-b", "main", "fork.git");
+        git(mine, "remote", "add", "fork", path.join(base, "fork.git"));
+        git(mine, "checkout", "-q", "-b", "feature");
+        const local = commit(mine, "feature.txt", "feature work");
+        // Published on the fork only; origin has never seen the commit.
+        git(mine, "push", "-q", "fork", "feature");
+        const state = await gitOps.readPushBranchState("feature");
+        const target = await gitOps.readPushTarget(state!.mapping, {
+            remote: "origin",
+            remoteBranch: "feature",
+        });
+        expect(target.trackingOid).toBeUndefined();
+        const page = await gitOps.readOutgoingCommits(state!.oid, undefined, 0, {
+            remoteTips: target.remoteTips,
+        });
+        expect(
+            page.commits.map((row) => row.hash),
+            "a push to origin sends the commit, so the dialog must list it",
+        ).toEqual([local]);
     });
 
     it("pushes a new branch's reviewed commit and then sets its upstream", async () => {
@@ -698,5 +724,36 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "HEAD^")).toBe(theirs);
         expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
         expect(panel.disposed).toBe(true);
+    });
+
+    it("pushes no commit made while the Rebase and Push question stood open", async () => {
+        git(collaborator, "pull", "-q");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        commit(mine, "mine.txt", "my work");
+        const { panel, state } = await open();
+        ui.answer = "Rebase and Push";
+        let late = "";
+        ui.onQuestion = () => {
+            late = commit(mine, "late.txt", "committed meanwhile");
+        };
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/main"), "the unreviewed commit must not be pushed").toBe(
+            theirs,
+        );
+        expect(git(mine, "rev-parse", "main"), "the branch must not be rebased").toBe(late);
+        expect(panel.disposed).toBe(false);
+        expect(lastState(panel).commits.map((row) => row.subject)).toEqual([
+            "committed meanwhile",
+            "my work",
+        ]);
     });
 });
