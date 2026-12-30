@@ -4717,6 +4717,7 @@ describe("view providers integration", () => {
                 { root: "/repo-b", label: "Repo B" },
             ],
             selectedRepositoryRoot: "/repo-a",
+            repositorySwitch: expect.any(Number),
         });
         expect(postMessageSpy).toHaveBeenCalledWith({
             type: "restoreCommitDraft",
@@ -4746,6 +4747,7 @@ describe("view providers integration", () => {
                 { root: "/repo-b", label: "Repo B" },
             ],
             selectedRepositoryRoot: "/repo-b",
+            repositorySwitch: expect.any(Number),
         });
         const restoreMessages = postMessageSpy.mock.calls
             .map(([message]) => message)

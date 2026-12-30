@@ -931,6 +931,47 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });
+    it("drops an ignored-files request naming no repository when none is left", async () => {
+        const { provider, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        provider.setRepositories([]);
+
+        await panel
+            .receiveMessage({ type: "loadIgnoredFiles", requestId: 5 })
+            .catch(() => undefined);
+
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("numbers a repository switch that keeps the root, so the webview asks for ignored files again", () => {
+        const { provider, repositories } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const posted = attachPostedMessageRecorder(panel);
+        const switches = () =>
+            posted.flatMap((message) =>
+                isRecord(message) && message.type === "repositories"
+                    ? [message.repositorySwitch]
+                    : [],
+            );
+
+        provider.setRepositories(repositories);
+        // Removing the last repository keeps the root but stops its listing; re-adding keeps it too.
+        provider.setRepositories([]);
+        provider.setRepositories(repositories);
+
+        const [before, removed, readded] = switches();
+        expect(before).toEqual(expect.any(Number));
+        expect(removed).toBeGreaterThan(before as number);
+        expect(readded).toBe(removed);
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
     it("stops a running ignored listing when a reloaded document sends ready", async () => {
         const { provider, root, gitOps } = createBridgeProvider();
         const panel = openTestPanel(provider);

@@ -762,6 +762,7 @@ export class UndockedViewProvider {
             type: "repositories",
             repositories: this.repositories,
             selectedRepositoryRoot: this.selectedRepositoryRoot,
+            repositorySwitch: this.repositorySwitchSeq,
         });
     }
 
@@ -1273,8 +1274,8 @@ export class UndockedViewProvider {
         canRefresh: () => boolean,
     ): Promise<void> {
         if (
-            msg.repositoryRoot !== undefined &&
-            (msg.repositoryRoot !== root || !this.findRepository(root))
+            (msg.repositoryRoot !== undefined && msg.repositoryRoot !== root) ||
+            !this.findRepository(root)
         )
             return;
         await this.ignoredFiles.load(msg.requestId, root, gitOps, this.iconTheme, (reply) => {

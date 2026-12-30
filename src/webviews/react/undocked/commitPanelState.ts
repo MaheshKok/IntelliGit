@@ -126,6 +126,8 @@ export interface CommitPanelState {
      * listing on each, so an open group must ask again.
      */
     repositorySelection: number;
+    /** The host's last repository switch number this state counted. */
+    repositorySwitch: number;
 }
 
 /** Reducer actions emitted by unified undocked messages and local commit-panel controls. */
@@ -135,6 +137,7 @@ export type CommitPanelAction =
           reply: import("../../protocol/workingFileStats").WorkingFileStatsReply;
       }
     | { type: "RESET_REPOSITORY" }
+    | { type: "REPOSITORY_SWITCHED"; repositorySwitch: number }
     | {
           type: "SET_FILES_AND_STASHES";
           files: WorkingFile[];
@@ -222,6 +225,7 @@ export const initialCommitPanelState: CommitPanelState = {
     activeOperation: "none",
     rebaseControl: undefined,
     repositorySelection: 0,
+    repositorySwitch: 0,
 };
 
 /**
@@ -281,6 +285,14 @@ export function commitPanelReducer(
         case "RESET_REPOSITORY":
             return {
                 ...initialCommitPanelState,
+                repositorySelection: state.repositorySelection + 1,
+                repositorySwitch: state.repositorySwitch,
+            };
+        case "REPOSITORY_SWITCHED":
+            if (action.repositorySwitch === state.repositorySwitch) return state;
+            return {
+                ...state,
+                repositorySwitch: action.repositorySwitch,
                 repositorySelection: state.repositorySelection + 1,
             };
         case "SET_FILES_AND_STASHES":
