@@ -316,12 +316,9 @@ async function addPathsToGitignore(
             }),
         );
     }
-    // A `!` line after a matching rule may concern other paths; Git says which rule still decides.
-    const deciding = await gitOps.findDecidingRules(pending.map((selection) => selection.path));
     const { added, present } = await appendIgnorePatterns(
         target.filePath,
         patternsFor(target, pending),
-        new Set(deciding.values()),
     );
     reportAppended(target, added, present);
     if (added.length > 0) await refresh();

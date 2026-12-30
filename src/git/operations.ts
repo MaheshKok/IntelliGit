@@ -143,7 +143,6 @@ import {
     readWorkingFileStatsBasis,
 } from "./workingFileStats";
 import {
-    findDecidingRules,
     findIgnoredPaths,
     findRuleMatchedPaths,
     findTrackedPaths,
@@ -1288,11 +1287,6 @@ export class GitOps {
     /** Returns the given paths an ignore rule now ignores, whether or not they are tracked. */
     findRuleMatchedPaths(paths: readonly string[]): Promise<string[]> {
         return findRuleMatchedPaths(this.executor, paths);
-    }
-
-    /** Returns the text of the ignore rule that decides each given path, a `!` rule included. */
-    findDecidingRules(paths: readonly string[]): Promise<Map<string, string>> {
-        return findDecidingRules(this.executor, paths);
     }
 
     /** Resolves this repository's `info/exclude` file against its root. */

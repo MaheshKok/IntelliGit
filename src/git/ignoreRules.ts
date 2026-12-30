@@ -125,20 +125,18 @@ export interface AppendedIgnorePatterns {
  * An existing file keeps its bytes: a missing final newline is supplied first, and CRLF files get
  * CRLF lines. A pattern counts as present when a line after the file's last `!` line equals it
  * exactly: a negation can re-include what an earlier line ignored, so the rule is added again.
- * `effective` names patterns Git found still deciding their path, which count as present too.
  */
 export function appendIgnorePatterns(
     filePath: string,
     patterns: readonly string[],
-    effective: ReadonlySet<string> = new Set(),
 ): Promise<AppendedIgnorePatterns> {
     // One append at a time per file, so two overlapping requests never both add the same rule.
     const key = path.resolve(filePath);
     const previous = pendingAppends.get(key) ?? Promise.resolve();
     // A failed earlier append was reported to its own caller; this one still runs.
     const next = previous.then(
-        () => appendNow(filePath, patterns, effective),
-        () => appendNow(filePath, patterns, effective),
+        () => appendNow(filePath, patterns),
+        () => appendNow(filePath, patterns),
     );
     pendingAppends.set(key, next);
     const settle = () => {
@@ -154,7 +152,6 @@ const pendingAppends = new Map<string, Promise<AppendedIgnorePatterns>>();
 async function appendNow(
     filePath: string,
     patterns: readonly string[],
-    effective: ReadonlySet<string>,
 ): Promise<AppendedIgnorePatterns> {
     let content = "";
     try {
@@ -171,10 +168,7 @@ async function appendNow(
     const added: string[] = [];
     const present: string[] = [];
     for (const pattern of new Set(patterns)) {
-        (lines.has(pattern) || (effective.has(pattern) && allLines.includes(pattern))
-            ? present
-            : added
-        ).push(pattern);
+        (lines.has(pattern) ? present : added).push(pattern);
     }
     if (added.length === 0) return { added, present };
     const eol = content.includes("\r\n") ? "\r\n" : "\n";
@@ -278,29 +272,6 @@ export async function findRuleMatchedPaths(
     fields.pop();
     const ignored = new Set(fields.map((field) => field.replace(/^\.\//, "")));
     return paths.filter((selected) => ignored.has(selected));
-}
-
-/**
- * Returns, per selected path, the text of the last rule that matches it in the ignore files alone,
- * a `!` rule included, which is the rule Git goes by.
- */
-export async function findDecidingRules(
-    executor: GitExecutor,
-    paths: readonly string[],
-): Promise<Map<string, string>> {
-    const rules = new Map<string, string>();
-    if (paths.length === 0) return rules;
-    const result = await executor.runBinary(["check-ignore", "--no-index", "-v", "-z", "--stdin"], {
-        input: Buffer.from(paths.map((selected) => `./${selected}\0`).join(""), "utf8"),
-        // 1 means no rule matches any of the paths.
-        expectedExitCodes: [0, 1],
-    });
-    // Each match is four fields: source, line number, pattern, path.
-    const fields = result.stdout.toString("utf8").split("\0");
-    for (let index = 0; index + 3 < fields.length; index += 4) {
-        rules.set(fields[index + 3].replace(/^\.\//, ""), fields[index + 2]);
-    }
-    return rules;
 }
 
 /**
