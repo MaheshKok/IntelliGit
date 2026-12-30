@@ -495,6 +495,23 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main")).toBe(theirs);
     });
 
+    it("keeps a branch's upstream on a local branch when it pushes the branch", async () => {
+        git(mine, "branch", "parent");
+        git(mine, "checkout", "-q", "--track", "-b", "feature", "parent");
+        const tip = commit(mine, "feature.txt", "feature work");
+        await gitOps.pushToTarget({
+            branch: "feature",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "feature",
+            setUpstream: true,
+            tags: "none",
+        });
+        expect(onServer("refs/heads/feature")).toBe(tip);
+        expect(git(mine, "config", "branch.feature.remote"), "the upstream stays").toBe(".");
+        expect(git(mine, "config", "branch.feature.merge")).toBe("refs/heads/parent");
+    });
+
     it("force-pushes the reviewed commit even when a ref is named like its object ID", async () => {
         const older = git(mine, "rev-parse", "HEAD");
         commit(mine, "a.txt", "published");
@@ -746,6 +763,55 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "HEAD^")).toBe(theirs);
         expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
         expect(panel.disposed).toBe(true);
+    });
+
+    it("refuses HEAD as the server branch, which fetch maps onto another branch's tracking ref", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const { panel } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "HEAD" });
+        expect(panel.messages.at(-1)).toEqual({
+            type: "error",
+            message: "Invalid branch name 'HEAD'.",
+        });
+    });
+
+    it("pushes no commit made while Rebase and Push pulls", async () => {
+        git(collaborator, "pull", "-q");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        commit(mine, "mine.txt", "my work");
+        const { panel, state } = await open();
+        // Another Git client commits while the pull fetches: the remote's upload-pack runs it.
+        const uploadPack = path.join(base, "upload-pack.sh");
+        writeFileSync(
+            uploadPack,
+            [
+                "#!/bin/sh",
+                "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
+                `cd '${mine}' && git commit -q --allow-empty -m 'committed during the pull' >/dev/null 2>&1`,
+                'exec git-upload-pack "$@"',
+                "",
+            ].join("\n"),
+            { mode: 0o755 },
+        );
+        git(mine, "config", "remote.origin.uploadpack", uploadPack);
+        ui.answer = "Rebase and Push";
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: false,
+        });
+        expect(git(mine, "log", "-1", "--format=%s"), "control: the hook committed").toBe(
+            "committed during the pull",
+        );
+        expect(onServer("refs/heads/main"), "the unreviewed commit must not be pushed").toBe(
+            theirs,
+        );
+        expect(panel.disposed).toBe(false);
     });
 
     it("pushes no commit made while the Rebase and Push question stood open", async () => {
