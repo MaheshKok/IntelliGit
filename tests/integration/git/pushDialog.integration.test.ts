@@ -515,6 +515,14 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
     });
 
+    it("notes a wildcard push refspec that sends several branches", async () => {
+        git(mine, "branch", "feature");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/published/*");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.gitPush?.refs).toHaveLength(2);
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
+    });
+
     it("lists the refs git push would update under several push refspecs", async () => {
         git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
         git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
@@ -1501,6 +1509,55 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(state.gitPush, "the dialog says what git push would do").toBeDefined();
         expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
         expect(onServer("refs/heads/review"), "git push creates nothing").toBe("");
+    });
+
+    it("runs plain git push from the notice, where the preview said, not to the upstream", async () => {
+        const fork = pushUrlRepository("fork");
+        git(mine, "remote", "add", "fork", fork);
+        git(mine, "config", "remote.pushDefault", "fork");
+        git(mine, "config", "remote.fork.push", "HEAD:refs/for/main");
+        git(mine, "checkout", "-q", "-b", "topic", "--track", "origin/main");
+        const before = onServer("refs/heads/main");
+        const tip = commit(mine, "a.txt", "for review");
+        const { panel, state } = await open({ branch: "topic" });
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        await panel.receive({ type: "pushAsGit" });
+        expect(git(fork, "rev-parse", "refs/for/main"), "Git's push lands on the fork").toBe(tip);
+        expect(onServer("refs/heads/main"), "the upstream stays").toBe(before);
+    });
+
+    it.each([
+        ["another commit on the branch", () => commit(mine, "b.txt", "not reviewed")],
+        [
+            "a switch to another branch",
+            () => {
+                git(mine, "checkout", "-q", "-b", "private");
+                commit(mine, "b.txt", "private");
+            },
+        ],
+    ])("pushes nothing from the notice after %s, and lists again", async (_name, change) => {
+        git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        change();
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/for/main"), "nothing unreviewed goes up").toBe("");
+        expect(ui.infos).toEqual([]);
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("refuses push.recurseSubmodules=only from the notice too", async () => {
+        const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+        git(mine, "config", "push.recurseSubmodules", "only");
+        git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        await panel.receive({ type: "pushAsGit" });
+        expect(ui.errors.join("\n")).toContain("push.recurseSubmodules is set to only");
+        expect(git(subServer, "rev-parse", "main"), "no submodule commit is pushed").not.toBe(
+            subTip,
+        );
     });
 
     it("offers no Git push for a branch that is not checked out, since Git's push sends HEAD", async () => {
