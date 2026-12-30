@@ -15,6 +15,8 @@ const ui = vi.hoisted(() => ({
     answer: undefined as string | undefined,
     /** Runs while a modal question stands open, before it is answered. */
     onQuestion: undefined as (() => void) | undefined,
+    /** Makes every error toast reject, as a failing notification service does. */
+    failErrors: false,
     panels: [] as Array<{
         messages: unknown[];
         receive: (message: unknown) => Promise<void>;
@@ -31,7 +33,10 @@ vi.mock("vscode", () => ({
     ViewColumn: { Active: -1 },
     Uri: { joinPath: (base: unknown) => base },
     window: {
-        showErrorMessage: async (message: string) => void ui.errors.push(message),
+        showErrorMessage: async (message: string) => {
+            ui.errors.push(message);
+            if (ui.failErrors) throw new Error("toast broke");
+        },
         showWarningMessage: async (message: string, ...rest: unknown[]) => {
             const options = rest.find((item) => typeof item === "object") as
                 { modal?: boolean; detail?: string } | undefined;
@@ -93,6 +98,9 @@ vi.mock("../../../src/utils/notifications", () => ({
 vi.mock("../../../src/views/webviewHtml", () => ({ buildWebviewShellHtml: () => "html" }));
 
 import { GitExecutor } from "../../../src/git/executor";
+import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
+import { RepositoryLock } from "../../../src/git/repositoryLock";
+import { RepositoryMutationGate } from "../../../src/git/repositoryMutationGate";
 import { GitOps } from "../../../src/git/operations";
 import { isStaleLeaseRejection, PushBranchMovedError } from "../../../src/git/pushDialog";
 import { openPushDialog, setPushDialogExtensionUri } from "../../../src/views/PushDialogPanel";
@@ -162,7 +170,22 @@ beforeEach(() => {
     }
     ui.answer = undefined;
     ui.onQuestion = undefined;
+    ui.failErrors = false;
 });
+
+/** Collects the rejections nothing handled while `task` and one more timer turn run. */
+async function unhandledRejectionsDuring(task: () => Promise<void>): Promise<unknown[]> {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+        await task();
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    } finally {
+        process.off("unhandledRejection", record);
+    }
+    return unhandled;
+}
 
 afterEach(() => {
     for (const panel of ui.panels) if (!panel.disposed) panel.dispose();
@@ -813,6 +836,103 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         commit(mine, "feature.txt", "feature work");
         const { state } = await open();
         expect(state.setUpstream).toBe(false);
+    });
+
+    /** Sets up a rejected push of `main`: the server gained a commit, and `main` one of its own. */
+    function divergeFromServer(): void {
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        commit(mine, "mine.txt", "my work");
+    }
+
+    const pushMain = (revision: number) => ({
+        type: "push",
+        revision,
+        remote: "origin",
+        remoteBranch: "main",
+        tags: "none",
+        force: false,
+    });
+
+    it("rebases before a checkout that asks for the lock while it reads the branch", async () => {
+        divergeFromServer();
+        git(mine, "branch", "other");
+        const otherTip = git(mine, "rev-parse", "other");
+        // The repository lock other IntelliGit work shares (#548).
+        const gate = new RepositoryMutationGate(
+            new RepositoryMutationCoordinator(),
+            new RepositoryLock(),
+        );
+        const gatedOps = new GitOps(new GitExecutor(mine, gate, gitEnv));
+        const original = GitExecutor.prototype.runWithinMutationGate;
+        let checkout: Promise<unknown> | undefined;
+        const spy = vi
+            .spyOn(GitExecutor.prototype, "runWithinMutationGate")
+            .mockImplementation(function (this: GitExecutor, operation) {
+                return original.call(this, (run) =>
+                    operation(async (args, options) => {
+                        // While Rebase and Push reads the branch, a checkout asks for the lock.
+                        if (args[0] === "branch" && args[1] === "--show-current") {
+                            checkout ??= original.call(this, (next) =>
+                                next(["checkout", "-q", "other"]),
+                            );
+                        }
+                        return run(args, options);
+                    }),
+                );
+            } as typeof original);
+        try {
+            await openPushDialog({ gitOps: gatedOps, refresh: vi.fn(async () => undefined) });
+            const panel = ui.panels.at(-1)!;
+            await panel.receive({ type: "ready" });
+            ui.answer = "Rebase and Push";
+            await panel.receive(pushMain(lastState(panel).revision));
+            await checkout;
+        } finally {
+            spy.mockRestore();
+        }
+        expect(checkout, "control: the checkout asked for the lock").toBeDefined();
+        expect(git(mine, "rev-parse", "other"), "the checkout's branch must not be rebased").toBe(
+            otherTip,
+        );
+        expect(onServer("refs/heads/main"), "the rebase must run before the checkout").toBe(
+            git(mine, "rev-parse", "main"),
+        );
+        expect(git(mine, "branch", "--show-current"), "then the checkout runs").toBe("other");
+    });
+
+    it("leaves no rejection unhandled when its refusal toast fails", async () => {
+        divergeFromServer();
+        const { panel, state } = await open();
+        ui.answer = "Rebase and Push";
+        // Another branch is checked out while the question stands open, so the rebase refuses.
+        ui.onQuestion = () => git(mine, "checkout", "-q", "-b", "elsewhere");
+        ui.failErrors = true;
+        const unhandled = await unhandledRejectionsDuring(() =>
+            panel.receive(pushMain(state.revision)),
+        );
+        expect(ui.errors, "control: the refusal was reported").toEqual([
+            expect.stringContaining("Rebase and push failed"),
+        ]);
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
+    });
+
+    it("leaves no rejection unhandled when a failed push's toast fails", async () => {
+        commit(mine, "a.txt", "reviewed");
+        writeFileSync(path.join(mine, ".git", "hooks", "pre-push"), "#!/bin/sh\nexit 1\n", {
+            mode: 0o755,
+        });
+        const { panel, state } = await open();
+        ui.failErrors = true;
+        const unhandled = await unhandledRejectionsDuring(() =>
+            panel.receive(pushMain(state.revision)),
+        );
+        expect(ui.errors, "control: the failure was reported").toEqual([
+            expect.stringContaining("Push failed"),
+        ]);
+        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
     });
 
     it("pushes no commit made while Rebase and Push pulls", async () => {
