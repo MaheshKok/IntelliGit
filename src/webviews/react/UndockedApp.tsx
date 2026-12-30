@@ -409,8 +409,10 @@ function App(): React.ReactElement {
             return {};
         }
     });
+    // The host keeps the last selection after its repository is removed; that one lists nothing.
     const showIgnoredFiles =
         selectedRepositoryRoot !== null &&
+        repositories.some((repository) => repository.root === selectedRepositoryRoot) &&
         showIgnoredFilesByRepository[selectedRepositoryRoot] === true;
 
     const [commitPanelPosition, setCommitPanelPosition] = useState<"left" | "right">(

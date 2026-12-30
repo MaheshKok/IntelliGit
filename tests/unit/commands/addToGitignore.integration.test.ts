@@ -377,6 +377,133 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    // Each case reaches the same file through a spelling Git does not match to the index name.
+    it.runIf(process.platform === "darwin").each([
+        { name: "final sigma", tracked: "Σ.md", renamed: "ς.md", config: [] },
+        {
+            name: "core.ignoreCase off",
+            tracked: "É.LOG",
+            renamed: "é.log",
+            config: [["core.ignoreCase", "false"]],
+        },
+        {
+            name: "a decomposed name with core.precomposeUnicode off",
+            tracked: "É.LOG",
+            renamed: "e\u0301.log",
+            config: [["core.precomposeUnicode", "false"]],
+        },
+    ])(
+        "warns that a file renamed to another spelling of the same name stays tracked: $name",
+        async ({ tracked, renamed, config }) => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            for (const [key, setting] of config) await git.run(["config", key!, setting!]);
+            await touch(root, tracked);
+            await git.run(["add", tracked]);
+            await rename(path.join(root, tracked), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, renamed));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, renamed)), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                `${tracked} is tracked by Git, and an ignore rule won't untrack it.`,
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "warns that a folder renamed only in the case of a non-English letter still holds tracked files",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "Été/notes.txt");
+            await git.run(["add", "Été/notes.txt"]);
+            await rename(path.join(root, "Été"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "été"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "été")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "Été contains files tracked by Git, and an ignore rule won't untrack them.",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "finds the old spelling of a renamed file among many tracked names in its folder",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            const many = Array.from(
+                { length: 400 },
+                (_, index) => `a${"x".repeat(170)}${index}.log`,
+            );
+            await touch(root, ...many, "É.LOG");
+            await git.run(["add", "--", ...many, "É.LOG"]);
+            await writeFile(path.join(root, ".gitignore"), "*.log\n");
+            await rename(path.join(root, "É.LOG"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "é.log"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "é.log")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "É.LOG is tracked by Git, and an ignore rule won't untrack it.",
+            );
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "asks again when the old spelling of a renamed file is staged again while the picker is open",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "É.LOG");
+            await git.run(["add", "É.LOG"]);
+            await git.run(["commit", "-qm", "accented"]);
+            await rename(path.join(root, "É.LOG"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "é.log"));
+            await git.run(["rm", "--cached", "-q", "É.LOG"]);
+            const { value } = deps(root);
+            mocks.showQuickPick.mockImplementationOnce(async (items: PickItem[]) => {
+                await git.run(["restore", "--staged", "É.LOG"]);
+                return items.find((item) => item.label === ".gitignore");
+            });
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "é.log")), value);
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "É.LOG is tracked by Git, and an ignore rule won't untrack it.",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
+    // Only Linux can hold a composed and a decomposed name side by side.
+    it.runIf(process.platform === "linux")(
+        "does not swap in another file whose name differs only in Unicode form",
+        async () => {
+            const root = await repository();
+            await touch(root, "cafe\u0301.md");
+            const { value } = deps(root);
+
+            await addToGitignoreFromContext({ repositoryRoot: root, filePath: "café.md" }, value);
+
+            expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+                "Add to .gitignore failed: café.md no longer exists.",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
     it("asks again when a selected file is staged while the destination picker is open", async () => {
         const root = await repository();
         await touch(root, "draft.txt");

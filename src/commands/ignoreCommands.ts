@@ -56,7 +56,8 @@ async function readSelection(repoRoot: string, relativePath: string): Promise<Ig
  * `core.precomposeUnicode` off matches rules against the stored bytes.
  */
 async function storedSpelling(repoRoot: string, relative: string): Promise<string> {
-    if (!/[^\x00-\x7f]/.test(relative)) return relative;
+    // Elsewhere two Unicode forms are two different files, so the name is taken as given.
+    if (process.platform !== "darwin" || !/[^\x00-\x7f]/.test(relative)) return relative;
     const parts: string[] = [];
     for (const part of relative.split("/")) {
         const names: string[] = await readdir(path.join(repoRoot, ...parts)).catch(
@@ -340,16 +341,24 @@ async function addPathsToGitignore(
     }
     const selected = pending.map((selection) => selection.path);
     const findTracked = async () => {
-        const tracked = new Set(await gitOps.findTrackedPaths(selected));
-        return selected.filter((candidate) => tracked.has(candidate) || aliases.has(candidate));
+        const [paths, names] = await Promise.all([
+            gitOps.findTrackedPaths(selected),
+            gitOps.findTrackedAliases(repoRoot, selected),
+        ]);
+        const tracked = new Set(paths);
+        return {
+            names,
+            paths: selected.filter((candidate) => tracked.has(candidate) || names.has(candidate)),
+        };
     };
-    const tracked = await findTracked();
-    if (!(await confirmTrackedPaths(tracked, pending, aliases))) return;
+    const before = await findTracked();
+    if (!(await confirmTrackedPaths(before.paths, pending, before.names))) return;
     const target = await pickTarget(await ignoreTargets(repoRoot, gitOps, pending), pending);
     if (!target) return;
     // A path staged while the picker was open gets the same question.
-    const staged = (await findTracked()).filter((candidate) => !tracked.includes(candidate));
-    if (!(await confirmTrackedPaths(staged, pending, aliases))) return;
+    const after = await findTracked();
+    const staged = after.paths.filter((candidate) => !before.paths.includes(candidate));
+    if (!(await confirmTrackedPaths(staged, pending, after.names))) return;
     await assertWritableTarget(repoRoot, target);
     if (await hasDirtyDocument(target.filePath)) {
         throw new Error(

@@ -254,9 +254,10 @@ export async function findTrackedPaths(
 
 /**
  * Maps each selected path with a non-ASCII letter to the index spelling of the same file or folder
- * when the two names differ only in letter case, such as a tracked `É.LOG` renamed on disk to
- * `é.log`. Git folds ASCII letters only, so it lists `é.log` as untracked while edits to it still
- * show up as changes to `É.LOG`. Only with `core.ignoreCase` on, where the volume folds case.
+ * on disk, such as a tracked `É.LOG` renamed to `é.log` on a case-insensitive volume. Git compares
+ * such names byte for byte (its case folding covers ASCII only), so it lists `é.log` as untracked
+ * while edits to it still show up as changes to `É.LOG`. The tracked names in the selection's
+ * folder are compared by device and inode, so no case or Unicode rule of the volume is guessed.
  */
 export async function findTrackedAliases(
     executor: GitExecutor,
@@ -264,33 +265,48 @@ export async function findTrackedAliases(
     paths: readonly string[],
 ): Promise<Map<string, string>> {
     const aliases = new Map<string, string>();
-    const candidates = paths.filter((selected) => /[^\x00-\x7f]/.test(selected));
-    if (candidates.length === 0 || !(await readBooleanConfig(executor, "core.ignoreCase"))) {
-        return aliases;
-    }
-    const fold = (value: string) => value.normalize("NFC").toLowerCase();
-    for (const selected of candidates) {
-        // Git's glob compares bytes, so each run of non-ASCII letters is left to `*`.
-        const glob = selected.replace(/[*?[\]\\]/g, "\\$&").replace(/[^\x00-\x7f]+/g, "*");
-        const listing = await executor.runBinary(
-            ["ls-files", "-z", "--cached", "--", `:(glob,icase)${glob}`, `:(glob,icase)${glob}/**`],
-            { maxOutputBytes: MAX_TRACKED_LISTING_BYTES },
+    const listings = new Map<string, Promise<string[]>>();
+    /** Tracked names directly in `folder`: files, and the folders tracked files sit in. */
+    const trackedNamesIn = (folder: string) => {
+        let names = listings.get(folder);
+        if (!names) {
+            names = executor
+                .runBinary([
+                    "--literal-pathspecs",
+                    "ls-files",
+                    "-z",
+                    "--cached",
+                    "--",
+                    folder || ".",
+                ])
+                .then((result) => {
+                    const fields = result.stdout.toString("utf8").split("\0");
+                    fields.pop();
+                    const depth = folder ? folder.split("/").length + 1 : 1;
+                    return [
+                        ...new Set(
+                            fields.map((listed) => listed.split("/").slice(0, depth).join("/")),
+                        ),
+                    ];
+                });
+            listings.set(folder, names);
+        }
+        return names;
+    };
+    for (const selected of paths.filter((candidate) => /[^\x00-\x7f]/.test(candidate))) {
+        const slash = selected.lastIndexOf("/");
+        const names = (await trackedNamesIn(slash < 0 ? "" : selected.slice(0, slash))).filter(
+            (name) => name !== selected,
         );
-        const fields = listing.stdout.toString("utf8").split("\0");
-        fields.pop();
-        const depth = selected.split("/").length;
-        const spellings = new Set(
-            fields
-                .map((listed) => listed.split("/").slice(0, depth).join("/"))
-                .filter((listed) => listed !== selected && fold(listed) === fold(selected)),
-        );
-        if (spellings.size === 0) continue;
-        // The same entry on disk, not just a look-alike name; lstat keeps a link a link.
-        const entry = await lstat(path.join(root, selected));
-        for (const spelling of spellings) {
-            const other = await lstat(path.join(root, spelling)).catch(() => undefined);
+        if (names.length === 0) continue;
+        // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
+        const entry = await lstat(path.join(root, selected), { bigint: true });
+        for (const name of names) {
+            const other = await lstat(path.join(root, name), { bigint: true }).catch(
+                () => undefined,
+            );
             if (other?.ino === entry.ino && other.dev === entry.dev) {
-                aliases.set(selected, spelling);
+                aliases.set(selected, name);
                 break;
             }
         }
