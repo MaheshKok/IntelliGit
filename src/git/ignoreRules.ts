@@ -293,23 +293,29 @@ export async function findTrackedAliases(
         }
         return names;
     };
-    for (const selected of paths.filter((candidate) => /[^\x00-\x7f]/.test(candidate))) {
-        const slash = selected.lastIndexOf("/");
-        const names = (await trackedNamesIn(slash < 0 ? "" : selected.slice(0, slash))).filter(
-            (name) => name !== selected,
-        );
-        if (names.length === 0) continue;
+    /** The tracked name in `folder` that is the same entry on disk as `onDisk`, if any. */
+    const sameEntryIn = async (folder: string, onDisk: string) => {
         // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
-        const entry = await lstat(path.join(root, selected), { bigint: true });
-        for (const name of names) {
+        const entry = await lstat(path.join(root, onDisk), { bigint: true });
+        for (const name of await trackedNamesIn(folder)) {
             const other = await lstat(path.join(root, name), { bigint: true }).catch(
                 () => undefined,
             );
-            if (other?.ino === entry.ino && other.dev === entry.dev) {
-                aliases.set(selected, name);
-                break;
-            }
+            if (other?.ino === entry.ino && other.dev === entry.dev) return name;
         }
+        return undefined;
+    };
+    for (const selected of paths.filter((candidate) => /[^\x00-\x7f]/.test(candidate))) {
+        // One part at a time, so a folder renamed above the selection is followed too.
+        const parts = selected.split("/");
+        let tracked: string | undefined = "";
+        for (let index = 0; index < parts.length && tracked !== undefined; index++) {
+            const exact: string = tracked ? `${tracked}/${parts[index]}` : parts[index];
+            tracked = (await trackedNamesIn(tracked)).includes(exact)
+                ? exact
+                : await sameEntryIn(tracked, parts.slice(0, index + 1).join("/"));
+        }
+        if (tracked !== undefined && tracked !== selected) aliases.set(selected, tracked);
     }
     return aliases;
 }

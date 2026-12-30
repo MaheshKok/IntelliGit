@@ -436,6 +436,30 @@ describe("Add to .gitignore", () => {
     );
 
     it.runIf(process.platform === "darwin")(
+        "warns that a file inside a folder renamed only in letter case stays tracked under the old path",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, "Été/notes.txt");
+            await git.run(["add", "Été/notes.txt"]);
+            await rename(path.join(root, "Été"), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, "été"));
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, "été", "notes.txt")),
+                value,
+            );
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                "Été/notes.txt is tracked by Git, and an ignore rule won't untrack it.",
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
         "finds the old spelling of a renamed file among many tracked names in its folder",
         async () => {
             const root = await repository();
