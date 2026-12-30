@@ -413,6 +413,12 @@ class PushDialogPanel {
         ) {
             return;
         }
+        // A target Git must not push to, such as a symbolic tracking ref, is refused before the
+        // current review is dropped, so typing the reviewed target back can still push it.
+        await this.session.gitOps.readPushTarget(this.session.state.mapping, {
+            remote,
+            remoteBranch,
+        });
         this.selected = { remote, remoteBranch };
         await this.load();
     }
