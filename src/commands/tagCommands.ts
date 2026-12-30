@@ -384,7 +384,9 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
  * Deletes the tag on the remote the user picks, after a question that names the remote and the
  * tag. The delete is leased on the object the user's tag holds (or held, after a local delete), so
  * a server tag that someone moved, or that was another tag of the same name all along, is kept
- * and Git's refusal is shown. Local tags are not changed.
+ * and Git's refusal is shown. Local tags are not changed: the push goes to each of the remote's
+ * push URLs, as a push to its name would, but by URL, so Git updates no local ref through the
+ * remote's fetch settings afterwards.
  */
 async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     const name = tag.name;
@@ -395,19 +397,17 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     if (!remote) return;
     const deleteLabel = vscode.l10n.t("Delete on Server");
     const ref = tagRef(name);
-    const refuse = (local: string): void => {
+    const urls = (await deps.executor.run(["remote", "get-url", "--push", "--all", remote]))
+        .split(/\r?\n/)
+        .filter(Boolean);
+    // With no URL set, Git prints the name back, and a push to it would go by name again.
+    const names = await deps.gitOps.getRemoteNames();
+    if (urls.length === 0 || urls.some((url) => names.includes(url))) {
         vscode.window.showErrorMessage(
-            vscode.l10n.t(
-                "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.",
-                { tag: name, remote, ref: local },
-            ),
+            vscode.l10n.t("Remote {remote} has no URL to push to. Nothing was deleted.", {
+                remote,
+            }),
         );
-    };
-    const read: GitRead = async (args, options) =>
-        (await deps.executor.runBinary(args, options)).stdout.toString("utf8");
-    const local = await localRefDeletedWith(read, remote, ref);
-    if (local) {
-        refuse(local);
         return;
     }
     const confirm = await vscode.window.showWarningMessage(
@@ -423,28 +423,29 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     );
     if (confirm !== deleteLabel) return;
     try {
-        const refused = await runWithNotificationProgress(
+        await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
-            () =>
-                deps.executor.runWithinMutationGate(async (run) => {
-                    // Again right before the push: the tag may have been fetched back meanwhile.
-                    const fetchedBack = await localRefDeletedWith(run, remote, ref);
-                    if (fetchedBack) return fetchedBack;
-                    // No other tag either: push.followTags would also send annotated tags.
-                    await run([
-                        "push",
-                        "--no-follow-tags",
-                        `--force-with-lease=${ref}:${tag.objectHash}`,
-                        remote,
-                        `:${ref}`,
-                    ]);
-                    return undefined;
-                }),
+            async () => {
+                // As a push to the remote's name does: every URL is tried, and any refusal fails it.
+                const failures: string[] = [];
+                for (const url of urls) {
+                    try {
+                        // No other tag either: push.followTags would also send annotated tags.
+                        await deps.executor.run([
+                            "push",
+                            "--no-follow-tags",
+                            `--force-with-lease=${ref}:${tag.objectHash}`,
+                            "--",
+                            url,
+                            `:${ref}`,
+                        ]);
+                    } catch (err) {
+                        failures.push(getErrorMessage(err));
+                    }
+                }
+                if (failures.length > 0) throw new Error(failures.join("\n"));
+            },
         );
-        if (refused) {
-            refuse(refused);
-            return;
-        }
         showTimedInformationMessage(
             vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
         );
@@ -453,67 +454,6 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
         );
     }
-}
-
-/**
- * The local ref, other than a remote-tracking one, that a push deleting `ref` on `remote` would
- * delete too: after a push Git updates the refs the remote's fetch settings map the pushed ref to,
- * as a mirror's `+refs/tags/*:refs/tags/*` maps it onto the local tag. As Git does, nothing is
- * mapped when a negative rule (`^refs/tags/v1`) names what a rule's destination maps the ref back
- * to, and only the first rule that matches counts.
- * A fetch from elsewhere after the last check, such as during the push's sign-in, still lands
- * before Git updates the mapped ref; Git has no lock that spans both.
- */
-async function localRefDeletedWith(
-    read: GitRead,
-    remote: string,
-    ref: string,
-): Promise<string | undefined> {
-    // Exit 1: no such setting, or no such ref.
-    const allowMissing = { expectedExitCodes: [0, 1] };
-    const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`], allowMissing);
-    // Only the line break goes: a space at either end is part of the refspec, as Git reads it.
-    const specs = fetchSpecs.split(/\r?\n/).map((line) => line.replace(/^\+/, ""));
-    const positive = specs
-        .filter((spec) => !spec.startsWith("^") && spec.includes(":"))
-        .map((spec) => {
-            const colon = spec.indexOf(":");
-            return { src: spec.slice(0, colon), dst: spec.slice(colon + 1) };
-        });
-    // Git tests a negative rule against what a positive rule's destination maps the pushed ref
-    // back to (refspec.c, query_matches_negative_refspec), not against the pushed ref itself.
-    const sources = positive.flatMap(({ src, dst }) => mapRefspec(dst, src, ref) ?? []);
-    const excluded = specs.some(
-        (spec) =>
-            spec.startsWith("^") &&
-            sources.some((source) => mapRefspec(spec.slice(1), "", source) !== undefined),
-    );
-    if (excluded) return undefined;
-    for (const { src, dst } of positive) {
-        const local = mapRefspec(src, dst, ref);
-        if (local === undefined) continue;
-        // Git updates the ref of the first rule that matches, and no other. An empty destination
-        // matches too: it stores nothing, and the lookup below finds no ref by an empty name.
-        if (local.startsWith("refs/remotes/")) return undefined;
-        const held = await read(
-            ["rev-parse", "--verify", "--quiet", "--end-of-options", local],
-            allowMissing,
-        );
-        return held.trim() ? local : undefined;
-    }
-    return undefined;
-}
-
-/** Where a refspec `src:dst` maps `ref`, with at most one `*` on each side as Git allows. */
-function mapRefspec(src: string, dst: string, ref: string): string | undefined {
-    const star = src.indexOf("*");
-    if (star < 0) return src === ref ? dst : undefined;
-    const head = src.slice(0, star);
-    const tail = src.slice(star + 1);
-    if (ref.length < head.length + tail.length || !ref.startsWith(head) || !ref.endsWith(tail))
-        return undefined;
-    // A function, so a `$` in the name is never read as a replacement pattern.
-    return dst.replace("*", () => ref.slice(head.length, ref.length - tail.length));
 }
 
 /** `remotes` with `origin` first. */

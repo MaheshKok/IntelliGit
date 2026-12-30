@@ -1130,7 +1130,7 @@
     "The selected folder is outside its Git repository.": "Выбранная папка находится вне своего репозитория Git.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch}. Эта ветка не отслеживает {remote}, поэтому может содержать другие коммиты.",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch} и перебазирование на {onto}. {branch} не отслеживает {remote}, поэтому может содержать другие коммиты.",
-    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "Удаление тега {tag} на {remote} удалило бы и {ref} здесь, потому что настройки fetch для {remote} сопоставляют с ним тег сервера. Ничего не удалено.",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Тег {tag} не указывает на коммит, поэтому его нельзя извлечь, сравнить или слить.",
-    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "Тег {tag} изменился с момента показа списка. Обновите репозиторий и повторите попытку."
+    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "Тег {tag} изменился с момента показа списка. Обновите репозиторий и повторите попытку.",
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "У удалённого репозитория {remote} нет URL для отправки. Ничего не удалено."
 }

@@ -1130,7 +1130,7 @@
     "The selected folder is outside its Git repository.": "所选文件夹位于其 Git 仓库之外。",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已检出 {branch}。它没有跟踪 {remote}，因此可能包含其他提交。",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。",
-    "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "在 {remote} 上删除标签 {tag} 也会删除这里的 {ref}，因为 {remote} 的 fetch 设置把服务器的标签映射到了它。未删除任何内容。",
     "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "标签 {tag} 没有指向提交，因此无法检出、比较或合并。",
-    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "自显示列表以来，标签 {tag} 已更改。请刷新仓库后重试。"
+    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "自显示列表以来，标签 {tag} 已更改。请刷新仓库后重试。",
+    "Remote {remote} has no URL to push to. Nothing was deleted.": "远程 {remote} 没有可推送的 URL。未删除任何内容。"
 }

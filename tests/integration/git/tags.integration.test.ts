@@ -366,22 +366,70 @@ describe("tag actions, with real Git and a bare origin", () => {
         );
     });
 
-    it("refuses Delete on Server when the remote's fetch settings would delete the local tag too", async () => {
-        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays, as the question says").toBe(
-            first,
-        );
-        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
-        expect(ui.questions).toEqual([]);
-        expect(ui.errors).toEqual([
-            "Deleting tag v1.0 on origin would also delete refs/tags/v1.0 here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted.",
-        ]);
-    });
+    /** Every ref in `repo` with the object it names, to show a push changed none of them. */
+    function allRefs(repo: string): string {
+        return git(repo, "for-each-ref", "--format=%(refname) %(objectname)");
+    }
 
-    it("refuses Delete on Server when the tag is fetched back while its question is open", async () => {
+    // Each of these fetch settings once made Git delete a local tag along with the server's, when
+    // the push went to the remote by name (checked by hand with Git 2.54).
+    it.each([
+        { rules: ["+refs/tags/*:refs/tags/*"], pushed: "v1.0", local: [] },
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
+            pushed: "v1.0",
+            local: ["refs/tags/archive/v1.0"],
+        },
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/archive/v1.0"],
+            pushed: "v1.0",
+            local: ["refs/tags/archive/v1.0"],
+        },
+        { rules: ["+refs/tags/*:refs/tags/*", "^refs/tags/v1.0"], pushed: "v1.0", local: [] },
+        {
+            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
+            pushed: "archive/v1.0",
+            local: ["refs/tags/archive/archive/v1.0"],
+        },
+        {
+            rules: [
+                "+refs/tags/*:refs/tags/*",
+                "refs/tags/v1.0:refs/tags/latest",
+                "^refs/tags/v1.*",
+            ],
+            pushed: "latest",
+            local: [],
+        },
+        { rules: ["+refs/tags/*:refs/tags/*", "^@"], pushed: "v1.0", local: [] },
+        { rules: ["+refs/tags/*:refs/tags/*"], pushed: "v$$", local: [] },
+        {
+            rules: ["refs/tags/v2.0:refs/tags/keep\u00a0"],
+            pushed: "v2.0",
+            local: ["refs/tags/keep\u00a0"],
+        },
+        {
+            rules: ["refs/tags/v2.0:", "+refs/tags/*:refs/tags/*"],
+            pushed: "v2.0",
+            local: [],
+        },
+    ])(
+        "Delete on Server never deletes a local ref, with fetch rules $rules and tag $pushed",
+        async ({ rules, pushed, local }) => {
+            if (!refIn(mine, `refs/tags/${pushed}`)) git(mine, "tag", pushed, first);
+            for (const ref of local) git(mine, "update-ref", ref, first);
+            git(mine, "push", "-q", "origin", `refs/tags/${pushed}`);
+            git(mine, "config", "--unset-all", "remote.origin.fetch");
+            for (const rule of rules) git(mine, "config", "--add", "remote.origin.fetch", rule);
+            const before = allRefs(mine);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", pushed);
+            expect(ui.errors).toEqual([]);
+            expect(refIn(origin, `refs/tags/${pushed}`), "the server's tag is deleted").toBe("");
+            expect(allRefs(mine), "every local ref stays, as the question says").toBe(before);
+        },
+    );
+
+    it("keeps the local tag when it is fetched back while the question is open", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
         git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
         let asked = 0;
@@ -395,172 +443,54 @@ describe("tag actions, with real Git and a bare origin", () => {
         await run("deleteTag", "v1.0");
         await followUp();
         expect(asked).toBe(2);
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
         expect(
             refIn(mine, "refs/tags/v1.0"),
-            "the tag fetched back during the question must not be deleted by the push",
+            "the tag fetched back during the question stays",
         ).toBe(first);
+    });
+
+    it("deletes the tag at every push URL of the remote, in order", async () => {
+        const other = path.join(base, "other.git");
+        git(base, "init", "-q", "--bare", "-b", "main", "other.git");
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "push", "-q", other, "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        git(mine, "config", "--add", "remote.origin.pushurl", other);
+        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0"), "the first push URL loses the tag").toBe("");
+        expect(refIn(other, "refs/tags/v1.0"), "the second push URL loses the tag").toBe("");
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+    });
+
+    it("goes on to the next push URL after one refuses, as Git does, and shows the refusal", async () => {
+        const other = path.join(base, "other.git");
+        git(base, "init", "-q", "--bare", "-b", "main", "other.git");
+        // Only the second URL has the tag, so the lease refuses the delete at the first.
+        git(mine, "push", "-q", other, "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        git(mine, "config", "--add", "remote.origin.pushurl", other);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(
+            refIn(other, "refs/tags/v1.0"),
+            "the URL after the refusal still loses the tag",
+        ).toBe("");
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(/^Delete failed: .*stale info/s);
+    });
+
+    it("refuses Delete on Server for a remote with no URL", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "--unset", "remote.origin.url");
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.questions).toEqual([]);
+        expect(ui.errors).toEqual(["Remote origin has no URL to push to. Nothing was deleted."]);
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
-        expect(ui.errors).toEqual([
-            "Deleting tag v1.0 on origin would also delete refs/tags/v1.0 here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted.",
-        ]);
-    });
-
-    it("maps a tag name holding $$ through the fetch settings as Git does", async () => {
-        git(mine, "tag", "v$$", first);
-        git(mine, "push", "-q", "origin", "refs/tags/v$$");
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v$$");
-        expect(refIn(mine, "refs/tags/v$$"), "Git would delete refs/tags/v$$, not v$").toBe(first);
-        expect(refIn(origin, "refs/tags/v$$")).toBe(first);
-        expect(ui.errors).toEqual([
-            "Deleting tag v$$ on origin would also delete refs/tags/v$$ here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted.",
-        ]);
-    });
-
-    it("reads an exact fetch destination with its trailing no-break space, as Git does", async () => {
-        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
-        git(mine, "tag", "keep\u00a0", first);
-        git(mine, "config", "--add", "remote.origin.fetch", "refs/tags/v2.0:refs/tags/keep\u00a0");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v2.0");
-        expect(
-            refIn(mine, "refs/tags/keep\u00a0"),
-            "the push would delete the local ref the exact rule names",
-        ).toBe(first);
-        expect(ui.errors).toEqual([
-            "Deleting tag v2.0 on origin would also delete refs/tags/keep\u00a0 here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted.",
-        ]);
-    });
-
-    it("lets the first fetch rule that matches decide, as Git does", async () => {
-        const object = refIn(mine, "refs/tags/v2.0");
-        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
-        git(
-            mine,
-            "config",
-            "--add",
-            "remote.origin.fetch",
-            "+refs/tags/*:refs/remotes/origin/tags/*",
-        );
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v2.0");
-        expect(ui.errors, "Git updates only the first rule's ref, a remote-tracking one").toEqual(
-            [],
-        );
-        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
-        expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
-    });
-
-    it("lets the first matching fetch rule decide even when its local ref does not exist", async () => {
-        const object = refIn(mine, "refs/tags/v2.0");
-        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/mirror/*");
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v2.0");
-        expect(
-            ui.errors,
-            "Git would delete only refs/tags/mirror/v2.0, which is not there",
-        ).toEqual([]);
-        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
-        expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
-    });
-
-    it.each([
-        ["an exact negative rule", "^refs/tags/release/side"],
-        ["a pattern negative rule", "^refs/tags/release/*"],
-    ])(
-        "deletes on the server when %s keeps the tag out of the mirror rule",
-        async (_case, negative) => {
-            git(mine, "push", "-q", "origin", "refs/tags/release/side");
-            git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-            git(mine, "config", "--add", "remote.origin.fetch", negative);
-            ui.answers = ["Delete on Server"];
-            await run("deleteTagOnServer", "release/side");
-            expect(
-                ui.errors,
-                "Git skips a ref a negative rule names, so nothing local is deleted",
-            ).toEqual([]);
-            expect(refIn(origin, "refs/tags/release/side")).toBe("");
-            expect(refIn(mine, "refs/tags/release/side")).toBe(third);
-        },
-    );
-
-    // Outcomes checked by hand with Git 2.54: Git tests a negative rule against what each positive
-    // rule's destination maps the pushed ref back to, not against the pushed ref or the local name.
-    it.each([
-        {
-            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
-            pushed: "v1.0",
-            local: "refs/tags/archive/v1.0",
-            deletes: true,
-        },
-        {
-            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/archive/v1.0"],
-            pushed: "v1.0",
-            local: "refs/tags/archive/v1.0",
-            deletes: true,
-        },
-        {
-            rules: ["+refs/tags/*:refs/tags/*", "^refs/tags/v1.0"],
-            pushed: "v1.0",
-            local: "refs/tags/v1.0",
-            deletes: false,
-        },
-        {
-            rules: ["+refs/tags/*:refs/tags/*"],
-            pushed: "v1.0",
-            local: "refs/tags/v1.0",
-            deletes: true,
-        },
-        {
-            rules: ["+refs/tags/*:refs/tags/archive/*", "^refs/tags/v1.0"],
-            pushed: "archive/v1.0",
-            local: "refs/tags/archive/archive/v1.0",
-            deletes: false,
-        },
-    ])(
-        "with fetch rules $rules, deleting $pushed on the server deletes $local here: $deletes",
-        async ({ rules, pushed, local, deletes }) => {
-            git(mine, "update-ref", `refs/tags/${pushed}`, first);
-            git(mine, "update-ref", local, first);
-            git(mine, "push", "-q", "origin", `refs/tags/${pushed}`);
-            git(mine, "config", "--unset-all", "remote.origin.fetch");
-            for (const rule of rules) git(mine, "config", "--add", "remote.origin.fetch", rule);
-            ui.answers = ["Delete on Server"];
-            await run("deleteTagOnServer", pushed);
-            if (deletes) {
-                expect(
-                    ui.errors,
-                    `Git would delete ${local}, so Delete on Server must refuse`,
-                ).toEqual([
-                    "Deleting tag {tag} on origin would also delete {ref} here, because the fetch settings of origin map the server's tag onto it. Nothing was deleted."
-                        .replace("{tag}", pushed)
-                        .replace("{ref}", local),
-                ]);
-                expect(refIn(origin, `refs/tags/${pushed}`)).toBe(first);
-            } else {
-                expect(ui.errors, `Git keeps ${local}, so the delete must go ahead`).toEqual([]);
-                expect(refIn(origin, `refs/tags/${pushed}`)).toBe("");
-            }
-            expect(refIn(mine, local)).toBe(first);
-        },
-    );
-
-    it("deletes on the server when the first matching rule stores nothing", async () => {
-        const object = refIn(mine, "refs/tags/v2.0");
-        git(mine, "push", "-q", "origin", "refs/tags/v2.0");
-        git(mine, "config", "--add", "remote.origin.fetch", "refs/tags/v2.0:");
-        git(mine, "config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v2.0");
-        expect(ui.errors, "a rule with no destination is the match, and it maps to no ref").toEqual(
-            [],
-        );
-        expect(refIn(origin, "refs/tags/v2.0")).toBe("");
-        expect(refIn(mine, "refs/tags/v2.0")).toBe(object);
     });
 
     it.each(["checkoutTag", "pushTag", "deleteTag"] as const)(
