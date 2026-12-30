@@ -299,7 +299,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 22px;
     padding: 0 8px;
     white-space: nowrap;
     cursor: default;

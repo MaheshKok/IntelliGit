@@ -18,26 +18,48 @@ function binary(stdout: string, truncated = false) {
 describe("folder history Git arguments", () => {
     it("lists the whole repository without a pathspec and a folder as one literal pathspec", async () => {
         const runBinary = binary("");
-        const run = vi.fn();
-        await getFolderHistory({ run, runBinary }, "", { ref: A, limit: 100 });
-        await getFolderHistory({ run, runBinary }, "src/[x]", { ref: A, limit: 100 });
+        await getFolderHistory({ runBinary }, "", { ref: A, limit: 100 });
+        await getFolderHistory({ runBinary }, "src/[x]", { ref: A, limit: 100 });
         const [rootArgs] = runBinary.mock.calls[0];
         const [folderArgs] = runBinary.mock.calls[1];
         expect(rootArgs.at(-1)).toBe("--");
         expect(rootArgs).toContain("--max-count=101");
         expect(folderArgs[0]).toBe("--literal-pathspecs");
         expect(folderArgs.slice(-3)).toEqual([A, "--", "src/[x]/"]);
-        expect(run, "no ref decoration for an empty page").not.toHaveBeenCalled();
+        expect(runBinary, "no ref decoration for an empty page").toHaveBeenCalledTimes(2);
+    });
+
+    it("stops the branch-name lookup when the search is cancelled", async () => {
+        const controller = new AbortController();
+        const page = `${[A, "", "Author", "a@test", "2026-01-01T00:00:00Z", "Committer", "c@test", "2026-01-01T00:00:00Z", "edit"].join("\0")}\0`;
+        const runBinary = vi.fn(async (args: string[], options: { signal?: AbortSignal }) => {
+            if (args[0] === "for-each-ref") {
+                // Cancel arrives while Git lists the refs.
+                controller.abort();
+                options.signal?.throwIfAborted();
+            }
+            return {
+                stdout: Buffer.from(args[0] === "for-each-ref" ? "" : page),
+                stderr: Buffer.alloc(0),
+                exitCode: 0,
+                truncated: false,
+            };
+        });
+        const executor = { run: vi.fn().mockResolvedValue(""), runBinary };
+        await expect(
+            getFolderHistory(executor, "src", { ref: A, limit: 10, signal: controller.signal }),
+            "Cancel during the ref lookup ends the search",
+        ).rejects.toMatchObject({ name: "AbortError" });
+        expect(executor.run).not.toHaveBeenCalled();
     });
 
     it("rejects folders outside the repository and symbolic revisions before running Git", async () => {
         const runBinary = binary("");
-        const run = vi.fn();
         await expect(
-            getFolderHistory({ run, runBinary }, "../outside", { ref: A, limit: 1 }),
+            getFolderHistory({ runBinary }, "../outside", { ref: A, limit: 1 }),
         ).rejects.toThrow();
         await expect(
-            getFolderHistory({ run, runBinary }, "src", { ref: "--all", limit: 1 }),
+            getFolderHistory({ runBinary }, "src", { ref: "--all", limit: 1 }),
         ).rejects.toThrow();
         await expect(getFolderChanges({ runBinary }, { folderPath: "src" })).rejects.toThrow();
         expect(runBinary).not.toHaveBeenCalled();

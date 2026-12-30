@@ -113,7 +113,7 @@ describe("line history parsing", () => {
 });
 
 describe("line range patches", () => {
-    it("counts blank context lines written without a space and skips no-newline markers", () => {
+    it("counts blank context lines written without a space and reads no-newline markers", () => {
         const patch = [
             "@@ -3,3 +3,3 @@",
             " keep",
@@ -127,9 +127,27 @@ describe("line range patches", () => {
         expect(parseLineRangePatch(patch)).toEqual({
             before: ["keep", "", "old"],
             after: ["keep", "", "new"],
+            beforeNoFinalNewline: true,
+            afterNoFinalNewline: true,
             oldRange: { startLine: 3, endLine: 5 },
             newRange: { startLine: 3, endLine: 5 },
         });
+    });
+
+    it("keeps which side ends the file without a line break when that is the only change", () => {
+        const marker = "\\ No newline at end of file";
+        const range = {
+            oldRange: { startLine: 1, endLine: 1 },
+            newRange: { startLine: 1, endLine: 1 },
+        };
+        expect(
+            parseLineRangePatch(["@@ -1 +1 @@", "-before", marker, "+before", ""].join("\n")),
+            "a line break added at the end",
+        ).toEqual({ before: ["before"], after: ["before"], beforeNoFinalNewline: true, ...range });
+        expect(
+            parseLineRangePatch(["@@ -1 +1 @@", "-before", "+before", marker, ""].join("\n")),
+            "the last line break removed",
+        ).toEqual({ before: ["before"], after: ["before"], afterNoFinalNewline: true, ...range });
     });
 
     it("joins the hunks of a range that a commit split", () => {
@@ -153,9 +171,8 @@ describe("line history Git arguments", () => {
             exitCode: 0,
             truncated: false,
         });
-        const run = vi.fn().mockResolvedValue("");
         const page = await getLineHistory(
-            { run, runBinary },
+            { runBinary },
             { filePath: "-dir/a:b.txt", range: { startLine: 3, endLine: 7 }, ref: C, limit: 1 },
         );
         const [args, options] = runBinary.mock.calls[0];
@@ -177,6 +194,37 @@ describe("line history Git arguments", () => {
         expect(page).toMatchObject({ hasMore: true, truncated: false, entries: [{ hash: A }] });
     });
 
+    it("stops the branch-name lookup when the search is cancelled", async () => {
+        const controller = new AbortController();
+        const runBinary = vi.fn(async (args: string[], options: { signal?: AbortSignal }) => {
+            if (args[0] === "for-each-ref") {
+                // Cancel arrives while Git lists the refs.
+                controller.abort();
+                options.signal?.throwIfAborted();
+            }
+            const stdout =
+                args[0] === "for-each-ref" ? "" : record(A, B, "one", "@@ -1 +1 @@\n-a\n+b\n");
+            return {
+                stdout: Buffer.from(stdout),
+                stderr: Buffer.alloc(0),
+                exitCode: 0,
+                truncated: false,
+            };
+        });
+        const executor = { run: vi.fn().mockResolvedValue(""), runBinary };
+        await expect(
+            getLineHistory(executor, {
+                filePath: "a.txt",
+                range: { startLine: 1, endLine: 1 },
+                ref: C,
+                limit: 5,
+                signal: controller.signal,
+            }),
+            "Cancel during the ref lookup ends the search",
+        ).rejects.toMatchObject({ name: "AbortError" });
+        expect(executor.run).not.toHaveBeenCalled();
+    });
+
     it("reports a page the byte budget cut short and validates its inputs", async () => {
         const runBinary = vi.fn().mockResolvedValue({
             stdout: Buffer.from(
@@ -186,25 +234,24 @@ describe("line history Git arguments", () => {
             exitCode: 0,
             truncated: true,
         });
-        const run = vi.fn().mockResolvedValue("");
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "a.txt", range: { startLine: 1, endLine: 1 }, ref: C, limit: 5 },
             ),
         ).resolves.toMatchObject({ hasMore: false, truncated: true, entries: [{ hash: A }] });
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "../a.txt", range: { startLine: 1, endLine: 1 }, ref: C, limit: 5 },
             ),
         ).rejects.toThrow();
         await expect(
             getLineHistory(
-                { run, runBinary },
+                { runBinary },
                 { filePath: "a.txt", range: { startLine: 1, endLine: 1 }, ref: "HEAD", limit: 5 },
             ),
         ).rejects.toThrow();
-        expect(runBinary).toHaveBeenCalledTimes(1);
+        expect(runBinary, "the first page and its ref listing only").toHaveBeenCalledTimes(2);
     });
 });
