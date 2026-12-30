@@ -1057,27 +1057,139 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         }
     }
 
-    for (const force of [false, true]) {
-        it(`publishes no other submodule commit when the submodule is detached${force ? ", forcing" : ""}, as git push does`, async () => {
-            const { subServer, subTip } = addUnpublishedSubmoduleCommit();
-            const sub = path.join(mine, "sub");
-            // The submodule's own main runs past the commit the superproject points at.
-            const unrelated = commit(sub, "private.txt", "private submodule work");
-            git(sub, "checkout", "-q", "--detach", subTip);
-            if (force) {
-                git(collaborator, "pull", "-q");
-                commit(collaborator, "theirs.txt", "collaborator work");
-                git(collaborator, "push", "-q");
-                git(mine, "fetch", "-q");
-                ui.answer = "Force Push";
-            }
+    // Main's force push named HEAD, which Git refuses for a detached submodule. Its plain push
+    // names the branch, which publishes the submodule's same-named branch as it is.
+    it("publishes no other submodule commit when force-pushing with the submodule detached, as git push does", async () => {
+        const { subServer, subTip } = addUnpublishedSubmoduleCommit();
+        const sub = path.join(mine, "sub");
+        // The submodule's own main runs past the commit the superproject points at.
+        const unrelated = commit(sub, "private.txt", "private submodule work");
+        git(sub, "checkout", "-q", "--detach", subTip);
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        ui.answer = "Force Push";
+        const before = onServer("refs/heads/main");
+        git(mine, "config", "push.recurseSubmodules", "on-demand");
+        const { panel, state } = await open({ force: true });
+        await panel.receive(pushReviewed(state.revision, true));
+        expect(hasObject(subServer, unrelated), "the unrelated commit stays local").toBe(false);
+        expect(onServer("refs/heads/main"), "the superproject is not pushed").toBe(before);
+        expect(ui.errors, "the push is refused").not.toEqual([]);
+    });
+
+    it("pushes a submodule checked out on another branch at the recorded commit, as git push does", async () => {
+        const { subServer, subTip, tip } = addUnpublishedSubmoduleCommit();
+        git(path.join(mine, "sub"), "checkout", "-q", "-b", "side");
+        git(mine, "config", "push.recurseSubmodules", "on-demand");
+        const { panel, state } = await open();
+        await panel.receive(pushReviewed(state.revision));
+        expect(ui.errors, "the push succeeds").toEqual([]);
+        expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
+        expect(onServer("refs/heads/main")).toBe(tip);
+    });
+
+    it("pushes a nested submodule checked out on another branch, as git push does", async () => {
+        // inner is a submodule of sub, which is a submodule of mine.
+        const innerServer = path.join(base, "inner.git");
+        const innerWork = path.join(base, "innerwork");
+        git(base, "init", "-q", "--bare", "-b", "main", innerServer);
+        git(base, "clone", "-q", innerServer, innerWork);
+        commit(innerWork, "i.txt", "inner base");
+        git(innerWork, "push", "-q", "origin", "HEAD:main");
+        const subServer = path.join(base, "sub.git");
+        const subWork = path.join(base, "subwork");
+        git(base, "init", "-q", "--bare", "-b", "main", subServer);
+        git(base, "clone", "-q", subServer, subWork);
+        commit(subWork, "s.txt", "sub base");
+        git(
+            subWork,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            innerServer,
+            "inner",
+        );
+        git(subWork, "commit", "-qm", "add inner");
+        git(subWork, "push", "-q", "origin", "HEAD:main");
+        git(mine, "-c", "protocol.file.allow=always", "submodule", "add", "-q", subServer, "sub");
+        git(
+            mine,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "-q",
+            "--init",
+            "--recursive",
+        );
+        git(mine, "commit", "-qm", "add sub");
+        git(mine, "push", "-q", "origin", "main");
+        git(mine, "fetch", "-q");
+        const sub = path.join(mine, "sub");
+        const inner = path.join(sub, "inner");
+        git(sub, "checkout", "-q", "main");
+        git(inner, "checkout", "-q", "main");
+        const innerTip = commit(inner, "i2.txt", "inner work");
+        git(inner, "checkout", "-q", "-b", "side");
+        git(sub, "add", "inner");
+        git(sub, "commit", "-qm", "bump inner");
+        const subTip = git(sub, "rev-parse", "HEAD");
+        git(mine, "add", "sub");
+        git(mine, "commit", "-qm", "bump sub");
+        const tip = git(mine, "rev-parse", "HEAD");
+        git(mine, "config", "push.recurseSubmodules", "on-demand");
+        git(sub, "config", "push.recurseSubmodules", "on-demand");
+        const { panel, state } = await open();
+        await panel.receive(pushReviewed(state.revision));
+        expect(ui.errors, "the push succeeds").toEqual([]);
+        expect(git(innerServer, "rev-parse", "main"), "the nested commit is pushed").toBe(innerTip);
+        expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
+        expect(onServer("refs/heads/main")).toBe(tip);
+    });
+
+    it("points at the server branch a configured push refspec names, as git push does", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        const before = onServer("refs/heads/main");
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/heads/review");
+        const { panel, state } = await open();
+        expect(state.target, "the refspec's destination").toMatchObject({
+            remote: "origin",
+            remoteBranch: "review",
+        });
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "review" });
+        expect(onServer("refs/heads/review")).toBe(tip);
+        expect(onServer("refs/heads/main"), "main stays").toBe(before);
+    });
+
+    it("refuses a push refspec destination that is no branch instead of pushing the upstream", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/for/main");
+        await expect(
+            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+        ).rejects.toThrow("refs/for/main");
+        expect(ui.panels, "no dialog opens").toEqual([]);
+    });
+
+    for (const [key, value] of [
+        ["branch.main.pushRemote", "path"],
+        ["remote.pushDefault", "path"],
+        ["branch.main.pushRemote", "gone"],
+    ] as const) {
+        it(`refuses ${key}=${value === "path" ? "<repository path>" : value} instead of pushing to origin`, async () => {
+            commit(mine, "a.txt", "reviewed");
+            const destination = value === "path" ? path.join(base, "fork.git") : value;
+            if (value === "path") git(base, "init", "-q", "--bare", destination);
+            git(mine, "config", key, destination);
             const before = onServer("refs/heads/main");
-            git(mine, "config", "push.recurseSubmodules", "on-demand");
-            const { panel, state } = await open({ force });
-            await panel.receive(pushReviewed(state.revision, force));
-            expect(hasObject(subServer, unrelated), "the unrelated commit stays local").toBe(false);
-            expect(onServer("refs/heads/main"), "the superproject is not pushed").toBe(before);
-            expect(ui.errors, "the push is refused").not.toEqual([]);
+            await expect(
+                openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
+            ).rejects.toThrow(destination);
+            expect(ui.panels, "no dialog opens").toEqual([]);
+            expect(onServer("refs/heads/main")).toBe(before);
         });
     }
 
