@@ -881,6 +881,10 @@ describe("CommitGraphApp integration", () => {
 describe("UndockedApp integration", () => {
     function mockUndockedChildren(
         CommitInfoPane: (props: { ciRepoKey?: string }) => ReactNode = () => <div>Info</div>,
+        CommitTab: (props: {
+            showIgnoredFiles: boolean;
+            onToggleShowIgnoredFiles: () => void;
+        }) => ReactNode = () => <div>Commit</div>,
     ): void {
         vi.doMock("../../../src/webviews/react/BranchColumn", () => ({
             BranchColumn: () => <div>Branches</div>,
@@ -895,12 +899,89 @@ describe("UndockedApp integration", () => {
             TabBar: ({ commitContent }: { commitContent: ReactNode }) => <div>{commitContent}</div>,
         }));
         vi.doMock("../../../src/webviews/react/commit-panel/components/CommitTab", () => ({
-            CommitTab: () => <div>Commit</div>,
+            CommitTab,
         }));
         vi.doMock("../../../src/webviews/react/commit-panel/components/StashTab", () => ({
             StashTab: () => <div>Stash</div>,
         }));
     }
+
+    it("remembers the Ignored Files option per repository, as the Commit panel does", async () => {
+        vi.resetModules();
+        let persistedState: Record<string, unknown> = {};
+        const vscode = installVsCodeMock(persistedState);
+        vscode.setState.mockImplementation((next: Record<string, unknown>) => {
+            persistedState = next;
+            vscode.getState.mockReturnValue(persistedState);
+        });
+        const open = async () => {
+            createRootHost();
+            mockUndockedChildren(undefined, (props) => (
+                <button
+                    data-testid="toggle-ignored"
+                    data-shown={String(props.showIgnoredFiles)}
+                    onClick={props.onToggleShowIgnoredFiles}
+                />
+            ));
+            await import("../../../src/webviews/react/UndockedApp");
+            await flush();
+        };
+        await open();
+        const select = (root: string) =>
+            act(() => {
+                window.dispatchEvent(
+                    new MessageEvent("message", {
+                        data: {
+                            type: "repositories",
+                            repositories: [
+                                { root: "/repo-a", label: "Repo A" },
+                                { root: "/repo-b", label: "Repo B" },
+                            ],
+                            selectedRepositoryRoot: root,
+                        },
+                    }),
+                );
+            });
+        const toggle = () =>
+            document.querySelector<HTMLButtonElement>('[data-testid="toggle-ignored"]');
+        // The Commit tab can mount a frame after the repository message.
+        const shown = (expected: string, message: string) =>
+            vi.waitFor(() => expect(toggle()?.dataset.shown, message).toBe(expected));
+
+        select("/repo-a");
+        await shown("false", "off by default");
+        act(() => toggle()!.click());
+        await shown("true", "turned on in A");
+        select("/repo-b");
+        await shown("false", "B was never turned on");
+        select("/repo-a");
+        await shown("true", "A keeps its choice");
+        expect(persistedState.showIgnoredFilesByRepository).toEqual({ "/repo-a": true });
+
+        document.body.innerHTML = "";
+        vi.resetModules();
+        installVsCodeMock(persistedState);
+        await open();
+        select("/repo-a");
+        await shown("true", "A's choice survives a reload");
+
+        // The host keeps the old selection when the last repository goes.
+        act(() => {
+            window.dispatchEvent(
+                new MessageEvent("message", {
+                    data: {
+                        type: "repositories",
+                        repositories: [],
+                        selectedRepositoryRoot: "/repo-a",
+                    },
+                }),
+            );
+        });
+        await shown("false", "no group for a removed repository");
+        act(() => toggle()!.click());
+        select("/repo-a");
+        await shown("true", "a click while no repository is offered leaves A's choice alone");
+    });
 
     it.each(["left", "right"])(
         "hides only the single-repository column with commit panel on the %s",
@@ -1218,7 +1299,7 @@ describe("UndockedApp integration", () => {
             expect(persistedState).toEqual(
                 expect.objectContaining({
                     groupByDir: expect.any(Boolean),
-                    showIgnoredFiles: expect.any(Boolean),
+                    showIgnoredFilesByRepository: expect.any(Object),
                 }),
             );
 

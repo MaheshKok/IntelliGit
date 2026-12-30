@@ -48,7 +48,6 @@ function Harness({ files }: { files: WorkingFile[] }) {
                     repositoryRoot: root,
                     files: workflow.files,
                     groupByDir: false,
-                    showIgnoredFiles: false,
                     checkedPaths: workflow.checkedPaths,
                     partialPaths: workflow.partialPaths,
                     onToggleFile: workflow.toggleFile,

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
 import { WorkingFileStatsLoader } from "./workingFileStatsLoader";
+import { IgnoredFilesLoader } from "./ignoredFilesLoader";
 import type { DiscoveredRepository } from "../services/repositoryDiscovery";
 import type { ShelfService } from "../services/shelfService";
 import type { ShelfEntry } from "../webviews/protocol/commitPanelMessages";
@@ -18,6 +19,8 @@ export class CommitPanelRepositoryRuntime {
     readonly repoRootUri: vscode.Uri;
     readonly gitOps: GitOps;
     readonly fileStats = new WorkingFileStatsLoader();
+    /** Reads ignored paths only while this repository's Ignored Files group is expanded. */
+    readonly ignoredFiles = new IgnoredFilesLoader();
     files: WorkingFile[] = [];
     /** The changelist store's epoch from before `files` were read. */
     filesEpoch = 0;
@@ -31,7 +34,6 @@ export class CommitPanelRepositoryRuntime {
     selectedShelfId: string | null = null;
     readonly shelfRemoveOnUnshelve: boolean;
     folderIconsByName: ThemeFolderIconMap = {};
-    showIgnoredFiles = false;
     currentBranch: string | null = null;
     currentBranchHasUpstreamCache = false;
     hasRemotesCache = false;

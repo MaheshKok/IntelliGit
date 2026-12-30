@@ -8,6 +8,7 @@ import {
     rejectWhenOperationInProgress,
     TAG_ACTION_FENCE_DECISIONS,
 } from "../commands/operationFence";
+import { addToGitignoreFromContext, openIgnoredPath } from "../commands/ignoreCommands";
 import { runTagAction, TAG_ACTION_COMMAND } from "../commands/tagCommands";
 import { GitExecutor } from "../git/executor";
 import {
@@ -226,6 +227,21 @@ function resolveAddToVcsContext(
         };
     } catch {
         return undefined;
+    }
+}
+
+/** Opens or reveals an Ignored Files row in the repository its payload names. */
+async function openIgnoredRow(
+    deps: RepositoryCommandsDeps,
+    ctx: unknown,
+    action: "open" | "reveal",
+): Promise<void> {
+    try {
+        const root = captureContextRepositoryRoot(deps, ctx);
+        const filePath = isFilePathContext(ctx) ? ctx.filePath : undefined;
+        await openIgnoredPath(root, filePath, action);
+    } catch (error) {
+        await vscode.window.showErrorMessage(getErrorMessage(error));
     }
 }
 
@@ -1140,6 +1156,22 @@ function registerCommitFileCommands(deps: RepositoryCommandsDeps): void {
                 },
                 input.filePaths,
             );
+        }),
+        vscode.commands.registerCommand("intelligit.fileAddToGitignore", async (ctx: unknown) => {
+            await addToGitignoreFromContext(ctx, {
+                gitOps,
+                isKnownRepositoryRoot,
+                refresh: async (root) => {
+                    if (deps.refreshRepository) await deps.refreshRepository(root);
+                    else await refreshService().refreshCommitPanels();
+                },
+            });
+        }),
+        vscode.commands.registerCommand("intelligit.ignoredFileOpen", async (ctx: unknown) => {
+            await openIgnoredRow(deps, ctx, "open");
+        }),
+        vscode.commands.registerCommand("intelligit.ignoredFileReveal", async (ctx: unknown) => {
+            await openIgnoredRow(deps, ctx, "reveal");
         }),
         vscode.commands.registerCommand(
             "intelligit.commitFileCompareWithLocal",

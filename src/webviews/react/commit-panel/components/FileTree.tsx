@@ -1,5 +1,5 @@
-// Main file tree component for the commit panel. Renders tracked, unversioned,
-// and optionally ignored files as collapsible sections with directory grouping.
+// Main file tree component for the commit panel. Renders tracked and unversioned
+// files as collapsible sections with directory grouping.
 
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Box } from "@chakra-ui/react";
@@ -17,7 +17,6 @@ interface Props {
     repositoryRoot?: string;
     files: WorkingFile[];
     groupByDir: boolean;
-    showIgnoredFiles: boolean;
     folderIcon?: ThemeTreeIcon;
     folderExpandedIcon?: ThemeTreeIcon;
     folderIconsByName?: ThemeFolderIconMap;
@@ -47,14 +46,12 @@ interface Props {
 interface FileTreeExpansionState {
     changesOpen: boolean;
     unversionedOpen: boolean;
-    ignoredOpen: boolean;
     expandedDirs: Set<string>;
 }
 
 interface FileBuckets {
     tracked: WorkingFile[];
     unversioned: WorkingFile[];
-    ignored: WorkingFile[];
 }
 
 interface TreeRenderOptions {
@@ -100,24 +97,24 @@ interface FileSectionProps {
     checkboxVisibility?: "visible" | "hidden";
     virtualize?: boolean;
     hideHeader?: boolean;
+    /** Unversioned folder rows offer Add to .gitignore through the native menu. */
+    unversionedFolderMenu?: boolean;
 }
 
-function splitVisibleFiles(files: WorkingFile[], showIgnoredFiles: boolean): FileBuckets {
+/** Ignored files have their own lazily read group, so a stray `!` row is never listed here. */
+function splitVisibleFiles(files: WorkingFile[]): FileBuckets {
     const tracked: WorkingFile[] = [];
     const unversioned: WorkingFile[] = [];
-    const ignored: WorkingFile[] = [];
 
     for (const file of files) {
         if (file.status === "?") {
             unversioned.push(file);
-        } else if (file.status === "!") {
-            if (showIgnoredFiles) ignored.push(file);
-        } else {
+        } else if (file.status !== "!") {
             tracked.push(file);
         }
     }
 
-    return { tracked, unversioned, ignored };
+    return { tracked, unversioned };
 }
 
 function countUniquePaths(files: WorkingFile[]): number {
@@ -166,7 +163,7 @@ function sumStats(
 
 /** The line total a "Changes" header shows for these files; undefined while any count loads. */
 export function changesStats(files: WorkingFile[]) {
-    return sumStats(splitVisibleFiles(files, false).tracked, true);
+    return sumStats(splitVisibleFiles(files).tracked, true);
 }
 
 /** Renders one file-status bucket with native context metadata for its visible rows. */
@@ -199,6 +196,7 @@ function FileSection({
     checkboxVisibility = "visible",
     virtualize,
     hideHeader = false,
+    unversionedFolderMenu = false,
 }: FileSectionProps): React.ReactElement {
     const requestStats = useVisibleFileStats(repositoryRoot);
     const isDirectoryExpanded = useCallback(
@@ -274,16 +272,32 @@ function FileSection({
         ],
     );
     const folderWiring = useCallback(
-        (folder: { descendantFiles?: WorkingFile[] }) => {
+        (folder: { path: string; descendantFiles?: WorkingFile[] }) => {
             const descendantFiles = folder.descendantFiles ?? [];
             return {
                 isAllChecked: getAllChecked(descendantFiles),
                 isSomeChecked: getSomeChecked(descendantFiles),
                 onToggleFolderCheck: () => onToggleFolder(descendantFiles),
                 checkboxVisibility,
+                vscodeContext:
+                    unversionedFolderMenu && repositoryRoot
+                        ? JSON.stringify({
+                              webviewSection: "unversionedFolder",
+                              repositoryRoot,
+                              folderPath: folder.path,
+                              preventDefaultContextMenuItems: true,
+                          })
+                        : undefined,
             };
         },
-        [checkboxVisibility, getAllChecked, getSomeChecked, onToggleFolder],
+        [
+            checkboxVisibility,
+            getAllChecked,
+            getSomeChecked,
+            onToggleFolder,
+            repositoryRoot,
+            unversionedFolderMenu,
+        ],
     );
     const fileWiringsByFile = useMemo(() => {
         const wirings = new Map<WorkingFile, ReturnType<typeof fileWiring>>();
@@ -362,7 +376,7 @@ function FileSection({
 }
 
 /**
- * Renders tracked, unversioned, and optionally ignored working-tree files with directory grouping.
+ * Renders tracked and unversioned working-tree files with directory grouping.
  *
  * The tree owns only UI expansion state. Selection and diff requests are routed
  * through callbacks so the parent can keep checked paths stable across refreshes
@@ -372,7 +386,6 @@ export function FileTree({
     repositoryRoot,
     files,
     groupByDir,
-    showIgnoredFiles,
     folderIcon,
     folderExpandedIcon,
     folderIconsByName,
@@ -395,39 +408,28 @@ export function FileTree({
     const [expansion, setExpansion] = useState<FileTreeExpansionState>(() => ({
         changesOpen: true,
         unversionedOpen: true,
-        ignoredOpen: true,
         expandedDirs: new Set(),
     }));
     // react-doctor-disable-next-line react-doctor/no-event-handler
-    const { changesOpen, unversionedOpen, ignoredOpen, expandedDirs } = expansion;
+    const { changesOpen, unversionedOpen, expandedDirs } = expansion;
     const lastExpandSignal = useRef(0);
     const lastCollapseSignal = useRef(0);
     // Small local set tracks first-seen directories without altering effect dependencies.
     // react-doctor-disable-next-line react-doctor/rerender-lazy-ref-init
     const seenDirsRef = useRef<Set<string>>(new Set());
 
-    const { tracked, unversioned, ignored } = useMemo(
-        // react-doctor-disable-next-line react-doctor/no-event-handler
-        () => splitVisibleFiles(files, showIgnoredFiles),
-        [files, showIgnoredFiles],
-    );
+    const { tracked, unversioned } = useMemo(() => splitVisibleFiles(files), [files]);
     const trackedUniqueCount = useMemo(() => countUniquePaths(tracked), [tracked]);
     const unversionedUniqueCount = useMemo(() => countUniquePaths(unversioned), [unversioned]);
-    const ignoredUniqueCount = useMemo(() => countUniquePaths(ignored), [ignored]);
     const trackedStats = useMemo(() => sumStats(tracked, true), [tracked]);
     const unversionedStats = useMemo(() => sumStats(unversioned, false), [unversioned]);
 
     // react-doctor-disable-next-line react-doctor/no-event-handler
     const trackedTree = useFileTree(tracked, groupByDir);
     const unversionedTree = useFileTree(unversioned, groupByDir);
-    const ignoredTree = useFileTree(ignored, groupByDir);
     const allDirPaths = useMemo(
-        () => [
-            ...collectAllDirPaths(trackedTree),
-            ...collectAllDirPaths(unversionedTree),
-            ...collectAllDirPaths(ignoredTree),
-        ],
-        [ignoredTree, trackedTree, unversionedTree],
+        () => [...collectAllDirPaths(trackedTree), ...collectAllDirPaths(unversionedTree)],
+        [trackedTree, unversionedTree],
     );
     const treeOptions = useMemo(
         () => ({ groupByDir, folderIcon, folderExpandedIcon, folderIconsByName }),
@@ -457,7 +459,7 @@ export function FileTree({
 
     useEffect(() => {
         const newAutoExpandedDirs =
-            changesOpen || unversionedOpen || ignoredOpen
+            changesOpen || unversionedOpen
                 ? allDirPaths.filter((dirPath) => !seenDirsRef.current.has(dirPath))
                 : [];
         // react-doctor-disable-next-line react-doctor/no-event-handler
@@ -499,7 +501,6 @@ export function FileTree({
                     ...nextExpansion,
                     changesOpen: true,
                     unversionedOpen: true,
-                    ignoredOpen: true,
                     expandedDirs: new Set(allDirPaths),
                 };
             }
@@ -508,22 +509,14 @@ export function FileTree({
                     ...nextExpansion,
                     changesOpen: false,
                     unversionedOpen: false,
-                    ignoredOpen: false,
                     expandedDirs: new Set(),
                 };
             }
             return nextExpansion;
         });
-    }, [
-        allDirPaths,
-        changesOpen,
-        collapseAllSignal,
-        expandAllSignal,
-        ignoredOpen,
-        unversionedOpen,
-    ]);
+    }, [allDirPaths, changesOpen, collapseAllSignal, expandAllSignal, unversionedOpen]);
 
-    if (tracked.length + unversioned.length + ignored.length === 0) {
+    if (tracked.length + unversioned.length === 0) {
         return (
             <Box
                 color="var(--intelligit-pycharm-muted)"
@@ -620,42 +613,7 @@ export function FileTree({
                     }
                     onFileDragEnd={handleFileDragEnd}
                     virtualize={virtualize}
-                />
-            )}
-            {ignored.length > 0 && (
-                <FileSection
-                    repositoryRoot={repositoryRoot}
-                    label={t("commitPanel.ignoredFiles")}
-                    count={ignoredUniqueCount}
-                    files={ignored}
-                    entries={ignoredTree}
-                    isOpen={ignoredOpen}
-                    onToggleOpen={() =>
-                        setExpansion((prev) => ({
-                            ...prev,
-                            ignoredOpen: !prev.ignoredOpen,
-                        }))
-                    }
-                    onToggleCheck={() => onToggleSection(ignored)}
-                    treeOptions={treeOptions}
-                    expandedDirs={expandedDirs}
-                    checkedPaths={checkedPaths}
-                    partialPaths={partialPaths}
-                    dragSelectedPaths={visibleDragSelectedUnversionedPaths}
-                    getUnversionedFilePaths={getUnversionedFilePaths}
-                    onToggleFile={onToggleFile}
-                    onToggleFolder={onToggleFolder}
-                    getAllChecked={isAllChecked}
-                    getSomeChecked={isSomeChecked}
-                    onToggleDir={toggleDir}
-                    onFileClick={handleTreeFileClick}
-                    onFileDragStart={handleFileDragStart}
-                    onShelfFileDragStart={(event, file) =>
-                        onShelfFileDragStart?.(event, file, checkedPaths)
-                    }
-                    onFileDragEnd={handleFileDragEnd}
-                    checkboxVisibility="hidden"
-                    virtualize={virtualize}
+                    unversionedFolderMenu
                 />
             )}
         </>

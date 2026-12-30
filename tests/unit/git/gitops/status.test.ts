@@ -458,34 +458,16 @@ describe("GitOps", () => {
             expect(files[0].staged).toBe(true);
         });
 
-        it("parses ignored files only when requested", async () => {
-            const statusOutput = "!! dist/bundle.js\0";
+        it("never asks the working-tree snapshot for ignored files", async () => {
             const executor = {
-                run: vi.fn(async (args: string[]) => {
-                    if (args.includes("--porcelain=v1")) return statusOutput;
-                    return "";
-                }),
+                run: vi.fn(async () => ""),
             } as unknown as GitExecutor;
 
             const ops = new GitOps(executor);
-            const files = await ops.getStatus({ includeIgnored: true });
+            await ops.getStatus({ withStats: false });
 
-            expect(executor.run).toHaveBeenCalledWith([
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "-uall",
-                "--ignored",
-            ]);
-            expect(files).toEqual([
-                {
-                    path: "dist/bundle.js",
-                    status: "!",
-                    staged: false,
-                    additions: 0,
-                    deletions: 0,
-                },
-            ]);
+            expect(executor.run).toHaveBeenCalledWith(["status", "--porcelain=v1", "-z", "-uall"]);
+            expect(vi.mocked(executor.run).mock.calls.flat(2)).not.toContain("--ignored");
         });
     });
     describe("real git file-operation matrix", () => {

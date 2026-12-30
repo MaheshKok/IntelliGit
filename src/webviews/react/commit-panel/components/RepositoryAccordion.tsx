@@ -1,6 +1,6 @@
 // Repository row shell for the docked multi-repository commit panel.
 
-import React, { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
+import React, { useCallback, useEffect, useState, type Dispatch } from "react";
 import { Box, Flex } from "@chakra-ui/react";
 import { VscRepo } from "react-icons/vsc";
 import { TabBar } from "./TabBar";
@@ -116,7 +116,6 @@ export function RepositoryAccordion({
         const saved = vscode.getState?.();
         return savedShowIgnoredFiles(saved, repository.root);
     });
-    const showIgnoredFilesPostedRef = useRef(false);
     const { checkedPaths, toggleFile, toggleFolder, toggleSection, isAllChecked, isSomeChecked } =
         useCheckedFiles(repository.files, repository.root, repository.filesHydrated);
     const shelfDrag = useShelfDrag({
@@ -150,17 +149,6 @@ export function RepositoryAccordion({
                 ...savedObjectByRepository(prev, "showIgnoredFilesByRepository"),
                 [repository.root]: showIgnoredFiles,
             },
-        });
-    }, [repository.root, showIgnoredFiles, vscode]);
-
-    useEffect(() => {
-        const shouldPost = showIgnoredFilesPostedRef.current || showIgnoredFiles;
-        showIgnoredFilesPostedRef.current = true;
-        if (!shouldPost) return;
-        vscode.postMessage({
-            type: "setShowIgnoredFiles",
-            ...repositoryScope(repository.root),
-            showIgnoredFiles,
         });
     }, [repository.root, showIgnoredFiles, vscode]);
 

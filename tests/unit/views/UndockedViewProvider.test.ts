@@ -823,6 +823,198 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });
+    it("reads ignored files only on request for the selected repository and stops on close", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const posted = attachPostedMessageRecorder(panel);
+        let blockedSignal: AbortSignal | undefined;
+        const listIgnoredFiles = vi
+            .fn()
+            .mockResolvedValueOnce({
+                entries: [{ path: "dist", directory: true }],
+                truncated: false,
+            })
+            .mockImplementationOnce(
+                (signal: AbortSignal) =>
+                    new Promise((_resolve, reject) => {
+                        blockedSignal = signal;
+                        signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                            once: true,
+                        });
+                    }),
+            );
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+
+        await panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 1,
+        });
+        expect(listIgnoredFiles).toHaveBeenCalledTimes(1);
+        expect(
+            posted.filter((message) => isRecord(message) && message.type === "ignoredFiles"),
+        ).toEqual([
+            {
+                type: "ignoredFiles",
+                repositoryRoot: root,
+                requestId: 1,
+                files: [{ path: "dist", directory: true }],
+                truncated: false,
+            },
+        ]);
+
+        // A stale cancel from a retired repository is harmless rather than an error.
+        await panel.receiveMessage({ type: "cancelIgnoredFiles", repositoryRoot: "/retired" });
+        expect(posted.filter((message) => isRecord(message) && message.type === "error")).toEqual(
+            [],
+        );
+
+        const running = panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 2,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(2));
+        panel.dispose();
+        await running;
+        expect(blockedSignal?.aborted).toBe(true);
+        expect(
+            posted.filter((message) => isRecord(message) && message.type === "ignoredFiles"),
+        ).toHaveLength(1);
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("drops an ignored-files request still addressed to the repository just switched away from", async () => {
+        const { provider, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        // The webview resets and asks again before it learns the new root from the host.
+        await provider.setActiveRepositoryRoot("/repo-b").catch(() => undefined);
+        const posted = attachPostedMessageRecorder(panel);
+
+        await panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: "/repo-a",
+            requestId: 3,
+        });
+
+        expect(posted.filter((message) => isRecord(message) && message.type === "error")).toEqual(
+            [],
+        );
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("drops an ignored-files request for a repository no longer in the panel", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        // With no repository left, the panel keeps its last root but no longer offers it.
+        provider.setRepositories([]);
+
+        await panel
+            .receiveMessage({ type: "loadIgnoredFiles", repositoryRoot: root, requestId: 4 })
+            .catch(() => undefined);
+
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("drops an ignored-files request naming no repository when none is left", async () => {
+        const { provider, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        provider.setRepositories([]);
+
+        await panel
+            .receiveMessage({ type: "loadIgnoredFiles", requestId: 5 })
+            .catch(() => undefined);
+
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("numbers a repository switch that keeps the root, so the webview asks for ignored files again", () => {
+        const { provider, repositories } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const posted = attachPostedMessageRecorder(panel);
+        const switches = () =>
+            posted.flatMap((message) =>
+                isRecord(message) && message.type === "repositories"
+                    ? [message.repositorySwitch]
+                    : [],
+            );
+
+        const workGuard = () =>
+            (provider as unknown as { repositorySwitchSeq: number }).repositorySwitchSeq;
+
+        provider.setRepositories(repositories);
+        // Removing the last repository keeps the root but stops its listing; re-adding keeps it too.
+        provider.setRepositories([]);
+        const guardWhileRemoved = workGuard();
+        provider.setRepositories(repositories);
+        // Work started while removed, such as a stash refresh, still finishes after the re-add.
+        expect(workGuard()).toBe(guardWhileRemoved);
+        // A list refresh that keeps the root offered is no switch.
+        provider.setRepositories(repositories);
+
+        const [before, removed, readded, refreshed] = switches();
+        expect(before).toEqual(expect.any(Number));
+        expect(removed).toBeGreaterThan(before as number);
+        // The webview's request while no repository was offered was dropped, so it must ask again.
+        expect(readded).toBeGreaterThan(removed as number);
+        expect(refreshed).toBe(readded);
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("stops a running ignored listing when a reloaded document sends ready", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        let blockedSignal: AbortSignal | undefined;
+        const listIgnoredFiles = vi.fn(
+            (signal: AbortSignal) =>
+                new Promise((_resolve, reject) => {
+                    blockedSignal = signal;
+                    signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                        once: true,
+                    });
+                }),
+        );
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        const running = panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 1,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(1));
+        setFakeWorkspaceConfiguration(buildUndockedWorkspaceConfiguration());
+
+        // The reload's own Git reads fail on this fake root; only the stop before them matters.
+        await panel.receiveMessage({ type: "ready" }).catch(() => undefined);
+
+        expect(blockedSignal?.aborted).toBe(true);
+        await running;
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
 });
 
 it("targeted host Abort retains its captured repository and never falls through after cancellation", async () => {

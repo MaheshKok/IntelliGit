@@ -194,6 +194,7 @@ export type OutboundMessage =
           revision: string;
           paths: string[];
       }
+    | import("./ignoredFiles").IgnoredFilesOutbound
     | ChangelistOutbound
     | {
           /** Lifecycle event requesting working-tree, stash, graph, and draft state. */
@@ -245,12 +246,6 @@ export type OutboundMessage =
     | RepositoryScopedMessage<{
           /** Command aborting the active interactive rebase under its host-derived ownership contract. */
           type: "abortRebase";
-      }>
-    | RepositoryScopedMessage<{
-          /** View option controlling whether ignored files are included in working-tree snapshots. */
-          type: "setShowIgnoredFiles";
-          /** True asks the host to include `git status --ignored` rows; false restores the default. */
-          showIgnoredFiles: boolean;
       }>
     | RepositoryScopedMessage<{
           /** Command fetching remote refs without changing the current working tree. */
@@ -600,6 +595,7 @@ export type OutboundMessage =
  */
 export type InboundMessage =
     | import("./workingFileStats").WorkingFileStatsReply
+    | import("./ignoredFiles").IgnoredFilesReply
     | ChangelistReply
     | {
           /** Opens the host-validated interactive-rebase dialog for this webview instance only. */

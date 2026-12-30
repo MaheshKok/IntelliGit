@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The branch tree has a **Tags** section: local tags newest first, grouped by prefix and filtered by the branch search, read only while the section is open and shown 200 at a time. Clicking a tag shows its history; its menu checks it out, creates a branch from it, shows its diff with the working tree, merges it, pushes it, and deletes it locally or on the server. After a local delete, **Restore** brings back exactly the deleted tag.
 
+## [0.49.0] - 2026-12-30
+
+### Added
+
+- **Add to .gitignore** on unversioned files and folders in the Changes panel and in the Explorer's IntelliGit menu asks for the root `.gitignore`, the folder's `.gitignore` or `.git/info/exclude`, writes an anchored, escaped rule only once, and explains instead of untracking when a file is already tracked.
+
+### Changed
+
+- The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
+
 ## [0.48.1] - 2026-12-30
 
 ### Fixed
