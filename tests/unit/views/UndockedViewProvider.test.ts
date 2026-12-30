@@ -960,10 +960,16 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
                     : [],
             );
 
+        const workGuard = () =>
+            (provider as unknown as { repositorySwitchSeq: number }).repositorySwitchSeq;
+
         provider.setRepositories(repositories);
         // Removing the last repository keeps the root but stops its listing; re-adding keeps it too.
         provider.setRepositories([]);
+        const guardWhileRemoved = workGuard();
         provider.setRepositories(repositories);
+        // Work started while removed, such as a stash refresh, still finishes after the re-add.
+        expect(workGuard()).toBe(guardWhileRemoved);
         // A list refresh that keeps the root offered is no switch.
         provider.setRepositories(repositories);
 

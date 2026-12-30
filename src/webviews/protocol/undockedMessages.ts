@@ -79,7 +79,8 @@ export type UnifiedInbound =
           selectedRepositoryRoot: string;
           /**
            * Raised by each host repository switch, also one that keeps the selected root, such as
-           * removing the last repository; the switch stops an open Ignored Files listing.
+           * removing the last repository, and when that root returns; the switch stops an open
+           * Ignored Files listing, so the group asks again.
            */
           repositorySwitch?: number;
       }

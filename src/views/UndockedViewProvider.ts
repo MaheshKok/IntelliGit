@@ -280,6 +280,11 @@ export class UndockedViewProvider {
     private loadingMore = false;
     private requestSeq = 0;
     private repositorySwitchSeq = 0;
+    /**
+     * Sent as `repositorySwitch`: raised by each switch and when a removed root returns, so an
+     * open Ignored Files group asks again. Unlike `repositorySwitchSeq` it cuts off no work.
+     */
+    private ignoredFilesAskSeq = 0;
     private readonly PAGE_SIZE = 500;
     /** "Compare with Current": while active, the graph's pages are the compared commits. */
     private readonly compare = new CommitCompareController({
@@ -567,7 +572,7 @@ export class UndockedViewProvider {
         const changed = selected.root !== this.selectedRepositoryRoot;
         const shouldContinue = changed ? this.beginRepositorySwitch() : undefined;
         // The root returns after a removal; what the webview asked for meanwhile was dropped.
-        if (!changed && !wasOffered) this.beginRepositorySwitch();
+        if (!changed && !wasOffered) this.ignoredFilesAskSeq += 1;
         if (changed) {
             this.commitMessageGenerationCoordinator?.dropHostRoot(
                 this.commitMessageGenerationHost,
@@ -643,6 +648,7 @@ export class UndockedViewProvider {
     private beginRepositorySwitch(): () => boolean {
         this.fileStats.dispose();
         this.ignoredFiles.cancel();
+        this.ignoredFilesAskSeq += 1;
         const requestId = ++this.repositorySwitchSeq;
         return () => requestId === this.repositorySwitchSeq;
     }
@@ -765,7 +771,7 @@ export class UndockedViewProvider {
             type: "repositories",
             repositories: this.repositories,
             selectedRepositoryRoot: this.selectedRepositoryRoot,
-            repositorySwitch: this.repositorySwitchSeq,
+            repositorySwitch: this.ignoredFilesAskSeq,
         });
     }
 
