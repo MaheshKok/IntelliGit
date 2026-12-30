@@ -1120,5 +1120,7 @@
     "Select a local folder to show Git history.": "Seleccione una carpeta local para mostrar su historial de Git.",
     "The selected folder is outside its Git repository.": "La carpeta seleccionada está fuera de su repositorio de Git.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch}. No sigue a {remote}, así que puede tener otros commits.",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch} y se ha rebasado en {onto}. {branch} no sigue a {remote}, así que puede tener otros commits."
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch} y se ha rebasado en {onto}. {branch} no sigue a {remote}, así que puede tener otros commits.",
+    "Total removed: {count}": "Total eliminado: {count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "Este clon es superficial, así que la lista de commits eliminados puede estar incompleta."
 }

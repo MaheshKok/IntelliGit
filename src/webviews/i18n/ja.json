@@ -706,5 +706,6 @@
     "commit.menu.findCiBreak": "CI が壊れた箇所を探す",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud トークンではパイプラインを停止できません。停止するには pipeline:write スコープを追加してください。",
     "commit.checks.tab.pipelineScopeHint": "ステップには pipeline スコープが必要です。",
-    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法"
+    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法",
+    "pushDialog.countListed": "{total} 件のコミットをプッシュします（{listed} 件を表示）"
 }

@@ -1097,6 +1097,8 @@
     "Push Commits to {repository}": "Push Commits to {repository}",
     "{target} is not known to exist on the remote, so there is nothing to force-push over.": "{target} is not known to exist on the remote, so there is nothing to force-push over.",
     "Commits on {target} that it removes:": "Commits on {target} that it removes:",
+    "Total removed: {count}": "Total removed: {count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "This clone is shallow, so the removed commits listed may be incomplete.",
     "No commit on {target} is removed.": "No commit on {target} is removed.",
     "…and more.": "…and more.",
     "The branch or its push target changed since the dialog read them. Review the commits and push again.": "The branch or its push target changed since the dialog read them. Review the commits and push again.",

@@ -324,6 +324,14 @@ function CommitsPane({
     return (
         <section className="push-dialog__pane" aria-labelledby="push-dialog-commits">
             <h2 id="push-dialog-commits">{t("pushDialog.commits")}</h2>
+            {!loading && view.hasMore && view.state && (
+                <p className="push-dialog__count" data-testid="push-dialog-count">
+                    {t("pushDialog.countListed", {
+                        total: view.state.commitTotal,
+                        listed: view.commits.length,
+                    })}
+                </p>
+            )}
             <div className="push-dialog__scroll">
                 {content}
                 {!loading && view.hasMore && (

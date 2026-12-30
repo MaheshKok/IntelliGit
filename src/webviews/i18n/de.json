@@ -722,5 +722,6 @@
     "commit.menu.findCiBreak": "Finden, wo CI fehlschlug",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Ihr Bitbucket Cloud-Token kann keine Pipelines stoppen. Fügen Sie den Bereich pipeline:write hinzu, um eine zu stoppen.",
     "commit.checks.tab.pipelineScopeHint": "Schritte benötigen den Bereich pipeline.",
-    "commit.checks.tab.scopeHelpLink": "So fügen Sie den Bereich hinzu"
+    "commit.checks.tab.scopeHelpLink": "So fügen Sie den Bereich hinzu",
+    "pushDialog.countListed": "Pusht {total} Commits, {listed} aufgelistet"
 }

@@ -84,6 +84,8 @@ export interface PushTargetState extends PushServerBranch {
 export interface OutgoingCommitPage {
     readonly commits: Commit[];
     readonly hasMore: boolean;
+    /** On the first page: how many commits the push sends in all, listed or not. */
+    readonly total?: number;
 }
 
 /** The files one commit changes, against its first parent. */
@@ -357,7 +359,9 @@ export async function readOutgoingCommits(
     if (!Number.isSafeInteger(skip) || skip < 0) throw new Error("Invalid commit page offset.");
     const pageSize = options.pageSize ?? PUSH_COMMIT_PAGE_SIZE;
     let commits: Commit[];
+    let excluded: readonly string[];
     if (trackingOid) {
+        excluded = [trackingOid];
         commits = await readRangeLog(executor, branchOid, trackingOid, {
             maxCount: pageSize + 1,
             skip,
@@ -367,18 +371,44 @@ export async function readOutgoingCommits(
         const args = ["log", "-z", `--max-count=${pageSize + 1}`];
         args.push(`--pretty=format:${COMMIT_LOG_FORMAT}`);
         if (skip > 0) args.push(`--skip=${skip}`);
-        const remoteTips = options.remoteTips ?? (await readRemoteTips(executor));
-        remoteTips.forEach(assertFullObjectId);
+        excluded = options.remoteTips ?? (await readRemoteTips(executor));
+        excluded.forEach(assertFullObjectId);
         // On stdin, so any number of remote-tracking tips fits.
         args.push("--stdin", "--");
-        const input = Buffer.from(
-            [branchOid, ...remoteTips.map((tip) => `^${tip}`)].join("\n") + "\n",
-            "utf8",
-        );
+        const input = revisionInput(branchOid, excluded);
         const result = await executor.runBinary(args, { signal: options.signal, input });
         commits = parseCommitLog(result.stdout.toString("utf8"));
     }
-    return { commits: commits.slice(0, pageSize), hasMore: commits.length > pageSize };
+    const page = { commits: commits.slice(0, pageSize), hasMore: commits.length > pageSize };
+    if (skip > 0) return page;
+    // The push sends every one of them, so the dialog names the total, not only the listed page.
+    const total = page.hasMore
+        ? await countCommits(executor, branchOid, excluded, options.signal)
+        : commits.length;
+    return { ...page, total };
+}
+
+/** `tip` and `^` before each excluded commit, one per line, for a `--stdin` revision walk. */
+function revisionInput(tip: string, excluded: readonly string[]): Buffer {
+    return Buffer.from([tip, ...excluded.map((oid) => `^${oid}`)].join("\n") + "\n", "utf8");
+}
+
+/** How many commits `tip` has that none of `excluded` has. */
+async function countCommits(
+    executor: Pick<GitExecutor, "runBinary">,
+    tip: string,
+    excluded: readonly string[],
+    signal?: AbortSignal,
+): Promise<number> {
+    const result = await executor.runBinary(["rev-list", "--count", "--stdin", "--"], {
+        signal,
+        input: revisionInput(tip, excluded),
+    });
+    const total = Number(result.stdout.toString("utf8").trim());
+    if (!Number.isSafeInteger(total) || total < 0) {
+        throw new Error("Unexpected git rev-list output for a push.");
+    }
+    return total;
 }
 
 /** The commits a force push removes from the server branch, at most one page of them. */
@@ -386,6 +416,10 @@ export interface RemovedCommits {
     readonly commits: Commit[];
     /** True when more commits than listed would be removed. */
     readonly hasMore: boolean;
+    /** How many commits the force push removes in all, listed or not. */
+    readonly total: number;
+    /** A shallow clone lacks history, so it may not see every commit the push removes. */
+    readonly shallow: boolean;
 }
 
 /**
@@ -401,14 +435,22 @@ export async function readRemovedCommits(
 ): Promise<RemovedCommits> {
     assertFullObjectId(branchOid);
     assertFullObjectId(trackingOid);
-    const commits = await readRangeLog(executor, trackingOid, branchOid, {
-        maxCount: PUSH_COMMIT_PAGE_SIZE + 1,
-        skip: 0,
-        signal,
-    });
+    const [commits, shallow] = await Promise.all([
+        readRangeLog(executor, trackingOid, branchOid, {
+            maxCount: PUSH_COMMIT_PAGE_SIZE + 1,
+            skip: 0,
+            signal,
+        }),
+        executor.run(["rev-parse", "--is-shallow-repository"]),
+    ]);
+    const hasMore = commits.length > PUSH_COMMIT_PAGE_SIZE;
     return {
         commits: commits.slice(0, PUSH_COMMIT_PAGE_SIZE),
-        hasMore: commits.length > PUSH_COMMIT_PAGE_SIZE,
+        hasMore,
+        total: hasMore
+            ? await countCommits(executor, trackingOid, [branchOid], signal)
+            : commits.length,
+        shallow: shallow.trim() === "true",
     };
 }
 

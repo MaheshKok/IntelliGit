@@ -311,6 +311,11 @@
 .push-dialog__removed p {
     margin: 4px 0 0;
 }
+.push-dialog__count {
+    margin: 0 0 4px;
+    font-size: 11px;
+    color: var(--push-muted);
+}
 .push-dialog__actions {
     display: flex;
     gap: 8px;

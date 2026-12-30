@@ -1120,5 +1120,7 @@
     "Select a local folder to show Git history.": "Selecione uma pasta local para mostrar o histórico do Git.",
     "The selected folder is outside its Git repository.": "A pasta selecionada está fora de seu repositório Git.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito. Ele não rastreia {remote}, então pode ter outros commits.",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito e rebase em {onto}. {branch} não rastreia {remote}, então pode ter outros commits."
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito e rebase em {onto}. {branch} não rastreia {remote}, então pode ter outros commits.",
+    "Total removed: {count}": "Total removido: {count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "Este clone é raso, então a lista de commits removidos pode estar incompleta."
 }

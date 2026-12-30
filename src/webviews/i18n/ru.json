@@ -754,5 +754,6 @@
     "commit.menu.findCiBreak": "Найти, где сломалась CI",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Ваш токен Bitbucket Cloud не может останавливать конвейеры. Добавьте область pipeline:write, чтобы остановить конвейер.",
     "commit.checks.tab.pipelineScopeHint": "Для шагов нужна область pipeline.",
-    "commit.checks.tab.scopeHelpLink": "Как добавить область"
+    "commit.checks.tab.scopeHelpLink": "Как добавить область",
+    "pushDialog.countListed": "Будет отправлено коммитов: {total}, показано: {listed}"
 }

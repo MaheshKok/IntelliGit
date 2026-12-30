@@ -1120,5 +1120,7 @@
     "Select a local folder to show Git history.": "Выберите локальную папку для просмотра истории Git.",
     "The selected folder is outside its Git repository.": "Выбранная папка находится вне своего репозитория Git.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch}. Эта ветка не отслеживает {remote}, поэтому может содержать другие коммиты.",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch} и перебазирование на {onto}. {branch} не отслеживает {remote}, поэтому может содержать другие коммиты."
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Выполнен переход на {branch} и перебазирование на {onto}. {branch} не отслеживает {remote}, поэтому может содержать другие коммиты.",
+    "Total removed: {count}": "Всего удаляется: {count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "Это неглубокий клон, поэтому список удаляемых коммитов может быть неполным."
 }

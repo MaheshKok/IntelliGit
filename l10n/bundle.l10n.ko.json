@@ -1120,5 +1120,7 @@
     "Select a local folder to show Git history.": "Git 기록을 표시할 로컬 폴더를 선택하세요.",
     "The selected folder is outside its Git repository.": "선택한 폴더가 Git 저장소 외부에 있습니다.",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃했습니다. 이 브랜치는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃하고 {onto}로 리베이스했습니다. {branch}는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다."
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃하고 {onto}로 리베이스했습니다. {branch}는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
+    "Total removed: {count}": "제거되는 총 개수: {count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "이 복제본은 얕은 복제본이므로 제거되는 커밋 목록이 불완전할 수 있습니다."
 }

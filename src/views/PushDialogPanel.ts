@@ -12,6 +12,7 @@ import {
     type PushBranchState,
     type PushServerBranch,
     type PushTargetState,
+    type RemovedCommits,
 } from "../git/pushDialog";
 import { PUSH_TAG_MODES, type PushTagMode } from "../git/pushTypes";
 import { isRebaseablePushRejection, promptRebaseAfterPushRejection } from "../services/gitHelpers";
@@ -218,8 +219,8 @@ class PushDialogPanel {
     private target: PushTargetState | undefined;
     private commits: Commit[] = [];
     private hasMore = false;
-    private removed: Commit[] = [];
-    private removedHasMore = false;
+    private commitTotal = 0;
+    private removed: RemovedCommits = NOTHING_REMOVED;
     private reads = new AbortController();
     private fileRead: AbortController | undefined;
 
@@ -334,8 +335,8 @@ class PushDialogPanel {
         this.target = undefined;
         this.commits = [];
         this.hasMore = false;
-        this.removed = [];
-        this.removedHasMore = false;
+        this.commitTotal = 0;
+        this.removed = NOTHING_REMOVED;
         await this.post({ type: "loading" });
         const { gitOps, state } = this.session;
         try {
@@ -347,14 +348,14 @@ class PushDialogPanel {
                 }),
                 target.trackingOid
                     ? gitOps.readRemovedCommits(state.oid, target.trackingOid, reads.signal)
-                    : { commits: [], hasMore: false },
+                    : NOTHING_REMOVED,
             ]);
             if (revision !== this.revision || this.disposed) return;
             this.target = target;
             this.commits = page.commits;
             this.hasMore = page.hasMore;
-            this.removed = removed.commits;
-            this.removedHasMore = removed.hasMore;
+            this.commitTotal = page.total ?? page.commits.length;
+            this.removed = removed;
             await this.post({ type: "state", state: this.snapshot(), ...(error ? { error } : {}) });
         } catch (failure) {
             if (revision !== this.revision || this.disposed) return;
@@ -520,7 +521,7 @@ class PushDialogPanel {
             await this.post({ type: "pushing", pushing: true });
             if (
                 lease !== undefined &&
-                !(await confirmForcePush(state, target, lease, this.removed, this.removedHasMore))
+                !(await confirmForcePush(state, target, lease, this.removed))
             ) {
                 return;
             }
@@ -572,8 +573,9 @@ class PushDialogPanel {
             setUpstream: state.upstream === undefined && !state.mapping.merges.has(state.branch),
             commits: this.commits.map(toDialogCommit),
             hasMore: this.hasMore,
-            removed: this.removed.map(toDialogCommit),
-            removedHasMore: this.removedHasMore,
+            commitTotal: this.commitTotal,
+            removed: this.removed.commits.map(toDialogCommit),
+            removedHasMore: this.removed.hasMore,
             force,
         };
     }
@@ -608,27 +610,35 @@ function targetChangedMessage(): string {
 /** Most removed commits the force-push question names one by one. */
 const FORCE_PUSH_NAMED_REMOVALS = 10;
 
+/** A target the remote is not known to have: a push removes nothing from it. */
+const NOTHING_REMOVED: RemovedCommits = { commits: [], hasMore: false, total: 0, shallow: false };
+
 /**
  * The force-push question's list of the commits the push removes from the server branch, or that
- * it removes none.
+ * it removes none, and in a shallow clone that the list may be short.
  */
-function removedCommitsDetail(
-    targetName: string,
-    removed: readonly Commit[],
-    hasMore: boolean,
-): string {
-    if (removed.length === 0) {
-        return vscode.l10n.t("No commit on {target} is removed.", { target: targetName });
+function removedCommitsDetail(targetName: string, removed: RemovedCommits): string {
+    const lines =
+        removed.commits.length === 0
+            ? [vscode.l10n.t("No commit on {target} is removed.", { target: targetName })]
+            : [
+                  vscode.l10n.t("Commits on {target} that it removes:", { target: targetName }),
+                  ...removed.commits
+                      .slice(0, FORCE_PUSH_NAMED_REMOVALS)
+                      .map((commit) => `${commit.hash.slice(0, 8)} ${commit.message}`),
+                  ...(removed.total > FORCE_PUSH_NAMED_REMOVALS
+                      ? [vscode.l10n.t("…and more.")]
+                      : []),
+                  vscode.l10n.t("Total removed: {count}", { count: String(removed.total) }),
+              ];
+    if (removed.shallow) {
+        lines.push(
+            vscode.l10n.t(
+                "This clone is shallow, so the removed commits listed may be incomplete.",
+            ),
+        );
     }
-    const named = removed
-        .slice(0, FORCE_PUSH_NAMED_REMOVALS)
-        .map((commit) => `${commit.hash.slice(0, 8)} ${commit.message}`);
-    const more = hasMore || removed.length > FORCE_PUSH_NAMED_REMOVALS;
-    return [
-        vscode.l10n.t("Commits on {target} that it removes:", { target: targetName }),
-        ...named,
-        ...(more ? [vscode.l10n.t("…and more.")] : []),
-    ].join("\n");
+    return lines.join("\n");
 }
 
 /**
@@ -639,8 +649,7 @@ async function confirmForcePush(
     state: PushBranchState,
     target: PushServerBranch,
     lease: string,
-    removed: readonly Commit[],
-    removedHasMore: boolean,
+    removed: RemovedCommits,
 ): Promise<boolean> {
     const confirmLabel = vscode.l10n.t("Force Push");
     const targetName = `${target.remote}/${target.remoteBranch}`;
@@ -661,7 +670,7 @@ async function confirmForcePush(
                         branch: state.branch,
                     },
                 ),
-                removedCommitsDetail(targetName, removed, removedHasMore),
+                removedCommitsDetail(targetName, removed),
             ].join("\n\n"),
         },
         confirmLabel,

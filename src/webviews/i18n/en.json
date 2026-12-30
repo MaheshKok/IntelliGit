@@ -650,6 +650,7 @@
     "pushDialog.invalidBranch": "Enter a valid branch name.",
     "pushDialog.commits": "Commits",
     "pushDialog.noCommits": "No commits to push.",
+    "pushDialog.countListed": "Pushes {total} commits, {listed} listed",
     "pushDialog.loadMore": "Load more commits",
     "pushDialog.files": "Changed files",
     "pushDialog.selectCommit": "Select a commit to see the files it changes.",

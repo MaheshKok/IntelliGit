@@ -1120,5 +1120,7 @@
     "Select a local folder to show Git history.": "選擇本機資料夾以顯示 Git 歷史記錄。",
     "The selected folder is outside its Git repository.": "所選資料夾位於其 Git 存放庫之外。",
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已檢出 {branch}。它沒有追蹤 {remote}，因此可能包含其他提交。",
-    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已檢出 {branch} 並變基到 {onto}。{branch} 沒有追蹤 {remote}，因此可能包含其他提交。"
+    "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已檢出 {branch} 並變基到 {onto}。{branch} 沒有追蹤 {remote}，因此可能包含其他提交。",
+    "Total removed: {count}": "共移除：{count}",
+    "This clone is shallow, so the removed commits listed may be incomplete.": "這是淺層複製，因此列出的移除提交可能不完整。"
 }
