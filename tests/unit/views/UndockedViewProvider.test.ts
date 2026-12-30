@@ -887,6 +887,64 @@ describe("UndockedViewProvider native commit bridge wiring", () => {
         provider.dispose();
         resetCreatedWebviewPanelsForTests();
     });
+    it("drops an ignored-files request still addressed to the repository just switched away from", async () => {
+        const { provider, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        const listIgnoredFiles = vi.fn();
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        // The webview resets and asks again before it learns the new root from the host.
+        await provider.setActiveRepositoryRoot("/repo-b").catch(() => undefined);
+        const posted = attachPostedMessageRecorder(panel);
+
+        await panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: "/repo-a",
+            requestId: 3,
+        });
+
+        expect(posted.filter((message) => isRecord(message) && message.type === "error")).toEqual(
+            [],
+        );
+        expect(listIgnoredFiles).not.toHaveBeenCalled();
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
+    it("stops a running ignored listing when a reloaded document sends ready", async () => {
+        const { provider, root, gitOps } = createBridgeProvider();
+        const panel = openTestPanel(provider);
+        let blockedSignal: AbortSignal | undefined;
+        const listIgnoredFiles = vi.fn(
+            (signal: AbortSignal) =>
+                new Promise((_resolve, reject) => {
+                    blockedSignal = signal;
+                    signal.addEventListener("abort", () => reject(new Error("aborted")), {
+                        once: true,
+                    });
+                }),
+        );
+        const deriveFor = vi
+            .spyOn(gitOps, "deriveFor")
+            .mockReturnValue({ listIgnoredFiles } as unknown as GitOps);
+        const running = panel.receiveMessage({
+            type: "loadIgnoredFiles",
+            repositoryRoot: root,
+            requestId: 1,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(1));
+        setFakeWorkspaceConfiguration(buildUndockedWorkspaceConfiguration());
+
+        // The reload's own Git reads fail on this fake root; only the stop before them matters.
+        await panel.receiveMessage({ type: "ready" }).catch(() => undefined);
+
+        expect(blockedSignal?.aborted).toBe(true);
+        await running;
+        deriveFor.mockRestore();
+        provider.dispose();
+        resetCreatedWebviewPanelsForTests();
+    });
 });
 
 it("targeted host Abort retains its captured repository and never falls through after cancellation", async () => {

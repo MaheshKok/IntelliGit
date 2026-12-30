@@ -1777,7 +1777,11 @@ export class CommitPanelViewProvider implements vscode.WebviewViewProvider {
      * stop asking after fifteen tries and leave the panel blank for the rest of the session.
      */
     private async handleReadyMessage(attempt?: unknown): Promise<void> {
-        if (isOpeningAsk(attempt)) this.documentGeneration += 1;
+        if (isOpeningAsk(attempt)) {
+            this.documentGeneration += 1;
+            // The replaced document's listings can never be answered to it.
+            for (const runtime of this.runtimes.values()) runtime.ignoredFiles.cancel();
+        }
         // A document that is not the one this view was resolved with, that has been answered, and
         // that is asking again: its answers are not reaching it, and no number of further answers
         // down the same channel will. Rebuild the document instead and let it re-announce.

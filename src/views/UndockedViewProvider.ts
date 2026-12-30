@@ -920,6 +920,7 @@ export class UndockedViewProvider {
             // and orphans a history reply asked before it. A closed panel's late ready does neither.
             if (msg.type === "ready" && this.panel === panel) {
                 this.webviewGeneration += 1;
+                this.ignoredFiles.cancel();
                 this.ciDetailLoops.dispose();
                 this.ciBisectRuns.dispose();
                 this.rangeDiffGrant.clear();
@@ -1236,6 +1237,8 @@ export class UndockedViewProvider {
                 "cancelCommitMessageGeneration",
                 // Stopping a read is harmless, also when it arrives from a retired repository.
                 "cancelIgnoredFiles",
+                // `loadIgnoredFiles` drops a request for the previous repository instead.
+                "loadIgnoredFiles",
             ].includes(msg.type) ||
             (!requiresRoot && !("repositoryRoot" in msg))
         )
@@ -1256,6 +1259,22 @@ export class UndockedViewProvider {
             default:
                 return this.handleRepositoryMessage(msg);
         }
+    }
+
+    /**
+     * Lists the selected repository's ignored paths. A request naming another repository is
+     * dropped: it can arrive just after a switch, and the group asks again with the new root.
+     */
+    private async loadIgnoredFiles(
+        msg: Extract<UnifiedOutbound, { type: "loadIgnoredFiles" }>,
+        root: string,
+        gitOps: GitOps,
+        canRefresh: () => boolean,
+    ): Promise<void> {
+        if (msg.repositoryRoot !== undefined && msg.repositoryRoot !== root) return;
+        await this.ignoredFiles.load(msg.requestId, root, gitOps, this.iconTheme, (reply) => {
+            if (canRefresh()) this.postToWebview(reply);
+        });
     }
 
     /** Keeps bounded generation validation separate from repository facade construction. */
@@ -1599,15 +1618,7 @@ export class UndockedViewProvider {
                 });
                 break;
             case "loadIgnoredFiles":
-                await this.ignoredFiles.load(
-                    msg.requestId,
-                    commitRepositoryRoot,
-                    rootGitOps,
-                    this.iconTheme,
-                    (reply) => {
-                        if (canRefresh()) this.postToWebview(reply);
-                    },
-                );
+                await this.loadIgnoredFiles(msg, commitRepositoryRoot, rootGitOps, canRefresh);
                 break;
             case "cancelIgnoredFiles":
                 // A retired repository's late cancel must not stop the selected one's listing.

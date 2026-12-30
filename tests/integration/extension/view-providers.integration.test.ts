@@ -8311,6 +8311,38 @@ describe("view providers integration", () => {
         provider.dispose();
     });
 
+    it("CommitPanelViewProvider stops a running ignored listing when a new document opens", async () => {
+        const { provider, webview } = await setupCommitPanelProvider();
+        provider.setRepositories([{ root: "/repo", label: "Repo A" }], "/repo");
+        let blockedSignal: AbortSignal | undefined;
+        const listIgnoredFiles = vi.fn(
+            (signal: AbortSignal) =>
+                new Promise((_resolve, reject) => {
+                    blockedSignal = signal;
+                    signal.addEventListener("abort", () => reject(new Error("aborted")));
+                }),
+        );
+        const runtime = (
+            provider as unknown as {
+                runtimes: Map<string, { gitOps: ReturnType<typeof makeGitOpsMock> }>;
+            }
+        ).runtimes.get("/repo");
+        runtime!.gitOps = Object.assign(makeGitOpsMock(), { listIgnoredFiles });
+        const running = webview.send({
+            type: "loadIgnoredFiles",
+            repositoryRoot: "/repo",
+            requestId: 9,
+        });
+        await vi.waitFor(() => expect(listIgnoredFiles).toHaveBeenCalledTimes(1));
+
+        // Every document opens with attempt 1; later attempts are the same document asking again.
+        await webview.send({ type: "ready", attempt: 1 });
+
+        expect(blockedSignal?.aborted).toBe(true);
+        await running;
+        provider.dispose();
+    });
+
     it("CommitPanelViewProvider repository runtimes skip graph refresh for non-active scoped actions", async () => {
         vi.useFakeTimers();
         const { provider, gitOps, webview } = await setupCommitPanelProvider();

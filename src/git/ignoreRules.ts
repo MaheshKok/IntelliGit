@@ -244,14 +244,16 @@ export async function findTrackedPaths(
  * Returns the selected paths an ignore rule already covers, including through an ignored parent.
  *
  * `check-ignore` parses its arguments as pathspecs and refuses `--literal-pathspecs`, so each path
- * is sent as `./path`: a name starting with `:` then cannot be read as pathspec magic.
+ * is sent as `./path`: a name starting with `:` then cannot be read as pathspec magic. Its own
+ * tracked-path check would read `*`, `?` and `[` in a name as globs, so it runs with `--no-index`
+ * and tracked paths are dropped through the literal `findTrackedPaths` instead.
  */
 export async function findIgnoredPaths(
     executor: GitExecutor,
     paths: readonly string[],
 ): Promise<string[]> {
     if (paths.length === 0) return [];
-    const result = await executor.runBinary(["check-ignore", "-z", "--stdin"], {
+    const result = await executor.runBinary(["check-ignore", "--no-index", "-z", "--stdin"], {
         input: Buffer.from(paths.map((selected) => `./${selected}\0`).join(""), "utf8"),
         // 1 means none of the paths is ignored.
         expectedExitCodes: [0, 1],
@@ -259,5 +261,7 @@ export async function findIgnoredPaths(
     const fields = result.stdout.toString("utf8").split("\0");
     fields.pop();
     const ignored = new Set(fields.map((field) => field.replace(/^\.\//, "")));
-    return paths.filter((selected) => ignored.has(selected));
+    const candidates = paths.filter((selected) => ignored.has(selected));
+    const tracked = new Set(await findTrackedPaths(executor, candidates));
+    return candidates.filter((selected) => !tracked.has(selected));
 }

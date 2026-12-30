@@ -180,7 +180,7 @@ describe("findIgnoredPaths", () => {
             string[],
             { input: Buffer; expectedExitCodes: number[] },
         ];
-        expect(args).toEqual(["check-ignore", "-z", "--stdin"]);
+        expect(args).toEqual(["check-ignore", "--no-index", "-z", "--stdin"]);
         expect(options.input.toString()).toBe("./:odd\0./plain\0");
         expect(options.expectedExitCodes).toEqual([0, 1]);
     });

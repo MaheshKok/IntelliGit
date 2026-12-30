@@ -250,6 +250,54 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    // Windows file names can't hold `*`.
+    it.runIf(posix)(
+        "does not report a literal glob name as overridden when a tracked name matches the glob",
+        async () => {
+            const root = await repository();
+            await touch(root, "abc", "a*");
+            await new GitExecutor(root).run(["add", "abc"]);
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "a*")), value);
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/a\\*\n");
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain("?? a*");
+            expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it("warns that a tracked file an existing rule matches stays tracked, not that it is ignored", async () => {
+        const root = await repository();
+        await touch(root, "kept.log");
+        await new GitExecutor(root).run(["add", "kept.log"]);
+        await writeFile(path.join(root, ".gitignore"), "*.log\n");
+        const { value } = deps(root);
+        mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+        await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "kept.log")), value);
+
+        expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+            "kept.log is tracked by Git, and an ignore rule won't untrack it.",
+        );
+        expect(mocks.showTimedInformationMessage).not.toHaveBeenCalled();
+    });
+
+    it("ignores an untracked embedded repository, which Changes lists with a trailing slash", async () => {
+        const root = await repository();
+        await touch(root, "embedded/file.txt");
+        await new GitExecutor(path.join(root, "embedded")).run(["init", "-q"]);
+        const { value } = deps(root);
+        pickLabel(".gitignore");
+
+        await addToGitignoreFromContext({ repositoryRoot: root, filePath: "embedded/" }, value);
+
+        expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+        expect(await read(path.join(root, ".gitignore"))).toBe("/embedded/\n");
+    });
+
     it("says a folder holding tracked files keeps them tracked", async () => {
         const root = await repository();
         await touch(root, "lib/kept.ts", "lib/new.ts");

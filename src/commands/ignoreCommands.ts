@@ -282,7 +282,8 @@ async function addPathsToGitignore(
     const paths = [
         ...new Set(
             request.paths.map((selected) => {
-                const relative = assertRepoRelativePath(selected);
+                // Changes lists an untracked embedded repository as `name/`.
+                const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
                 return compose ? relative.normalize("NFC") : relative;
             }),
         ),
