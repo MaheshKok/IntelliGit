@@ -156,6 +156,22 @@ describe("readTagActionRequest", () => {
         },
     );
 
+    it("returns the object the shown tag held, and refuses one that is no object id", () => {
+        expect(
+            readTagActionRequest({
+                action: "pushTag",
+                tagName: "v1",
+                seenObjectHash: "a".repeat(40),
+            }),
+        ).toEqual({ action: "pushTag", tagName: "v1", seenObjectHash: "a".repeat(40) });
+        for (const seenObjectHash of ["", "HEAD", "--all", 42, "g".repeat(40)]) {
+            expect(
+                () => readTagActionRequest({ action: "pushTag", tagName: "v1", seenObjectHash }),
+                `${String(seenObjectHash)} is no object id`,
+            ).toThrow("seenObjectHash");
+        }
+    });
+
     it("rejects a current branch that is not a string", () => {
         expect(() =>
             readTagActionRequest({

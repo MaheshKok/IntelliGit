@@ -165,6 +165,9 @@ export function readTagActionRequest(msg: Readonly<Record<string, unknown>>): Ta
         ...(msg.seenCurrentBranch === undefined
             ? {}
             : { seenCurrentBranch: assertString(msg.seenCurrentBranch, "seenCurrentBranch") }),
+        ...(msg.seenObjectHash === undefined
+            ? {}
+            : { seenObjectHash: assertGitHash(msg.seenObjectHash, "seenObjectHash") }),
     };
 }
 

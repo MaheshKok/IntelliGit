@@ -81,8 +81,18 @@ describe("BranchTagListController", () => {
                 type: "setTags",
                 requestId: 1,
                 tags: [
-                    { name: "v1.0", hash: tag("v1.0").hash, annotated: true },
-                    { name: "v0", hash: tag("v0").hash, annotated: false },
+                    {
+                        name: "v1.0",
+                        hash: tag("v1.0").hash,
+                        objectHash: "f".repeat(40),
+                        annotated: true,
+                    },
+                    {
+                        name: "v0",
+                        hash: tag("v0").hash,
+                        objectHash: tag("v0").hash,
+                        annotated: false,
+                    },
                 ],
                 matched: 6,
                 total: 6,
@@ -165,8 +175,14 @@ describe("BranchTagListController", () => {
         ]);
         await request(1);
         expect(posted.at(-1)?.tags).toEqual([
-            { name: "snapshot", hash: tag("snapshot").hash, annotated: false, targetType: "tree" },
-            { name: "v1", hash: tag("v1").hash, annotated: false },
+            {
+                name: "snapshot",
+                hash: tag("snapshot").hash,
+                objectHash: tag("snapshot").hash,
+                annotated: false,
+                targetType: "tree",
+            },
+            { name: "v1", hash: tag("v1").hash, objectHash: tag("v1").hash, annotated: false },
         ]);
     });
 

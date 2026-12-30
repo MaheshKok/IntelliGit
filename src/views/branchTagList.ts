@@ -25,6 +25,7 @@ function toRow(tag: GitTagRef): TagRow {
     return {
         name: tag.name,
         hash: tag.hash,
+        objectHash: tag.objectHash,
         annotated: tag.annotated,
         ...(tag.targetType ? { targetType: tag.targetType } : {}),
     };

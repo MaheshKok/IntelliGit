@@ -21,6 +21,8 @@ export interface TagRow {
     readonly name: string;
     /** The commit the tag points to; an annotated tag's own object is peeled. */
     readonly hash: string;
+    /** What the ref holds, which an action sends back so a moved tag is refused. */
+    readonly objectHash: string;
     /** Whether the tag is an annotated tag object rather than a plain ref. */
     readonly annotated: boolean;
     /** What `hash` is when it is no commit, such as `tree`; the commit actions do not apply. */
@@ -55,6 +57,8 @@ export interface TagActionRequest {
     tagName: string;
     /** Current branch the menu named, empty for a detached HEAD; Merge refuses once it changed. */
     seenCurrentBranch?: string;
+    /** What the shown tag held; the action is refused once the tag holds another object. */
+    seenObjectHash?: string;
 }
 
 /** The commit-history filter that shows a tag's history: its full ref. */
@@ -90,6 +94,8 @@ export type TagsOutbound =
           tagName: string;
           /** Current branch the menu showed, empty for a detached HEAD. */
           seenCurrentBranch?: string;
+          /** The `objectHash` of the row the action was chosen on. */
+          seenObjectHash?: string;
       };
 
 /** Tag rows a host posts to its graph webview. */

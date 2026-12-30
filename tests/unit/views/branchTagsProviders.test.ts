@@ -159,6 +159,7 @@ describe("CommitGraphViewProvider Tags section", () => {
                         {
                             name: FIXTURE_REFS.tag,
                             hash: git("rev-parse", `${FIXTURE_REFS.tag}^{commit}`),
+                            objectHash: git("rev-parse", `refs/tags/${FIXTURE_REFS.tag}`),
                             annotated:
                                 git("cat-file", "-t", `refs/tags/${FIXTURE_REFS.tag}`) === "tag",
                         },

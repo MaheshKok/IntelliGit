@@ -1131,5 +1131,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃했습니다. 이 브랜치는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch}를 체크아웃하고 {onto}로 리베이스했습니다. {branch}는 {remote}를 추적하지 않으므로 다른 커밋이 있을 수 있습니다.",
     "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "{remote}에서 {tag} 태그를 삭제하면 여기의 {ref}도 삭제됩니다. {remote}의 fetch 설정이 서버의 태그를 그 참조에 연결하기 때문입니다. 아무것도 삭제되지 않았습니다.",
-    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "{tag} 태그는 커밋을 가리키지 않으므로 체크아웃, 비교, 병합할 수 없습니다."
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "{tag} 태그는 커밋을 가리키지 않으므로 체크아웃, 비교, 병합할 수 없습니다.",
+    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "목록을 표시한 뒤 {tag} 태그가 변경되었습니다. 저장소를 새로 고친 후 다시 시도하세요."
 }

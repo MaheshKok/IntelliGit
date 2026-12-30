@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
     MAX_TAG_FILTER_LENGTH,
     type TagAction,
+    type TagRow,
     type TagsInbound,
     type TagsOutbound,
 } from "../../protocol/tags";
@@ -41,7 +42,7 @@ interface BranchTagsRequest {
  */
 export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsRequest): {
     answer: BranchTagsAnswer | null;
-    runAction: (action: TagAction, tagName: string, seenCurrentBranch: string) => void;
+    runAction: (action: TagAction, tag: TagRow, seenCurrentBranch: string) => void;
 } {
     const [answer, setAnswer] = useState<BranchTagsAnswer | null>(null);
     const newest = useRef<number | null>(null);
@@ -77,12 +78,13 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
 
     const repoKey = answer?.repoKey;
     const runAction = useCallback(
-        (action: TagAction, tagName: string, seenCurrentBranch: string) => {
+        (action: TagAction, tag: TagRow, seenCurrentBranch: string) => {
             getVsCodeApi<TagsOutbound>().postMessage({
                 type: "tagAction",
                 action,
-                tagName,
+                tagName: tag.name,
                 seenCurrentBranch,
+                seenObjectHash: tag.objectHash,
                 ...(repoKey === undefined ? {} : { repositoryRoot: repoKey }),
             });
         },

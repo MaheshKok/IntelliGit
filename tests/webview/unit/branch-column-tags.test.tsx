@@ -45,7 +45,8 @@ const BRANCHES: Branch[] = [
 ];
 
 function tagRow(name: string, annotated = false): TagRow {
-    return { name, hash: `${name.length}`.repeat(40).slice(0, 40), annotated };
+    const hash = `${name.length}`.repeat(40).slice(0, 40);
+    return { name, hash, objectHash: annotated ? "a".repeat(40) : hash, annotated };
 }
 
 const TAGS: TagRow[] = [
@@ -251,6 +252,7 @@ describe("BranchColumn Tags section", () => {
                 action: "deleteTagOnServer",
                 tagName: "v2.0",
                 seenCurrentBranch: "main",
+                seenObjectHash: "a".repeat(40),
                 repositoryRoot: "/repo",
             },
         ]);
@@ -273,6 +275,7 @@ describe("BranchColumn Tags section", () => {
                 action: "deleteTag",
                 tagName: "v1.0",
                 seenCurrentBranch: "main",
+                seenObjectHash: tagRow("v1.0").objectHash,
                 repositoryRoot: "/repo",
             },
         ]);

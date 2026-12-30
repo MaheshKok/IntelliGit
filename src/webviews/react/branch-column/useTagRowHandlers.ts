@@ -27,7 +27,7 @@ interface TagRowHandlerOptions {
     /** Shows the history of a tag, given its commit-history filter. */
     onSelectTag: (filter: string) => void;
     openTagContextMenu: (menu: TagContextMenuState) => void;
-    runTagAction: (action: TagAction, tagName: string, seenCurrentBranch: string) => void;
+    runTagAction: (action: TagAction, tag: TagRow, seenCurrentBranch: string) => void;
 }
 
 /**
@@ -83,7 +83,7 @@ export function useTagRowHandlers({
             );
             if (!match || !isTagAction(match.action)) return;
             event.preventDefault();
-            runTagAction(match.action, tag.name, seenCurrentBranch);
+            runTagAction(match.action, tag, seenCurrentBranch);
         },
         [currentBranchName, menuOpen, openTagContextMenu, runTagAction, seenCurrentBranch],
     );
@@ -91,7 +91,7 @@ export function useTagRowHandlers({
     const handleTagContextMenuAction = useCallback(
         (action: string): void => {
             if (!menuTag || !isTagAction(action)) return;
-            runTagAction(action, menuTag.name, seenCurrentBranch);
+            runTagAction(action, menuTag, seenCurrentBranch);
         },
         [menuTag, runTagAction, seenCurrentBranch],
     );

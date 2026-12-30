@@ -75,6 +75,18 @@ export async function runTagAction(deps: TagCommandDeps, request: TagActionReque
         );
         return;
     }
+    if (
+        request.seenObjectHash !== undefined &&
+        request.seenObjectHash.toLowerCase() !== tag.objectHash
+    ) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Tag {tag} has changed since the list was shown. Refresh the repository and try again.",
+                { tag: name },
+            ),
+        );
+        return;
+    }
     if (tag.targetType && COMMIT_ACTIONS.has(request.action)) {
         vscode.window.showErrorMessage(
             vscode.l10n.t(
@@ -309,11 +321,14 @@ async function refreshAfterTagChange(deps: TagCommandDeps): Promise<void> {
     }
 }
 
+/** Runs one Git command and answers its stdout; the mutation gate's runner is one. */
+type GitRead = (
+    args: string[],
+    options?: { expectedExitCodes?: readonly number[] },
+) => Promise<string>;
+
 /** A refusal when the tag no longer holds the object it held when the action started. */
-async function tagMovedRefusal(
-    run: (args: string[], options?: { expectedExitCodes?: readonly number[] }) => Promise<string>,
-    tag: GitTagRef,
-): Promise<string | undefined> {
+async function tagMovedRefusal(run: GitRead, tag: GitTagRef): Promise<string | undefined> {
     const current = await run(
         ["rev-parse", "--verify", "--quiet", "--end-of-options", tagRef(tag.name)],
         { expectedExitCodes: [0, 1] },
@@ -380,14 +395,19 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     if (!remote) return;
     const deleteLabel = vscode.l10n.t("Delete on Server");
     const ref = tagRef(name);
-    const local = await localRefDeletedWith(deps, remote, ref);
-    if (local) {
+    const refuse = (local: string): void => {
         vscode.window.showErrorMessage(
             vscode.l10n.t(
                 "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.",
                 { tag: name, remote, ref: local },
             ),
         );
+    };
+    const read: GitRead = async (args, options) =>
+        (await deps.executor.runBinary(args, options)).stdout.toString("utf8");
+    const local = await localRefDeletedWith(read, remote, ref);
+    if (local) {
+        refuse(local);
         return;
     }
     const confirm = await vscode.window.showWarningMessage(
@@ -403,18 +423,28 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
     );
     if (confirm !== deleteLabel) return;
     try {
-        await runWithNotificationProgress(
+        const refused = await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
             () =>
-                // No other tag either: push.followTags would also send annotated tags.
-                deps.executor.run([
-                    "push",
-                    "--no-follow-tags",
-                    `--force-with-lease=${ref}:${tag.objectHash}`,
-                    remote,
-                    `:${ref}`,
-                ]),
+                deps.executor.runWithinMutationGate(async (run) => {
+                    // Again right before the push: the tag may have been fetched back meanwhile.
+                    const fetchedBack = await localRefDeletedWith(run, remote, ref);
+                    if (fetchedBack) return fetchedBack;
+                    // No other tag either: push.followTags would also send annotated tags.
+                    await run([
+                        "push",
+                        "--no-follow-tags",
+                        `--force-with-lease=${ref}:${tag.objectHash}`,
+                        remote,
+                        `:${ref}`,
+                    ]);
+                    return undefined;
+                }),
         );
+        if (refused) {
+            refuse(refused);
+            return;
+        }
         showTimedInformationMessage(
             vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
         );
@@ -432,24 +462,27 @@ async function deleteTagOnServer(deps: TagCommandDeps, tag: GitTagRef): Promise<
  * read, so a mapping one of them excludes still counts, and the delete is refused needlessly.
  */
 async function localRefDeletedWith(
-    deps: TagCommandDeps,
+    read: GitRead,
     remote: string,
     ref: string,
 ): Promise<string | undefined> {
     // Exit 1: no such setting, or no such ref.
-    const read = async (args: string[]): Promise<string> =>
-        (await deps.executor.runBinary(args, { expectedExitCodes: [0, 1] })).stdout.toString(
-            "utf8",
-        );
-    const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`]);
+    const allowMissing = { expectedExitCodes: [0, 1] };
+    const fetchSpecs = await read(["config", "--get-all", `remote.${remote}.fetch`], allowMissing);
+    // Only the line break goes: a space at either end is part of the refspec, as Git reads it.
     for (const line of fetchSpecs.split(/\r?\n/)) {
-        const spec = line.trim().replace(/^\+/, "");
+        const spec = line.replace(/^\+/, "");
         const colon = spec.indexOf(":");
         if (spec.startsWith("^") || colon < 0) continue;
         const local = mapRefspec(spec.slice(0, colon), spec.slice(colon + 1), ref);
-        if (!local || local.startsWith("refs/remotes/")) continue;
-        const held = await read(["rev-parse", "--verify", "--quiet", "--end-of-options", local]);
-        if (held.trim()) return local;
+        if (!local) continue;
+        // Git updates the ref of the first rule that matches, and no other.
+        if (local.startsWith("refs/remotes/")) return undefined;
+        const held = await read(
+            ["rev-parse", "--verify", "--quiet", "--end-of-options", local],
+            allowMissing,
+        );
+        return held.trim() ? local : undefined;
     }
     return undefined;
 }
@@ -462,7 +495,8 @@ function mapRefspec(src: string, dst: string, ref: string): string | undefined {
     const tail = src.slice(star + 1);
     if (ref.length < head.length + tail.length || !ref.startsWith(head) || !ref.endsWith(tail))
         return undefined;
-    return dst.replace("*", ref.slice(head.length, ref.length - tail.length));
+    // A function, so a `$` in the name is never read as a replacement pattern.
+    return dst.replace("*", () => ref.slice(head.length, ref.length - tail.length));
 }
 
 /** `remotes` with `origin` first. */

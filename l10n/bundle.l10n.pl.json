@@ -1131,5 +1131,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Wyewidencjonowano {branch}. Ta gałąź nie śledzi {remote}, więc może zawierać inne commity.",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Wyewidencjonowano {branch} i ponownie oparto na {onto}. {branch} nie śledzi {remote}, więc może zawierać inne commity.",
     "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "Usunięcie tagu {tag} na {remote} usunęłoby tutaj także {ref}, ponieważ ustawienia fetch dla {remote} mapują na niego tag z serwera. Nic nie zostało usunięte.",
-    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Tag {tag} nie wskazuje na żaden commit, więc nie można go wyewidencjonować, porównać ani scalić."
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "Tag {tag} nie wskazuje na żaden commit, więc nie można go wyewidencjonować, porównać ani scalić.",
+    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "Tag {tag} zmienił się od wyświetlenia listy. Odśwież repozytorium i spróbuj ponownie."
 }

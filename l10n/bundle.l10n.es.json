@@ -1131,5 +1131,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch}. No sigue a {remote}, así que puede tener otros commits.",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Se ha hecho checkout de {branch} y se ha rebasado en {onto}. {branch} no sigue a {remote}, así que puede tener otros commits.",
     "Deleting tag {tag} on {remote} would also delete {ref} here, because the fetch settings of {remote} map the server's tag onto it. Nothing was deleted.": "Eliminar la etiqueta {tag} en {remote} también eliminaría {ref} aquí, porque la configuración de fetch de {remote} asigna la etiqueta del servidor a esa referencia. No se eliminó nada.",
-    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "La etiqueta {tag} no apunta a ningún commit, así que no se puede extraer, comparar ni fusionar."
+    "Tag {tag} points at no commit, so it cannot be checked out, compared or merged.": "La etiqueta {tag} no apunta a ningún commit, así que no se puede extraer, comparar ni fusionar.",
+    "Tag {tag} has changed since the list was shown. Refresh the repository and try again.": "La etiqueta {tag} ha cambiado desde que se mostró la lista. Actualiza el repositorio e inténtalo de nuevo."
 }
