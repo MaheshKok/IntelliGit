@@ -212,6 +212,44 @@ describe("Add to .gitignore", () => {
         expect(await new GitExecutor(root).run(["ls-files", "tracked.txt"])).toBe("tracked.txt\n");
     });
 
+    // Only macOS Git composes the names it reads from disk; elsewhere it matches the bytes as stored.
+    it.runIf(process.platform === "darwin")(
+        "writes a decomposed name from the Explorer the way Git spells it, so the rule takes effect",
+        async () => {
+            const root = await repository();
+            const decomposed = "cafe\u0301.txt";
+            const composed = "caf\u00e9.txt";
+            await touch(root, decomposed);
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, decomposed)), value);
+
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${composed}\n`);
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain(`?? ${composed}`);
+            expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "keeps a decomposed name as stored when core.precomposeUnicode is off",
+        async () => {
+            const root = await repository();
+            await new GitExecutor(root).run(["config", "core.precomposeUnicode", "false"]);
+            const decomposed = "cafe\u0301.txt";
+            await touch(root, decomposed);
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, decomposed)), value);
+
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${decomposed}\n`);
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain(`?? ${decomposed}`);
+        },
+    );
+
     it("says a folder holding tracked files keeps them tracked", async () => {
         const root = await repository();
         await touch(root, "lib/kept.ts", "lib/new.ts");

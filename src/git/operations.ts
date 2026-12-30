@@ -147,6 +147,7 @@ import {
     findTrackedPaths,
     listIgnoredEntries,
     readInfoExcludePath,
+    readPrecomposesUnicode,
     type IgnoredListing,
 } from "./ignoreRules";
 import { applyPatchTextToRepo } from "./patchApplication";
@@ -1285,6 +1286,11 @@ export class GitOps {
     /** Resolves this repository's `info/exclude` file against its root. */
     getInfoExcludePath(root: string): Promise<string> {
         return readInfoExcludePath(this.executor, root);
+    }
+
+    /** Whether Git composes on-disk names before matching them (macOS `core.precomposeUnicode`). */
+    precomposesUnicode(): Promise<boolean> {
+        return readPrecomposesUnicode(this.executor);
     }
 
     /** Returns whether porcelain status reports any working-tree entry without loading numstat. */

@@ -277,7 +277,16 @@ async function addPathsToGitignore(
             vscode.l10n.t("A name with a line break can't be written to an ignore file."),
         );
     }
-    const paths = [...new Set(request.paths.map((selected) => assertRepoRelativePath(selected)))];
+    // A name read from disk can be decomposed (NFD); Git matches rules against its composed form.
+    const compose = await gitOps.precomposesUnicode();
+    const paths = [
+        ...new Set(
+            request.paths.map((selected) => {
+                const relative = assertRepoRelativePath(selected);
+                return compose ? relative.normalize("NFC") : relative;
+            }),
+        ),
+    ];
     if (paths.some((selected) => selected === ".git" || selected.startsWith(".git/"))) {
         throw new Error(vscode.l10n.t("Files inside .git can't be ignored."));
     }

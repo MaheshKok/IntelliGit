@@ -188,6 +188,20 @@ export async function readInfoExcludePath(executor: GitExecutor, root: string): 
     return path.resolve(root, output);
 }
 
+/**
+ * Whether Git composes the names it reads from disk (NFD to NFC) before matching ignore rules.
+ * Only macOS Git does, and only while `core.precomposeUnicode` is on.
+ */
+export async function readPrecomposesUnicode(executor: GitExecutor): Promise<boolean> {
+    if (process.platform !== "darwin") return false;
+    const result = await executor.runBinary(
+        ["config", "--type=bool", "--get", "core.precomposeUnicode"],
+        // 1 means the setting is unset, which Git reads as off.
+        { expectedExitCodes: [0, 1] },
+    );
+    return result.stdout.toString("utf8").trim() === "true";
+}
+
 /** Whether `listed` is `selected` or lies beneath it. */
 function isAtOrBelow(listed: string, selected: string): boolean {
     return listed === selected || listed.startsWith(`${selected}/`);
