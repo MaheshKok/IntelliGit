@@ -479,6 +479,35 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         await expect(gitOps.readPushBranchState("main")).rejects.toThrow("refs/heads/+topic");
     });
 
+    it.each([
+        ["HEAD:refs/heads/release", "release"],
+        ["main:release", "release"],
+        ["+refs/heads/main:refs/heads/release", "release"],
+    ])("points where remote.origin.push %s sends the branch", async (refspec, remoteBranch) => {
+        git(mine, "config", "remote.origin.push", refspec);
+        await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
+            defaultTarget: { remote: "origin", remoteBranch },
+        });
+    });
+
+    it("refuses a push refspec that sends the branch to a ref that is not a branch", async () => {
+        git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
+        await expect(gitOps.readPushBranchState("main")).rejects.toThrow("refs/for/main");
+    });
+
+    it("reads a single-branch clone's upstream from its configuration", async () => {
+        git(mine, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+        git(mine, "branch", "topic");
+        git(mine, "config", "branch.topic.remote", "origin");
+        git(mine, "config", "branch.topic.merge", "refs/heads/release");
+        await expect(gitOps.readPushBranchState("topic")).resolves.toMatchObject({
+            upstream: { remote: "origin", remoteBranch: "release" },
+            defaultTarget: { remote: "origin", remoteBranch: "release" },
+        });
+        git(mine, "config", "branch.topic.merge", "refs/heads/+topic");
+        await expect(gitOps.readPushBranchState("topic")).rejects.toThrow("refs/heads/+topic");
+    });
+
     it("reads push.followTags for the tag option", async () => {
         git(mine, "config", "push.followTags", "yes");
         await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
@@ -1802,6 +1831,32 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         await panel.receive(pushMain(state.revision));
         expect(git(first, "rev-parse", "main"), "the first push URL is not pushed").toBe(before);
+    });
+
+    it("checks every URL of a remote with several, though it has no separate push URL", async () => {
+        const second = pushUrlRepository("second");
+        commit(collaborator, "theirs.txt", "only on the second URL");
+        git(collaborator, "push", "-q", second, "HEAD:refs/heads/main");
+        git(mine, "remote", "set-url", "--add", "origin", second);
+        const before = onServer("refs/heads/main");
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(onServer("refs/heads/main"), "the first URL is not pushed").toBe(before);
+    });
+
+    it("names each push URL when one took the branch and another refused it", async () => {
+        const first = pushUrlRepository("first");
+        const second = pushUrlRepository("second");
+        writeFileSync(path.join(second, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", {
+            mode: 0o755,
+        });
+        git(mine, "remote", "set-url", "--push", "origin", first);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", second);
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(ui.errors).toContain(`${first}: Pushed main.\n${second}: The server refused main.`);
     });
 
     it("pushes nothing when a push URL cannot be read", async () => {
