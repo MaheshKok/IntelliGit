@@ -22,7 +22,8 @@ The dialog shows:
   remote is not known to have. A branch without an upstream starts tracking its
   target: once its remote-tracking ref shows the pushed commit, even when a tag
   was rejected, IntelliGit sets `branch.<name>.remote` and `branch.<name>.merge`,
-  as `--set-upstream` would.
+  as `--set-upstream` would. A branch that tracks a local branch keeps that
+  upstream. `HEAD` is refused as a remote branch.
 - **Commits**: what the target's remote-tracking branch lacks
   (`<tracking tip>..<branch>`), or for a target without one the commits on no
   remote-tracking branch of the target's remote, so a commit only another remote

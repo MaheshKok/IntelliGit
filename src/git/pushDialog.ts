@@ -156,6 +156,12 @@ export async function pullRebaseCheckedOut(
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
         // The full ref: a branch may be named like `refs/heads/other` itself.
         await run(["pull", "--rebase", target.remote, `${HEADS}${target.remoteBranch}`]);
+        // Another Git client can commit while the pull fetches; the rebase then carries that commit
+        // along, starting from it rather than from the reviewed tip.
+        const rebasedFrom = await run(["rev-parse", "--verify", "--quiet", "ORIG_HEAD^{commit}"], {
+            expectedExitCodes: [0, 1],
+        });
+        if (rebasedFrom.trim() !== reviewedOid) return undefined;
         // The rebased tip, read under the same lock: a commit made afterwards is not pushed.
         const tip = (await run(["rev-parse", "--verify", `${HEADS}${branch}^{commit}`])).trim();
         assertFullObjectId(tip);
@@ -465,6 +471,12 @@ export async function pushToTarget(
         };
         // What `--set-upstream` would configure; an object ID source does not set it.
         const setUpstream = async (pushError?: unknown): Promise<void> => {
+            // An upstream on a local branch (`remote = .`), or one set while the dialog was open,
+            // stays: the push only names a server branch for a branch that tracks none.
+            const merge = await run(["config", "--get", `branch.${request.branch}.merge`], {
+                expectedExitCodes: [0, 1],
+            });
+            if (merge.trim()) return;
             try {
                 await run(["config", `branch.${request.branch}.remote`, request.remote]);
                 await run([

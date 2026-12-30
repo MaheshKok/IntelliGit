@@ -399,7 +399,9 @@ class PushDialogPanel {
         if (!this.session.state.remotes.includes(remote)) {
             throw new Error(vscode.l10n.t("Invalid remote name."));
         }
-        if (!isValidBranchName(remoteBranch)) {
+        // A server branch named HEAD lands in the remote's `HEAD` tracking ref, which points at
+        // another branch's tracking ref and would move that one instead.
+        if (!isValidBranchName(remoteBranch) || remoteBranch === "HEAD") {
             throw new Error(
                 vscode.l10n.t("Invalid branch name '{branch}'.", { branch: remoteBranch }),
             );
