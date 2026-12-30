@@ -775,6 +775,28 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
     });
 
+    it("refuses a target whose remote-tracking ref is symbolic, even as the default", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "remote", "set-head", "origin", "main");
+        // An upstream Git accepts, whose tracking ref is origin/HEAD, which points at origin/main.
+        git(mine, "config", "branch.main.merge", "refs/heads/HEAD");
+        await openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) });
+        const panel = ui.panels.at(-1)!;
+        await panel.receive({ type: "ready" });
+        expect(panel.messages.at(-1)).toMatchObject({
+            type: "error",
+            message: expect.stringContaining("origin/HEAD"),
+        });
+    });
+
+    it("promises no new upstream for a branch that tracks a local branch", async () => {
+        git(mine, "branch", "parent");
+        git(mine, "checkout", "-q", "--track", "-b", "feature", "parent");
+        commit(mine, "feature.txt", "feature work");
+        const { state } = await open();
+        expect(state.setUpstream).toBe(false);
+    });
+
     it("pushes no commit made while Rebase and Push pulls", async () => {
         git(collaborator, "pull", "-q");
         const theirs = commit(collaborator, "theirs.txt", "collaborator work");
