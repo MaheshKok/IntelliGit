@@ -210,6 +210,7 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
             remoteBranch: "main",
             trackingRef: "refs/remotes/origin/main",
             trackingOid: git(mine, "rev-parse", "refs/remotes/origin/main"),
+            pushedTrackingRef: "refs/remotes/origin/main",
         });
         const page = await gitOps.readOutgoingCommits(state!.oid, target.trackingOid, 0);
         expect(page.commits.map((row) => row.hash)).toEqual([second, first]);
@@ -557,6 +558,28 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "the reviewed commit, not the tag's").toBe(tip);
     });
 
+    // rev-parse would take a ref named like the deleted branch for the branch itself.
+    for (const [kind, impostor] of [
+        ["tag", "refs/tags/refs/heads/feature"],
+        ["branch", "refs/heads/refs/heads/feature"],
+    ] as const) {
+        it(`pushes nothing from a deleted branch that a ${kind} named refs/heads/feature stands in for`, async () => {
+            const reviewed = commit(mine, "a.txt", "reviewed");
+            git(mine, "update-ref", impostor, reviewed);
+            await expect(
+                gitOps.pushToTarget({
+                    branch: "feature",
+                    expectedOid: reviewed,
+                    remote: "origin",
+                    remoteBranch: "feature",
+                    setUpstream: false,
+                    tags: "none",
+                }),
+            ).rejects.toBeInstanceOf(PushBranchMovedError);
+            expect(onServer("refs/heads/feature"), "nothing may be pushed").toBe("");
+        });
+    }
+
     it("pushes nothing once the branch moved past the reviewed tip", async () => {
         const reviewed = commit(mine, "a.txt", "reviewed");
         commit(mine, "b.txt", "added after review");
@@ -828,6 +851,66 @@ describe("Push dialog host, with real Git and a bare origin", () => {
             force: false,
         });
         expect(onServer("refs/heads/main")).toBe(tip);
+    });
+
+    it("lists every commit for a new target when a local tag is named like its tracking ref", async () => {
+        const hidden = commit(mine, "h.txt", "hidden");
+        commit(mine, "s.txt", "shown");
+        git(mine, "update-ref", "refs/tags/refs/remotes/origin/test", hidden);
+        const { panel } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "test" });
+        const state = lastState(panel);
+        expect(state.target, "the target is new").toMatchObject({
+            remoteBranch: "test",
+            isNew: true,
+        });
+        expect(
+            state.commits.map((row) => row.subject),
+            "every commit the push sends is listed",
+        ).toEqual(["shown", "hidden"]);
+    });
+
+    it("refuses a target whose pushed tracking ref is symbolic though a negative refspec excludes it", async () => {
+        commit(mine, "a.txt", "reviewed");
+        git(mine, "remote", "set-head", "origin", "main");
+        git(mine, "config", "--unset-all", "remote.origin.fetch");
+        git(
+            mine,
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/team/*:refs/remotes/origin/*",
+        );
+        git(mine, "config", "--add", "remote.origin.fetch", "^refs/heads/team/HEAD");
+        const { panel } = await open();
+        // The push still writes refs/remotes/origin/HEAD, and through it origin/main.
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "team/HEAD" });
+        expect(panel.messages.at(-1), "the target is refused").toMatchObject({
+            type: "error",
+            message: expect.stringContaining("symbolic ref"),
+        });
+    });
+
+    it("pushes nothing to a target whose tracking ref turned symbolic after the review", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const tracked = git(mine, "rev-parse", "refs/remotes/origin/main");
+        const { panel } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "alias" });
+        const state = lastState(panel);
+        git(mine, "symbolic-ref", "refs/remotes/origin/alias", "refs/remotes/origin/main");
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "alias",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/alias"), "nothing may be pushed").toBe("");
+        expect(git(mine, "rev-parse", "refs/remotes/origin/main"), "origin/main stays").toBe(
+            tracked,
+        );
+        expect(ui.errors.at(-1)).toContain("symbolic ref");
     });
 
     it("promises no new upstream for a branch that tracks a local branch", async () => {
