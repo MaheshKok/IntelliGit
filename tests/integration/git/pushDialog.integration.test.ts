@@ -789,6 +789,24 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
     });
 
+    it("keeps the reviewed target when a typed target is refused as symbolic", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "symbolic-ref", "refs/remotes/origin/alias", "refs/remotes/origin/main");
+        const { panel, state } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "alias" });
+        expect(panel.messages.at(-1)).toMatchObject({ type: "error" });
+        // The user types the reviewed target back; the review still stands.
+        await panel.receive({
+            type: "push",
+            revision: state.revision,
+            remote: "origin",
+            remoteBranch: "main",
+            tags: "none",
+            force: false,
+        });
+        expect(onServer("refs/heads/main")).toBe(tip);
+    });
+
     it("promises no new upstream for a branch that tracks a local branch", async () => {
         git(mine, "branch", "parent");
         git(mine, "checkout", "-q", "--track", "-b", "feature", "parent");
