@@ -41,7 +41,7 @@ export interface PushDialogState {
      * What a plain `git push` would update (`<source>:<destination>`), for push settings that send
      * more than this branch; Push as Git would runs it when the branch is checked out.
      */
-    gitPush?: { refs: string[]; error?: string; canPushAsGit: boolean };
+    gitPush?: { refs: string[]; error?: string; forced?: boolean; canPushAsGit: boolean };
     /** Increases when an entry point opens the dialog again; the options then start over. */
     session: number;
     /** Repository folder name. */

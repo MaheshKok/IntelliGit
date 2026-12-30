@@ -124,7 +124,8 @@ function gitPushNotice(
                 .join(" → "),
         )
         .join(", ");
-    return `${t("pushDialog.gitPushRefs", { refs })} ${only}`;
+    const forced = gitPush.forced ? ` ${t("pushDialog.gitPushForced")}` : "";
+    return `${t("pushDialog.gitPushRefs", { refs })}${forced} ${only}`;
 }
 
 function reducer(view: ViewState, action: ViewAction): ViewState {

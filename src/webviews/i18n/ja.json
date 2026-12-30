@@ -712,5 +712,6 @@
     "pushDialog.gitPushNothing": "git push はここで何も更新しません。",
     "pushDialog.gitPushFailed": "git push のプレビューに失敗しました: {error}。",
     "pushDialog.gitPushOnly": "このダイアログは {branch} を {target} にのみプッシュします。",
-    "pushDialog.pushAsGit": "Git と同じようにプッシュ"
+    "pushDialog.pushAsGit": "Git と同じようにプッシュ",
+    "pushDialog.gitPushForced": "git push はここで ref を強制更新または削除するため、それらはターミナルからプッシュしてください。"
 }

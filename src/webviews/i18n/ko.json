@@ -712,5 +712,6 @@
     "pushDialog.gitPushNothing": "git push는 여기서 아무것도 업데이트하지 않습니다.",
     "pushDialog.gitPushFailed": "git push 미리 보기에 실패했습니다: {error}.",
     "pushDialog.gitPushOnly": "이 대화 상자는 {branch}만 {target}(으)로 푸시합니다.",
-    "pushDialog.pushAsGit": "Git처럼 푸시"
+    "pushDialog.pushAsGit": "Git처럼 푸시",
+    "pushDialog.gitPushForced": "git push는 여기서 ref를 강제로 업데이트하거나 삭제하므로 해당 ref는 터미널에서 푸시하세요."
 }

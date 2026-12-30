@@ -81,6 +81,10 @@ interface GitPushPreview {
     readonly error?: string;
     /** Whether the branch is checked out, so that Git's own push sends it. */
     readonly checkedOut: boolean;
+    /** A ref Git would force-update or delete, which only a confirmed force push may do. */
+    readonly forced?: boolean;
+    /** The commit each ref's source names, in order, so Git's own push sends what was shown. */
+    readonly sources: readonly string[];
 }
 
 /** A push target and the remote-tracking tip IntelliGit read for it. */
@@ -370,6 +374,7 @@ export async function readPushBranchState(
     const targetRemote = configuredPushRemote ?? upstream?.remote ?? fallbackRemote;
     const pushRefspecs = targetRemote ? await readConfig(`remote.${targetRemote}.push`) : [];
     let defaultTarget = plainTarget(
+        pushMode.at(-1),
         branch,
         upstream,
         configuredPushRemote,
@@ -427,6 +432,7 @@ function readUpstream(
  * (to its push ref, else the same name), the upstream, or the same name on the remote.
  */
 function plainTarget(
+    pushDefault: string | undefined,
     branch: string,
     upstream: PushServerBranch | undefined,
     configuredPushRemote: string | undefined,
@@ -434,6 +440,9 @@ function plainTarget(
     targetRemote: string | undefined,
     remotes: readonly string[],
 ): PushServerBranch | undefined {
+    // `current` pushes to the same name whatever the upstream is called.
+    if (pushDefault === "current" && targetRemote)
+        return { remote: targetRemote, remoteBranch: branch };
     if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
         return (
             toServerBranch(configuredPushRemote, pushRef, remotes) ?? {
@@ -515,18 +524,45 @@ async function previewGitPush(
             ["push", "--no-verify", "--porcelain", "--dry-run", "--end-of-options", remote],
             { expectedExitCodes: [0, 1] },
         );
-        const refs = result.stdout
-            .toString("utf8")
-            .split("\n")
-            .map((line) => line.split("\t"))
-            .filter((fields) => fields.length >= 2 && fields[0]?.length === 1)
-            .map((fields) => fields[1] ?? "");
+        const { refs, forced } = readDryRunRefs(result.stdout.toString("utf8"));
+        const sources = await readSourceCommits(
+            async (args) => (await executor.runBinary(args)).stdout.toString("utf8"),
+            refs,
+        );
         const stderr = sanitizeErrorMessage(result.stderr.toString("utf8").trim());
         const error = result.exitCode !== 0 && refs.length === 0 ? stderr : "";
-        return { refs, checkedOut, ...(error ? { error } : {}) };
+        return {
+            refs,
+            checkedOut,
+            sources,
+            ...(forced ? { forced } : {}),
+            ...(error ? { error } : {}),
+        };
     } catch (error) {
-        return { refs: [], checkedOut, error: getErrorMessage(error) };
+        return { refs: [], checkedOut, sources: [], error: getErrorMessage(error) };
     }
+}
+
+/** The refs `git push --porcelain --dry-run` names, and whether it would force or delete one. */
+function readDryRunRefs(stdout: string): { refs: string[]; forced: boolean } {
+    const lines = stdout
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .filter((fields) => fields.length >= 2 && fields[0]?.length === 1);
+    return {
+        refs: lines.map((fields) => fields[1] ?? ""),
+        forced: lines.some(([flag]) => flag === "+" || flag === "-"),
+    };
+}
+
+/** The commit each ref's source names, in order; a deleted ref has no source. */
+async function readSourceCommits(
+    run: (args: string[]) => Promise<string>,
+    refs: readonly string[],
+): Promise<string[]> {
+    const sources = refs.map((ref) => ref.split(":")[0] ?? "").filter(Boolean);
+    if (sources.length === 0) return [];
+    return (await run(["rev-parse", "--end-of-options", ...sources])).split("\n").filter(Boolean);
 }
 
 /**
@@ -898,13 +934,19 @@ const SUBMODULES_ONLY =
 
 /**
  * Runs a plain `git push`, as the dialog's notice describes it, while the branch is still checked
- * out at the commit the dialog listed. The check and the push share the repository mutation gate.
+ * out at the commit the dialog listed and Git would still update the refs the notice listed, from
+ * the same commits. The checks and the push share the repository mutation gate.
  *
- * @throws PushBranchMovedError when HEAD or the branch moved; nothing is pushed then.
+ * @throws PushBranchMovedError when HEAD, the branch or Git's push changed; nothing is pushed then.
  */
 export async function pushAsGit(
     executor: GitExecutor,
-    reviewed: { readonly branch: string; readonly oid: string },
+    reviewed: {
+        readonly branch: string;
+        readonly oid: string;
+        readonly refs: readonly string[];
+        readonly sources: readonly string[];
+    },
 ): Promise<string> {
     assertValidBranchName(reviewed.branch);
     assertFullObjectId(reviewed.oid);
@@ -915,6 +957,19 @@ export async function pushAsGit(
             throw new PushBranchMovedError(reviewed.branch);
         }
         if ((await readSubmodulePushMode(run)) === "only") throw new Error(SUBMODULES_ONLY);
+        const now = readDryRunRefs(
+            await run(["push", "--no-verify", "--porcelain", "--dry-run"], {
+                expectedExitCodes: [0, 1],
+            }),
+        );
+        const sources = await readSourceCommits(run, now.refs);
+        if (
+            now.forced ||
+            now.refs.join("\n") !== reviewed.refs.join("\n") ||
+            sources.join("\n") !== reviewed.sources.join("\n")
+        ) {
+            throw new PushBranchMovedError(reviewed.branch);
+        }
         return run(["push"], { expectedExitCodes: [0] });
     });
 }

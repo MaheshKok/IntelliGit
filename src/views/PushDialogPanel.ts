@@ -623,11 +623,17 @@ class PushDialogPanel {
     /** Git's own push, as the toolbar ran it, for push settings the dialog cannot show. */
     private async pushAsGit(): Promise<void> {
         const { gitOps, state } = this.session;
-        if (!state.gitPush?.checkedOut) return;
+        const { gitPush } = state;
+        if (!gitPush?.checkedOut || gitPush.forced) return;
         await this.post({ type: "pushing", pushing: true });
         try {
             await runWithNotificationProgress(vscode.l10n.t("Pushing..."), () =>
-                gitOps.pushAsGit({ branch: state.branch, oid: state.oid }),
+                gitOps.pushAsGit({
+                    branch: state.branch,
+                    oid: state.oid,
+                    refs: gitPush.refs,
+                    sources: gitPush.sources,
+                }),
             );
         } catch (error) {
             await this.post({ type: "pushing", pushing: false });
@@ -668,7 +674,8 @@ class PushDialogPanel {
                       gitPush: {
                           refs: [...state.gitPush.refs],
                           ...(state.gitPush.error ? { error: state.gitPush.error } : {}),
-                          canPushAsGit: state.gitPush.checkedOut,
+                          ...(state.gitPush.forced ? { forced: true } : {}),
+                          canPushAsGit: state.gitPush.checkedOut && !state.gitPush.forced,
                       },
                   }
                 : {}),

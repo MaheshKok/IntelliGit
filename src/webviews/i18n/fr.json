@@ -744,5 +744,6 @@
     "pushDialog.gitPushNothing": "git push ne mettrait rien à jour ici.",
     "pushDialog.gitPushFailed": "L’aperçu de git push a échoué : {error}.",
     "pushDialog.gitPushOnly": "Cette boîte de dialogue pousse uniquement {branch} vers {target}.",
-    "pushDialog.pushAsGit": "Pousser comme Git"
+    "pushDialog.pushAsGit": "Pousser comme Git",
+    "pushDialog.gitPushForced": "git push forcerait la mise à jour de références ou en supprimerait ici ; poussez-les donc depuis un terminal."
 }

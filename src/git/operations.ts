@@ -1083,7 +1083,12 @@ export class GitOps {
         return pushToTarget(this.executor, request);
     }
     /** Runs a plain `git push` while the branch is checked out at the commit the user reviewed. */
-    pushAsGit(reviewed: { branch: string; oid: string }): Promise<string> {
+    pushAsGit(reviewed: {
+        branch: string;
+        oid: string;
+        refs: readonly string[];
+        sources: readonly string[];
+    }): Promise<string> {
         return pushAsGit(this.executor, reviewed);
     }
     /** Lists the commits unique to each side of `left...right` in one walk. */

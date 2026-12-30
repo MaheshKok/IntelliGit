@@ -728,5 +728,6 @@
     "pushDialog.gitPushNothing": "git push würde hier nichts aktualisieren.",
     "pushDialog.gitPushFailed": "Die Vorschau von git push ist fehlgeschlagen: {error}.",
     "pushDialog.gitPushOnly": "Dieser Dialog pusht nur {branch} nach {target}.",
-    "pushDialog.pushAsGit": "Wie Git pushen"
+    "pushDialog.pushAsGit": "Wie Git pushen",
+    "pushDialog.gitPushForced": "git push würde hier Refs erzwungen aktualisieren oder löschen; pushen Sie diese daher aus einem Terminal."
 }

@@ -534,7 +534,7 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
         git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
         const state = await gitOps.readPushBranchState("main");
-        expect(state?.gitPush).toEqual({
+        expect(state?.gitPush).toMatchObject({
             refs: ["HEAD:refs/heads/review", "refs/heads/main:refs/heads/release"],
             checkedOut: true,
         });
@@ -1594,6 +1594,19 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/published/main"), "nothing goes up").toBe("");
         expect(onServer("refs/heads/published/private")).toBe("");
         expect(onServer("refs/heads/published/feature")).toBe("");
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("pushes nothing from the notice when the push refspec changed after it", async () => {
+        git(mine, "branch", "feature");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/published/*");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/other/*");
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/heads/other/main"), "nothing goes where the notice did not say").toBe(
+            "",
+        );
         expect(panel.disposed).toBe(false);
     });
 

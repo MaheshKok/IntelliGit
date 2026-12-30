@@ -658,6 +658,7 @@
     "pushDialog.filesTruncated": "Only the first {count} files are shown.",
     "pushDialog.setUpstream": "{branch} will track {target} after the push.",
     "pushDialog.gitPushRefs": "git push would update {refs} here.",
+    "pushDialog.gitPushForced": "git push would force-update or delete refs here, so push those from a terminal.",
     "pushDialog.gitPushNothing": "git push would update nothing here.",
     "pushDialog.gitPushFailed": "Previewing git push failed: {error}.",
     "pushDialog.gitPushOnly": "This dialog pushes only {branch} to {target}.",

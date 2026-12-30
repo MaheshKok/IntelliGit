@@ -760,5 +760,6 @@
     "pushDialog.gitPushNothing": "git push ничего бы здесь не обновил.",
     "pushDialog.gitPushFailed": "Не удалось просмотреть git push: {error}.",
     "pushDialog.gitPushOnly": "Это окно отправляет только {branch} в {target}.",
-    "pushDialog.pushAsGit": "Отправить как Git"
+    "pushDialog.pushAsGit": "Отправить как Git",
+    "pushDialog.gitPushForced": "git push принудительно обновил бы или удалил бы здесь ссылки, поэтому отправьте их из терминала."
 }

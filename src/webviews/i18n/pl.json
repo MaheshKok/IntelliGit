@@ -760,5 +760,6 @@
     "pushDialog.gitPushNothing": "git push niczego by tutaj nie zaktualizował.",
     "pushDialog.gitPushFailed": "Podgląd git push nie powiódł się: {error}.",
     "pushDialog.gitPushOnly": "To okno wypycha tylko {branch} do {target}.",
-    "pushDialog.pushAsGit": "Wypchnij jak Git"
+    "pushDialog.pushAsGit": "Wypchnij jak Git",
+    "pushDialog.gitPushForced": "git push wymusiłby tutaj aktualizację lub usunięcie refów, więc wypchnij je z terminala."
 }
