@@ -1135,6 +1135,7 @@
     "Remote {remote} has no URL to push to. Nothing was deleted.": "У удалённого репозитория {remote} нет URL для отправки. Ничего не удалено.",
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "Тег {tag} снова есть в этом репозитории. На {remote} ничего не удалено.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "Тег {tag} удалён по адресу {deleted}, но не по всем адресам {remote}: {message}",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "Адрес отправки {remote} указывает на этот репозиторий, поэтому Git удалил тег {tag} здесь, а не на сервере. IntelliGit вернул его.",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "Адрес отправки {remote} указывает на этот репозиторий, поэтому Git удалил тег {tag} здесь, и вернуть его не удалось: {message}. Тег указывал на {object}; git update-ref {ref} {object} восстановит его."
+    "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git удалил бы там {ref}, а не {expected}, поэтому туда ничего не отправлено.",
+    "it is this repository, so nothing was pushed there.": "это этот же репозиторий, поэтому туда ничего не отправлено.",
+    "Git deleted {ref} there, not {expected}.": "Git удалил там {ref}, а не {expected}."
 }

@@ -617,20 +617,191 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
     });
 
-    it("puts the local tag back when a push URL is this repository, and says Git deleted it here, not on a server", async () => {
+    it("deletes on the remote named like the start of a dotted one, not on the dotted one", async () => {
+        const other = path.join(base, "other.git");
+        git(base, "init", "-q", "--bare", "-b", "main", "other.git");
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        git(mine, "config", "remote.origin.pushurl", ".");
+        git(mine, "push", "-q", other, "refs/tags/v1.0");
+        git(mine, "remote", "rename", "origin", "my.re");
+        git(mine, "remote", "add", "my", other);
+        ui.pick = "my";
         ui.answers = ["Delete on Server"];
         await run("deleteTagOnServer", "v1.0");
-        expect(refIn(mine, "refs/tags/v1.0"), "the local tag is put back").toBe(first);
-        expect(ui.errors).toEqual([
-            "A push address of origin is this repository, so Git deleted tag v1.0 here instead of on a server. IntelliGit put it back.",
-        ]);
+        expect(ui.errors).toEqual([]);
+        expect(refIn(other, "refs/tags/v1.0"), "my's server loses the tag").toBe("");
+        expect(refIn(origin, "refs/tags/v1.0"), "my.re's server keeps it").toBe(first);
+    });
+
+    it("never deletes another server ref that Git would match for the tag's name", async () => {
+        git(origin, "update-ref", "refs/heads/refs/tags/v1.0", first);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(
+            refIn(origin, "refs/heads/refs/tags/v1.0"),
+            "the server branch named like the tag stays",
+        ).toBe(first);
         expect(ui.infos).toEqual([]);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${origin}: Git would delete refs/heads/refs/tags/v1.0 there, not refs/tags/v1.0, so nothing was pushed there.`,
+        ]);
+    });
+
+    it.each([
+        { case: ".", address: () => "." },
+        { case: "its path", address: () => mine },
+        { case: "its .git folder", address: () => path.join(mine, ".git") },
+        { case: "its file URL", address: () => `file://${mine}` },
+    ])("refuses a push address that is this repository, given as $case", async ({ address }) => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "remote.origin.pushurl", address());
+        const before = allRefs(mine);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(allRefs(mine), "every local ref stays").toBe(before);
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toMatch(
+            /^Delete failed: .+: it is this repository, so nothing was pushed there\.$/,
+        );
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
     });
 
-    it("passes the remote's address to Git in its environment, never in the push's arguments", async () => {
+    it("never deletes the branch a symbolic tag names, through a push address that is this repository", async () => {
+        git(mine, "branch", "keeper", first);
+        git(mine, "symbolic-ref", "refs/tags/link", "refs/heads/keeper");
+        git(mine, "config", "remote.origin.pushurl", ".");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "link");
+        expect(refIn(mine, "refs/heads/keeper"), "the branch the tag names stays").toBe(first);
+        expect(git(mine, "symbolic-ref", "refs/tags/link")).toBe("refs/heads/keeper");
+        expect(ui.errors[0]).toContain("it is this repository, so nothing was pushed there.");
+    });
+
+    it("deletes at a server after a push address that is this repository, and says which is which", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.pushurl", ".");
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0"), "the server loses the tag").toBe("");
+        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
+        expect(ui.errors).toEqual([
+            `Deleted tag v1.0 at ${origin}, but not at every address of origin: .: it is this repository, so nothing was pushed there.`,
+        ]);
+    });
+
+    it("still tries the next push URL after Git cannot reach one", async () => {
+        const missing = path.join(base, "missing.git");
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.pushurl", missing);
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0"), "the reachable URL after it loses the tag").toBe(
+            "",
+        );
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toContain(
+            `Deleted tag v1.0 at ${origin}, but not at every address of origin: ${missing}: `,
+        );
+    });
+
+    it("leaves a local tag deleted that another process removes during the push", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const executor = new GitExecutor(mine, undefined, gitEnv);
+        const original = executor.runBinary.bind(executor);
+        vi.spyOn(executor, "runBinary").mockImplementation((args, ...rest) => {
+            if (args[0] === "push" && !args.includes("--dry-run")) {
+                git(mine, "update-ref", "-d", "refs/tags/v1.0");
+            }
+            return original(args, ...rest);
+        });
+        ui.answers = ["Delete on Server"];
+        await runTagAction(
+            { ...deps(), executor },
+            { action: "deleteTagOnServer", tagName: "v1.0" },
+        );
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+        expect(refIn(mine, "refs/tags/v1.0"), "the other process's delete stands").toBe("");
+    });
+
+    it("shows no user, password, query or fragment of an address", async () => {
+        const secret = "https://fakeuser:fakepass@127.0.0.1:1/repo.git?token=FAKE_VALUE#frag";
+        git(mine, "config", "remote.origin.pushurl", secret);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toContain("https://127.0.0.1:1/repo.git");
+        for (const part of ["fakeuser", "fakepass", "token", "FAKE_VALUE", "frag"]) {
+            expect(ui.errors[0], `no ${part} in the message`).not.toContain(part);
+        }
+    });
+
+    it("refuses when the server's annotated tag is another tag object on the same commit", async () => {
+        annotatedTag(mine, "v2.0-other", second, 5);
+        git(mine, "push", "-q", "origin", "refs/tags/v2.0-other:refs/tags/v2.0");
+        const serverObject = refIn(origin, "refs/tags/v2.0");
+        expect(serverObject).not.toBe(refIn(mine, "refs/tags/v2.0"));
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v2.0");
+        expect(ui.errors[0]).toMatch(/^Delete failed: .*stale info/s);
+        expect(refIn(origin, "refs/tags/v2.0"), "the other tag object stays").toBe(serverObject);
+    });
+
+    it("ignores the remote's push and mirror settings", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "remote.origin.mirror", "true");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/*");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe("");
+        expect(refIn(origin, "refs/heads/side"), "no other ref is pushed").toBe("");
+    });
+
+    it("goes on to the next push URL after the first refuses, and names both", async () => {
+        const other = path.join(base, "other.git");
+        git(base, "init", "-q", "--bare", "-b", "main", "other.git");
+        // Only the second URL has the tag, so the lease refuses the delete at the first.
+        git(mine, "push", "-q", other, "refs/tags/v1.0");
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        git(mine, "config", "--add", "remote.origin.pushurl", other);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(other, "refs/tags/v1.0"), "the URL after the refusal loses the tag").toBe("");
+        expect(ui.errors).toEqual([
+            `Deleted tag v1.0 at ${other}, but not at every address of origin: ${origin}: [rejected] (stale info)`,
+        ]);
+    });
+
+    it("runs every Git command of the delete in the repository the action started in", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        // Relative, so it names another place from any other working directory.
+        git(mine, "config", "remote.origin.pushurl", "../origin.git");
+        const elsewhere = path.join(base, "nested", "elsewhere");
+        mkdirSync(elsewhere, { recursive: true });
+        git(elsewhere, "init", "-q");
+        const executor = new GitExecutor(mine, undefined, gitEnv);
+        const gate = executor.runWithinMutationGate.bind(executor);
+        vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
+            gate((run) => {
+                // Another repository is selected while the delete holds the gate.
+                executor.setRoot(elsewhere);
+                return operation(run);
+            }),
+        );
+        ui.answers = ["Delete on Server"];
+        await runTagAction(
+            { ...deps(), executor },
+            { action: "deleteTagOnServer", tagName: "v1.0" },
+        );
+        expect(ui.errors).toEqual([]);
+        expect(refIn(origin, "refs/tags/v1.0"), "the address read from the first repository").toBe(
+            "",
+        );
+    });
+
+    it("passes the remote's address to Git in its environment, never in a push's arguments", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
         const executor = new GitExecutor(mine, undefined, gitEnv);
         const runBinary = vi.spyOn(executor, "runBinary");
@@ -640,12 +811,15 @@ describe("tag actions, with real Git and a bare origin", () => {
             { action: "deleteTagOnServer", tagName: "v1.0" },
         );
         expect(refIn(origin, "refs/tags/v1.0")).toBe("");
-        const push = runBinary.mock.calls.find(([args]) => args.includes("push"));
-        expect(push, "the delete runs one push").toBeDefined();
-        expect(push?.[0].join(" "), "no address in the arguments").not.toContain(origin);
-        expect(Object.values(push?.[1]?.env ?? {}), "the address is in the environment").toContain(
-            origin,
-        );
+        const pushes = runBinary.mock.calls.filter(([args]) => args[0] === "push");
+        expect(pushes, "a dry run, then the push").toHaveLength(2);
+        for (const [args, options] of pushes) {
+            expect(args.join(" "), "no address in the arguments").not.toContain(origin);
+            expect(
+                Object.values(options?.env ?? {}),
+                "the address is in the environment",
+            ).toContain(origin);
+        }
     });
 
     it("refuses Delete on Server for a remote with no URL", async () => {

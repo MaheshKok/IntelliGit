@@ -3,9 +3,11 @@
 // ref, so a branch or file with the same name is never taken instead.
 
 import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as vscode from "vscode";
 import type { ChangelistStore } from "../changes/changelistStore";
-import type { GitExecutor } from "../git/executor";
+import type { GitBinaryRunResult, GitExecutor } from "../git/executor";
 import type { GitOps } from "../git/operations";
 import { logGitOpsWarning } from "../git/operationSupport";
 import { tagRef, type GitTagRef } from "../git/tags";
@@ -13,6 +15,7 @@ import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../utils/gitRefs";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
+import { realpathOrResolve } from "../utils/realpath";
 import type { TagAction, TagActionRequest } from "../webviews/protocol/tags";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
 import {
@@ -393,40 +396,155 @@ function remoteConfigEnv(
 }
 
 /**
- * For each address of a `git push --porcelain` of one ref: where Git deleted the ref, and Git's
- * line for each address that refused. An address Git could not reach has no block at all.
+ * The settings of one temporary remote per address a push to the remote goes to, picked as Git
+ * picks them: each push URL with the remote's other settings, or else each URL on its own.
  */
-function readPushReport(stdout: string): { deleted: string[]; refused: string[] } {
-    const deleted: string[] = [];
-    const refused: string[] = [];
-    let address = "";
-    for (const line of stdout.split(/\r?\n/)) {
-        const [flag, , summary] = line.split("\t");
-        if (line.startsWith("To ")) address = line.slice(3);
-        else if (flag === "-") deleted.push(address);
-        else if (flag === "!") refused.push(`${address}: ${summary}`);
+function addressSettings(settings: Array<[string, string]>): Array<Array<[string, string]>> {
+    const pushUrls = settings.filter(([key]) => key === "pushurl");
+    if (pushUrls.length > 0) {
+        const rest = settings.filter(([key]) => key !== "pushurl");
+        return pushUrls.map((pushUrl) => [...rest, pushUrl]);
     }
-    return { deleted, refused };
+    const rest = settings.filter(([key]) => key !== "url");
+    return settings.filter(([key]) => key === "url").map((url) => [...rest, url]);
 }
 
-/** Puts back the local tag a push to this repository itself deleted, and says what happened. */
-async function putBack(
-    run: GitRead,
-    lost: { ref: string; object: string; tag: string; remote: string },
-): Promise<string> {
-    try {
-        // Create-only: a tag of that name made in the meantime is kept.
-        await run(["update-ref", "--no-deref", lost.ref, lost.object, ""]);
-        return vscode.l10n.t(
-            "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.",
-            lost,
+/** Git's report of a `git push --porcelain` of one ref to one address. */
+interface PushReport {
+    /** The address after Git's rewriting; none when Git could not reach it. */
+    address?: string;
+    /** `-` deleted, `!` refused, and so on. */
+    flag?: string;
+    /** The remote ref Git matched for the pushed name. */
+    destination?: string;
+    /** Git's summary of the ref, or its error output when there is none. */
+    reason: string;
+}
+
+function readPushReport(result: GitBinaryRunResult): PushReport {
+    let address: string | undefined;
+    for (const line of result.stdout.toString("utf8").split(/\r?\n/)) {
+        if (line.startsWith("To ")) address = line.slice(3);
+        const [flag, refs, summary] = line.split("\t");
+        if (address !== undefined && refs !== undefined && summary !== undefined) {
+            const destination = refs.slice(refs.lastIndexOf(":") + 1);
+            return { address, flag, destination, reason: summary };
+        }
+    }
+    return { address, reason: result.stderr.toString("utf8").trim() };
+}
+
+/** What one address did with the delete. */
+interface AddressOutcome {
+    address: string;
+    deleted: boolean;
+    /** Why the tag is still there, when it is. */
+    reason: string;
+}
+
+/**
+ * Deletes the tag at one address after a dry run, which changes nothing here or on the server but
+ * shows the address and the remote ref Git would use. The real push runs only when that ref is the
+ * tag itself and the address is not this repository.
+ */
+async function deleteAtAddress(
+    executor: TagCommandDeps["executor"],
+    at: {
+        root: string;
+        ownGitDir: string;
+        ref: string;
+        object: string;
+        temporary: string;
+        settings: Array<[string, string]>;
+    },
+): Promise<AddressOutcome> {
+    const env = remoteConfigEnv(at.temporary, at.settings);
+    const push = async (...dryRun: string[]): Promise<PushReport> =>
+        readPushReport(
+            await executor.runBinary(
+                [
+                    "push",
+                    ...dryRun,
+                    "--porcelain",
+                    // No other tag either: push.followTags would also send annotated tags.
+                    "--no-follow-tags",
+                    `--force-with-lease=${at.ref}:${at.object}`,
+                    "--",
+                    at.temporary,
+                    `:${at.ref}`,
+                ],
+                { env, expectedExitCodes: [0, 1, 128] },
+                at.root,
+            ),
         );
-    } catch (err) {
-        return vscode.l10n.t(
-            "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.",
-            { ...lost, message: getErrorMessage(err) },
+    const trial = await push("--dry-run");
+    const address = trial.address ?? at.settings[at.settings.length - 1][1];
+    const notDeleted = (reason: string): AddressOutcome => ({ address, deleted: false, reason });
+    if (trial.flag !== "-") return notDeleted(trial.reason);
+    // With no ref of that name there, Git takes another ref whose name ends in it.
+    if (trial.destination !== at.ref) {
+        return notDeleted(
+            vscode.l10n.t(
+                "Git would delete {ref} there, not {expected}, so nothing was pushed there.",
+                { ref: trial.destination ?? "", expected: at.ref },
+            ),
         );
     }
+    if (await isThisRepository(executor, at.root, address, at.ownGitDir)) {
+        return notDeleted(vscode.l10n.t("it is this repository, so nothing was pushed there."));
+    }
+    const done = await push();
+    if (done.flag !== "-") return notDeleted(done.reason);
+    if (done.destination !== at.ref) {
+        return notDeleted(
+            vscode.l10n.t("Git deleted {ref} there, not {expected}.", {
+                ref: done.destination ?? "",
+                expected: at.ref,
+            }),
+        );
+    }
+    return { address, deleted: true, reason: "" };
+}
+
+/** Whether a push address, as Git reports it, is this repository, whose Git folder is `ownGitDir`. */
+async function isThisRepository(
+    executor: TagCommandDeps["executor"],
+    root: string,
+    address: string,
+    ownGitDir: string,
+): Promise<boolean> {
+    const folder = localFolder(address, root);
+    if (!folder) return false;
+    const found = await executor.runBinary(
+        ["-C", folder, "rev-parse", "--git-common-dir"],
+        { expectedExitCodes: [0, 128] },
+        root,
+    );
+    if (found.exitCode !== 0) return false;
+    const gitDir = path.resolve(folder, found.stdout.toString("utf8").trim());
+    return (await realpathOrResolve(gitDir)) === ownGitDir;
+}
+
+/** The folder a local push address names, resolved from `root` as Git does; none for a remote. */
+function localFolder(address: string, root: string): string | undefined {
+    if (address.startsWith("file://")) {
+        try {
+            return fileURLToPath(address);
+        } catch {
+            return undefined;
+        }
+    }
+    // Git reads `host:path` with no slash before the colon as SSH, except after a Windows drive.
+    if (/^[^/]*:/.test(address) && !/^[A-Za-z]:[\\/]/.test(address)) return undefined;
+    return path.resolve(root, address);
+}
+
+/** `text` without the user, password, query or fragment of any URL in it. */
+function withoutSecrets(text: string): string {
+    return text.replace(
+        /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s'"/?#@]*@)?([^\s'"?#]*)(?:\?[^\s'"#]*)?(?:#[^\s'"]*)?/gi,
+        "$1$2",
+    );
 }
 
 /** The note after a local delete, with Restore and, when there is a remote, Delete on Server. */
@@ -472,10 +590,11 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
  * Deletes the tag on the remote the user picks, after a question that names the remote and the
  * tag. The delete is leased on the object the user's tag holds (or held, after a local delete), so
  * a server tag that someone moved, or that was another tag of the same name all along, is kept
- * and Git's refusal is shown. Local tags are not changed: the push goes to a temporary remote with
- * the chosen remote's settings but none of its fetch, push or mirror rules, so Git rewrites and
- * tries every push address as a push to the remote would, yet updates no local ref afterwards.
- * `afterLocalDelete` is set on the note after a local delete, which refuses once the tag is back.
+ * and Git's refusal is shown. Local tags are not changed: each push address gets its own push to a
+ * temporary remote with the chosen remote's settings but none of its fetch, push or mirror rules,
+ * so Git rewrites the address as a push to the remote would, yet updates no local ref afterwards,
+ * and an address that is this repository is refused. `afterLocalDelete` is set on the note after
+ * a local delete, which refuses once the tag is back.
  */
 async function deleteTagOnServer(
     deps: TagCommandDeps,
@@ -525,52 +644,71 @@ async function deleteTagOnServer(
     let temporary: string;
     do temporary = `intelligit-delete-${randomBytes(8).toString("hex")}`;
     while (names.includes(temporary));
-    const env = remoteConfigEnv(temporary, settings);
     try {
-        const refused = await runWithNotificationProgress(
+        const outcomes = await runWithNotificationProgress(
             vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
             () =>
                 deps.executor.runWithinMutationGate(async (run) => {
-                    const before = await localObject(run, ref);
-                    if (afterLocalDelete && before) return backHere;
-                    // No other tag either: push.followTags would also send annotated tags.
-                    const pushed = await deps.executor.runBinary(
-                        [
-                            "push",
-                            "--porcelain",
-                            "--no-follow-tags",
-                            `--force-with-lease=${ref}:${tag.objectHash}`,
-                            "--",
-                            temporary,
-                            `:${ref}`,
-                        ],
-                        { env, expectedExitCodes: [0, 1, 128] },
+                    if (afterLocalDelete && (await localObject(run, ref))) return backHere;
+                    // The gate's runner keeps the repository the action started in; so does every push.
+                    const root = (await run(["rev-parse", "--show-toplevel"])).trim();
+                    const ownGitDir = await realpathOrResolve(
+                        path.resolve(root, (await run(["rev-parse", "--git-common-dir"])).trim()),
                     );
-                    // Only a push address that is this repository itself deletes the local tag.
-                    if (before && !(await localObject(run, ref))) {
-                        return putBack(run, { ref, object: before, tag: name, remote });
+                    const done: AddressOutcome[] = [];
+                    // One address at a time: a push to several stops at the first it cannot reach.
+                    for (const settingsOfAddress of addressSettings(settings)) {
+                        done.push(
+                            await deleteAtAddress(deps.executor, {
+                                root,
+                                ownGitDir,
+                                ref,
+                                object: tag.objectHash,
+                                temporary,
+                                settings: settingsOfAddress,
+                            }),
+                        );
                     }
-                    const report = readPushReport(pushed.stdout.toString("utf8"));
-                    const gitSaid = [...report.refused, pushed.stderr.toString("utf8").trim()]
-                        .filter(Boolean)
-                        .join("\n");
-                    if (report.deleted.length === 0) throw new Error(gitSaid);
-                    if (pushed.exitCode === 0 && report.refused.length === 0) return undefined;
-                    return vscode.l10n.t(
-                        "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
-                        { tag: name, deleted: report.deleted.join(", "), remote, message: gitSaid },
-                    );
+                    return done;
                 }),
         );
-        if (refused) vscode.window.showErrorMessage(refused);
-        else {
+        if (typeof outcomes === "string") {
+            vscode.window.showErrorMessage(outcomes);
+            return;
+        }
+        const deleted = outcomes.filter((outcome) => outcome.deleted);
+        const kept = outcomes
+            .filter((outcome) => !outcome.deleted)
+            .map((outcome) => withoutSecrets(`${outcome.address}: ${outcome.reason}`))
+            .join("\n");
+        if (!kept) {
             showTimedInformationMessage(
                 vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
+            );
+        } else if (deleted.length === 0) {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Delete failed: {message}", { message: kept }),
+            );
+        } else {
+            vscode.window.showErrorMessage(
+                vscode.l10n.t(
+                    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
+                    {
+                        tag: name,
+                        deleted: deleted
+                            .map((outcome) => withoutSecrets(outcome.address))
+                            .join(", "),
+                        remote,
+                        message: kept,
+                    },
+                ),
             );
         }
     } catch (err) {
         vscode.window.showErrorMessage(
-            vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
+            vscode.l10n.t("Delete failed: {message}", {
+                message: withoutSecrets(getErrorMessage(err)),
+            }),
         );
     }
 }

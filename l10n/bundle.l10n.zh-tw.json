@@ -1135,6 +1135,7 @@
     "Remote {remote} has no URL to push to. Nothing was deleted.": "遠端 {remote} 沒有可推送的 URL。未刪除任何內容。",
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "標籤 {tag} 又出現在此存放庫中。{remote} 上未刪除任何內容。",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "已在 {deleted} 刪除標籤 {tag}，但未在 {remote} 的所有位址刪除：{message}",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote} 的一個推送位址就是此存放庫，因此 Git 在這裡而不是伺服器上刪除了標籤 {tag}。IntelliGit 已將其還原。",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote} 的一個推送位址就是此存放庫，因此 Git 在這裡刪除了標籤 {tag}，且還原失敗：{message}。該標籤指向 {object}；git update-ref {ref} {object} 可將其還原。"
+    "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git 會在那裡刪除 {ref} 而不是 {expected}，因此未向那裡推送任何內容。",
+    "it is this repository, so nothing was pushed there.": "這就是此存放庫，因此未向那裡推送任何內容。",
+    "Git deleted {ref} there, not {expected}.": "Git 在那裡刪除了 {ref}，而不是 {expected}。"
 }

@@ -31,17 +31,23 @@ Right-clicking a tag opens its menu in JetBrains order:
   **Restore**, which brings back exactly the tag that was deleted (an annotated
   tag stays annotated), and **Delete on Server**.
 - **Delete on Server** deletes the tag on the remote you pick, after a question
-  that names the remote and the tag. It runs
+  that names the remote and the tag. For each push address of the remote (each
+  push URL, or else each URL) it runs
   `git push --porcelain --no-follow-tags --force-with-lease=refs/tags/<name>:<object> <temporary remote> :refs/tags/<name>`
   with the object your tag holds (or held, after a local delete), so a server tag
   that someone moved, or that was another tag of that name, is kept and Git's
-  refusal is shown. The temporary remote has the chosen remote's settings, passed
-  to Git in its environment, but none of its fetch, push or mirror rules. So Git
-  rewrites the addresses and tries every push address as a push to the remote
-  would, but changes no local tag. When some addresses delete the tag and others
-  refuse it, the message names both. From the note after a local delete, Delete
-  on Server stops if the tag exists here again. If a push address is this
-  repository itself, IntelliGit puts the local tag back and says so.
+  refusal is shown. The temporary remote has that one address and the chosen
+  remote's other settings, passed to Git in its environment, but none of its
+  fetch, push or mirror rules. So Git rewrites the address as a push to the
+  remote would, but changes no local tag.
+- Before each push, a dry run of the same push checks the address. It is
+  skipped when Git would delete another ref there than `refs/tags/<name>` (a
+  server without that tag can have, say, a branch whose name ends in it), or when
+  the address is this repository itself. An address Git cannot reach does not
+  stop the others. The message names, for each address, whether the tag was
+  deleted or why not, without any user name, password, query or fragment of the
+  address. From the note after a local delete, Delete on Server stops if the tag
+  exists here again.
 
 Every action names the tag by its full ref, `refs/tags/<name>`, so a branch or a
 file with the same name is never used instead. The host checks each request

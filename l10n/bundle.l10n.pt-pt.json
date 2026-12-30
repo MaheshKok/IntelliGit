@@ -1135,6 +1135,7 @@
     "Remote {remote} has no URL to push to. Nothing was deleted.": "O remoto {remote} não tem URL para enviar. Nada foi eliminado.",
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "A tag {tag} existe novamente neste repositório. Nada foi eliminado em {remote}.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "A tag {tag} foi eliminada em {deleted}, mas não em todos os endereços de {remote}: {message}",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "Um endereço de push de {remote} é este repositório, por isso o Git eliminou a tag {tag} aqui em vez de num servidor. O IntelliGit repô-la.",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "Um endereço de push de {remote} é este repositório, por isso o Git eliminou a tag {tag} aqui, e a reposição falhou: {message}. A tag apontava para {object}; git update-ref {ref} {object} repõe-na."
+    "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "O Git eliminaria {ref} lá, não {expected}, por isso nada foi enviado para lá.",
+    "it is this repository, so nothing was pushed there.": "é este repositório, por isso nada foi enviado para lá.",
+    "Git deleted {ref} there, not {expected}.": "O Git eliminou {ref} lá, não {expected}."
 }

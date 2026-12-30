@@ -1135,6 +1135,7 @@
     "Remote {remote} has no URL to push to. Nothing was deleted.": "远程 {remote} 没有可推送的 URL。未删除任何内容。",
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "标签 {tag} 又出现在此仓库中。{remote} 上未删除任何内容。",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "已在 {deleted} 删除标签 {tag}，但未在 {remote} 的所有地址删除：{message}",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote} 的一个推送地址就是此仓库，因此 Git 在这里而不是服务器上删除了标签 {tag}。IntelliGit 已将其恢复。",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote} 的一个推送地址就是此仓库，因此 Git 在这里删除了标签 {tag}，且恢复失败：{message}。该标签指向 {object}；git update-ref {ref} {object} 可将其恢复。"
+    "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git 会在那里删除 {ref} 而不是 {expected}，因此未向那里推送任何内容。",
+    "it is this repository, so nothing was pushed there.": "这就是此仓库，因此未向那里推送任何内容。",
+    "Git deleted {ref} there, not {expected}.": "Git 在那里删除了 {ref}，而不是 {expected}。"
 }

@@ -1135,6 +1135,7 @@
     "Remote {remote} has no URL to push to. Nothing was deleted.": "원격 {remote}에 푸시할 URL이 없습니다. 아무것도 삭제되지 않았습니다.",
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "태그 {tag}이(가) 이 저장소에 다시 있습니다. {remote}에서는 아무것도 삭제되지 않았습니다.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "{deleted}에서 태그 {tag}을(를) 삭제했지만 {remote}의 모든 주소에서 삭제되지는 않았습니다: {message}",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here instead of on a server. IntelliGit put it back.": "{remote}의 푸시 주소가 이 저장소이므로 Git이 서버가 아닌 여기에서 태그 {tag}을(를) 삭제했습니다. IntelliGit이 다시 복원했습니다.",
-    "A push address of {remote} is this repository, so Git deleted tag {tag} here, and putting it back failed: {message}. The tag held {object}; git update-ref {ref} {object} restores it.": "{remote}의 푸시 주소가 이 저장소이므로 Git이 여기에서 태그 {tag}을(를) 삭제했고 복원에 실패했습니다: {message}. 태그는 {object}을(를) 가리켰습니다. git update-ref {ref} {object}로 복원할 수 있습니다."
+    "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git이 그곳에서 {expected}이(가) 아니라 {ref}을(를) 삭제하게 되므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "it is this repository, so nothing was pushed there.": "이 저장소 자체이므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "Git deleted {ref} there, not {expected}.": "Git이 그곳에서 {expected}이(가) 아니라 {ref}을(를) 삭제했습니다."
 }
