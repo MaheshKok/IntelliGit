@@ -32,8 +32,10 @@ The dialog shows:
   more are unlisted, the dialog names the total the push sends ("Pushes 502
   commits, 500 listed").
 - **Changed files** of the selected commit, against its first parent.
-- **Push tags**: *Current branch* sends the annotated tags reachable from the
-  pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
+- **Push tags**: *Current branch* is Git's `--follow-tags`: the annotated tags
+  missing on the server whose commits the push sends or the server already has,
+  which can include a tag on another published branch. *All* sends every local
+  tag (`--tags`). The result names every tag that went up.
   Unchecked, it sends none (`--no-follow-tags`). With `push.followTags` set it
   starts checked on *Current branch*, as `git push` would send them.
 - **Force push**: always `--force-with-lease=refs/heads/<remote branch>:<tip>`
@@ -54,8 +56,11 @@ win, and a push destination the dialog cannot show (a refspec to a ref that is
 not a branch, a repository path, or a remote that is not configured) makes it
 refuse to open, naming that destination, rather than choose another remote. A
 push remote of `.` and push refspecs with a negative refspec are refused too.
-A push refspec of `HEAD` or a bare branch name, for which Git names no
-destination, points at the same-named branch, where Git sends `HEAD`. An
+A push refspec of `HEAD` or a bare branch name points at the same-named
+branch, where Git sends `HEAD`; one such as `HEAD:refs/heads/release` or
+`main:release` points where it sends the branch. A branch whose upstream no
+fetch refspec maps, as in a single-branch clone, points at its configured
+`branch.<name>.merge`. An
 upstream the dialog cannot name, such as `origin/+topic`, is refused rather than
 replaced by another branch.
 
@@ -63,7 +68,8 @@ The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing.
 Right before pushing, it also reads the server branch with `git ls-remote`,
 using the push's own credentials, at every URL the push goes to
-(`git remote get-url --push --all`). If that branch is not where it was when the
+(`git remote get-url --push --all`, which also lists every `url` of a remote
+without a separate push URL). If that branch is not where it was when the
 commits were listed (it moved, appeared or vanished), nothing is pushed and the
 dialog lists the commits again against what the server has, so the next click
 on Push sends exactly what is listed. That also covers a branch a single-branch

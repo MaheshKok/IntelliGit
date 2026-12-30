@@ -37,6 +37,7 @@ const PUSH_COMMIT_FILES_MAX_BYTES = 4 * 1024 * 1024;
 
 const HEADS = "refs/heads/";
 const TAGS = "refs/tags/";
+const HEAD_NAME = "HEAD";
 const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const BRANCH_FORMAT = [
     "%(refname)",
@@ -323,7 +324,8 @@ export async function readPushBranchState(
     if (row.length !== 6 || !FULL_OID.test(row[1])) {
         throw new Error("Unexpected git for-each-ref output for a push.");
     }
-    const [, oid, upstreamRemote, upstreamRef, pushRemote, pushRef] = row;
+    const [, oid, trackedRemote, trackedRef, pushRemote, pushRef] = row;
+    const upstreamRemote = trackedRemote || mapping.remotes.get(branch) || "";
     const configured = remoteList.stdout
         .toString("utf8")
         .split(/\r?\n/)
@@ -337,13 +339,7 @@ export async function readPushBranchState(
         [mapping.remotes.get(branch), upstreamRemote],
         branchPushRemote.at(-1) ?? pushDefault.at(-1),
     );
-    const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
-    // A tracked branch the dialog cannot name, such as `+topic`: pointing elsewhere would push there.
-    if (!upstream && upstreamRef && remotes.includes(upstreamRemote)) {
-        throw new Error(
-            `${branch} tracks ${upstreamRef} on ${upstreamRemote}, which the Push dialog cannot name.`,
-        );
-    }
+    const upstream = readUpstream(branch, upstreamRemote, trackedRef, mapping, remotes);
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
     const fallbackRemote = remotes.includes("origin") ? "origin" : remotes[0];
     // The remote the dialog points at below; Git names no push remote for a branch without an
@@ -375,6 +371,26 @@ export async function readPushBranchState(
 }
 
 /**
+ * The server branch the branch tracks. Git names none when no fetch refspec maps it, as in a
+ * single-branch clone, so the configuration says where it pushes then. A tracked branch the
+ * dialog cannot name, such as `+topic`, is refused: pointing elsewhere would push there.
+ */
+function readUpstream(
+    branch: string,
+    remote: string,
+    trackedRef: string,
+    mapping: BranchMappingConfig,
+    remotes: readonly string[],
+): PushServerBranch | undefined {
+    const ref = trackedRef || mapping.merges.get(branch)?.at(-1) || "";
+    const upstream = toServerBranch(remote, ref, remotes);
+    if (!upstream && ref && remotes.includes(remote)) {
+        throw new Error(`${branch} tracks ${ref} on ${remote}, which the Push dialog cannot name.`);
+    }
+    return upstream;
+}
+
+/**
  * Where the remote's push refspecs send the branch, as `git push` follows them. Git reports a
  * destination a negative refspec excludes, then pushes nothing there. It names none for `HEAD`, a
  * bare branch name or a refspec that skips the branch; the dialog points at the same name, where
@@ -387,15 +403,29 @@ function refspecTarget(
     pushRefspecs: readonly string[],
     remotes: readonly string[],
 ): PushServerBranch {
-    if (!pushRef) return { remote, remoteBranch: branch };
+    const destination = pushRef || refspecDestination(branch, pushRefspecs);
+    if (!destination) return { remote, remoteBranch: branch };
     const excludes = pushRefspecs.some((refspec) => refspec.startsWith("^"));
-    const target = excludes ? undefined : toServerBranch(remote, pushRef, remotes);
+    const target = excludes ? undefined : toServerBranch(remote, destination, remotes);
     if (!target) {
         throw new Error(
-            `The push refspecs of ${remote} send ${branch} to ${pushRef}, which the Push dialog cannot show.`,
+            `The push refspecs of ${remote} send ${branch} to ${destination}, which the Push dialog cannot show.`,
         );
     }
     return target;
+}
+
+/**
+ * Where a refspec Git reports no destination for sends the branch, as `HEAD:<ref>` or
+ * `<branch>:<name>`; `undefined` for a bare source, which keeps the same name.
+ */
+function refspecDestination(branch: string, pushRefspecs: readonly string[]): string | undefined {
+    for (const refspec of pushRefspecs) {
+        const [source, destination] = refspec.replace(/^\+/, "").split(":");
+        if (!destination || ![HEAD_NAME, branch, `${HEADS}${branch}`].includes(source)) continue;
+        return destination.startsWith("refs/") ? destination : `${HEADS}${destination}`;
+    }
+    return undefined;
 }
 
 /**
@@ -827,8 +857,9 @@ export async function pushToTarget(
         const pushUrls = await run(["remote", "get-url", "--push", "--all", request.remote]);
         // Every URL the push goes to. By the remote's name when it pushes where it fetches, so
         // its own settings, such as remote.<name>.uploadpack, apply.
-        const servers =
-            pushUrls === fetchUrls ? [request.remote] : pushUrls.split("\n").filter(Boolean);
+        const urls = pushUrls.split("\n").filter(Boolean);
+        // ls-remote by name reads only the first of several URLs.
+        const servers = pushUrls === fetchUrls && urls.length === 1 ? [request.remote] : urls;
         const tips = new Set<string | undefined>();
         for (const server of servers) {
             tips.add(await readServerTip(run, request.remote, server, serverRef));

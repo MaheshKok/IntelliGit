@@ -886,15 +886,14 @@ function reportRefs(branch: string, reports: readonly PushReport[]): boolean {
 }
 
 /**
- * What a push did with the branch and each tag, or `undefined` when no tag moved. Destinations
+ * What a push did with the branch and each tag, or `undefined` when no tag moved and every
+ * destination fared alike. Destinations
  * that fared differently, as several push URLs can, are named one per line.
  */
 function pushSummary(branch: string, reports: readonly PushReport[]): string | undefined {
-    if (!reports.some((report) => report.published.length + report.refused.length > 0)) {
-        return undefined;
-    }
     const lines = reports.map((report) => tagReport(branch, report));
-    if (lines.every((line) => line === lines[0])) return lines[0];
+    const tagsMoved = reports.some((report) => report.published.length + report.refused.length > 0);
+    if (lines.every((line) => line === lines[0])) return tagsMoved ? lines[0] : undefined;
     return reports
         .map((report, index) =>
             vscode.l10n.t("{destination}: {report}", {
