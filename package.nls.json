@@ -34,6 +34,8 @@
     "command.diffShowInVsCode": "Show Diff in VS Code",
     "command.showGitLog": "Show Git Log",
     "command.showFileHistory": "Show File History",
+    "command.showSelectionHistory": "Show History for Selection",
+    "command.showFolderHistory": "Show Folder History",
     "command.undock": "Undock...",
     "command.dockIntelliGit": "Dock IntelliGit",
     "command.refresh": "Refresh",

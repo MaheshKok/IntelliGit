@@ -99,6 +99,8 @@
     "command.diffShowInIntelliGit": "IntelliGit에서 차이점 표시",
     "command.diffShowInVsCode": "VS Code에서 차이점 표시",
     "command.showFileHistory": "파일 기록 표시",
+    "command.showSelectionHistory": "선택 영역 기록 표시",
+    "command.showFolderHistory": "폴더 기록 표시",
     "command.addToVcs": "버전 제어에 추가",
     "command.addToGitignore": ".gitignore에 추가",
     "command.ignoredFileOpen": "파일 열기",

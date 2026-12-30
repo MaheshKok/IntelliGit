@@ -22,6 +22,9 @@ const COMMAND_ENTRIES = [
     // Read-only history UI; never dispatches the E2E control channel. Runtime scenario:
     // tests/e2e/fileHistory.spec.ts (registration here does not assert that scenario passed).
     { kind: "command", id: "intelligit.showFileHistory", mutating: false },
+    // Read-only history UI. Runtime scenario: tests/e2e/selectionAndFolderHistory.spec.ts.
+    { kind: "command", id: "intelligit.showSelectionHistory", mutating: false },
+    { kind: "command", id: "intelligit.showFolderHistory", mutating: false },
     // Runtime scenario: tests/e2e/partialChanges.spec.ts (native partial entry).
     { kind: "command", id: "intelligit.openPartialChanges", mutating: false },
     // Runtime scenario: tests/e2e/fileContextAnnotateWithGitBlame.spec.ts.
@@ -547,6 +550,8 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "historyReady", mutating: false },
     { kind: "webview", id: "historyRefresh", mutating: false },
     { kind: "webview", id: "historyMore", mutating: false },
+    // Stops a slow selection or folder history read; it never changes the repository.
+    { kind: "webview", id: "historyCancel", mutating: false },
     { kind: "webview", id: "historySelect", mutating: false },
     { kind: "webview", id: "historyAction", mutating: false },
     // Read-only comparison panel. Runtime scenario: tests/e2e/branchWorkingTreeDiff.spec.ts.

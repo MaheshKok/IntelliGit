@@ -99,6 +99,8 @@
     "command.diffShowInIntelliGit": "Diff in IntelliGit anzeigen",
     "command.diffShowInVsCode": "Diff in VS Code anzeigen",
     "command.showFileHistory": "Dateiverlauf anzeigen",
+    "command.showSelectionHistory": "Verlauf für Auswahl anzeigen",
+    "command.showFolderHistory": "Ordnerverlauf anzeigen",
     "command.addToVcs": "Zur Versionsverwaltung hinzufügen",
     "command.addToGitignore": "Zu .gitignore hinzufügen",
     "command.ignoredFileOpen": "Datei öffnen",
