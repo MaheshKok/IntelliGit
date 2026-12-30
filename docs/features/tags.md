@@ -41,10 +41,28 @@ Right-clicking a tag opens its menu in JetBrains order:
   Git rewriting it a second time, and the chosen remote's other settings, passed
   to Git in its environment, but none of its fetch, push or mirror rules, so no
   local tag changes.
+- Delete on Server refuses before its question, and deletes nothing, when the
+  remote sets `remote.<name>.receivepack`, `uploadpack` or `vcs` (also from an
+  included config file), because each picks the program Git runs for it, or when
+  `GIT_NAMESPACE` is set where VS Code runs, because Git would then delete a tag
+  inside that namespace, or when `GIT_CONFIG` is set, because `git config` then
+  reads only that file while a push reads every config file, or when your config
+  has an `includeIf.hasconfig:remote.*.url` section, which the address of the
+  push's own remote may switch on.
 - An address is skipped, and the message says why, when:
   - it may be this repository. For a local path or `file://` address, Git itself
     says which repository each name it would try opens; the address is pushed to
     only when Git finds another repository there.
+  - the repository there may keep its refs in a folder or file of this one: a
+    folder or file in its `refs/`, `logs/` or `reftable/`, or its `packed-refs`
+    (a push may pack or remove any of them, not only the tag's), is one of the
+    folders or files in this
+    repository's Git folder or this worktree's own Git folder (the files in
+    `objects/` aside), through links in either direction. When a folder there or
+    here cannot be read, or those Git folders hold more than 10,000 folders and
+    files (a submodule's objects count too), that counts as shared too.
+  - it names a remote helper (`<transport>::<address>`), a program Git would run
+    for it.
   - a dry run of the same push, without the pre-push hook, shows Git would delete
     another ref there than `refs/tags/<name>` (a server without that tag can
     have, say, a branch whose name ends in it).
@@ -61,10 +79,14 @@ Right-clicking a tag opens its menu in JetBrains order:
   without any user name, password, query or fragment of an address. From the
   note after a local delete, Delete on Server stops if the tag exists here
   again.
-- Not caught yet: a remote whose `receivepack` setting runs receive-pack in
-  another Git namespace than `ls-remote` reads, where the tag there is
-  symbolic, and a local repository whose refs folder is a link into this
-  repository's.
+- Not checked: a server whose own folders are links to each other (say, its
+  reflog folder for tags is a link to its own branches), which a delete there
+  can reach through. A network server's folders cannot be seen from here, so this
+  is the server's own setup to keep sound. Nor is an SSH command you configured
+  (`core.sshCommand`, `GIT_SSH_COMMAND`) that leads an SSH address back to this
+  repository: IntelliGit trusts it as Git does. Nor, on a file system that
+  ignores letter case, is a server tag whose name differs only in case (say
+  `V1.0` beside `v1.0`) and is a link to one of the server's own branches.
 - A change to the server, its hooks or your Git config between the dry run and
   the push is out of scope for these checks. The defence there is the lease,
   which keeps a moved tag, and a check after the push, which reports a push that

@@ -1,8 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+    chmodSync,
+    cpSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     realpathSync,
     symlinkSync,
@@ -175,6 +178,19 @@ function pushSettings(
             }
             return settings;
         });
+}
+
+/** Replaces `relative` in `repo` with a link to `target`. */
+function linkInto(repo: string, relative: string, target: string): void {
+    const at = path.join(repo, relative);
+    removeScratchDirectoriesSync(at);
+    mkdirSync(path.dirname(at), { recursive: true });
+    symlinkSync(target, at);
+}
+
+/** A path in this repository's Git folder. */
+function mineGit(relative: string): string {
+    return path.join(mine, ".git", relative);
 }
 
 let base: string;
@@ -681,12 +697,517 @@ describe("tag actions, with real Git and a bare origin", () => {
 
     it("shows Git's error when it cannot list the server's tag", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        git(mine, "config", "remote.origin.uploadpack", "false");
+        // The server's upload-pack fails on this, its receive-pack never reads it.
+        git(origin, "config", "lsrefs.unborn", "bogus");
         ui.answers = ["Delete on Server"];
         await run("deleteTagOnServer", "v1.0");
         expect(refIn(origin, "refs/tags/v1.0"), "the server keeps the tag").toBe(first);
         expect(ui.errors).toHaveLength(1);
-        expect(ui.errors[0]).toContain("Could not read from remote repository");
+        expect(ui.errors[0]).toContain("invalid value for 'lsrefs.unborn'");
+    });
+
+    it.each([
+        { setting: "receivepack", value: "git --namespace=ns receive-pack", included: false },
+        { setting: "receivepack", value: "git --namespace=ns receive-pack", included: true },
+        { setting: "uploadpack", value: "git upload-pack", included: false },
+        { setting: "vcs", value: "nosuch", included: false },
+    ])(
+        "refuses a remote that sets $setting, from an included file: $included",
+        async ({ setting, value, included }) => {
+            git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+            if (included) {
+                const extra = path.join(base, "extra.cfg");
+                writeFileSync(extra, `[remote "origin"]\n\t${setting} = ${value}\n`);
+                git(mine, "config", "include.path", extra);
+            } else {
+                git(mine, "config", `remote.origin.${setting}`, value);
+            }
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(refIn(origin, "refs/tags/v1.0"), "the server keeps the tag").toBe(first);
+            expect(ui.questions, "no question before the refusal").toEqual([]);
+            expect(ui.errors).toEqual([
+                `Remote origin sets remote.origin.${setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.`,
+            ]);
+        },
+    );
+
+    it("never deletes the branch a namespaced receive-pack would reach through a symbolic tag", async () => {
+        git(origin, "update-ref", "refs/namespaces/ns/refs/heads/keeper", first);
+        git(
+            origin,
+            "symbolic-ref",
+            "refs/namespaces/ns/refs/tags/v1.0",
+            "refs/namespaces/ns/refs/heads/keeper",
+        );
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "remote.origin.receivepack", "git --namespace=ns receive-pack");
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(origin, "refs/namespaces/ns/refs/heads/keeper"), "the branch stays").toBe(
+            first,
+        );
+        expect(ui.errors[0]).toMatch(/^Remote origin sets remote\.origin\.receivepack, /);
+    });
+
+    it("refuses while GIT_NAMESPACE is set, as Git would delete a tag in that namespace", async () => {
+        git(origin, "update-ref", "refs/namespaces/ns/refs/tags/v1.0", first);
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        process.env.GIT_NAMESPACE = "ns";
+        try {
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+        } finally {
+            delete process.env.GIT_NAMESPACE;
+        }
+        expect(refIn(origin, "refs/namespaces/ns/refs/tags/v1.0"), "the namespaced tag").toBe(
+            first,
+        );
+        expect(refIn(origin, "refs/tags/v1.0"), "the plain tag").toBe(first);
+        expect(ui.errors).toEqual([
+            "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.",
+        ]);
+    });
+
+    it("refuses when config is included by a remote's address, as the push's own remote may switch it on", async () => {
+        git(mine, "tag", "-f", "v1.0", first);
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(mine, "config", "remote.origin.url", path.join(base, "elsewhere.git"));
+        git(mine, "config", "remote.origin.pushurl", origin);
+        const extra = path.join(base, "redirect.cfg");
+        git(base, "config", "--file", extra, `url.${mine}.insteadOf`, origin);
+        git(mine, "config", `includeIf.hasconfig:remote.*.url:${origin}.path`, extra);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(mine, "refs/tags/v1.0"), "the local tag stays").toBe(first);
+        expect(refIn(origin, "refs/tags/v1.0"), "the server keeps the tag").toBe(first);
+        expect(ui.questions, "no question before the refusal").toEqual([]);
+        expect(ui.errors).toEqual([
+            "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.",
+        ]);
+    });
+
+    it("refuses an address that names a remote helper program, and still deletes at the others", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const helper = `nosuch::${origin}`;
+        git(mine, "config", "--add", "remote.origin.pushurl", helper);
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(origin, "refs/tags/v1.0"), "the plain address loses the tag").toBe("");
+        expect(ui.errors).toEqual([
+            `Deleted tag v1.0 at ${origin}, but not at every address of origin: ${helper}: Git would hand this address to a remote helper program, so nothing was pushed there.`,
+        ]);
+    });
+
+    it("hides the user of a helper address written as user@host:path", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        git(
+            mine,
+            "config",
+            "--add",
+            "remote.origin.pushurl",
+            "hg::reviewuser@localhost:sample.git",
+        );
+        git(mine, "config", "--add", "remote.origin.pushurl", origin);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toHaveLength(1);
+        expect(ui.errors[0]).toContain("hg::localhost:sample.git: Git would hand");
+        expect(ui.errors[0]).not.toContain("reviewuser");
+    });
+
+    it.each([
+        { case: "nothing more", setting: undefined },
+        {
+            case: "a program in an included file",
+            setting: ["remote.origin.receivepack", "git --namespace=ns receive-pack"],
+        },
+        {
+            case: "a line break in an address in an included file",
+            setting: ["remote.origin.pushurl", "/nowhere/a.git\n/nowhere/b.git"],
+        },
+    ])(
+        "refuses while GIT_CONFIG is set, as git config then reads other files than a push: $case",
+        async ({ setting }) => {
+            git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+            if (setting) {
+                const extra = path.join(base, "extra.cfg");
+                const [key = "", value = ""] = setting;
+                git(base, "config", "--file", extra, key, value);
+                git(mine, "config", "include.path", extra);
+            }
+            process.env.GIT_CONFIG = mineGit("config");
+            try {
+                ui.answers = ["Delete on Server"];
+                await run("deleteTagOnServer", "v1.0");
+            } finally {
+                delete process.env.GIT_CONFIG;
+            }
+            expect(refIn(origin, "refs/tags/v1.0"), "the server keeps the tag").toBe(first);
+            expect(ui.questions, "no question before the refusal").toEqual([]);
+            expect(ui.errors).toEqual([
+                "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.",
+            ]);
+        },
+    );
+
+    it("never deletes a private ref of a worktree whose Git folder is outside the shared one", async () => {
+        const server = path.join(base, "linked.git");
+        git(base, "clone", "-q", "--bare", mine, server);
+        git(server, "update-ref", "-d", "refs/tags/v1.0");
+        git(server, "update-ref", "refs/tags/v1.0", first);
+        const tree = path.join(base, "tree");
+        git(mine, "worktree", "add", "-q", "--detach", tree);
+        const admin = path.join(base, "tree-admin");
+        cpSync(mineGit("worktrees/tree"), admin, { recursive: true });
+        removeScratchDirectoriesSync(mineGit("worktrees/tree"));
+        writeFileSync(path.join(tree, ".git"), `gitdir: ${admin}\n`);
+        writeFileSync(path.join(admin, "commondir"), `${mineGit("")}\n`);
+        linkInto(admin, "refs/worktree/keeper", path.join(server, "refs/tags/v1.0"));
+        expect(git(tree, "rev-parse", "--verify", "-q", "refs/worktree/keeper")).toBe(first);
+        git(mine, "config", "remote.origin.pushurl", server);
+        mine = tree;
+        gitOps = new GitOps(new GitExecutor(tree, undefined, gitEnv));
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        const after = spawnSync(
+            "git",
+            ["-C", tree, "rev-parse", "--verify", "-q", "refs/worktree/keeper"],
+            { env: { ...process.env, ...gitEnv } },
+        );
+        expect(after.stdout.toString().trim(), "the worktree's ref stays").toBe(first);
+    });
+
+    it.each([
+        {
+            case: "its refs/tags is a link to ours",
+            link: (server: string) => linkInto(server, "refs/tags", mineGit("refs/tags")),
+            lost: "refs/tags/v1.0",
+        },
+        {
+            case: "our refs/tags is a link to its",
+            link: (server: string) => {
+                cpSync(mineGit("refs/tags"), path.join(server, "refs/tags"), { recursive: true });
+                linkInto(mine, ".git/refs/tags", path.join(server, "refs/tags"));
+            },
+            lost: "refs/tags/v1.0",
+        },
+        {
+            case: "its refs/tags is a link to our refs/heads",
+            link: (server: string) => linkInto(server, "refs/tags", mineGit("refs/heads")),
+            lost: "refs/heads/v1.0",
+        },
+        {
+            case: "its nested tag folder is a link to ours",
+            link: (server: string) =>
+                linkInto(server, "refs/tags/release", mineGit("refs/tags/release")),
+            lost: "refs/tags/release/side",
+            tag: "release/side",
+        },
+        {
+            case: "its packed-refs is a link to ours",
+            link: (server: string) => {
+                git(mine, "pack-refs", "--all");
+                linkInto(server, "packed-refs", mineGit("packed-refs"));
+            },
+            lost: "refs/tags/v1.0",
+        },
+        {
+            case: "our packed-refs is a link to its",
+            link: (server: string) => {
+                git(mine, "pack-refs", "--all");
+                writeFileSync(
+                    path.join(server, "packed-refs"),
+                    readFileSync(mineGit("packed-refs")),
+                );
+                linkInto(mine, ".git/packed-refs", path.join(server, "packed-refs"));
+            },
+            lost: "refs/tags/v1.0",
+        },
+        {
+            case: "its refs/tags is a link to our refs/heads, which our object folder also links to",
+            link: (server: string) => {
+                linkInto(server, "refs/tags", mineGit("refs/heads"));
+                linkInto(mine, ".git/objects/info/alias", mineGit("refs/heads"));
+            },
+            lost: "refs/heads/v1.0",
+        },
+        {
+            case: "its refs/tags is a link to our branches objects/..., which a submodule folder links to",
+            link: (server: string) => {
+                git(mine, "branch", "objects/v1.0", first);
+                linkInto(server, "refs/tags", mineGit("refs/heads/objects"));
+                linkInto(mine, ".git/modules/sub/refs/heads", mineGit("refs/heads"));
+            },
+            lost: "refs/heads/objects/v1.0",
+        },
+        {
+            case: "our branch is a link to its tag's reflog file",
+            link: (server: string) => {
+                mkdirSync(path.join(server, "logs/refs/tags"), { recursive: true });
+                writeFileSync(
+                    path.join(server, "logs/refs/tags/v1.0"),
+                    `${first} ${first} T <t@example.com> 0 +0000\tmade\n`,
+                );
+                git(server, "config", "core.logAllRefUpdates", "always");
+                linkInto(mine, ".git/refs/heads/keeper", path.join(server, "logs/refs/tags/v1.0"));
+            },
+            lost: "refs/heads/keeper",
+        },
+        {
+            case: "our branch is a link to another loose ref of its, which its ref packing may remove",
+            link: (server: string) => {
+                git(server, "update-ref", "refs/heads/keeper", first);
+                for (let index = 0; index < 64; index++) {
+                    git(server, "update-ref", `refs/heads/loose-${index}`, first);
+                }
+                linkInto(mine, ".git/refs/heads/keeper", path.join(server, "refs/heads/keeper"));
+            },
+            lost: "refs/heads/keeper",
+        },
+        {
+            case: "our branch objects/keeper is a link to another loose ref of its",
+            link: (server: string) => {
+                git(server, "update-ref", "refs/heads/objects/keeper", first);
+                for (let index = 0; index < 64; index++) {
+                    git(server, "update-ref", `refs/heads/loose-${index}`, first);
+                }
+                linkInto(
+                    mine,
+                    ".git/refs/heads/objects/keeper",
+                    path.join(server, "refs/heads/objects/keeper"),
+                );
+            },
+            lost: "refs/heads/objects/keeper",
+        },
+        {
+            case: "our branch folder, first reached through our object folder, holds a link to another loose ref of its",
+            link: (server: string) => {
+                git(server, "update-ref", "refs/heads/keeper", first);
+                for (let index = 0; index < 64; index++) {
+                    git(server, "update-ref", `refs/heads/loose-${index}`, first);
+                }
+                linkInto(mine, ".git/refs/heads/keeper", path.join(server, "refs/heads/keeper"));
+                linkInto(mine, ".git/objects/info/alias", mineGit("refs/heads"));
+            },
+            lost: "refs/heads/keeper",
+        },
+        {
+            case: "its branch folder is a link to ours",
+            link: (server: string) => linkInto(server, "refs/heads/shared", mineGit("refs/heads")),
+            lost: "refs/heads/v1.0",
+        },
+        {
+            case: "our branch is a link to its loose tag file",
+            link: (server: string) => {
+                // Written again, so it is a loose file rather than a line of packed-refs.
+                git(server, "update-ref", "-d", "refs/tags/v1.0");
+                git(server, "update-ref", "refs/tags/v1.0", first);
+                linkInto(mine, ".git/refs/heads/keeper", path.join(server, "refs/tags/v1.0"));
+            },
+            lost: "refs/heads/keeper",
+        },
+        {
+            case: "its refs/tags is a link to our branches named objects/...",
+            link: (server: string) => {
+                git(mine, "branch", "objects/v1.0", first);
+                linkInto(server, "refs/tags", mineGit("refs/heads/objects"));
+            },
+            lost: "refs/heads/objects/v1.0",
+        },
+        {
+            case: "our tag file is a link to its",
+            link: (server: string) => {
+                // Written again, so it is a loose file rather than a line of packed-refs.
+                git(server, "update-ref", "-d", "refs/tags/v1.0");
+                git(server, "update-ref", "refs/tags/v1.0", first);
+                linkInto(mine, ".git/refs/tags/v1.0", path.join(server, "refs/tags/v1.0"));
+            },
+            lost: "refs/tags/v1.0",
+        },
+        {
+            case: "its nested reflog folder is a link to our refs/heads",
+            link: (server: string) => {
+                git(server, "config", "core.logAllRefUpdates", "always");
+                linkInto(server, "logs/refs/tags/release", mineGit("refs/heads"));
+            },
+            lost: "refs/heads/side",
+            tag: "release/side",
+        },
+        {
+            case: "its reflog folder for tags is a link to our refs/tags",
+            link: (server: string) => {
+                git(server, "config", "core.logAllRefUpdates", "always");
+                linkInto(server, "logs/refs/tags", mineGit("refs/tags"));
+            },
+            lost: "refs/tags/v1.0",
+        },
+    ])(
+        "never deletes a local ref at a repository whose ref storage is shared: $case",
+        async ({ link, lost, tag = "v1.0" }) => {
+            git(mine, "branch", "v1.0", first);
+            const server = path.join(base, "linked.git");
+            git(base, "clone", "-q", "--bare", mine, server);
+            link(server);
+            const kept = refIn(mine, lost);
+            expect(kept, "the local ref is there before").not.toBe("");
+            git(mine, "config", "remote.origin.pushurl", server);
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", tag);
+            expect(refIn(mine, lost), "the local ref stays").toBe(kept);
+            expect(ui.errors).toEqual([
+                `Delete failed: ${server}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+            ]);
+        },
+    );
+
+    it.each([
+        {
+            case: "a folder of ours it cannot read",
+            setup: () => {
+                mkdirSync(mineGit("info/unread"), { recursive: true });
+                chmodSync(mineGit("info/unread"), 0o000);
+                return () => chmodSync(mineGit("info/unread"), 0o755);
+            },
+        },
+        {
+            case: "more folders of ours than it reads",
+            setup: () => {
+                for (let index = 0; index <= 10_000; index++) {
+                    mkdirSync(mineGit(`info/many/${index}`), { recursive: true });
+                }
+                return () => undefined;
+            },
+        },
+        {
+            case: "a table folder of the server's it cannot read",
+            setup: () => {
+                mkdirSync(path.join(origin, "reftable"));
+                chmodSync(path.join(origin, "reftable"), 0o000);
+                return () => chmodSync(path.join(origin, "reftable"), 0o755);
+            },
+        },
+        {
+            case: "a folder of the server's it cannot read",
+            // Git still opens the server, but no one can look inside its refs/tags.
+            setup: () => {
+                chmodSync(path.join(origin, "refs/tags"), 0o000);
+                return () => chmodSync(path.join(origin, "refs/tags"), 0o755);
+            },
+            tag: "release/side",
+        },
+    ])(
+        "refuses a local address when it finds $case, as unclear",
+        async ({ setup, tag = "v1.0" }) => {
+            git(mine, "push", "-q", "origin", `refs/tags/${tag}`);
+            const kept = refIn(origin, `refs/tags/${tag}`);
+            const restore = setup();
+            try {
+                ui.answers = ["Delete on Server"];
+                await run("deleteTagOnServer", tag);
+            } finally {
+                restore();
+            }
+            expect(refIn(origin, `refs/tags/${tag}`), "the server keeps the tag").toBe(kept);
+            expect(ui.errors).toEqual([
+                `Delete failed: ${origin}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+            ]);
+        },
+    );
+
+    it("checks the server at the path Git gives, a trailing space and all", async () => {
+        git(mine, "branch", "v1.0", first);
+        const spaced = path.join(base, "s.git ");
+        git(base, "clone", "-q", "--bare", mine, spaced);
+        git(base, "clone", "-q", "--bare", mine, path.join(base, "s.git"));
+        linkInto(spaced, "refs/tags", mineGit("refs/heads"));
+        git(mine, "config", "remote.origin.pushurl", spaced);
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(mine, "refs/heads/v1.0"), "the local branch stays").toBe(first);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${spaced}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+        ]);
+    });
+
+    it.each([
+        { case: "a space", end: " " },
+        { case: "a carriage return", end: "\r" },
+    ])("pushes from a worktree whose path ends in $case, as Git does", async ({ end }) => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const spaced = path.join(base, `mine${end}`);
+        git(base, "clone", "-q", origin, spaced);
+        for (const repo of [mine, spaced]) {
+            git(base, "clone", "-q", "--bare", origin, path.join(repo, "destination.git"));
+        }
+        git(spaced, "config", "remote.origin.pushurl", "./destination.git");
+        mine = spaced;
+        gitOps = new GitOps(new GitExecutor(spaced, undefined, gitEnv));
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(ui.errors).toEqual([]);
+        expect(
+            refIn(path.join(spaced, "destination.git"), "refs/tags/v1.0"),
+            "the address in this worktree loses the tag",
+        ).toBe("");
+        expect(
+            refIn(path.join(base, "mine", "destination.git"), "refs/tags/v1.0"),
+            "the one beside it keeps it",
+        ).toBe(first);
+    });
+
+    it.each([
+        {
+            case: "its table folder is ours",
+            link: (table: string, server: string) =>
+                linkInto(server, "reftable", path.join(table, ".git", "reftable")),
+        },
+        {
+            case: "one of our table files is a link to its",
+            link: (table: string, server: string) => {
+                const tables = path.join(table, ".git", "reftable");
+                removeScratchDirectoriesSync(tables);
+                cpSync(path.join(server, "reftable"), tables, { recursive: true });
+                const file = readdirSync(tables).find((name) => name.endsWith(".ref")) ?? "";
+                linkInto(table, `.git/reftable/${file}`, path.join(server, "reftable", file));
+            },
+        },
+        {
+            case: "our table list is its",
+            link: (table: string, server: string) => {
+                cpSync(path.join(table, ".git", "reftable"), path.join(server, "reftable"), {
+                    recursive: true,
+                });
+                linkInto(
+                    table,
+                    ".git/reftable/tables.list",
+                    path.join(server, "reftable", "tables.list"),
+                );
+            },
+        },
+    ])("never deletes a local tag at a reftable repository where $case", async ({ link }) => {
+        const table = path.join(base, "table");
+        git(base, "init", "-q", "--ref-format=reftable", table);
+        git(table, "config", "user.name", "T");
+        git(table, "config", "user.email", "t@example.com");
+        git(table, "config", "commit.gpgsign", "false");
+        git(table, "commit", "-q", "--allow-empty", "-m", "one");
+        git(table, "tag", "v1.0");
+        const kept = refIn(table, "refs/tags/v1.0");
+        const server = path.join(base, "table-server.git");
+        git(base, "clone", "-q", "--bare", "--ref-format=reftable", table, server);
+        link(table, server);
+        expect(refIn(table, "refs/tags/v1.0"), "the local tag is there before").toBe(kept);
+        git(table, "remote", "add", "origin", server);
+        mine = table;
+        gitOps = new GitOps(new GitExecutor(table, undefined, gitEnv));
+        ui.answers = ["Delete on Server"];
+        await run("deleteTagOnServer", "v1.0");
+        expect(refIn(table, "refs/tags/v1.0"), "the local tag stays").toBe(kept);
+        expect(ui.errors).toEqual([
+            `Delete failed: ${server}: the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.`,
+        ]);
     });
 
     it.each([
@@ -855,14 +1376,21 @@ describe("tag actions, with real Git and a bare origin", () => {
         ]);
     });
 
-    it("keeps the remote's other settings, such as its receive-pack command", async () => {
+    it("keeps the remote's other settings, such as its server options", async () => {
         git(mine, "push", "-q", "origin", "refs/tags/v1.0");
-        git(mine, "config", "remote.origin.receivepack", "false");
-        ui.answers = ["Delete on Server"];
-        await run("deleteTagOnServer", "v1.0");
-        expect(refIn(origin, "refs/tags/v1.0"), "the push ran the remote's command").toBe(first);
-        expect(ui.errors).toHaveLength(1);
-        expect(ui.errors[0]).toMatch(/^Delete failed: /);
+        git(mine, "config", "remote.origin.serverOption", "marker");
+        const trace = path.join(base, "packets.log");
+        process.env.GIT_TRACE_PACKET = trace;
+        try {
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+        } finally {
+            delete process.env.GIT_TRACE_PACKET;
+        }
+        expect(ui.errors).toEqual([]);
+        expect(readFileSync(trace, "utf8"), "the server got the remote's option").toContain(
+            "upload-pack< server-option=marker",
+        );
     });
 
     it.each([

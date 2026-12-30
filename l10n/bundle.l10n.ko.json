@@ -1141,5 +1141,11 @@
     "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "url.<base>.insteadOf 규칙이 이 주소를 지정하므로 Git이 다른 곳으로 푸시합니다. 그곳에는 아무것도 푸시하지 않았습니다.",
     "{ref} there points at {target}, so nothing was pushed there.": "그곳의 {ref}이(가) {target}을(를) 가리키므로 그곳에는 아무것도 푸시하지 않았습니다.",
     "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "그곳의 {ref}이(가) 심볼릭 참조인지 Git이 보여 주지 못했으므로 그곳에는 아무것도 푸시하지 않았습니다.",
-    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote}의 주소에 줄 바꿈이 있어 IntelliGit이 주소를 구분할 수 없습니다. 아무것도 삭제하지 않았습니다."
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote}의 주소에 줄 바꿈이 있어 IntelliGit이 주소를 구분할 수 없습니다. 아무것도 삭제하지 않았습니다.",
+    "Git would hand this address to a remote helper program, so nothing was pushed there.": "Git이 이 주소를 원격 도우미 프로그램에 넘기므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.": "그곳의 저장소가 이 저장소의 폴더나 파일에 참조를 보관하고 있을 수 있으므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "Remote {remote} sets {setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.": "원격 {remote}이(가) {setting}을(를) 설정해 Git이 실행하는 프로그램이 바뀌므로, IntelliGit은 그곳에서 삭제가 무엇을 지우는지 확인할 수 없습니다. 아무것도 삭제하지 않았습니다.",
+    "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.": "VS Code가 실행되는 환경에 GIT_NAMESPACE가 설정되어 있어 Git이 그 네임스페이스 안의 태그를 삭제하게 됩니다. 아무것도 삭제하지 않았습니다.",
+    "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "VS Code가 실행되는 환경에 GIT_CONFIG가 설정되어 있어 IntelliGit이 읽는 설정이 Git이 푸시할 때 쓰는 설정과 다를 수 있습니다. 아무것도 삭제하지 않았습니다.",
+    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "여기서는 원격 주소에 따라 설정이 포함됩니다(includeIf.hasconfig:remote.*.url). Git이 푸시할 때 이를 켤 수 있어 IntelliGit이 삭제 대상을 확인할 수 없습니다. 아무것도 삭제하지 않았습니다."
 }

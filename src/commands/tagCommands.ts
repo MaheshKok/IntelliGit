@@ -4,7 +4,8 @@
 
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
+import path from "node:path";
 import * as vscode from "vscode";
 import type { ChangelistStore } from "../changes/changelistStore";
 import type { GitBinaryRunResult, GitExecutor } from "../git/executor";
@@ -433,6 +434,8 @@ async function deleteAtAddress(
     at: {
         root: string;
         own: BigIntStats;
+        /** This repository's ref folders and files, by {@link refStores}; none when unclear. */
+        stores: () => Promise<Set<string> | undefined>;
         ref: string;
         object: string;
         temporary: string;
@@ -444,6 +447,14 @@ async function deleteAtAddress(
 ): Promise<AddressOutcome> {
     const address = at.address;
     const notDeleted = (reason: string): AddressOutcome => ({ address, deleted: false, reason });
+    // `<transport>::<address>` runs git-remote-<transport>, which nothing here can check.
+    if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(address)) {
+        return notDeleted(
+            vscode.l10n.t(
+                "Git would hand this address to a remote helper program, so nothing was pushed there.",
+            ),
+        );
+    }
     // Git takes the first of two rules that match the whole address, so the stop rule would lose.
     if (at.rewritten.has(address)) {
         return notDeleted(
@@ -452,10 +463,18 @@ async function deleteAtAddress(
             ),
         );
     }
-    if (await mayBeThisRepository(executor, at.root, address, at.own)) {
+    const risk = await localRisk(executor, at, address);
+    if (risk === "self") {
         return notDeleted(
             vscode.l10n.t(
                 "it is this repository, or Git found no other repository there, so nothing was pushed there.",
+            ),
+        );
+    }
+    if (risk === "shared") {
+        return notDeleted(
+            vscode.l10n.t(
+                "the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.",
             ),
         );
     }
@@ -559,17 +578,24 @@ function isV2Event(line: string): boolean {
 }
 
 /**
- * Whether a push address may be this repository, whose Git folder is `own`: false for a network
- * address, or when Git opens another repository at every name it would try there.
+ * How a push to `address` may change this repository, whose Git folder is `at.own`: "self" when a
+ * name receive-pack tries there opens this repository, or none opens any; "shared" when a
+ * repository opened there may keep refs in a folder or file of this one. None for a network
+ * address, or when Git opens only other repositories with storage of their own.
  */
-async function mayBeThisRepository(
+async function localRisk(
     executor: TagCommandDeps["executor"],
-    root: string,
+    at: {
+        root: string;
+        own: BigIntStats;
+        stores: () => Promise<Set<string> | undefined>;
+        ref: string;
+    },
     address: string,
-    own: BigIntStats,
-): Promise<boolean> {
+): Promise<"self" | "shared" | undefined> {
+    const { root, own } = at;
     let folder = localPath(address);
-    if (folder === undefined) return false;
+    if (folder === undefined) return undefined;
     if (folder.startsWith("~")) {
         // Git expands `~` in a config path as it does in a push address.
         const expanded = await executor.runBinary(
@@ -584,11 +610,12 @@ async function mayBeThisRepository(
             { expectedExitCodes: [0, 1, 128] },
             root,
         );
-        if (expanded.exitCode !== 0) return true;
-        folder = expanded.stdout.toString("utf8").replace(/\r?\n$/, "");
+        if (expanded.exitCode !== 0) return "self";
+        folder = expanded.stdout.toString("utf8").replace(/\n$/, "");
     }
     folder = folder.replace(/(?<=.)\/+$/, "");
     let found = false;
+    let shared = false;
     // Each name Git's receive-pack tries for the path; Git itself says which repository each opens.
     for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
         const opened = await executor.runBinary(
@@ -603,13 +630,79 @@ async function mayBeThisRepository(
         );
         if (opened.exitCode !== 0) continue;
         found = true;
+        const theirs = opened.stdout.toString("utf8").replace(/\n$/, "");
         // By file identity, which also holds where the file system ignores letter case.
-        const gitDir = await stat(opened.stdout.toString("utf8").replace(/\r?\n$/, ""), {
-            bigint: true,
-        }).catch(() => undefined);
-        if (!gitDir || (gitDir.dev === own.dev && gitDir.ino === own.ino)) return true;
+        const gitDir = await stat(theirs, { bigint: true }).catch(() => undefined);
+        if (!gitDir || (gitDir.dev === own.dev && gitDir.ino === own.ino)) return "self";
+        const stores = await at.stores();
+        if (!stores || (await sharesStore(theirs, stores))) shared = true;
     }
-    return !found;
+    return !found ? "self" : shared ? "shared" : undefined;
+}
+
+/** `file`'s identity through links; null when it does not exist, undefined when unreadable. */
+async function identity(file: string): Promise<BigIntStats | null | undefined> {
+    try {
+        return await stat(file, { bigint: true });
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        return code === "ENOENT" || code === "ENOTDIR" ? null : undefined;
+    }
+}
+
+function identityKey(info: BigIntStats): string {
+    return `${info.dev}:${info.ino}`;
+}
+
+/** Most folders and files {@link refStores} reads; more counts as unclear. */
+const MOST_GIT_ENTRIES = 10_000;
+
+/**
+ * The identities of the `roots` and of every folder and file in them, through links too, but
+ * for the files in the folder `objects`, by its exact path. None when one cannot be read, or
+ * there are too many.
+ */
+async function refStores(roots: string[], objects?: string): Promise<Set<string> | undefined> {
+    const stores = new Set<string>();
+    /** Each folder read, and whether its files were skipped there. */
+    const read = new Map<string, boolean>();
+    const visit = async (entry: string, inObjects: boolean): Promise<boolean> => {
+        const info = await identity(entry);
+        if (info === undefined) return false;
+        if (!info || (inObjects && !info.isDirectory())) return true;
+        stores.add(identityKey(info));
+        if (stores.size > MOST_GIT_ENTRIES) return false;
+        if (!info.isDirectory()) return true;
+        const below = inObjects || entry === objects;
+        // A folder first reached inside an object folder is read again, files and all, when
+        // reached outside one: its files may be refs.
+        const before = read.get(identityKey(info));
+        if (before === false || (before === true && below)) return true;
+        read.set(identityKey(info), below);
+        const entries = await readdir(entry, { withFileTypes: true }).catch(() => undefined);
+        if (!entries) return false;
+        for (const child of entries) {
+            // Objects are never refs, and a repository can hold very many.
+            if (below && child.isFile()) continue;
+            if (!(await visit(path.join(entry, child.name), below))) return false;
+        }
+        return true;
+    };
+    for (const root of roots) if (!(await visit(root, false))) return undefined;
+    return stores;
+}
+
+/**
+ * Whether the repository whose Git folder is `theirs` may keep a ref, a log, or the packed or
+ * table form of one in one of `stores`. A push there may delete or pack any of its loose refs,
+ * remove their logs, and rewrite packed-refs and its tables, links followed, so none of its ref
+ * storage may be ours.
+ */
+async function sharesStore(theirs: string, stores: Set<string>): Promise<boolean> {
+    const their = await refStores(
+        ["refs", "logs", "packed-refs", "reftable"].map((part) => path.join(theirs, part)),
+    );
+    return !their || [...their].some((key) => stores.has(key));
 }
 
 /** The path Git opens for a push address; none for a network address. */
@@ -644,8 +737,8 @@ function addressWithoutSecrets(address: string): string {
         address
             // `scheme://user:password@host`; the last @ before the path ends the user part.
             .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1")
-            // `user@host:path`, as SSH addresses are written.
-            .replace(/^[^/:]*@(?=[^/:]*:)/, "")
+            // `user@host:path`, as SSH addresses are written, also after a `<helper>::`.
+            .replace(/^((?:[A-Za-z][A-Za-z0-9+.-]*::)?)[^/:]*@(?=[^/:]*:)/, "$1")
             // A query or fragment, also when percent-encoded, from its start to the end.
             .replace(/(?<=.)(?:[?#]|%3f|%23)[\s\S]+$/i, "")
     );
@@ -747,6 +840,50 @@ async function deleteTagOnServer(
         );
         return;
     }
+    // Each picks the program Git runs for the remote, which may change refs Git never listed.
+    const program = settings.find(
+        ([key]) => key === "receivepack" || key === "uploadpack" || key === "vcs",
+    );
+    if (program) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Remote {remote} sets {setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.",
+                { remote, setting: `remote.${remote}.${program[0]}` },
+            ),
+        );
+        return;
+    }
+    // The push's own remote carries an address of its, which may switch such config on.
+    const byAddress = await read(
+        ["config", "--name-only", "--get-regexp", "^includeif\\.hasconfig:remote\\.\\*\\.url:"],
+        { expectedExitCodes: [0, 1] },
+    );
+    if (byAddress !== "") {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.",
+            ),
+        );
+        return;
+    }
+    // Git runs a local server in this namespace, as every Git that VS Code starts inherits it.
+    if (process.env.GIT_NAMESPACE !== undefined) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.",
+            ),
+        );
+        return;
+    }
+    // With it, `git config` reads that one file, while a push still reads every config file.
+    if (process.env.GIT_CONFIG !== undefined) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.",
+            ),
+        );
+        return;
+    }
     const confirm = await vscode.window.showWarningMessage(
         vscode.l10n.t("Delete tag {tag} on {remote}?", { tag: name, remote }),
         {
@@ -770,13 +907,22 @@ async function deleteTagOnServer(
                 deps.executor.runWithinMutationGate(async (run) => {
                     if (afterLocalDelete && (await localObject(run, ref))) return backHere;
                     // The gate's runner keeps the repository the action started in; so does every push.
-                    const root = (await run(["rev-parse", "--show-toplevel"])).trim();
-                    const own = await stat(
-                        (
-                            await run(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-                        ).replace(/\r?\n$/, ""),
-                        { bigint: true },
-                    );
+                    // Only Git's line end: a folder name may end in a space or carriage return.
+                    const root = (await run(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+                    const commonDir = (
+                        await run(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                    ).replace(/\n$/, "");
+                    const own = await stat(commonDir, { bigint: true });
+                    // Read once, and only for an address that opens a repository on this machine.
+                    let storesRead: Promise<Set<string> | undefined> | undefined;
+                    const stores = () =>
+                        (storesRead ??= run(["rev-parse", "--absolute-git-dir"]).then((gitDir) =>
+                            refStores(
+                                [commonDir, gitDir.replace(/\n$/, "")],
+                                // Objects are never refs, and a repository can hold very many.
+                                path.join(commonDir, "objects"),
+                            ),
+                        ));
                     // Git's own list, rewritten as a push to the remote rewrites it.
                     const listed = await run(["remote", "get-url", "--push", "--all", remote]);
                     // One address a line, so a line break inside one would split it.
@@ -806,6 +952,7 @@ async function deleteTagOnServer(
                             await deleteAtAddress(deps.executor, {
                                 root,
                                 own,
+                                stores,
                                 ref,
                                 object: tag.objectHash,
                                 temporary,

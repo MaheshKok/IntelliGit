@@ -1141,5 +1141,11 @@
     "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "有 url.<base>.insteadOf 規則指定了此位址，因此 Git 會推送到別處。未向那裡推送任何內容。",
     "{ref} there points at {target}, so nothing was pushed there.": "那裡的 {ref} 指向 {target}，因此未向那裡推送任何內容。",
     "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "Git 無法顯示那裡的 {ref} 是否為符號參照，因此未向那裡推送任何內容。",
-    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote} 的某個位址包含換行字元，因此 IntelliGit 無法區分其位址。未刪除任何內容。"
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote} 的某個位址包含換行字元，因此 IntelliGit 無法區分其位址。未刪除任何內容。",
+    "Git would hand this address to a remote helper program, so nothing was pushed there.": "Git 會把此位址交給遠端輔助程式，因此未向那裡推送任何內容。",
+    "the repository there may keep its refs in a folder or file of this repository, so nothing was pushed there.": "那裡的存放庫可能把它的參照保存在此存放庫的資料夾或檔案中，因此未向那裡推送任何內容。",
+    "Remote {remote} sets {setting}, which changes the program Git runs for it, so IntelliGit cannot check what a delete there removes. Nothing was deleted.": "遠端 {remote} 設定了 {setting}，這會改變 Git 為它執行的程式，因此 IntelliGit 無法檢查在那裡刪除會移除什麼。未刪除任何內容。",
+    "GIT_NAMESPACE is set where VS Code runs, so Git would delete a tag inside that namespace. Nothing was deleted.": "執行 VS Code 的環境中設定了 GIT_NAMESPACE，因此 Git 會刪除該命名空間內的標籤。未刪除任何內容。",
+    "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "執行 VS Code 的環境中設定了 GIT_CONFIG，因此 IntelliGit 讀取的設定可能與 Git 推送時使用的設定不同。未刪除任何內容。",
+    "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "此處的設定依遠端位址納入（includeIf.hasconfig:remote.*.url），Git 推送時可能啟用它，因此 IntelliGit 無法檢查刪除會作用到哪裡。未刪除任何內容。"
 }
