@@ -1689,6 +1689,9 @@ describe("Push dialog host, with real Git and a bare origin", () => {
     });
 
     it("names the tag the server refused when the branch landed", async () => {
+        // A tag the server already has is not published again.
+        git(mine, "tag", "v0");
+        git(mine, "push", "-q", "origin", "refs/tags/v0");
         const tip = commit(mine, "a.txt", "reviewed");
         git(mine, "tag", "v1", tip);
         git(mine, "tag", "v2", tip);

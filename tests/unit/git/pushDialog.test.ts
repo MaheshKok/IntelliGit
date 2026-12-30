@@ -51,6 +51,7 @@ describe("buildPushArguments", () => {
         const pushed = request({ remoteBranch: "review/main" });
         expect(buildPushArguments(pushed)).toEqual([
             "push",
+            "--porcelain",
             "--no-follow-tags",
             "--end-of-options",
             "origin",
@@ -62,6 +63,7 @@ describe("buildPushArguments", () => {
         // The upstream is configured after the push; `--set-upstream` would need the branch name.
         expect(buildPushArguments(request({ setUpstream: true, tags: "follow" }))).toEqual([
             "push",
+            "--porcelain",
             "--follow-tags",
             "--end-of-options",
             "origin",

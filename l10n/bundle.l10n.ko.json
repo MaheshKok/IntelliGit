@@ -1126,5 +1126,9 @@
     "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "커밋 목록을 만든 후 서버의 {target}이(가) 변경되었습니다. 페치한 다음 커밋을 검토하고 다시 푸시하세요.",
     "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "{target}에 {branch}에 없는 커밋이 있어 푸시가 거부되었습니다. {branch}을(를) 그 위로 리베이스할까요? 대화 상자에 리베이스된 커밋이 표시되며, Push를 다시 클릭할 때까지 아무것도 푸시되지 않습니다.",
     "Rebasing {branch}...": "{branch} 리베이스 중...",
-    "Rebased {branch} onto {target}. Review the commits and push again.": "{branch}을(를) {target}(으)로 리베이스했습니다. 커밋을 검토하고 다시 푸시하세요."
+    "Rebased {branch} onto {target}. Review the commits and push again.": "{branch}을(를) {target}(으)로 리베이스했습니다. 커밋을 검토하고 다시 푸시하세요.",
+    "Pushed {branch}.": "{branch}을(를) 푸시했습니다.",
+    "The server refused {branch}.": "서버가 {branch}을(를) 거부했습니다.",
+    "Tags published: {tags}.": "게시된 태그: {tags}.",
+    "Tags refused: {tags}.": "거부된 태그: {tags}."
 }

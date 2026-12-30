@@ -1126,5 +1126,9 @@
     "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "コミットを一覧表示した後、サーバー上の {target} が変更されました。フェッチしてからコミットを確認し、もう一度プッシュしてください。",
     "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "{target} に {branch} にないコミットがあるため、プッシュが拒否されました。{branch} をその上にリベースしますか？ダイアログにリベース後のコミットが表示され、もう一度 Push をクリックするまで何もプッシュされません。",
     "Rebasing {branch}...": "{branch} をリベースしています...",
-    "Rebased {branch} onto {target}. Review the commits and push again.": "{branch} を {target} にリベースしました。コミットを確認して、もう一度プッシュしてください。"
+    "Rebased {branch} onto {target}. Review the commits and push again.": "{branch} を {target} にリベースしました。コミットを確認して、もう一度プッシュしてください。",
+    "Pushed {branch}.": "{branch} をプッシュしました。",
+    "The server refused {branch}.": "サーバーが {branch} を拒否しました。",
+    "Tags published: {tags}.": "公開されたタグ: {tags}。",
+    "Tags refused: {tags}.": "拒否されたタグ: {tags}。"
 }

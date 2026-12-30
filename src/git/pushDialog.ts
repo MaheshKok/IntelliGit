@@ -36,6 +36,7 @@ const PUSH_COMMIT_FILE_LIMIT = 2000;
 const PUSH_COMMIT_FILES_MAX_BYTES = 4 * 1024 * 1024;
 
 const HEADS = "refs/heads/";
+const TAGS = "refs/tags/";
 const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const BRANCH_FORMAT = [
     "%(refname)",
@@ -119,6 +120,58 @@ export interface PushToTargetRequest extends PushServerBranch {
      * remote-tracking tip IntelliGit read, which must be `serverOid`. Never a plain `--force`.
      */
     readonly forceWithLease?: { readonly expectedOid: string };
+}
+
+/** What a push did per ref, as `git push --porcelain` reported it. */
+export interface PushReport {
+    /** `undefined` when Git reported nothing for the branch, as after a fatal error. */
+    readonly branch: "landed" | "refused" | undefined;
+    /** Tags the server took; tags it already had are left out. */
+    readonly published: readonly string[];
+    readonly refused: readonly string[];
+}
+
+/** A push that Git ended with an error, with what it reported per ref. */
+export class PushRefsError extends Error {
+    /** Keeps Git's message, and its per-ref lines, which say why a ref was refused. */
+    constructor(
+        cause: Error,
+        porcelain: string,
+        readonly report: PushReport,
+    ) {
+        super(porcelain.trim() ? `${cause.message}\n${porcelain.trim()}` : cause.message, {
+            cause,
+        });
+        this.name = "PushRefsError";
+    }
+}
+
+/** A failed push's error with its per-ref report, which Git writes to stdout under --porcelain. */
+function withPushReport(caught: unknown, remoteBranch: string): unknown {
+    const stdout = (caught as { stdout?: unknown } | undefined)?.stdout;
+    const porcelain = Buffer.isBuffer(stdout) ? stdout.toString("utf8") : "";
+    if (!(caught instanceof Error) || !porcelain) return caught;
+    return new PushRefsError(caught, porcelain, readPushReport(porcelain, remoteBranch));
+}
+
+/** Reads `git push --porcelain` lines: a flag, `<source>:<destination>`, and a summary. */
+function readPushReport(porcelain: string, remoteBranch: string): PushReport {
+    let branch: PushReport["branch"];
+    const published: string[] = [];
+    const refused: string[] = [];
+    for (const line of porcelain.split("\n")) {
+        const [flag, refs] = line.split("\t");
+        const destination = refs?.slice(refs.lastIndexOf(":") + 1);
+        if (!flag || flag.length !== 1 || !destination) continue;
+        if (destination === `${HEADS}${remoteBranch}`) {
+            branch = flag === "!" ? "refused" : "landed";
+        } else if (destination.startsWith(TAGS)) {
+            const tag = destination.slice(TAGS.length);
+            if (flag === "!") refused.push(tag);
+            else if (flag !== "=") published.push(tag);
+        }
+    }
+    return { branch, published, refused };
 }
 
 /** The server branch is not where it was when the dialog listed the commits; nothing is pushed. */
@@ -569,7 +622,8 @@ export async function readPushCommitFiles(
  * configured `push.followTags`.
  */
 export function buildPushArguments(request: PushToTargetRequest): string[] {
-    const args = ["push"];
+    // Porcelain: one line per ref, so the dialog can say which tags the server took.
+    const args = ["push", "--porcelain"];
     if (request.tags === "follow") args.push("--follow-tags");
     else if (request.tags === "all") args.push("--tags");
     else args.push("--no-follow-tags");
@@ -763,7 +817,8 @@ export async function pushToTarget(
                     submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
                 );
             }
-        } catch (error) {
+        } catch (caught) {
+            const error = withPushReport(caught, request.remoteBranch);
             if (
                 request.setUpstream &&
                 trackedBefore !== request.expectedOid &&

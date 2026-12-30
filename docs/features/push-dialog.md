@@ -89,6 +89,12 @@ succeeds pushes nothing: the dialog lists the rebased commits, and only the next
 click on Push sends them, after the usual server check. A rebase that fails,
 stops on conflicts or is declined pushes nothing either.
 
+Tags go up beside the branch, not atomically, so the server can take some and
+refuse others. When it does, the result names each part from Git's per-ref
+`--porcelain` report: whether the branch landed or was refused, which tags were
+published and which were refused, as in "The server refused main. Tags
+published: v1.2, v1.3." A push where everything lands says only "Pushed main".
+
 Without a remote, Push hands over to **Publish Branch**.
 
 ## Cost

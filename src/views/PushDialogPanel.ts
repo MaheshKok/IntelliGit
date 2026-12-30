@@ -7,10 +7,12 @@ import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
 import {
     PushBranchMovedError,
+    PushRefsError,
     PushServerMovedError,
     PushUpstreamNotSetError,
     isStaleLeaseRejection,
     type PushBranchState,
+    type PushReport,
     type PushServerBranch,
     type PushTargetState,
     type RemovedCommits,
@@ -775,6 +777,18 @@ async function runDialogPush(
             if (error.pushError === undefined) return { kind: "pushed" };
             error = error.pushError;
         }
+        // Tags travel apart from the branch, so say which ones the server took or refused.
+        if (
+            error instanceof PushRefsError &&
+            error.report.published.length + error.report.refused.length > 0
+        ) {
+            const summary = tagReport(branch, error.report);
+            if (error.report.branch === "landed") {
+                detach(vscode.window.showWarningMessage(summary));
+                return { kind: "pushed" };
+            }
+            detach(vscode.window.showErrorMessage(summary));
+        }
         if (lease !== undefined && isStaleLeaseRejection(error)) {
             const message = vscode.l10n.t(
                 "{target} moved on the server since IntelliGit read it, so it was not force-pushed. Fetch and review the new commits first.",
@@ -843,6 +857,22 @@ async function offerRebaseAndPush(
         return { kind: "failed", message };
     }
     return rebasedTip ? { kind: "rebased" } : { kind: "moved" };
+}
+
+/** What a push did with the branch and each tag, for a push that tags made partly succeed. */
+function tagReport(branch: string, report: PushReport): string {
+    const parts = [
+        report.branch === "landed"
+            ? vscode.l10n.t("Pushed {branch}.", { branch })
+            : vscode.l10n.t("The server refused {branch}.", { branch }),
+    ];
+    if (report.published.length > 0) {
+        parts.push(vscode.l10n.t("Tags published: {tags}.", { tags: report.published.join(", ") }));
+    }
+    if (report.refused.length > 0) {
+        parts.push(vscode.l10n.t("Tags refused: {tags}.", { tags: report.refused.join(", ") }));
+    }
+    return parts.join(" ");
 }
 
 /** Rebase and Push pulls the checked-out branch's upstream, so it only fits a push to that. */

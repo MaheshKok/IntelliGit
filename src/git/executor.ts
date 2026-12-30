@@ -332,7 +332,12 @@ export class GitExecutor {
                 const outcome = signal
                     ? `was terminated by signal ${signal}`
                     : `exited with ${result.exitCode}`;
-                reject(new Error(`git ${command} ${outcome}: ${stderrText}`));
+                // stdout rides along for commands that report there, such as `push --porcelain`.
+                reject(
+                    Object.assign(new Error(`git ${command} ${outcome}: ${stderrText}`), {
+                        stdout: result.stdout,
+                    }),
+                );
             };
             child.once("error", (error) => {
                 removeAbortListener();

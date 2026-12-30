@@ -1126,5 +1126,9 @@
     "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} изменилась на сервере после того, как был составлен список коммитов. Выполните fetch, проверьте коммиты и отправьте снова.",
     "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "Push отклонён, потому что в {target} есть коммиты, которых нет в {branch}. Выполнить rebase {branch} на него? Затем диалог покажет коммиты после rebase, и ничего не будет отправлено, пока вы снова не нажмёте Push.",
     "Rebasing {branch}...": "Rebase {branch}...",
-    "Rebased {branch} onto {target}. Review the commits and push again.": "Выполнен rebase {branch} на {target}. Проверьте коммиты и отправьте снова."
+    "Rebased {branch} onto {target}. Review the commits and push again.": "Выполнен rebase {branch} на {target}. Проверьте коммиты и отправьте снова.",
+    "Pushed {branch}.": "{branch} отправлена.",
+    "The server refused {branch}.": "Сервер отклонил {branch}.",
+    "Tags published: {tags}.": "Опубликованные теги: {tags}.",
+    "Tags refused: {tags}.": "Отклонённые теги: {tags}."
 }
