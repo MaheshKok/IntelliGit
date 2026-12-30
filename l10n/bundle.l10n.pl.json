@@ -237,7 +237,6 @@
     "Delete tag {tag} on {remote}?": "Usunąć tag {tag} w {remote}?",
     "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit usuwa {ref} na {remote} tylko wtedy, gdy nadal wskazuje na {object}, czyli Twój tag; w przeciwnym razie pokazuje odmowę Gita. Lokalne tagi nie zmieniają się.",
     "Deleting tag {tag} on {remote}...": "Usuwanie tagu {tag} w {remote}...",
-    "Deleted tag {tag} on {remote}.": "Usunięto tag {tag} w {remote}.",
     "This repository has no remotes.": "To repozytorium nie ma zdalnych repozytoriów.",
     "Tag action failed: {message}": "Operacja na tagu nie powiodła się: {message}",
     "Tag {tag} no longer exists.": "Tag {tag} już nie istnieje.",
@@ -1136,6 +1135,11 @@
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "Tag {tag} znów istnieje w tym repozytorium. Na {remote} nic nie zostało usunięte.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "Usunięto tag {tag} w {deleted}, ale nie pod każdym adresem {remote}: {message}",
     "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git usunąłby tam {ref}, a nie {expected}, więc nic tam nie zostało wypchnięte.",
-    "it is this repository, so nothing was pushed there.": "to jest to repozytorium, więc nic tam nie zostało wypchnięte.",
-    "Git deleted {ref} there, not {expected}.": "Git usunął tam {ref}, a nie {expected}."
+    "Git deleted {ref} there, not {expected}.": "Git usunął tam {ref}, a nie {expected}.",
+    "Deleted tag {tag} on {remote} at {deleted}.": "Usunięto tag {tag} w {remote}, pod adresem {deleted}.",
+    "it is this repository, or Git found no other repository there, so nothing was pushed there.": "to jest to repozytorium albo Git nie znalazł tam innego repozytorium, więc nic tam nie zostało wypchnięte.",
+    "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "reguła url.<base>.insteadOf wskazuje ten adres, więc Git wypchnąłby gdzie indziej. Nic tam nie zostało wypchnięte.",
+    "{ref} there points at {target}, so nothing was pushed there.": "{ref} wskazuje tam na {target}, więc nic tam nie zostało wypchnięte.",
+    "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "Git nie mógł pokazać, czy {ref} jest tam referencją symboliczną, więc nic tam nie zostało wypchnięte.",
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "Adres {remote} zawiera podział wiersza, więc IntelliGit nie może rozróżnić jego adresów. Nic nie zostało usunięte."
 }

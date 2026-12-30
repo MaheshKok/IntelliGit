@@ -237,7 +237,6 @@
     "Delete tag {tag} on {remote}?": "要在 {remote} 上刪除標籤 {tag}？",
     "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit 僅在 {remote} 上的 {ref} 仍指向你手中的標籤 {object} 時才刪除它，否則顯示 Git 的拒絕訊息。本機標籤不受影響。",
     "Deleting tag {tag} on {remote}...": "正在 {remote} 上刪除標籤 {tag}...",
-    "Deleted tag {tag} on {remote}.": "已在 {remote} 上刪除標籤 {tag}。",
     "This repository has no remotes.": "此儲存庫沒有遠端。",
     "Tag action failed: {message}": "標籤操作失敗：{message}",
     "Tag {tag} no longer exists.": "標籤 {tag} 已不存在。",
@@ -1136,6 +1135,11 @@
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "標籤 {tag} 又出現在此存放庫中。{remote} 上未刪除任何內容。",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "已在 {deleted} 刪除標籤 {tag}，但未在 {remote} 的所有位址刪除：{message}",
     "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git 會在那裡刪除 {ref} 而不是 {expected}，因此未向那裡推送任何內容。",
-    "it is this repository, so nothing was pushed there.": "這就是此存放庫，因此未向那裡推送任何內容。",
-    "Git deleted {ref} there, not {expected}.": "Git 在那裡刪除了 {ref}，而不是 {expected}。"
+    "Git deleted {ref} there, not {expected}.": "Git 在那裡刪除了 {ref}，而不是 {expected}。",
+    "Deleted tag {tag} on {remote} at {deleted}.": "已在 {remote} 的 {deleted} 刪除標籤 {tag}。",
+    "it is this repository, or Git found no other repository there, so nothing was pushed there.": "這就是此存放庫，或 Git 在那裡找不到其他存放庫，因此未向那裡推送任何內容。",
+    "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "有 url.<base>.insteadOf 規則指定了此位址，因此 Git 會推送到別處。未向那裡推送任何內容。",
+    "{ref} there points at {target}, so nothing was pushed there.": "那裡的 {ref} 指向 {target}，因此未向那裡推送任何內容。",
+    "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "Git 無法顯示那裡的 {ref} 是否為符號參照，因此未向那裡推送任何內容。",
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote} 的某個位址包含換行字元，因此 IntelliGit 無法區分其位址。未刪除任何內容。"
 }

@@ -237,7 +237,6 @@
     "Delete tag {tag} on {remote}?": "{remote}에서 {tag} 태그를 삭제하시겠습니까?",
     "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit은 {remote}의 {ref}가 가지고 있는 태그 {object}를 아직 가리킬 때만 삭제하고, 그렇지 않으면 Git의 거부를 표시합니다. 로컬 태그는 변경되지 않습니다.",
     "Deleting tag {tag} on {remote}...": "{remote}에서 {tag} 태그를 삭제하는 중...",
-    "Deleted tag {tag} on {remote}.": "{remote}에서 {tag} 태그를 삭제했습니다.",
     "This repository has no remotes.": "이 저장소에는 원격이 없습니다.",
     "Tag action failed: {message}": "태그 작업 실패: {message}",
     "Tag {tag} no longer exists.": "{tag} 태그가 더 이상 존재하지 않습니다.",
@@ -1136,6 +1135,11 @@
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "태그 {tag}이(가) 이 저장소에 다시 있습니다. {remote}에서는 아무것도 삭제되지 않았습니다.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "{deleted}에서 태그 {tag}을(를) 삭제했지만 {remote}의 모든 주소에서 삭제되지는 않았습니다: {message}",
     "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git이 그곳에서 {expected}이(가) 아니라 {ref}을(를) 삭제하게 되므로 그곳에는 아무것도 푸시하지 않았습니다.",
-    "it is this repository, so nothing was pushed there.": "이 저장소 자체이므로 그곳에는 아무것도 푸시하지 않았습니다.",
-    "Git deleted {ref} there, not {expected}.": "Git이 그곳에서 {expected}이(가) 아니라 {ref}을(를) 삭제했습니다."
+    "Git deleted {ref} there, not {expected}.": "Git이 그곳에서 {expected}이(가) 아니라 {ref}을(를) 삭제했습니다.",
+    "Deleted tag {tag} on {remote} at {deleted}.": "{remote}의 태그 {tag}을(를) {deleted}에서 삭제했습니다.",
+    "it is this repository, or Git found no other repository there, so nothing was pushed there.": "이 저장소 자체이거나 Git이 그곳에서 다른 저장소를 찾지 못했으므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "url.<base>.insteadOf 규칙이 이 주소를 지정하므로 Git이 다른 곳으로 푸시합니다. 그곳에는 아무것도 푸시하지 않았습니다.",
+    "{ref} there points at {target}, so nothing was pushed there.": "그곳의 {ref}이(가) {target}을(를) 가리키므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "그곳의 {ref}이(가) 심볼릭 참조인지 Git이 보여 주지 못했으므로 그곳에는 아무것도 푸시하지 않았습니다.",
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote}의 주소에 줄 바꿈이 있어 IntelliGit이 주소를 구분할 수 없습니다. 아무것도 삭제하지 않았습니다."
 }

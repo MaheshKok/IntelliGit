@@ -3,8 +3,8 @@
 // ref, so a branch or file with the same name is never taken instead.
 
 import { randomBytes } from "node:crypto";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import type { BigIntStats } from "node:fs";
+import { stat } from "node:fs/promises";
 import * as vscode from "vscode";
 import type { ChangelistStore } from "../changes/changelistStore";
 import type { GitBinaryRunResult, GitExecutor } from "../git/executor";
@@ -15,7 +15,6 @@ import { detach } from "../utils/detach";
 import { getErrorMessage } from "../utils/errors";
 import { assertValidBranchName, isValidBranchName, isValidRemoteName } from "../utils/gitRefs";
 import { runWithNotificationProgress, showTimedInformationMessage } from "../utils/notifications";
-import { realpathOrResolve } from "../utils/realpath";
 import type { TagAction, TagActionRequest } from "../webviews/protocol/tags";
 import { runMergeCommand, type MergeLabels } from "./mergeCommand";
 import {
@@ -377,42 +376,23 @@ async function remoteSettings(read: GitRead, remote: string): Promise<Array<[str
 }
 
 /**
- * Settings for `remote` as environment variables Git reads like `-c` options, after any the
- * extension host already passes, so an address with a password stays out of the arguments.
+ * Config entries as environment variables Git reads like `-c` options, after any the extension
+ * host already passes, so an address with a password stays out of the arguments.
  */
-function remoteConfigEnv(
-    remote: string,
-    settings: Array<[string, string]>,
-): Record<string, string> {
+function configEnv(entries: Array<[string, string]>): Record<string, string> {
     const inherited = Number(process.env.GIT_CONFIG_COUNT) || 0;
     const env: Record<string, string> = {
-        GIT_CONFIG_COUNT: String(inherited + settings.length),
+        GIT_CONFIG_COUNT: String(inherited + entries.length),
     };
-    settings.forEach(([setting, value], index) => {
-        env[`GIT_CONFIG_KEY_${inherited + index}`] = `remote.${remote}.${setting}`;
+    entries.forEach(([key, value], index) => {
+        env[`GIT_CONFIG_KEY_${inherited + index}`] = key;
         env[`GIT_CONFIG_VALUE_${inherited + index}`] = value;
     });
     return env;
 }
 
-/**
- * The settings of one temporary remote per address a push to the remote goes to, picked as Git
- * picks them: each push URL with the remote's other settings, or else each URL on its own.
- */
-function addressSettings(settings: Array<[string, string]>): Array<Array<[string, string]>> {
-    const pushUrls = settings.filter(([key]) => key === "pushurl");
-    if (pushUrls.length > 0) {
-        const rest = settings.filter(([key]) => key !== "pushurl");
-        return pushUrls.map((pushUrl) => [...rest, pushUrl]);
-    }
-    const rest = settings.filter(([key]) => key !== "url");
-    return settings.filter(([key]) => key === "url").map((url) => [...rest, url]);
-}
-
 /** Git's report of a `git push --porcelain` of one ref to one address. */
 interface PushReport {
-    /** The address after Git's rewriting; none when Git could not reach it. */
-    address?: string;
     /** `-` deleted, `!` refused, and so on. */
     flag?: string;
     /** The remote ref Git matched for the pushed name. */
@@ -422,16 +402,16 @@ interface PushReport {
 }
 
 function readPushReport(result: GitBinaryRunResult): PushReport {
-    let address: string | undefined;
+    let reached = false;
     for (const line of result.stdout.toString("utf8").split(/\r?\n/)) {
-        if (line.startsWith("To ")) address = line.slice(3);
+        if (line.startsWith("To ")) reached = true;
         const [flag, refs, summary] = line.split("\t");
-        if (address !== undefined && refs !== undefined && summary !== undefined) {
+        if (reached && refs !== undefined && summary !== undefined) {
             const destination = refs.slice(refs.lastIndexOf(":") + 1);
-            return { address, flag, destination, reason: summary };
+            return { flag, destination, reason: summary };
         }
     }
-    return { address, reason: result.stderr.toString("utf8").trim() };
+    return { reason: result.stderr.toString("utf8").trim() };
 }
 
 /** What one address did with the delete. */
@@ -443,22 +423,53 @@ interface AddressOutcome {
 }
 
 /**
- * Deletes the tag at one address after a dry run, which changes nothing here or on the server but
- * shows the address and the remote ref Git would use. The real push runs only when that ref is the
- * tag itself and the address is not this repository.
+ * Deletes the tag at one address, which Git already rewrote, through a temporary remote with the
+ * remote's other settings and a rule that stops Git rewriting the address again. Nothing is pushed
+ * to this repository, nor where a dry run, which changes nothing here or on the server, shows Git
+ * would delete another ref, nor where the server's tag is a symbolic ref to another ref.
  */
 async function deleteAtAddress(
     executor: TagCommandDeps["executor"],
     at: {
         root: string;
-        ownGitDir: string;
+        own: BigIntStats;
         ref: string;
         object: string;
         temporary: string;
         settings: Array<[string, string]>;
+        address: string;
+        /** The addresses a url.<base>.insteadOf rule names. */
+        rewritten: Set<string>;
     },
 ): Promise<AddressOutcome> {
-    const env = remoteConfigEnv(at.temporary, at.settings);
+    const address = at.address;
+    const notDeleted = (reason: string): AddressOutcome => ({ address, deleted: false, reason });
+    // Git takes the first of two rules that match the whole address, so the stop rule would lose.
+    if (at.rewritten.has(address)) {
+        return notDeleted(
+            vscode.l10n.t(
+                "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.",
+            ),
+        );
+    }
+    if (await mayBeThisRepository(executor, at.root, address, at.own)) {
+        return notDeleted(
+            vscode.l10n.t(
+                "it is this repository, or Git found no other repository there, so nothing was pushed there.",
+            ),
+        );
+    }
+    const env = configEnv([
+        ...at.settings.map(([key, value]): [string, string] => [
+            `remote.${at.temporary}.${key}`,
+            value,
+        ]),
+        // The URL lets ls-remote reach the address too; the push uses the push URL.
+        [`remote.${at.temporary}.url`, address],
+        [`remote.${at.temporary}.pushurl`, address],
+        // The longest rule that matches wins, so no shorter rule rewrites the address again.
+        [`url.${address}.insteadOf`, address],
+    ]);
     const push = async (...dryRun: string[]): Promise<PushReport> =>
         readPushReport(
             await executor.runBinary(
@@ -477,9 +488,8 @@ async function deleteAtAddress(
                 at.root,
             ),
         );
-    const trial = await push("--dry-run");
-    const address = trial.address ?? at.settings[at.settings.length - 1][1];
-    const notDeleted = (reason: string): AddressOutcome => ({ address, deleted: false, reason });
+    // No pre-push hook on the trial: it could change local refs for a push that never happens.
+    const trial = await push("--dry-run", "--no-verify");
     if (trial.flag !== "-") return notDeleted(trial.reason);
     // With no ref of that name there, Git takes another ref whose name ends in it.
     if (trial.destination !== at.ref) {
@@ -490,8 +500,39 @@ async function deleteAtAddress(
             ),
         );
     }
-    if (await isThisRepository(executor, at.root, address, at.ownGitDir)) {
-        return notDeleted(vscode.l10n.t("it is this repository, so nothing was pushed there."));
+    // A push through a symbolic ref deletes the ref it points at. Only protocol v2 shows one, so
+    // the tag must show there, over v2 as Git's trace says, as a plain ref holding the object.
+    const listed = await executor.runBinary(
+        ["-c", "protocol.version=2", "ls-remote", "--symref", "--", at.temporary, at.ref],
+        { env: { ...env, GIT_TRACE2_EVENT: "2" }, expectedExitCodes: [0, 128] },
+        at.root,
+    );
+    const errorLines = listed.stderr.toString("utf8").split(/\r?\n/);
+    if (listed.exitCode !== 0) {
+        return notDeleted(
+            errorLines
+                .filter((line) => !line.startsWith("{"))
+                .join("\n")
+                .trim(),
+        );
+    }
+    const lines = listed.stdout.toString("utf8").split("\n");
+    const symbolic = lines.find((line) => line.startsWith("ref: ") && line.endsWith(`\t${at.ref}`));
+    if (symbolic) {
+        return notDeleted(
+            vscode.l10n.t("{ref} there points at {target}, so nothing was pushed there.", {
+                ref: at.ref,
+                target: symbolic.slice("ref: ".length, -`\t${at.ref}`.length),
+            }),
+        );
+    }
+    if (!errorLines.some(isV2Event) || !lines.includes(`${at.object}\t${at.ref}`)) {
+        return notDeleted(
+            vscode.l10n.t(
+                "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.",
+                { ref: at.ref },
+            ),
+        );
     }
     const done = await push();
     if (done.flag !== "-") return notDeleted(done.reason);
@@ -506,45 +547,123 @@ async function deleteAtAddress(
     return { address, deleted: true, reason: "" };
 }
 
-/** Whether a push address, as Git reports it, is this repository, whose Git folder is `ownGitDir`. */
-async function isThisRepository(
+/** Whether a line of Git's trace says the connection spoke protocol v2. */
+function isV2Event(line: string): boolean {
+    if (!line.startsWith("{")) return false;
+    try {
+        const event = JSON.parse(line) as { key?: unknown; value?: unknown };
+        return event.key === "negotiated-version" && String(event.value) === "2";
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Whether a push address may be this repository, whose Git folder is `own`: false for a network
+ * address, or when Git opens another repository at every name it would try there.
+ */
+async function mayBeThisRepository(
     executor: TagCommandDeps["executor"],
     root: string,
     address: string,
-    ownGitDir: string,
+    own: BigIntStats,
 ): Promise<boolean> {
-    const folder = localFolder(address, root);
-    if (!folder) return false;
-    const found = await executor.runBinary(
-        ["-C", folder, "rev-parse", "--git-common-dir"],
-        { expectedExitCodes: [0, 128] },
-        root,
-    );
-    if (found.exitCode !== 0) return false;
-    const gitDir = path.resolve(folder, found.stdout.toString("utf8").trim());
-    return (await realpathOrResolve(gitDir)) === ownGitDir;
-}
-
-/** The folder a local push address names, resolved from `root` as Git does; none for a remote. */
-function localFolder(address: string, root: string): string | undefined {
-    if (address.startsWith("file://")) {
-        try {
-            return fileURLToPath(address);
-        } catch {
-            return undefined;
-        }
+    let folder = localPath(address);
+    if (folder === undefined) return false;
+    if (folder.startsWith("~")) {
+        // Git expands `~` in a config path as it does in a push address.
+        const expanded = await executor.runBinary(
+            [
+                "-c",
+                `intelligit.path=${folder}`,
+                "config",
+                "--type=path",
+                "--get",
+                "intelligit.path",
+            ],
+            { expectedExitCodes: [0, 1, 128] },
+            root,
+        );
+        if (expanded.exitCode !== 0) return true;
+        folder = expanded.stdout.toString("utf8").replace(/\r?\n$/, "");
     }
-    // Git reads `host:path` with no slash before the colon as SSH, except after a Windows drive.
-    if (/^[^/]*:/.test(address) && !/^[A-Za-z]:[\\/]/.test(address)) return undefined;
-    return path.resolve(root, address);
+    folder = folder.replace(/(?<=.)\/+$/, "");
+    let found = false;
+    // Each name Git's receive-pack tries for the path; Git itself says which repository each opens.
+    for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
+        const opened = await executor.runBinary(
+            [
+                `--git-dir=${folder}${suffix}`,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+            { expectedExitCodes: [0, 128] },
+            root,
+        );
+        if (opened.exitCode !== 0) continue;
+        found = true;
+        // By file identity, which also holds where the file system ignores letter case.
+        const gitDir = await stat(opened.stdout.toString("utf8").replace(/\r?\n$/, ""), {
+            bigint: true,
+        }).catch(() => undefined);
+        if (!gitDir || (gitDir.dev === own.dev && gitDir.ino === own.ino)) return true;
+    }
+    return !found;
 }
 
-/** `text` without the user, password, query or fragment of any URL in it. */
-function withoutSecrets(text: string): string {
-    return text.replace(
-        /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s'"/?#@]*@)?([^\s'"?#]*)(?:\?[^\s'"#]*)?(?:#[^\s'"]*)?/gi,
-        "$1$2",
+/** The path Git opens for a push address; none for a network address. */
+function localPath(address: string): string | undefined {
+    if (address.startsWith("file://")) {
+        // Git decodes the URL, then drops any host before the path.
+        const rest = percentDecoded(address.slice("file://".length));
+        return rest.startsWith("/") ? rest : rest.slice(Math.max(rest.indexOf("/"), 0));
+    }
+    // Git reads a colon before any slash as `host:path` over SSH, or a scheme, except after a drive.
+    const colon = address.indexOf(":");
+    const slash = address.indexOf("/");
+    if (colon >= 0 && (slash < 0 || colon < slash) && !/^[A-Za-z]:/.test(address)) return undefined;
+    return address;
+}
+
+/** `text` with each `%XX` turned into its byte, as Git decodes a URL. */
+function percentDecoded(text: string): string {
+    const parts = text
+        .split(/(%[0-9a-fA-F]{2})/)
+        .map((part) =>
+            /^%[0-9a-fA-F]{2}$/.test(part)
+                ? Buffer.from([parseInt(part.slice(1), 16)])
+                : Buffer.from(part),
+        );
+    return Buffer.concat(parts).toString("utf8");
+}
+
+/** An address without its user and password, query or fragment. */
+function addressWithoutSecrets(address: string): string {
+    return (
+        address
+            // `scheme://user:password@host`; the last @ before the path ends the user part.
+            .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1")
+            // `user@host:path`, as SSH addresses are written.
+            .replace(/^[^/:]*@(?=[^/:]*:)/, "")
+            // A query or fragment, also when percent-encoded, from its start to the end.
+            .replace(/(?<=.)(?:[?#]|%3f|%23)[\s\S]+$/i, "")
     );
+}
+
+/**
+ * `text` without the user and password, query or fragment of the `addresses`, in the forms Git
+ * prints them, spaces and all, nor of any other address in it, word by word.
+ */
+function withoutSecrets(text: string, addresses: string[] = []): string {
+    let safe = text;
+    for (const form of addresses.flatMap((address) => [address, localPath(address)])) {
+        if (form) safe = safe.split(form).join(addressWithoutSecrets(form));
+    }
+    return safe.replace(/\S+/g, (token) => {
+        const [, lead, body, tail] = /^(['"(<[]*)([\s\S]*?)(['")>\].,:;]*)$/.exec(token) ?? [];
+        return `${lead}${addressWithoutSecrets(body)}${tail}`;
+    });
 }
 
 /** The note after a local delete, with Restore and, when there is a remote, Delete on Server. */
@@ -652,20 +771,47 @@ async function deleteTagOnServer(
                     if (afterLocalDelete && (await localObject(run, ref))) return backHere;
                     // The gate's runner keeps the repository the action started in; so does every push.
                     const root = (await run(["rev-parse", "--show-toplevel"])).trim();
-                    const ownGitDir = await realpathOrResolve(
-                        path.resolve(root, (await run(["rev-parse", "--git-common-dir"])).trim()),
+                    const own = await stat(
+                        (
+                            await run(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                        ).replace(/\r?\n$/, ""),
+                        { bigint: true },
                     );
+                    // Git's own list, rewritten as a push to the remote rewrites it.
+                    const listed = await run(["remote", "get-url", "--push", "--all", remote]);
+                    // One address a line, so a line break inside one would split it.
+                    const urls = settings.filter(([key]) => key === "url" || key === "pushurl");
+                    if (listed.includes("\r") || urls.some(([, value]) => value.includes("\n"))) {
+                        return vscode.l10n.t(
+                            "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.",
+                            { remote },
+                        );
+                    }
+                    const addresses = listed.split("\n").slice(0, -1);
+                    const rules = await run(
+                        ["config", "--null", "--get-regexp", "^url\\..*\\.insteadof$"],
+                        { expectedExitCodes: [0, 1] },
+                    );
+                    const rewritten = new Set(
+                        rules
+                            .split("\0")
+                            .filter((entry) => entry.includes("\n"))
+                            .map((entry) => entry.slice(entry.indexOf("\n") + 1)),
+                    );
+                    const others = settings.filter(([key]) => key !== "url" && key !== "pushurl");
                     const done: AddressOutcome[] = [];
                     // One address at a time: a push to several stops at the first it cannot reach.
-                    for (const settingsOfAddress of addressSettings(settings)) {
+                    for (const address of addresses) {
                         done.push(
                             await deleteAtAddress(deps.executor, {
                                 root,
-                                ownGitDir,
+                                own,
                                 ref,
                                 object: tag.objectHash,
                                 temporary,
-                                settings: settingsOfAddress,
+                                settings: others,
+                                address,
+                                rewritten,
                             }),
                         );
                     }
@@ -676,16 +822,28 @@ async function deleteTagOnServer(
             vscode.window.showErrorMessage(outcomes);
             return;
         }
-        const deleted = outcomes.filter((outcome) => outcome.deleted);
+        const deleted = outcomes
+            .filter((outcome) => outcome.deleted)
+            .map((outcome) => addressWithoutSecrets(outcome.address))
+            .join(", ");
         const kept = outcomes
             .filter((outcome) => !outcome.deleted)
-            .map((outcome) => withoutSecrets(`${outcome.address}: ${outcome.reason}`))
+            .map((outcome) =>
+                withoutSecrets(
+                    `${outcome.address}: ${outcome.reason}`,
+                    outcomes.map((each) => each.address),
+                ),
+            )
             .join("\n");
         if (!kept) {
             showTimedInformationMessage(
-                vscode.l10n.t("Deleted tag {tag} on {remote}.", { tag: name, remote }),
+                vscode.l10n.t("Deleted tag {tag} on {remote} at {deleted}.", {
+                    tag: name,
+                    remote,
+                    deleted,
+                }),
             );
-        } else if (deleted.length === 0) {
+        } else if (!deleted) {
             vscode.window.showErrorMessage(
                 vscode.l10n.t("Delete failed: {message}", { message: kept }),
             );
@@ -693,14 +851,7 @@ async function deleteTagOnServer(
             vscode.window.showErrorMessage(
                 vscode.l10n.t(
                     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
-                    {
-                        tag: name,
-                        deleted: deleted
-                            .map((outcome) => withoutSecrets(outcome.address))
-                            .join(", "),
-                        remote,
-                        message: kept,
-                    },
+                    { tag: name, deleted, remote, message: kept },
                 ),
             );
         }

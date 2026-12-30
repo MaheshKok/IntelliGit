@@ -31,23 +31,44 @@ Right-clicking a tag opens its menu in JetBrains order:
   **Restore**, which brings back exactly the tag that was deleted (an annotated
   tag stays annotated), and **Delete on Server**.
 - **Delete on Server** deletes the tag on the remote you pick, after a question
-  that names the remote and the tag. For each push address of the remote (each
-  push URL, or else each URL) it runs
+  that names the remote and the tag. It asks Git for the addresses a push to the
+  remote goes to (`git remote get-url --push --all`, already rewritten by any
+  `insteadOf` or `pushInsteadOf` rule), and for each one runs
   `git push --porcelain --no-follow-tags --force-with-lease=refs/tags/<name>:<object> <temporary remote> :refs/tags/<name>`
   with the object your tag holds (or held, after a local delete), so a server tag
   that someone moved, or that was another tag of that name, is kept and Git's
-  refusal is shown. The temporary remote has that one address and the chosen
-  remote's other settings, passed to Git in its environment, but none of its
-  fetch, push or mirror rules. So Git rewrites the address as a push to the
-  remote would, but changes no local tag.
-- Before each push, a dry run of the same push checks the address. It is
-  skipped when Git would delete another ref there than `refs/tags/<name>` (a
-  server without that tag can have, say, a branch whose name ends in it), or when
-  the address is this repository itself. An address Git cannot reach does not
-  stop the others. The message names, for each address, whether the tag was
-  deleted or why not, without any user name, password, query or fragment of the
-  address. From the note after a local delete, Delete on Server stops if the tag
-  exists here again.
+  refusal is shown. The temporary remote has that one address, a rule that stops
+  Git rewriting it a second time, and the chosen remote's other settings, passed
+  to Git in its environment, but none of its fetch, push or mirror rules, so no
+  local tag changes.
+- An address is skipped, and the message says why, when:
+  - it may be this repository. For a local path or `file://` address, Git itself
+    says which repository each name it would try opens; the address is pushed to
+    only when Git finds another repository there.
+  - a dry run of the same push, without the pre-push hook, shows Git would delete
+    another ref there than `refs/tags/<name>` (a server without that tag can
+    have, say, a branch whose name ends in it).
+  - `refs/tags/<name>` there is a symbolic ref, whose push would delete the ref
+    it points at, or Git cannot show that it is not: only Git's protocol v2
+    shows symbolic refs, so `git ls-remote` must speak v2 and list the tag as a
+    plain ref holding your tag's object.
+  - a `url.<base>.insteadOf` rule names the address itself, so Git would push
+    somewhere else.
+- A remote with a line break in an address is refused as a whole, because Git
+  lists its addresses one a line.
+- An address Git cannot reach does not stop the others. The message names every
+  address where the tag was deleted, and why it was not deleted at any other,
+  without any user name, password, query or fragment of an address. From the
+  note after a local delete, Delete on Server stops if the tag exists here
+  again.
+- Not caught yet: a remote whose `receivepack` setting runs receive-pack in
+  another Git namespace than `ls-remote` reads, where the tag there is
+  symbolic, and a local repository whose refs folder is a link into this
+  repository's.
+- A change to the server, its hooks or your Git config between the dry run and
+  the push is out of scope for these checks. The defence there is the lease,
+  which keeps a moved tag, and a check after the push, which reports a push that
+  deleted another ref than the tag.
 
 Every action names the tag by its full ref, `refs/tags/<name>`, so a branch or a
 file with the same name is never used instead. The host checks each request

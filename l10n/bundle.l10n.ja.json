@@ -237,7 +237,6 @@
     "Delete tag {tag} on {remote}?": "{remote} のタグ {tag} を削除しますか？",
     "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit は {remote} の {ref} が手元のタグ {object} をまだ指している場合にのみ削除し、そうでなければ Git の拒否を表示します。ローカルのタグは変更されません。",
     "Deleting tag {tag} on {remote}...": "{remote} のタグ {tag} を削除しています...",
-    "Deleted tag {tag} on {remote}.": "{remote} のタグ {tag} を削除しました。",
     "This repository has no remotes.": "このリポジトリにはリモートがありません。",
     "Tag action failed: {message}": "タグ操作に失敗しました: {message}",
     "Tag {tag} no longer exists.": "タグ {tag} はもう存在しません。",
@@ -1136,6 +1135,11 @@
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "タグ {tag} がこのリポジトリに再び存在します。{remote} では何も削除されていません。",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "タグ {tag} を {deleted} で削除しましたが、{remote} のすべてのアドレスでは削除されていません: {message}",
     "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git はそこで {expected} ではなく {ref} を削除するため、そこには何もプッシュしていません。",
-    "it is this repository, so nothing was pushed there.": "このリポジトリそのものなので、そこには何もプッシュしていません。",
-    "Git deleted {ref} there, not {expected}.": "Git はそこで {expected} ではなく {ref} を削除しました。"
+    "Git deleted {ref} there, not {expected}.": "Git はそこで {expected} ではなく {ref} を削除しました。",
+    "Deleted tag {tag} on {remote} at {deleted}.": "{remote} のタグ {tag} を {deleted} で削除しました。",
+    "it is this repository, or Git found no other repository there, so nothing was pushed there.": "このリポジトリそのものか、Git がそこに別のリポジトリを見つけられなかったため、そこには何もプッシュしていません。",
+    "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "url.<base>.insteadOf ルールがこのアドレスを指定しているため、Git は別の場所へプッシュします。そこには何もプッシュしていません。",
+    "{ref} there points at {target}, so nothing was pushed there.": "そこでは {ref} が {target} を指しているため、そこには何もプッシュしていません。",
+    "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "そこでの {ref} がシンボリック参照かどうかを Git が示せなかったため、そこには何もプッシュしていません。",
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "{remote} のアドレスに改行が含まれているため、IntelliGit はアドレスを区別できません。何も削除していません。"
 }

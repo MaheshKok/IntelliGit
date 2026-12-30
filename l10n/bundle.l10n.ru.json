@@ -237,7 +237,6 @@
     "Delete tag {tag} on {remote}?": "Удалить тег {tag} в {remote}?",
     "IntelliGit deletes {ref} on {remote} only while it still points at {object}, the tag you have, and shows Git's refusal otherwise. Local tags are not changed.": "IntelliGit удаляет {ref} на {remote}, только пока он указывает на {object} — ваш тег, иначе показывает отказ Git. Локальные теги не изменятся.",
     "Deleting tag {tag} on {remote}...": "Удаление тега {tag} в {remote}...",
-    "Deleted tag {tag} on {remote}.": "Тег {tag} удалён в {remote}.",
     "This repository has no remotes.": "В этом репозитории нет удалённых репозиториев.",
     "Tag action failed: {message}": "Операция с тегом не удалась: {message}",
     "Tag {tag} no longer exists.": "Тег {tag} больше не существует.",
@@ -1136,6 +1135,11 @@
     "Tag {tag} exists in this repository again. Nothing was deleted on {remote}.": "Тег {tag} снова есть в этом репозитории. На {remote} ничего не удалено.",
     "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}": "Тег {tag} удалён по адресу {deleted}, но не по всем адресам {remote}: {message}",
     "Git would delete {ref} there, not {expected}, so nothing was pushed there.": "Git удалил бы там {ref}, а не {expected}, поэтому туда ничего не отправлено.",
-    "it is this repository, so nothing was pushed there.": "это этот же репозиторий, поэтому туда ничего не отправлено.",
-    "Git deleted {ref} there, not {expected}.": "Git удалил там {ref}, а не {expected}."
+    "Git deleted {ref} there, not {expected}.": "Git удалил там {ref}, а не {expected}.",
+    "Deleted tag {tag} on {remote} at {deleted}.": "Тег {tag} удалён в {remote}, по адресу {deleted}.",
+    "it is this repository, or Git found no other repository there, so nothing was pushed there.": "это этот же репозиторий, или Git не нашёл там другого репозитория, поэтому туда ничего не отправлено.",
+    "a url.<base>.insteadOf rule names this address, so Git would push elsewhere. Nothing was pushed there.": "правило url.<base>.insteadOf указывает этот адрес, поэтому Git отправил бы в другое место. Туда ничего не отправлено.",
+    "{ref} there points at {target}, so nothing was pushed there.": "{ref} там указывает на {target}, поэтому туда ничего не отправлено.",
+    "Git could not show whether {ref} there is a symbolic ref, so nothing was pushed there.": "Git не смог показать, является ли {ref} там символической ссылкой, поэтому туда ничего не отправлено.",
+    "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.": "Адрес {remote} содержит перенос строки, поэтому IntelliGit не может различить его адреса. Ничего не удалено."
 }
