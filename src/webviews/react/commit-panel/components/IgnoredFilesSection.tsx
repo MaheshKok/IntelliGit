@@ -214,7 +214,7 @@ function IgnoredFilesGroup({
                         </StatusRow>
                     ) : listing.loading && !listing.files ? (
                         <StatusRow role="status">{t("commitPanel.ignoredFiles.loading")}</StatusRow>
-                    ) : rows.length === 0 ? (
+                    ) : rows.length === 0 && !listing.truncated ? (
                         <StatusRow role="status">{t("commitPanel.ignoredFiles.empty")}</StatusRow>
                     ) : (
                         <VirtualFileTreeRows

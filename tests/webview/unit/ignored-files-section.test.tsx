@@ -185,6 +185,15 @@ describe("Ignored Files group", () => {
         );
     });
 
+    it("does not call a listing empty when its budget ran out before the first ignored path", () => {
+        mounted = mount(section());
+        act(() => header().click());
+        reply({ files: [], truncated: true });
+
+        expect(mounted.container.textContent).not.toContain("No ignored files");
+        expect(mounted.container.textContent).toContain("Showing the first 0 ignored paths.");
+    });
+
     it("reads again when the status or a toolbar refresh changes, but not for line counts", () => {
         const files: WorkingFile[] = [
             { path: "a.ts", status: "M", staged: false, additions: 1, deletions: 0 },

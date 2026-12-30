@@ -171,6 +171,30 @@ describe("findTrackedPaths", () => {
         // core.ignoreCase, the batch listing and two single-path probes.
         expect(executor.runBinary).toHaveBeenCalledTimes(4);
     });
+
+    it("lists a long selection in batches a Windows command line can hold", async () => {
+        const paths = Array.from(
+            { length: 1500 },
+            (_, index) => `folder/${"n".repeat(60)}-${index}.txt`,
+        );
+        // Every pathspec on a listing's command line is a tracked file.
+        const executor = binaryExecutor((args) => ({
+            stdout: args.includes("ls-files")
+                ? args
+                      .slice(args.indexOf("--") + 1)
+                      .map((listed) => `${listed}\0`)
+                      .join("")
+                : "",
+        }));
+
+        await expect(findTrackedPaths(executor, paths)).resolves.toEqual(paths);
+        const listings = executor.runBinary.mock.calls
+            .map(([args]) => args as string[])
+            .filter((args) => args.includes("ls-files"));
+        expect(listings.length).toBeGreaterThan(1);
+        // Windows caps a whole command line at 32,767 characters.
+        for (const args of listings) expect(args.join(" ").length).toBeLessThan(32_767);
+    });
 });
 
 describe("findIgnoredPaths", () => {

@@ -230,24 +230,49 @@ export async function findTrackedPaths(
         ignoreCase
             ? ["ls-files", "-z", "--cached", "--", ...selected.map((p) => `:(literal,icase)${p}`)]
             : ["--literal-pathspecs", "ls-files", "-z", "--cached", "--", ...selected];
-    const listing = await executor.runBinary(listFiles(paths), {
-        maxOutputBytes: MAX_TRACKED_LISTING_BYTES,
-    });
-    const fields = listing.stdout.toString("utf8").split("\0");
-    fields.pop();
-    const tracked = new Set(
-        paths.filter((selected) =>
-            fields.some((listed) => isAtOrBelow(fold(listed), fold(selected))),
-        ),
-    );
-    if (listing.truncated) {
-        for (const selected of paths) {
+    const tracked = new Set<string>();
+    for (const batch of pathspecBatches(paths)) {
+        const listing = await executor.runBinary(listFiles(batch), {
+            maxOutputBytes: MAX_TRACKED_LISTING_BYTES,
+        });
+        const fields = listing.stdout.toString("utf8").split("\0");
+        fields.pop();
+        for (const selected of batch) {
+            if (fields.some((listed) => isAtOrBelow(fold(listed), fold(selected)))) {
+                tracked.add(selected);
+            }
+        }
+        if (!listing.truncated) continue;
+        for (const selected of batch) {
             if (tracked.has(selected)) continue;
             const probe = await executor.runBinary(listFiles([selected]), { maxOutputBytes: 1 });
             if (probe.stdout.length > 0) tracked.add(selected);
         }
     }
     return paths.filter((selected) => tracked.has(selected));
+}
+
+// Windows caps a whole command line at 32,767 characters; the rest is left for Git's own path.
+const MAX_PATHSPEC_CHARS = 24_000;
+
+/** Splits paths so that each `ls-files` command line stays under the Windows length cap. */
+function pathspecBatches(paths: readonly string[]): string[][] {
+    const batches: string[][] = [];
+    let batch: string[] = [];
+    let length = 0;
+    for (const selected of paths) {
+        // `:(literal,icase)`, quotes and a separating space come on top of the path.
+        const cost = selected.length + 20;
+        if (batch.length > 0 && length + cost > MAX_PATHSPEC_CHARS) {
+            batches.push(batch);
+            batch = [];
+            length = 0;
+        }
+        batch.push(selected);
+        length += cost;
+    }
+    if (batch.length > 0) batches.push(batch);
+    return batches;
 }
 
 /**
