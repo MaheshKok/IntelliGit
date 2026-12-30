@@ -202,7 +202,11 @@ export function readPushReports(porcelain: string, remoteBranch: string): PushRe
             else if (row.flag !== "=") current.published.push(tag);
         }
     }
-    return reports;
+    // A hook's own line can start with "To " too; only a block with ref lines is a destination.
+    return reports.filter(
+        (report) =>
+            report.branch !== undefined || report.published.length + report.refused.length > 0,
+    );
 }
 
 /** The server branch is not where it was when the dialog listed the commits; nothing is pushed. */
@@ -303,7 +307,7 @@ export async function readPushBranchState(
             .toString("utf8")
             .split("\n")
             .filter(Boolean);
-    const [refs, remoteList, mapping, branchPushRemote, pushDefault, followTags] =
+    const [refs, remoteList, mapping, branchPushRemote, pushDefault, followTags, head] =
         await Promise.all([
             executor.runBinary(["for-each-ref", `--format=${BRANCH_FORMAT}`, ref]),
             executor.runBinary(["remote"]),
@@ -313,6 +317,7 @@ export async function readPushBranchState(
             executor.runBinary(["config", "--type=bool", "--get", "push.followTags"], {
                 expectedExitCodes: [0, 1],
             }),
+            executor.runBinary(["symbolic-ref", "-q", "HEAD"], { expectedExitCodes: [0, 1] }),
         ]);
     // The pattern also matches refs below `ref`, so only the exact row counts.
     const row = refs.stdout
@@ -348,7 +353,14 @@ export async function readPushBranchState(
     const pushRefspecs = targetRemote ? await readConfig(`remote.${targetRemote}.push`) : [];
     let defaultTarget: PushServerBranch | undefined;
     if (targetRemote && pushRefspecs.length > 0) {
-        defaultTarget = refspecTarget(branch, targetRemote, pushRef, pushRefspecs, remotes);
+        defaultTarget = refspecTarget(
+            branch,
+            targetRemote,
+            pushRef,
+            pushRefspecs,
+            remotes,
+            withoutLineEnd(head.stdout.toString("utf8")) === ref,
+        );
     } else if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
         defaultTarget = toServerBranch(pushRemote, pushRef, remotes) ?? {
             remote: configuredPushRemote,
@@ -392,9 +404,10 @@ function readUpstream(
 
 /**
  * Where the remote's push refspecs send the branch, as `git push` follows them. Git reports a
- * destination a negative refspec excludes, then pushes nothing there. It names none for `HEAD`, a
- * bare branch name or a refspec that skips the branch; the dialog points at the same name, where
- * `HEAD` sends it.
+ * destination a negative refspec excludes, then pushes nothing there. When it names none, only a
+ * refspec whose source is the branch counts: `HEAD` (for the checked-out branch) or the branch
+ * name, alone for the same name or with a full `refs/heads/` destination. Anything else, such as
+ * a short destination that could be a tag on the server, is refused rather than guessed.
  */
 function refspecTarget(
     branch: string,
@@ -402,28 +415,30 @@ function refspecTarget(
     pushRef: string,
     pushRefspecs: readonly string[],
     remotes: readonly string[],
+    checkedOut: boolean,
 ): PushServerBranch {
-    const destination = pushRef || refspecDestination(branch, pushRefspecs);
-    if (!destination) return { remote, remoteBranch: branch };
     const excludes = pushRefspecs.some((refspec) => refspec.startsWith("^"));
-    const target = excludes ? undefined : toServerBranch(remote, destination, remotes);
+    const destination = pushRef || refspecDestination(branch, pushRefspecs, checkedOut);
+    const target =
+        excludes || !destination ? undefined : toServerBranch(remote, destination, remotes);
     if (!target) {
         throw new Error(
-            `The push refspecs of ${remote} send ${branch} to ${destination}, which the Push dialog cannot show.`,
+            `The push refspecs of ${remote} send ${branch} to ${destination || "no branch it names"}, which the Push dialog cannot show.`,
         );
     }
     return target;
 }
 
-/**
- * Where a refspec Git reports no destination for sends the branch, as `HEAD:<ref>` or
- * `<branch>:<name>`; `undefined` for a bare source, which keeps the same name.
- */
-function refspecDestination(branch: string, pushRefspecs: readonly string[]): string | undefined {
+/** The destination of the first refspec whose source is the branch, as Git names none. */
+function refspecDestination(
+    branch: string,
+    pushRefspecs: readonly string[],
+    checkedOut: boolean,
+): string | undefined {
+    const sources = [branch, `${HEADS}${branch}`, ...(checkedOut ? [HEAD_NAME] : [])];
     for (const refspec of pushRefspecs) {
         const [source, destination] = refspec.replace(/^\+/, "").split(":");
-        if (!destination || ![HEAD_NAME, branch, `${HEADS}${branch}`].includes(source)) continue;
-        return destination.startsWith("refs/") ? destination : `${HEADS}${destination}`;
+        if (sources.includes(source)) return destination ?? `${HEADS}${branch}`;
     }
     return undefined;
 }

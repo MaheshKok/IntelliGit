@@ -56,9 +56,12 @@ win, and a push destination the dialog cannot show (a refspec to a ref that is
 not a branch, a repository path, or a remote that is not configured) makes it
 refuse to open, naming that destination, rather than choose another remote. A
 push remote of `.` and push refspecs with a negative refspec are refused too.
-A push refspec of `HEAD` or a bare branch name points at the same-named
-branch, where Git sends `HEAD`; one such as `HEAD:refs/heads/release` or
-`main:release` points where it sends the branch. A branch whose upstream no
+A push refspec of `HEAD` (for the checked-out branch) or of the branch's own
+name points at the same-named branch, or at its full `refs/heads/`
+destination, as in `HEAD:refs/heads/release`. Any other refspec the push
+would follow, such as a short destination (`main:release`) that could name a
+tag on the server, or a negative refspec beside them, is refused rather than
+guessed. A branch whose upstream no
 fetch refspec maps, as in a single-branch clone, points at its configured
 `branch.<name>.merge`. An
 upstream the dialog cannot name, such as `origin/+topic`, is refused rather than

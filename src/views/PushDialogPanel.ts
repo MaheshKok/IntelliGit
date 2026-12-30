@@ -310,6 +310,9 @@ class PushDialogPanel {
                     await this.load();
                     break;
                 case "reload":
+                    // Retry reads the target afresh; the server's tip from an earlier push may
+                    // be gone since, as after a fetch with --prune.
+                    this.serverTip = undefined;
                     await this.reload();
                     break;
                 case "setTarget":
