@@ -394,6 +394,21 @@ describe("Push dialog webview", () => {
         expect(posted("pushAsGit")).toHaveLength(1);
     });
 
+    it("sends the shown revision with Push as Git would, and holds it while an error shows", () => {
+        send({
+            type: "state",
+            state: dialogState({
+                gitPush: { refs: ["HEAD:refs/heads/review"], canPushAsGit: true },
+            }),
+        });
+        byText("button", "Push as Git would").click();
+        expect(posted("pushAsGit")).toEqual([
+            { type: "pushAsGit", revision: dialogState().revision },
+        ]);
+        send({ type: "error", message: "The server has origin/main at 1234abcd." });
+        expect(byText("button", "Push as Git would").disabled).toBe(true);
+    });
+
     it("says to push from a terminal when git push would force-update refs", () => {
         send({
             type: "state",

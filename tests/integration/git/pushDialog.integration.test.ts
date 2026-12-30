@@ -1528,7 +1528,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const tip = commit(mine, "a.txt", "for review");
         const { panel, state } = await open({ branch: "topic" });
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(git(fork, "rev-parse", "refs/for/main"), "Git's push lands on the fork").toBe(tip);
         expect(onServer("refs/heads/main"), "the upstream stays").toBe(before);
     });
@@ -1548,7 +1548,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
         change();
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/for/main"), "nothing unreviewed goes up").toBe("");
         expect(ui.infos).toEqual([]);
         expect(panel.disposed).toBe(false);
@@ -1560,7 +1560,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(ui.errors.join("\n")).toContain("push.recurseSubmodules is set to only");
         expect(git(subServer, "rev-parse", "main"), "no submodule commit is pushed").not.toBe(
             subTip,
@@ -1590,7 +1590,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
         change();
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/heads/published/main"), "nothing goes up").toBe("");
         expect(onServer("refs/heads/published/private")).toBe("");
         expect(onServer("refs/heads/published/feature")).toBe("");
@@ -1603,11 +1603,32 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
         git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/other/*");
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/heads/other/main"), "nothing goes where the notice did not say").toBe(
             "",
         );
         expect(panel.disposed).toBe(false);
+    });
+
+    it("runs no Git push from a notice whose reload failed", async () => {
+        git(mine, "branch", "other");
+        git(mine, "config", "remote.origin.push", "refs/heads/*:refs/heads/out/*");
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        git(mine, "checkout", "-q", "-b", "private");
+        commit(mine, "p.txt", "private");
+        git(mine, "checkout", "-q", "main");
+        commit(collaborator, "c.txt", "theirs");
+        git(collaborator, "push", "-q", "origin", "HEAD:main");
+        await panel.receive(pushMain(state.revision));
+        expect(panel.messages.at(-1), "control: the reload failed").toMatchObject({
+            type: "error",
+            message: expect.stringContaining("Fetch it"),
+        });
+        await panel.receive({ type: "pushAsGit", revision: lastState(panel).revision });
+        expect(onServer("refs/heads/out/private"), "nothing the notice never listed").toBe("");
+        expect(onServer("refs/heads/out/main")).toBe("");
     });
 
     it("offers no Git push when git push would force-update a branch", async () => {
@@ -1618,7 +1639,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         git(mine, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*");
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ forced: true, canPushAsGit: false });
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/heads/release"), "the server keeps its history").toBe(newer);
     });
 
@@ -1629,7 +1650,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const before = onServer("refs/heads/main");
         const { panel, state } = await open({ branch: "work" });
         expect(state.gitPush).toMatchObject({ canPushAsGit: false });
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/heads/main"), "main stays").toBe(before);
         expect(ui.infos).toEqual([]);
     });
@@ -1640,7 +1661,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
         const { panel, state } = await open();
         expect(state.gitPush).toMatchObject({ canPushAsGit: true });
-        await panel.receive({ type: "pushAsGit" });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
         expect(onServer("refs/heads/review")).toBe(tip);
         expect(onServer("refs/heads/release")).toBe(tip);
         expect(ui.infos).toContain("Pushed successfully.");
