@@ -162,12 +162,36 @@ function commitMany(repo: string, count: number): string {
  * Pushes `request` with the remote-tracking refs the dialog reads for its target, as the dialog's
  * own requests carry them.
  */
+/**
+ * Runs `action` once the push has read the server branch and before it pushes, the window that
+ * only the force push's lease covers. Returns the function that ends it.
+ */
+function afterServerCheck(action: () => void): () => void {
+    const original = GitExecutor.prototype.runWithinMutationGate;
+    const spy = vi
+        .spyOn(GitExecutor.prototype, "runWithinMutationGate")
+        .mockImplementation(function (this: GitExecutor, operation) {
+            return original.call(this, (run) =>
+                operation(async (args, options) => {
+                    const output = await run(args, options);
+                    if (args[0] === "ls-remote") action();
+                    return output;
+                }),
+            );
+        } as typeof original);
+    return () => spy.mockRestore();
+}
+
 async function pushAsReviewed(request: PushToTargetRequest): Promise<string> {
     const mapping = await readBranchMappingConfig(new GitExecutor(mine, undefined, gitEnv));
-    const { trackingRef, pushedTrackingRef } = await gitOps.readPushTarget(mapping, request);
+    const { trackingRef, pushedTrackingRef, trackingOid } = await gitOps.readPushTarget(
+        mapping,
+        request,
+    );
     return gitOps.pushToTarget({
         ...(trackingRef ? { trackingRef } : {}),
         ...(pushedTrackingRef ? { pushedTrackingRef } : {}),
+        serverOid: trackingOid,
         ...request,
     });
 }
@@ -534,8 +558,11 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
         git(mine, "commit", "-q", "--amend", "-m", "rewritten");
         git(collaborator, "pull", "-q");
-        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
-        git(collaborator, "push", "-q");
+        let theirs = "";
+        const end = afterServerCheck(() => {
+            theirs = commit(collaborator, "theirs.txt", "collaborator work");
+            git(collaborator, "push", "-q");
+        });
         const error = await pushAsReviewed({
             branch: "main",
             expectedOid: git(mine, "rev-parse", "HEAD"),
@@ -544,8 +571,10 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
             setUpstream: false,
             tags: "none",
             forceWithLease: { expectedOid: lease },
-        }).catch((failure: unknown) => failure);
-        expect(isStaleLeaseRejection(error)).toBe(true);
+        })
+            .catch((failure: unknown) => failure)
+            .finally(end);
+        expect(isStaleLeaseRejection(error), "the lease closes the gap after the check").toBe(true);
         expect(onServer("refs/heads/main")).toBe(theirs);
     });
 
@@ -716,20 +745,28 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         git(mine, "push", "-q");
         git(mine, "commit", "-q", "--amend", "-m", "rewritten");
         git(collaborator, "pull", "-q");
-        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
-        git(collaborator, "push", "-q");
         const lease = git(mine, "rev-parse", "refs/remotes/origin/main");
         const { panel, state } = await open({ force: true });
         expect(state.force).toBe(true);
         ui.answer = "Force Push";
-        await panel.receive({
-            type: "push",
-            revision: state.revision,
-            remote: "origin",
-            remoteBranch: "main",
-            tags: "none",
-            force: true,
+        // The server branch moves after the push checked it, so only the lease refuses.
+        let theirs = "";
+        const end = afterServerCheck(() => {
+            theirs = commit(collaborator, "theirs.txt", "collaborator work");
+            git(collaborator, "push", "-q");
         });
+        try {
+            await panel.receive({
+                type: "push",
+                revision: state.revision,
+                remote: "origin",
+                remoteBranch: "main",
+                tags: "none",
+                force: true,
+            });
+        } finally {
+            end();
+        }
         expect(ui.questions).toEqual([
             expect.stringContaining(
                 `Force push main to origin/main?\norigin/main will be set to ${git(mine, "rev-parse", "--short=8", "HEAD")} with --force-with-lease`,
@@ -868,6 +905,39 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(git(mine, "rev-parse", "HEAD^")).toBe(theirs);
         expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
         expect(panel.disposed).toBe(true);
+    });
+
+    it("checks the Rebase and Push retry against the tip the rebase fetched", async () => {
+        git(collaborator, "pull", "-q");
+        commit(collaborator, "theirs.txt", "collaborator work");
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        commit(mine, "mine.txt", "my work");
+        const { panel, state } = await open();
+        ui.answer = "Rebase and Push";
+        // The server moves once more after the first check, before the rebase pulls.
+        let later = "";
+        const end = afterServerCheck(() => {
+            if (later) return;
+            later = commit(collaborator, "later.txt", "later collaborator work");
+            git(collaborator, "push", "-q");
+        });
+        try {
+            await panel.receive({
+                type: "push",
+                revision: state.revision,
+                remote: "origin",
+                remoteBranch: "main",
+                tags: "none",
+                force: false,
+            });
+        } finally {
+            end();
+        }
+        expect(git(mine, "rev-parse", "HEAD^"), "rebased onto the later work").toBe(later);
+        expect(onServer("refs/heads/main"), "the rebased tip is pushed").toBe(
+            git(mine, "rev-parse", "HEAD"),
+        );
     });
 
     it("refuses HEAD as the server branch, which fetch maps onto another branch's tracking ref", async () => {
@@ -1364,6 +1434,21 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "fresh" });
         expect(ui.errors).toEqual([]);
         expect(onServer("refs/heads/fresh")).toBe(tip);
+    });
+
+    it("pushes nothing where Git would update a server ref named like the branch's full name", async () => {
+        // Without refs/heads/fresh on the server, Git's push takes refs/heads/refs/heads/fresh.
+        git(collaborator, "push", "-q", "origin", "HEAD:refs/heads/refs/heads/fresh");
+        const lookalike = onServer("refs/heads/refs/heads/fresh");
+        git(mine, "checkout", "-q", "-b", "fresh");
+        commit(mine, "f.txt", "fresh work");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "fresh" });
+        expect(onServer("refs/heads/refs/heads/fresh"), "the look-alike stays").toBe(lookalike);
+        expect(onServer("refs/heads/fresh"), "nothing is pushed").toBe("");
+        expect(ui.errors.join("\n"), "the look-alike is named").toContain(
+            "refs/heads/refs/heads/fresh",
+        );
     });
 
     it("pushes nothing when the server check fails", async () => {

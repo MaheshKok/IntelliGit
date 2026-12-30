@@ -1122,5 +1122,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito. Ele não rastreia {remote}, então pode ter outros commits.",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} feito e rebase em {onto}. {branch} não rastreia {remote}, então pode ter outros commits.",
     "Total removed: {count}": "Total removido: {count}",
-    "This clone is shallow, so the removed commits listed may be incomplete.": "Este clone é raso, então a lista de commits removidos pode estar incompleta."
+    "This clone is shallow, so the removed commits listed may be incomplete.": "Este clone é raso, então a lista de commits removidos pode estar incompleta.",
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} mudou no servidor desde que os commits foram listados. Faça fetch, revise os commits e faça push novamente."
 }

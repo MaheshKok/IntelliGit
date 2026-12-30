@@ -1122,5 +1122,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトしました。このブランチは {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "{branch} をチェックアウトし、{onto} にリベースしました。{branch} は {remote} を追跡していないため、別のコミットを含んでいる可能性があります。",
     "Total removed: {count}": "削除される合計: {count}",
-    "This clone is shallow, so the removed commits listed may be incomplete.": "このクローンはシャロークローンのため、削除されるコミットの一覧が不完全な可能性があります。"
+    "This clone is shallow, so the removed commits listed may be incomplete.": "このクローンはシャロークローンのため、削除されるコミットの一覧が不完全な可能性があります。",
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "コミットを一覧表示した後、サーバー上の {target} が変更されました。フェッチしてからコミットを確認し、もう一度プッシュしてください。"
 }

@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
 import {
     PushBranchMovedError,
+    PushServerMovedError,
     PushUpstreamNotSetError,
     isStaleLeaseRejection,
     type PushBranchState,
@@ -200,7 +201,11 @@ interface PushDialogSession {
 }
 
 /** The ways a push from the dialog ends. */
-type PushOutcome = { kind: "pushed" } | { kind: "moved" } | { kind: "failed"; message: string };
+type PushOutcome =
+    | { kind: "pushed" }
+    | { kind: "moved" }
+    | { kind: "serverMoved" }
+    | { kind: "failed"; message: string };
 
 /** Owns one repository's Push dialog and its untrusted message boundary. */
 class PushDialogPanel {
@@ -566,6 +571,16 @@ class PushDialogPanel {
             await this.reload(targetChangedMessage());
             return;
         }
+        if (outcome.kind === "serverMoved") {
+            // Reading the server does not update the remote-tracking ref, so a fetch comes first.
+            await this.reload(
+                vscode.l10n.t(
+                    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.",
+                    { target: `${target.remote}/${target.remoteBranch}` },
+                ),
+            );
+            return;
+        }
         await this.post({ type: "error", message: outcome.message });
     }
 
@@ -710,7 +725,7 @@ async function runDialogPush(
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome> {
     const { branch } = state;
-    const push = (expectedOid: string): Promise<string> =>
+    const push = (expectedOid: string, serverOid: string | undefined): Promise<string> =>
         gitOps.pushToTarget({
             branch,
             expectedOid,
@@ -720,17 +735,19 @@ async function runDialogPush(
             ...(target.trackingRef ? { trackingRef: target.trackingRef } : {}),
             ...(target.pushedTrackingRef ? { pushedTrackingRef: target.pushedTrackingRef } : {}),
             tags,
+            serverOid,
             ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
         });
     try {
         await runWithNotificationProgress(vscode.l10n.t("Pushing {branch}...", { branch }), () =>
-            push(state.oid),
+            push(state.oid, target.trackingOid),
         );
         showTimedInformationMessage(vscode.l10n.t("Pushed {branch}", { branch }));
         return { kind: "pushed" };
     } catch (caught) {
         let error = caught;
         if (error instanceof PushBranchMovedError) return { kind: "moved" };
+        if (error instanceof PushServerMovedError) return { kind: "serverMoved" };
         if (error instanceof PushUpstreamNotSetError) {
             // The server branch has changed already; only the tracking setting is missing.
             detach(
@@ -779,7 +796,7 @@ async function offerRebaseAndPush(
     rejection: unknown,
     state: PushBranchState,
     target: PushTargetState,
-    push: (expectedOid: string) => Promise<string>,
+    push: (expectedOid: string, serverOid: string | undefined) => Promise<string>,
     inTurn: ((rebaseAndPush: () => Promise<void>) => Promise<void>) | undefined,
 ): Promise<PushOutcome | undefined> {
     const { branch } = state;
@@ -800,7 +817,10 @@ async function offerRebaseAndPush(
         () =>
             recorded(async () => {
                 if (!rebasedTip) throw new PushBranchMovedError(branch);
-                await push(rebasedTip);
+                // The rebase fetched and built on the server branch's new tip, so the push is
+                // checked against that one.
+                const fetched = await gitOps.readPushTarget(state.mapping, target);
+                await push(rebasedTip, fetched.trackingOid);
             }),
         {
             ...(inTurn ? { inTurn } : {}),

@@ -331,6 +331,7 @@ describe("Push dialog host boundary", () => {
             setUpstream: false,
             trackingRef: "refs/remotes/origin/main",
             tags: "follow",
+            serverOid: TRACKING,
         });
         expect(panel.disposed).toBe(true);
         expect(f.refresh).toHaveBeenCalledOnce();

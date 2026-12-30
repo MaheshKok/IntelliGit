@@ -1122,5 +1122,6 @@
     "This file is not committed yet, so it has no history.": "This file is not committed yet, so it has no history.",
     "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.": "Local changes affected the selected lines. History follows lines {start}–{end} of the last commit.",
     "Select a local folder to show Git history.": "Select a local folder to show Git history.",
-    "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository."
+    "The selected folder is outside its Git repository.": "The selected folder is outside its Git repository.",
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again."
 }

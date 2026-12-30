@@ -1122,5 +1122,6 @@
     "Checked out {branch}. It does not track {remote}, so it may hold other commits.": "已检出 {branch}。它没有跟踪 {remote}，因此可能包含其他提交。",
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "已检出 {branch} 并变基到 {onto}。{branch} 没有跟踪 {remote}，因此可能包含其他提交。",
     "Total removed: {count}": "共移除：{count}",
-    "This clone is shallow, so the removed commits listed may be incomplete.": "这是浅克隆，因此列出的移除提交可能不完整。"
+    "This clone is shallow, so the removed commits listed may be incomplete.": "这是浅克隆，因此列出的移除提交可能不完整。",
+    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "自列出提交以来，服务器上的 {target} 已更改。请先获取，然后检查提交并重新推送。"
 }

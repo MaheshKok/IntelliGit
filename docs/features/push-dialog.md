@@ -56,7 +56,15 @@ refuse to open, naming that destination, rather than choose another remote. A
 push remote of `.` and push refspecs with a negative refspec are refused too.
 
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
-the branch moved in the meantime, the dialog reloads instead of pushing. The
+the branch moved in the meantime, the dialog reloads instead of pushing.
+Right before pushing, it also reads the server branch with `git ls-remote`,
+using the push's own credentials. If that branch is not where it was when the
+commits were listed (it moved, appeared or vanished), nothing is pushed and the
+dialog asks you to fetch and review again; if the read fails, nothing is pushed
+either. A force push's lease is that same commit, so the server refuses it if
+the branch moves between the check and the push. When the server lacks the
+exact branch but has a ref Git's push would update in its place, such as
+`refs/heads/refs/heads/<name>`, the push is refused. The
 dialog stays bound to the repository it was opened for, even when IntelliGit
 switches to another repository while it is open. Branches and remote-tracking
 refs are read by their exact names, so a tag or branch named like a missing

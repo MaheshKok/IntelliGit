@@ -110,10 +110,24 @@ export interface PushToTargetRequest extends PushServerBranch {
     readonly pushedTrackingRef?: string;
     readonly tags: PushTagMode;
     /**
+     * Where the server branch was when the commits were listed, `undefined` for a branch taken
+     * for new. The server is read again right before the push, which is refused if it differs.
+     */
+    readonly serverOid: string | undefined;
+    /**
      * Overwrites the server branch, but only while it is still at `expectedOid`: the
-     * remote-tracking tip IntelliGit read. Never a plain `--force`.
+     * remote-tracking tip IntelliGit read, which must be `serverOid`. Never a plain `--force`.
      */
     readonly forceWithLease?: { readonly expectedOid: string };
+}
+
+/** The server branch is not where it was when the dialog listed the commits; nothing is pushed. */
+export class PushServerMovedError extends Error {
+    /** Names the server branch that moved. */
+    constructor(target: PushServerBranch) {
+        super(`${target.remote}/${target.remoteBranch} changed on the server since it was read.`);
+        this.name = "PushServerMovedError";
+    }
 }
 
 /** The local branch no longer points at the commit the dialog listed commits for. */
@@ -643,7 +657,12 @@ export async function pushToTarget(
     assertValidRemoteName(request.remote);
     assertValidBranchName(request.remoteBranch, "remote branch name");
     assertFullObjectId(request.expectedOid);
-    if (request.forceWithLease) assertFullObjectId(request.forceWithLease.expectedOid);
+    if (request.serverOid !== undefined) assertFullObjectId(request.serverOid);
+    // The lease is the tip the server check below confirms, so Git itself refuses the push if
+    // the server branch moves between the check and the push.
+    if (request.forceWithLease && request.forceWithLease.expectedOid !== request.serverOid) {
+        throw new Error("A force push's lease must be the server tip the push checks.");
+    }
     for (const ref of [request.trackingRef, request.pushedTrackingRef]) {
         // Git refuses control characters and ASCII spaces in a ref; `\s` would also refuse a
         // no-break space, which a branch name may hold.
@@ -672,6 +691,25 @@ export async function pushToTarget(
         if (request.pushedTrackingRef) {
             await assertNotSymbolicTrackingRef(run, request, request.pushedTrackingRef);
         }
+        // The server branch right before the push, with the push's own credentials: a branch that
+        // moved, appeared or vanished since the commits were listed would take other commits.
+        const serverRef = `${HEADS}${request.remoteBranch}`;
+        const listing = await run(["ls-remote", request.remote, serverRef]);
+        // ls-remote matches the pattern's tail, as in refs/heads/refs/heads/x, so only the exact
+        // name counts.
+        const rows = listing
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => line.split("\t"));
+        const onServer = rows.find((fields) => fields[1] === serverRef)?.[0];
+        // Without the exact branch, Git's push updates such a tail match instead of creating it.
+        const lookalike = onServer === undefined ? rows[0]?.[1] : undefined;
+        if (lookalike) {
+            throw new Error(
+                `${request.remote} has ${lookalike}, which Git would update instead of creating ${serverRef}.`,
+            );
+        }
+        if (onServer !== request.serverOid) throw new PushServerMovedError(request);
         // Whether the server branch now has the reviewed commit. A push can fail for a rejected
         // tag after the branch landed, or succeed without it under push.recurseSubmodules=only.
         const landed = async (pushed: boolean): Promise<boolean> => {
