@@ -487,7 +487,10 @@ function refspecTarget(settings: {
     checkedOut: boolean;
 }): PushServerBranch | undefined {
     const { branch, remote, pushRef, pushRefspecs, remotes, checkedOut } = settings;
-    if (pushRefspecs.some((refspec) => refspec.startsWith("^"))) return undefined;
+    // A negative refspec, or a wildcard that can send other branches too, is left to Git's answer.
+    if (pushRefspecs.some((refspec) => refspec.startsWith("^") || refspec.includes("*"))) {
+        return undefined;
+    }
     const [source, destination] = (pushRefspecs[0] ?? "").replace(/^\+/, "").split(":");
     const named = branchSources(branch, checkedOut).includes(source)
         ? (destination ?? `${HEADS}${branch}`)
@@ -890,6 +893,32 @@ async function readSubmodulePushMode(
     return mode === "on-demand" || mode === "only" ? mode : undefined;
 }
 
+const SUBMODULES_ONLY =
+    "push.recurseSubmodules is set to only, which pushes the submodules alone. Push from a terminal.";
+
+/**
+ * Runs a plain `git push`, as the dialog's notice describes it, while the branch is still checked
+ * out at the commit the dialog listed. The check and the push share the repository mutation gate.
+ *
+ * @throws PushBranchMovedError when HEAD or the branch moved; nothing is pushed then.
+ */
+export async function pushAsGit(
+    executor: GitExecutor,
+    reviewed: { readonly branch: string; readonly oid: string },
+): Promise<string> {
+    assertValidBranchName(reviewed.branch);
+    assertFullObjectId(reviewed.oid);
+    return executor.runWithinMutationGate(async (run) => {
+        const head = await run(["symbolic-ref", "-q", "HEAD"], { expectedExitCodes: [0, 1] });
+        const tip = await readExactRefCommit(run, `${HEADS}${reviewed.branch}`);
+        if (withoutLineEnd(head) !== `${HEADS}${reviewed.branch}` || tip !== reviewed.oid) {
+            throw new PushBranchMovedError(reviewed.branch);
+        }
+        if ((await readSubmodulePushMode(run)) === "only") throw new Error(SUBMODULES_ONLY);
+        return run(["push"], { expectedExitCodes: [0] });
+    });
+}
+
 /** The push landed, but the branch could not be set to track the server branch. */
 export class PushUpstreamNotSetError extends Error {
     /**
@@ -1004,11 +1033,7 @@ export async function pushToTarget(
         };
         const submodules = await readSubmodulePushMode(run);
         // `only` leaves the branch unpushed, which the dialog's Push cannot do.
-        if (submodules === "only") {
-            throw new Error(
-                "push.recurseSubmodules is set to only, which pushes the submodules alone. Push from a terminal.",
-            );
-        }
+        if (submodules === "only") throw new Error(SUBMODULES_ONLY);
         // A failed push proves the branch landed only if its tracking ref moved onto the commit;
         // one already there says nothing about this push.
         const trackedBefore = request.trackingRef

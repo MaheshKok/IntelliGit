@@ -626,9 +626,15 @@ class PushDialogPanel {
         if (!state.gitPush?.checkedOut) return;
         await this.post({ type: "pushing", pushing: true });
         try {
-            await runWithNotificationProgress(vscode.l10n.t("Pushing..."), () => gitOps.push());
+            await runWithNotificationProgress(vscode.l10n.t("Pushing..."), () =>
+                gitOps.pushAsGit({ branch: state.branch, oid: state.oid }),
+            );
         } catch (error) {
             await this.post({ type: "pushing", pushing: false });
+            if (error instanceof PushBranchMovedError) {
+                await this.reload(targetChangedMessage());
+                return;
+            }
             const message = vscode.l10n.t("Push failed: {message}", {
                 message: getErrorMessage(error),
             });

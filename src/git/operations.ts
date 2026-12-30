@@ -38,6 +38,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
 import {
+    pushAsGit,
     pushToTarget,
     pullRebaseCheckedOut,
     readCheckedOutBranch,
@@ -1080,6 +1081,10 @@ export class GitOps {
     /** Pushes a branch to a target while it still points at the commit the user reviewed. */
     pushToTarget(request: PushToTargetRequest): Promise<string> {
         return pushToTarget(this.executor, request);
+    }
+    /** Runs a plain `git push` while the branch is checked out at the commit the user reviewed. */
+    pushAsGit(reviewed: { branch: string; oid: string }): Promise<string> {
+        return pushAsGit(this.executor, reviewed);
     }
     /** Lists the commits unique to each side of `left...right` in one walk. */
     getSymmetricDifference(
