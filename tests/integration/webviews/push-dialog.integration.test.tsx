@@ -46,6 +46,7 @@ function dialogState(overrides: Partial<PushDialogState> = {}): PushDialogState 
             },
         ],
         hasMore: true,
+        commitTotal: 7,
         removed: [],
         removedHasMore: false,
         force: false,
@@ -114,6 +115,16 @@ afterEach(() => {
 });
 
 describe("Push dialog webview", () => {
+    it("names how many commits the push sends while only some are listed", () => {
+        send({ type: "state", state: dialogState() });
+        expect(document.body.textContent).toContain("Pushes 7 commits, 2 listed");
+        send({
+            type: "state",
+            state: dialogState({ revision: 2, hasMore: false, commitTotal: 2 }),
+        });
+        expect(document.body.textContent, "a complete list needs no total").not.toContain("Pushes");
+    });
+
     it("announces ready, shows the target and lists the outgoing commits", () => {
         expect(postMessage).toHaveBeenCalledWith({ type: "ready" });
         expect(document.body.textContent).toContain("Loading commits…");

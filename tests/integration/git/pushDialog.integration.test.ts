@@ -140,6 +140,19 @@ function commit(repo: string, file: string, message: string): string {
     return git(repo, "rev-parse", "HEAD");
 }
 
+/** Adds `count` commits on top of the checked-out branch in one fast-import run; returns the tip. */
+function commitMany(repo: string, count: number): string {
+    const branch = git(repo, "symbolic-ref", "HEAD");
+    const parent = git(repo, "rev-parse", "HEAD");
+    const stream = Array.from({ length: count }, (_, i) => {
+        const message = `bulk ${i + 1}`;
+        const from = i === 0 ? `from ${parent}\n` : "";
+        return `commit ${branch}\ncommitter T <t@example.com> ${1_700_000_000 + i} +0000\ndata ${message.length}\n${message}\n${from}\n`;
+    }).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, env: gitEnv, input: stream });
+    return git(repo, "rev-parse", "HEAD");
+}
+
 /** The commit of a ref on the server, or "" when it has none. */
 function onServer(ref: string): string {
     return git(origin, "for-each-ref", "--format=%(objectname)", ref);
@@ -745,6 +758,35 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         // Dismissed: the server keeps its commits.
         expect(onServer("refs/heads/main")).toBe(theirs);
         expect(panel.messages.at(-1)).toEqual({ type: "pushing", pushing: false });
+    });
+
+    it("counts every outgoing commit past the first page", async () => {
+        // Two past the page: the page read itself fetches one row more than it lists.
+        commitMany(mine, 502);
+        const { state } = await open();
+        expect(state.commits, "one page is listed").toHaveLength(500);
+        expect(state.hasMore).toBe(true);
+        expect(state.commitTotal, "the push sends all of them").toBe(502);
+    });
+
+    it("names how many commits a force push removes, and warns when a shallow clone may hide some", async () => {
+        git(collaborator, "pull", "-q");
+        commitMany(collaborator, 502);
+        git(collaborator, "push", "-q");
+        git(mine, "fetch", "-q");
+        const { panel, state } = await open({ force: true });
+        ui.answer = undefined;
+        await panel.receive({ ...pushReviewed(state.revision, true) });
+        expect(ui.questions[0], "the total is named").toContain("Total removed: 502");
+        expect(ui.questions[0], "a full clone gets no warning").not.toContain("shallow");
+
+        // A shallow fetch hides the history behind the server tip, so the list comes up short.
+        git(mine, "fetch", "-q", "--depth=1", "origin", "main");
+        const shallow = await open({ force: true });
+        await shallow.panel.receive({ ...pushReviewed(shallow.state.revision, true) });
+        expect(ui.questions[1], "the shallow clone is named").toContain(
+            "This clone is shallow, so the removed commits listed may be incomplete.",
+        );
     });
 
     it("pushes nothing when the force confirmation is dismissed", async () => {
