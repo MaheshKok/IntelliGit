@@ -1674,6 +1674,46 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         commit(mine, "mine.txt", "my work");
     }
 
+    it("names the tags the server took when it refused the branch", async () => {
+        divergeFromServer();
+        git(mine, "tag", "v1.2");
+        git(mine, "tag", "v1.3");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(onServer("refs/tags/v1.2"), "control: the server took the tag").toBe(
+            git(mine, "rev-parse", "v1.2"),
+        );
+        expect(ui.errors, "the published tags are named").toContain(
+            "The server refused main. Tags published: v1.2, v1.3.",
+        );
+    });
+
+    it("names the tag the server refused when the branch landed", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "tag", "v1", tip);
+        git(mine, "tag", "v2", tip);
+        // The server already has another v1.
+        git(collaborator, "tag", "v1");
+        git(collaborator, "push", "-q", "origin", "refs/tags/v1");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(onServer("refs/heads/main"), "control: the branch landed").toBe(tip);
+        expect(ui.warnings, "the refused tag is named").toContain(
+            "Pushed main. Tags published: v2. Tags refused: v1.",
+        );
+        expect(panel.disposed, "a landed branch closes the dialog").toBe(true);
+    });
+
+    it("keeps the plain message when the branch and every tag land", async () => {
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "tag", "v1", tip);
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(onServer("refs/tags/v1")).toBe(tip);
+        expect(ui.infos).toEqual(["Pushed main"]);
+        expect([...ui.errors, ...ui.warnings]).toEqual([]);
+    });
+
     const pushMain = (revision: number) => ({
         type: "push",
         revision,
