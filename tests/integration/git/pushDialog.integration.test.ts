@@ -883,7 +883,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(lastState(panel).commits[0].hash).toBe(moved);
     });
 
-    it("offers Rebase and Push when the upstream gained commits", async () => {
+    it("offers Rebase and Push when the upstream gained commits, and pushes the rebased commits only once they are listed", async () => {
         git(collaborator, "pull", "-q");
         const theirs = commit(collaborator, "theirs.txt", "collaborator work");
         git(collaborator, "push", "-q");
@@ -891,53 +891,59 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         commit(mine, "mine.txt", "my work");
         const { panel, state } = await open();
         ui.answer = "Rebase and Push";
-        await panel.receive({
-            type: "push",
-            revision: state.revision,
-            remote: "origin",
-            remoteBranch: "main",
-            tags: "none",
-            force: false,
-        });
-        expect(ui.questions[0]).toContain(
-            "Push rejected because the remote branch contains commits",
+        await panel.receive(pushReviewed(state.revision));
+        expect(onServer("refs/heads/main"), "nothing is pushed before the rebased list").toBe(
+            theirs,
         );
-        expect(git(mine, "rev-parse", "HEAD^")).toBe(theirs);
+        expect(git(mine, "rev-parse", "HEAD^"), "rebased").toBe(theirs);
+        expect(ui.questions[0]).toContain(
+            "Push rejected because origin/main has commits that main does not",
+        );
+        expect(panel.disposed, "the dialog stays open").toBe(false);
+        const rebased = lastState(panel);
+        expect(
+            rebased.commits.map((row) => row.hash),
+            "the rebased commit is listed",
+        ).toEqual([git(mine, "rev-parse", "HEAD")]);
+        await panel.receive(pushReviewed(rebased.revision));
         expect(onServer("refs/heads/main")).toBe(git(mine, "rev-parse", "HEAD"));
         expect(panel.disposed).toBe(true);
     });
 
-    it("checks the Rebase and Push retry against the tip the rebase fetched", async () => {
+    it("lists a commit made right after the rebase and pushes it only on the next click", async () => {
         git(collaborator, "pull", "-q");
-        commit(collaborator, "theirs.txt", "collaborator work");
+        const theirs = commit(collaborator, "theirs.txt", "collaborator work");
         git(collaborator, "push", "-q");
         git(mine, "fetch", "-q");
         commit(mine, "mine.txt", "my work");
         const { panel, state } = await open();
         ui.answer = "Rebase and Push";
-        // The server moves once more after the first check, before the rebase pulls.
-        let later = "";
-        const end = afterServerCheck(() => {
-            if (later) return;
-            later = commit(collaborator, "later.txt", "later collaborator work");
-            git(collaborator, "push", "-q");
+        const proto = Object.getPrototypeOf(gitOps) as GitOps;
+        const original = proto.pullRebaseCheckedOut;
+        let after = "";
+        const spy = vi.spyOn(proto, "pullRebaseCheckedOut").mockImplementation(async function (
+            this: GitOps,
+            ...args
+        ) {
+            const tip = await original.apply(this, args);
+            after = commit(mine, "after.txt", "committed after the rebase");
+            return tip;
         });
         try {
-            await panel.receive({
-                type: "push",
-                revision: state.revision,
-                remote: "origin",
-                remoteBranch: "main",
-                tags: "none",
-                force: false,
-            });
+            await panel.receive(pushReviewed(state.revision));
         } finally {
-            end();
+            spy.mockRestore();
         }
-        expect(git(mine, "rev-parse", "HEAD^"), "rebased onto the later work").toBe(later);
-        expect(onServer("refs/heads/main"), "the rebased tip is pushed").toBe(
-            git(mine, "rev-parse", "HEAD"),
+        expect(onServer("refs/heads/main"), "nothing is pushed without a second click").toBe(
+            theirs,
         );
+        const listed = lastState(panel);
+        expect(
+            listed.commits.map((row) => row.subject),
+            "the later commit is listed",
+        ).toEqual(["committed after the rebase", "my work"]);
+        await panel.receive(pushReviewed(listed.revision));
+        expect(onServer("refs/heads/main")).toBe(after);
     });
 
     it("refuses HEAD as the server branch, which fetch maps onto another branch's tracking ref", async () => {
