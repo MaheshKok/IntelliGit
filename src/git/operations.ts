@@ -1041,8 +1041,9 @@ export class GitOps {
     readPushTarget(
         mapping: BranchMappingConfig,
         target: PushServerBranch,
+        serverTip?: { readonly oid: string | undefined },
     ): Promise<PushTargetState> {
-        return readPushTarget(this.executor, mapping, target);
+        return readPushTarget(this.executor, mapping, target, serverTip);
     }
     /** Reads one page of the commits a push of `branchOid` would send. */
     readOutgoingCommits(

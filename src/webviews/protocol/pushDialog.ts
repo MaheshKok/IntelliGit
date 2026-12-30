@@ -35,6 +35,8 @@ interface PushDialogTarget {
 export interface PushDialogState {
     /** Increases with every new read; requests name the revision they were made for. */
     revision: number;
+    /** `push.followTags`: Push tags starts checked, following tags as `git push` would. */
+    followTags?: boolean;
     /** Increases when an entry point opens the dialog again; the options then start over. */
     session: number;
     /** Repository folder name. */

@@ -103,7 +103,7 @@ function reducer(view: ViewState, action: ViewAction): ViewState {
                 files: sameList ? view.files : null,
                 draftRemote: keepDraft ? view.draftRemote : state.target.remote,
                 draftBranch: keepDraft ? view.draftBranch : state.target.remoteBranch,
-                tagsEnabled: newSession ? false : view.tagsEnabled,
+                tagsEnabled: newSession ? state.followTags === true : view.tagsEnabled,
                 tagMode: newSession ? "follow" : view.tagMode,
                 // Nothing exists to overwrite on a new server branch.
                 force: force && !state.target.isNew,

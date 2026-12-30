@@ -34,8 +34,8 @@ The dialog shows:
 - **Changed files** of the selected commit, against its first parent.
 - **Push tags**: *Current branch* sends the annotated tags reachable from the
   pushed commits (`--follow-tags`), *All* sends every local tag (`--tags`).
-  Unchecked, it sends none (`--no-follow-tags`), even with `push.followTags`
-  set.
+  Unchecked, it sends none (`--no-follow-tags`). With `push.followTags` set it
+  starts checked on *Current branch*, as `git push` would send them.
 - **Force push**: always `--force-with-lease=refs/heads/<remote branch>:<tip>`
   with the remote-tracking tip the dialog read, never a plain `--force`. A
   confirmation names the branch, the commit it sends, the server branch and the
@@ -54,14 +54,22 @@ win, and a push destination the dialog cannot show (a refspec to a ref that is
 not a branch, a repository path, or a remote that is not configured) makes it
 refuse to open, naming that destination, rather than choose another remote. A
 push remote of `.` and push refspecs with a negative refspec are refused too.
+A push refspec of `HEAD` or a bare branch name, for which Git names no
+destination, points at the same-named branch, where Git sends `HEAD`. An
+upstream the dialog cannot name, such as `origin/+topic`, is refused rather than
+replaced by another branch.
 
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing.
 Right before pushing, it also reads the server branch with `git ls-remote`,
-using the push's own credentials. If that branch is not where it was when the
+using the push's own credentials, at every URL the push goes to
+(`git remote get-url --push --all`). If that branch is not where it was when the
 commits were listed (it moved, appeared or vanished), nothing is pushed and the
-dialog asks you to fetch and review again; if the read fails, nothing is pushed
-either. A force push's lease is that same commit, so the server refuses it if
+dialog lists the commits again against what the server has, so the next click
+on Push sends exactly what is listed. That also covers a branch a single-branch
+clone never fetches and one deleted on the server without a prune; a server
+commit the repository lacks asks for a fetch first. If the push URLs disagree,
+or one cannot be read, nothing is pushed. A force push's lease is that same commit, so the server refuses it if
 the branch moves between the check and the push. When the server lacks the
 exact branch but has a ref Git's push would update in its place, such as
 `refs/heads/refs/heads/<name>`, the push is refused. The
@@ -77,9 +85,9 @@ first pushes the submodules with `--recurse-submodules=only`, naming them as
 `git push` does (`HEAD` for a force push or a differently named server branch,
 where a detached submodule is refused; the branch otherwise), then the reviewed
 commit with `--recurse-submodules=check`, Git's own check that the submodule
-commits are on some remote; under `only` it
-pushes the submodules alone, and under `check` Git's own check refuses, as for
-`git push`. Errors read as for any
+commits are on some remote. Under `only` it pushes the submodules the same way,
+then the reviewed commit too, which the click on Push asked for, and under
+`check` Git's own check refuses, as for `git push`. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers
 **Rebase and Push**, which rebases onto the dialog's server branch only while
 that branch is still checked out at the tip the dialog listed, checked under the
@@ -93,7 +101,9 @@ Tags go up beside the branch, not atomically, so the server can take some and
 refuse others. When it does, the result names each part from Git's per-ref
 `--porcelain` report: whether the branch landed or was refused, which tags were
 published and which were refused, as in "The server refused main. Tags
-published: v1.2, v1.3." A push where everything lands says only "Pushed main".
+published: v1.2, v1.3." A push that lands names the tags it published too, as
+in "Pushed main. Tags published: v1."; one where no tag moved says only "Pushed
+main". When several push URLs fared differently, each is named on its own line.
 
 Without a remote, Push hands over to **Publish Branch**.
 

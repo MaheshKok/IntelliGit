@@ -333,11 +333,10 @@ export class GitExecutor {
                     ? `was terminated by signal ${signal}`
                     : `exited with ${result.exitCode}`;
                 // stdout rides along for commands that report there, such as `push --porcelain`.
-                reject(
-                    Object.assign(new Error(`git ${command} ${outcome}: ${stderrText}`), {
-                        stdout: result.stdout,
-                    }),
-                );
+                const error = new Error(`git ${command} ${outcome}: ${stderrText}`);
+                // Not enumerable, so logging the error does not dump the buffer.
+                Object.defineProperty(error, "stdout", { value: result.stdout });
+                reject(error);
             };
             child.once("error", (error) => {
                 removeAbortListener();

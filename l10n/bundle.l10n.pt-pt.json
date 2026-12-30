@@ -1123,12 +1123,13 @@
     "Checked out {branch} and rebased onto {onto}. {branch} does not track {remote}, so it may hold other commits.": "Check-out de {branch} efetuado e rebase em {onto}. {branch} não acompanha {remote}, por isso pode ter outros commits.",
     "Total removed: {count}": "Total removido: {count}",
     "This clone is shallow, so the removed commits listed may be incomplete.": "Este clone é superficial, por isso a lista de commits removidos pode estar incompleta.",
-    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.": "{target} mudou no servidor desde que os commits foram listados. Faça fetch, reveja os commits e faça push novamente.",
     "Push rejected because {target} has commits that {branch} does not. Rebase {branch} onto it? The dialog then lists the rebased commits, and nothing is pushed until you click Push again.": "Push rejeitado porque {target} tem commits que {branch} não tem. Fazer rebase de {branch} sobre ele? A caixa de diálogo lista depois os commits rebaseados, e nada é enviado até clicar novamente em Push.",
     "Rebasing {branch}...": "A fazer rebase de {branch}...",
     "Rebased {branch} onto {target}. Review the commits and push again.": "Rebase de {branch} sobre {target} concluído. Reveja os commits e faça push novamente.",
     "Pushed {branch}.": "Push de {branch} concluído.",
     "The server refused {branch}.": "O servidor recusou {branch}.",
     "Tags published: {tags}.": "Tags publicadas: {tags}.",
-    "Tags refused: {tags}.": "Tags recusadas: {tags}."
+    "Tags refused: {tags}.": "Tags recusadas: {tags}.",
+    "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.": "{target} no servidor não está onde os commits foram listados. Foram listados novamente com base no servidor; reveja-os e faça push novamente.",
+    "{destination}: {report}": "{destination}: {report}"
 }

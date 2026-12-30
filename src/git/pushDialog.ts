@@ -66,6 +66,8 @@ export interface PushBranchState {
     readonly defaultTarget?: PushServerBranch;
     /** Fetch refspecs, which name the remote-tracking ref of each server branch. */
     readonly mapping: BranchMappingConfig;
+    /** `push.followTags`, which `git push` follows unless told otherwise. */
+    readonly followTags?: boolean;
 }
 
 /** A push target and the remote-tracking tip IntelliGit read for it. */
@@ -122,8 +124,10 @@ export interface PushToTargetRequest extends PushServerBranch {
     readonly forceWithLease?: { readonly expectedOid: string };
 }
 
-/** What a push did per ref, as `git push --porcelain` reported it. */
+/** What a push did per ref at one destination, as `git push --porcelain` reported it. */
 export interface PushReport {
+    /** The URL after Git's `To`; a remote with several push URLs reports each one. */
+    readonly destination: string;
     /** `undefined` when Git reported nothing for the branch, as after a fatal error. */
     readonly branch: "landed" | "refused" | undefined;
     /** Tags the server took; tags it already had are left out. */
@@ -136,12 +140,10 @@ export class PushRefsError extends Error {
     /** Keeps Git's message, and its per-ref lines, which say why a ref was refused. */
     constructor(
         cause: Error,
-        porcelain: string,
-        readonly report: PushReport,
+        refLines: readonly string[],
+        readonly reports: readonly PushReport[],
     ) {
-        super(porcelain.trim() ? `${cause.message}\n${porcelain.trim()}` : cause.message, {
-            cause,
-        });
+        super([cause.message, ...refLines].join("\n"), { cause });
         this.name = "PushRefsError";
     }
 }
@@ -151,33 +153,64 @@ function withPushReport(caught: unknown, remoteBranch: string): unknown {
     const stdout = (caught as { stdout?: unknown } | undefined)?.stdout;
     const porcelain = Buffer.isBuffer(stdout) ? stdout.toString("utf8") : "";
     if (!(caught instanceof Error) || !porcelain) return caught;
-    return new PushRefsError(caught, porcelain, readPushReport(porcelain, remoteBranch));
+    // Only the lines for the pushed branch and tags, which say why Git refused one; the rest of
+    // stdout can be a hook's own output.
+    const refLines = porcelain
+        .split("\n")
+        .filter((line) => isPushedRef(readRefLine(line)?.ref, remoteBranch));
+    return new PushRefsError(caught, refLines, readPushReports(porcelain, remoteBranch));
 }
 
-/** Reads `git push --porcelain` lines: a flag, `<source>:<destination>`, and a summary. */
-function readPushReport(porcelain: string, remoteBranch: string): PushReport {
-    let branch: PushReport["branch"];
-    const published: string[] = [];
-    const refused: string[] = [];
+/** A `git push --porcelain` ref line: a flag, `<source>:<destination>`, and a summary. */
+function readRefLine(line: string): { flag: string; ref: string } | undefined {
+    const [flag, refs] = line.split("\t");
+    const ref = refs?.slice(refs.lastIndexOf(":") + 1);
+    return flag?.length === 1 && ref ? { flag, ref } : undefined;
+}
+
+function isPushedRef(ref: string | undefined, remoteBranch: string): boolean {
+    return ref === `${HEADS}${remoteBranch}` || ref?.startsWith(TAGS) === true;
+}
+
+/** Reads `git push --porcelain` output, one report per `To <destination>` block. */
+export function readPushReports(porcelain: string, remoteBranch: string): PushReport[] {
+    const reports: Array<{
+        destination: string;
+        branch: PushReport["branch"];
+        published: string[];
+        refused: string[];
+    }> = [];
     for (const line of porcelain.split("\n")) {
-        const [flag, refs] = line.split("\t");
-        const destination = refs?.slice(refs.lastIndexOf(":") + 1);
-        if (!flag || flag.length !== 1 || !destination) continue;
-        if (destination === `${HEADS}${remoteBranch}`) {
-            branch = flag === "!" ? "refused" : "landed";
-        } else if (destination.startsWith(TAGS)) {
-            const tag = destination.slice(TAGS.length);
-            if (flag === "!") refused.push(tag);
-            else if (flag !== "=") published.push(tag);
+        if (line.startsWith("To ")) {
+            reports.push({
+                destination: line.slice(3),
+                branch: undefined,
+                published: [],
+                refused: [],
+            });
+            continue;
+        }
+        const current = reports.at(-1);
+        const row = readRefLine(line);
+        if (!current || !row) continue;
+        if (row.ref === `${HEADS}${remoteBranch}`) {
+            current.branch = row.flag === "!" ? "refused" : "landed";
+        } else if (row.ref.startsWith(TAGS)) {
+            const tag = row.ref.slice(TAGS.length);
+            if (row.flag === "!") current.refused.push(tag);
+            else if (row.flag !== "=") current.published.push(tag);
         }
     }
-    return { branch, published, refused };
+    return reports;
 }
 
 /** The server branch is not where it was when the dialog listed the commits; nothing is pushed. */
 export class PushServerMovedError extends Error {
-    /** Names the server branch that moved. */
-    constructor(target: PushServerBranch) {
+    /** Names the server branch that moved, and where the server has it, `undefined` for none. */
+    constructor(
+        target: PushServerBranch,
+        readonly serverOid: string | undefined,
+    ) {
         super(`${target.remote}/${target.remoteBranch} changed on the server since it was read.`);
         this.name = "PushServerMovedError";
     }
@@ -269,13 +302,17 @@ export async function readPushBranchState(
             .toString("utf8")
             .split("\n")
             .filter(Boolean);
-    const [refs, remoteList, mapping, branchPushRemote, pushDefault] = await Promise.all([
-        executor.runBinary(["for-each-ref", `--format=${BRANCH_FORMAT}`, ref]),
-        executor.runBinary(["remote"]),
-        readBranchMappingConfig(executor),
-        readConfig(`branch.${branch}.pushRemote`),
-        readConfig("remote.pushDefault"),
-    ]);
+    const [refs, remoteList, mapping, branchPushRemote, pushDefault, followTags] =
+        await Promise.all([
+            executor.runBinary(["for-each-ref", `--format=${BRANCH_FORMAT}`, ref]),
+            executor.runBinary(["remote"]),
+            readBranchMappingConfig(executor),
+            readConfig(`branch.${branch}.pushRemote`),
+            readConfig("remote.pushDefault"),
+            executor.runBinary(["config", "--type=bool", "--get", "push.followTags"], {
+                expectedExitCodes: [0, 1],
+            }),
+        ]);
     // The pattern also matches refs below `ref`, so only the exact row counts.
     const row = refs.stdout
         .toString("utf8")
@@ -301,6 +338,12 @@ export async function readPushBranchState(
         branchPushRemote.at(-1) ?? pushDefault.at(-1),
     );
     const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
+    // A tracked branch the dialog cannot name, such as `+topic`: pointing elsewhere would push there.
+    if (!upstream && upstreamRef && remotes.includes(upstreamRemote)) {
+        throw new Error(
+            `${branch} tracks ${upstreamRef} on ${upstreamRemote}, which the Push dialog cannot name.`,
+        );
+    }
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
     const fallbackRemote = remotes.includes("origin") ? "origin" : remotes[0];
     // The remote the dialog points at below; Git names no push remote for a branch without an
@@ -309,15 +352,7 @@ export async function readPushBranchState(
     const pushRefspecs = targetRemote ? await readConfig(`remote.${targetRemote}.push`) : [];
     let defaultTarget: PushServerBranch | undefined;
     if (targetRemote && pushRefspecs.length > 0) {
-        // `git push` follows the remote's push refspecs; the dialog points where they send it.
-        // Git reports a destination a negative refspec excludes, then pushes nothing there.
-        const excludes = pushRefspecs.some((refspec) => refspec.startsWith("^"));
-        defaultTarget = excludes ? undefined : toServerBranch(targetRemote, pushRef, remotes);
-        if (!defaultTarget) {
-            throw new Error(
-                `The push refspecs of ${targetRemote} send ${branch} to ${pushRef || "no branch"}, which the Push dialog cannot show.`,
-            );
-        }
+        defaultTarget = refspecTarget(branch, targetRemote, pushRef, pushRefspecs, remotes);
     } else if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
         defaultTarget = toServerBranch(pushRemote, pushRef, remotes) ?? {
             remote: configuredPushRemote,
@@ -335,7 +370,32 @@ export async function readPushBranchState(
         ...(upstream ? { upstream } : {}),
         ...(defaultTarget ? { defaultTarget } : {}),
         mapping,
+        ...(followTags.stdout.toString("utf8").trim() === "true" ? { followTags: true } : {}),
     };
+}
+
+/**
+ * Where the remote's push refspecs send the branch, as `git push` follows them. Git reports a
+ * destination a negative refspec excludes, then pushes nothing there. It names none for `HEAD`, a
+ * bare branch name or a refspec that skips the branch; the dialog points at the same name, where
+ * `HEAD` sends it.
+ */
+function refspecTarget(
+    branch: string,
+    remote: string,
+    pushRef: string,
+    pushRefspecs: readonly string[],
+    remotes: readonly string[],
+): PushServerBranch {
+    if (!pushRef) return { remote, remoteBranch: branch };
+    const excludes = pushRefspecs.some((refspec) => refspec.startsWith("^"));
+    const target = excludes ? undefined : toServerBranch(remote, pushRef, remotes);
+    if (!target) {
+        throw new Error(
+            `The push refspecs of ${remote} send ${branch} to ${pushRef}, which the Push dialog cannot show.`,
+        );
+    }
+    return target;
 }
 
 /**
@@ -378,6 +438,8 @@ export async function readPushTarget(
     executor: GitExecutor,
     mapping: BranchMappingConfig,
     target: PushServerBranch,
+    /** Where the server had the branch right before a refused push, which fetch may not map. */
+    serverTip?: { readonly oid: string | undefined },
 ): Promise<PushTargetState> {
     assertValidRemoteName(target.remote);
     assertValidBranchName(target.remoteBranch, "remote branch name");
@@ -394,7 +456,20 @@ export async function readPushTarget(
         );
     }
     const pushed = pushedTrackingRef ? { pushedTrackingRef } : {};
-    const trackingOid = trackingRef ? await readExactRefCommit(read, trackingRef) : undefined;
+    if (serverTip?.oid) {
+        const present = await executor.runBinary(["cat-file", "-e", `${serverTip.oid}^{commit}`], {
+            expectedExitCodes: [0, 1, 128],
+        });
+        if (present.exitCode !== 0) {
+            throw new Error(
+                `The server has ${remote}/${remoteBranch} at ${serverTip.oid.slice(0, 8)}, a commit this repository does not have. Fetch it, then push again.`,
+            );
+        }
+        const tracked = trackingRef ? { trackingRef } : {};
+        return { remote, remoteBranch, ...tracked, trackingOid: serverTip.oid, ...pushed };
+    }
+    const trackingOid =
+        trackingRef && !serverTip ? await readExactRefCommit(read, trackingRef) : undefined;
     if (trackingRef && trackingOid) {
         return { remote, remoteBranch, trackingRef, trackingOid, ...pushed };
     }
@@ -748,22 +823,23 @@ export async function pushToTarget(
         // The server branch right before the push, with the push's own credentials: a branch that
         // moved, appeared or vanished since the commits were listed would take other commits.
         const serverRef = `${HEADS}${request.remoteBranch}`;
-        const listing = await run(["ls-remote", request.remote, serverRef]);
-        // ls-remote matches the pattern's tail, as in refs/heads/refs/heads/x, so only the exact
-        // name counts.
-        const rows = listing
-            .split("\n")
-            .filter(Boolean)
-            .map((line) => line.split("\t"));
-        const onServer = rows.find((fields) => fields[1] === serverRef)?.[0];
-        // Without the exact branch, Git's push updates such a tail match instead of creating it.
-        const lookalike = onServer === undefined ? rows[0]?.[1] : undefined;
-        if (lookalike) {
+        const fetchUrls = await run(["remote", "get-url", "--all", request.remote]);
+        const pushUrls = await run(["remote", "get-url", "--push", "--all", request.remote]);
+        // Every URL the push goes to. By the remote's name when it pushes where it fetches, so
+        // its own settings, such as remote.<name>.uploadpack, apply.
+        const servers =
+            pushUrls === fetchUrls ? [request.remote] : pushUrls.split("\n").filter(Boolean);
+        const tips = new Set<string | undefined>();
+        for (const server of servers) {
+            tips.add(await readServerTip(run, request.remote, server, serverRef));
+        }
+        if (tips.size > 1) {
             throw new Error(
-                `${request.remote} has ${lookalike}, which Git would update instead of creating ${serverRef}.`,
+                `The push URLs of ${request.remote} have ${serverRef} at different commits.`,
             );
         }
-        if (onServer !== request.serverOid) throw new PushServerMovedError(request);
+        const [onServer] = tips;
+        if (onServer !== request.serverOid) throw new PushServerMovedError(request, onServer);
         // Whether the server branch now has the reviewed commit. A push can fail for a rejected
         // tag after the branch landed, or succeed without it under push.recurseSubmodules=only.
         const landed = async (pushed: boolean): Promise<boolean> => {
@@ -809,14 +885,12 @@ export async function pushToTarget(
                 const source = named && withoutLineEnd(head) === branchRef ? "HEAD" : branchRef;
                 output = await run(buildSubmodulePushArguments(request, source));
             }
-            // Under `only`, a plain `git push` leaves the superproject alone too. After the
-            // submodule step, `check` still refuses a pushed tag whose submodule commit the
-            // server lacks, and it needs no ref name.
-            if (submodules !== "only") {
-                output += await run(
-                    submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
-                );
-            }
+            // The reviewed branch follows, under `only` too, which the click on Push asked for.
+            // After the submodule step, `check` still refuses a pushed tag whose submodule
+            // commit the server lacks, and it needs no ref name.
+            output += await run(
+                submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
+            );
         } catch (caught) {
             const error = withPushReport(caught, request.remoteBranch);
             if (
@@ -828,9 +902,34 @@ export async function pushToTarget(
             }
             throw error;
         }
-        if (request.setUpstream && (await landed(submodules !== "only"))) await setUpstream();
+        if (request.setUpstream && (await landed(true))) await setUpstream();
         return output;
     });
+}
+
+/**
+ * The commit a server has the branch at, read with the push's own credentials. ls-remote matches
+ * the pattern's tail, as in refs/heads/refs/heads/x, so only the exact name counts.
+ */
+async function readServerTip(
+    run: (args: string[]) => Promise<string>,
+    remote: string,
+    server: string,
+    serverRef: string,
+): Promise<string | undefined> {
+    const rows = (await run(["ls-remote", "--end-of-options", server, serverRef]))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.split("\t"));
+    const onServer = rows.find((fields) => fields[1] === serverRef)?.[0];
+    // Without the exact branch, Git's push updates such a tail match instead of creating it.
+    const lookalike = onServer === undefined ? rows[0]?.[1] : undefined;
+    if (lookalike) {
+        throw new Error(
+            `${remote} has ${lookalike}, which Git would update instead of creating ${serverRef}.`,
+        );
+    }
+    return onServer;
 }
 
 /** Whether Git refused a force-with-lease push because the server branch was not at the lease. */

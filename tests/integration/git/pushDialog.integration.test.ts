@@ -732,7 +732,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/tags/light")).toBe(tip);
         expect(panel.disposed).toBe(true);
         expect(refresh).toHaveBeenCalledOnce();
-        expect(ui.infos).toContain("Pushed main");
+        expect(ui.infos).toContain("Pushed main. Tags published: light.");
     });
 
     it("publishes a branch without upstream to an edited target and sets the upstream", async () => {
@@ -1439,7 +1439,11 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "nothing is pushed").toBe(base0);
         const last = panel.messages.at(-1) as { type: string; error?: string };
         expect(last.type, "the dialog lists the commits again").toBe("state");
-        expect(last.error).toContain("changed on the server");
+        expect(last.error).toContain("is not where the commits were listed from");
+        expect(
+            lastState(panel).commits.map((row) => row.subject),
+            "listed against the server's own tip",
+        ).toEqual(["listed", "published"]);
     });
 
     it("pushes nothing to a branch the dialog took for new that the server already has", async () => {
@@ -1452,7 +1456,7 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         await panel.receive({ ...pushReviewed(state.revision), remoteBranch: "feature" });
         expect(onServer("refs/heads/feature"), "nothing is pushed").toBe(before);
         const last = panel.messages.at(-1) as { type: string; error?: string };
-        expect(last.error).toContain("changed on the server");
+        expect(last.error).toContain("is not where the commits were listed from");
     });
 
     it("pushes a new branch the server does not have, as both sides say none", async () => {

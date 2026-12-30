@@ -8,6 +8,7 @@ import type { GitOps } from "../git/operations";
 import {
     PushBranchMovedError,
     PushRefsError,
+    readPushReports,
     PushServerMovedError,
     PushUpstreamNotSetError,
     isStaleLeaseRejection,
@@ -21,7 +22,7 @@ import { PUSH_TAG_MODES, type PushTagMode } from "../git/pushTypes";
 import { isRebaseablePushRejection } from "../services/gitHelpers";
 import type { Commit } from "../types";
 import { detach } from "../utils/detach";
-import { getErrorMessage } from "../utils/errors";
+import { getErrorMessage, sanitizeErrorMessage } from "../utils/errors";
 import { isValidBranchName } from "../utils/gitRefs";
 import {
     runWithNotificationProgress,
@@ -206,7 +207,7 @@ interface PushDialogSession {
 type PushOutcome =
     | { kind: "pushed" }
     | { kind: "moved" }
-    | { kind: "serverMoved" }
+    | { kind: "serverMoved"; serverOid: string | undefined }
     | { kind: "rebased" }
     | { kind: "failed"; message: string };
 
@@ -224,6 +225,8 @@ class PushDialogPanel {
     private revision = 0;
     /** Increases with each typed target, so an older target's check cannot replace a newer one. */
     private targetRequests = 0;
+    /** Where the server had a target when a push was refused for it, `oid` undefined for none. */
+    private serverTip: (PushServerBranch & { readonly oid: string | undefined }) | undefined;
     /** The target the user chose; `target` is what IntelliGit read for it. */
     private selected: PushServerBranch;
     private target: PushTargetState | undefined;
@@ -358,7 +361,16 @@ class PushDialogPanel {
                     vscode.l10n.t("Invalid branch name '{branch}'.", { branch: "HEAD" }),
                 );
             }
-            const target = await gitOps.readPushTarget(state.mapping, this.selected);
+            // After a refused push, the server's own state, which fetch may not map or update.
+            const tip = this.serverTip;
+            const seen =
+                tip?.remote === this.selected.remote &&
+                tip.remoteBranch === this.selected.remoteBranch
+                    ? { oid: tip.oid }
+                    : undefined;
+            const target = seen
+                ? await gitOps.readPushTarget(state.mapping, this.selected, seen)
+                : await gitOps.readPushTarget(state.mapping, this.selected);
             const [page, removed] = await Promise.all([
                 gitOps.readOutgoingCommits(state.oid, target.trackingOid, 0, {
                     signal: reads.signal,
@@ -587,10 +599,12 @@ class PushDialogPanel {
             return;
         }
         if (outcome.kind === "serverMoved") {
-            // Reading the server does not update the remote-tracking ref, so a fetch comes first.
+            // Listed again against what the server has, which a fetch may never map, as in a
+            // single-branch clone, or update, as for a branch deleted without pruning.
+            this.serverTip = { ...target, oid: outcome.serverOid };
             await this.reload(
                 vscode.l10n.t(
-                    "{target} changed on the server since the commits were listed. Fetch, then review the commits and push again.",
+                    "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.",
                     { target: `${target.remote}/${target.remoteBranch}` },
                 ),
             );
@@ -614,6 +628,7 @@ class PushDialogPanel {
                 remoteBranch: target.remoteBranch,
                 isNew: target.trackingOid === undefined,
             },
+            ...(state.followTags ? { followTags: true } : {}),
             ...(state.upstream
                 ? { upstream: `${state.upstream.remote}/${state.upstream.remoteBranch}` }
                 : {}),
@@ -754,15 +769,19 @@ async function runDialogPush(
             ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
         });
     try {
-        await runWithNotificationProgress(vscode.l10n.t("Pushing {branch}...", { branch }), () =>
-            push(state.oid),
+        const output = await runWithNotificationProgress(
+            vscode.l10n.t("Pushing {branch}...", { branch }),
+            () => push(state.oid),
         );
-        showTimedInformationMessage(vscode.l10n.t("Pushed {branch}", { branch }));
+        const summary = pushSummary(branch, readPushReports(output, target.remoteBranch));
+        showTimedInformationMessage(summary ?? vscode.l10n.t("Pushed {branch}", { branch }));
         return { kind: "pushed" };
     } catch (caught) {
         let error = caught;
         if (error instanceof PushBranchMovedError) return { kind: "moved" };
-        if (error instanceof PushServerMovedError) return { kind: "serverMoved" };
+        if (error instanceof PushServerMovedError) {
+            return { kind: "serverMoved", serverOid: error.serverOid };
+        }
         if (error instanceof PushUpstreamNotSetError) {
             // The server branch has changed already; only the tracking setting is missing.
             detach(
@@ -778,16 +797,8 @@ async function runDialogPush(
             error = error.pushError;
         }
         // Tags travel apart from the branch, so say which ones the server took or refused.
-        if (
-            error instanceof PushRefsError &&
-            error.report.published.length + error.report.refused.length > 0
-        ) {
-            const summary = tagReport(branch, error.report);
-            if (error.report.branch === "landed") {
-                detach(vscode.window.showWarningMessage(summary));
-                return { kind: "pushed" };
-            }
-            detach(vscode.window.showErrorMessage(summary));
+        if (error instanceof PushRefsError && reportRefs(branch, error.reports)) {
+            return { kind: "pushed" };
         }
         if (lease !== undefined && isStaleLeaseRejection(error)) {
             const message = vscode.l10n.t(
@@ -859,7 +870,42 @@ async function offerRebaseAndPush(
     return rebasedTip ? { kind: "rebased" } : { kind: "moved" };
 }
 
-/** What a push did with the branch and each tag, for a push that tags made partly succeed. */
+/**
+ * Says which tags a failed push published or refused, and whether the branch landed everywhere,
+ * in which case the push counts as pushed.
+ */
+function reportRefs(branch: string, reports: readonly PushReport[]): boolean {
+    const summary = pushSummary(branch, reports);
+    if (!summary) return false;
+    if (reports.every((report) => report.branch === "landed")) {
+        detach(vscode.window.showWarningMessage(summary));
+        return true;
+    }
+    detach(vscode.window.showErrorMessage(summary));
+    return false;
+}
+
+/**
+ * What a push did with the branch and each tag, or `undefined` when no tag moved. Destinations
+ * that fared differently, as several push URLs can, are named one per line.
+ */
+function pushSummary(branch: string, reports: readonly PushReport[]): string | undefined {
+    if (!reports.some((report) => report.published.length + report.refused.length > 0)) {
+        return undefined;
+    }
+    const lines = reports.map((report) => tagReport(branch, report));
+    if (lines.every((line) => line === lines[0])) return lines[0];
+    return reports
+        .map((report, index) =>
+            vscode.l10n.t("{destination}: {report}", {
+                destination: sanitizeErrorMessage(report.destination),
+                report: lines[index],
+            }),
+        )
+        .join("\n");
+}
+
+/** What a push did with the branch and each tag at one destination. */
 function tagReport(branch: string, report: PushReport): string {
     const parts = [
         report.branch === "landed"
