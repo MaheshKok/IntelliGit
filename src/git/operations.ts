@@ -148,6 +148,7 @@ import {
     findTrackedAliases,
     findTrackedPaths,
     listIgnoredEntries,
+    readComposedSpelling,
     readInfoExcludePath,
     readPrecomposesUnicode,
     type IgnoredListing,
@@ -1303,6 +1304,11 @@ export class GitOps {
     /** Whether Git composes on-disk names before matching them (macOS `core.precomposeUnicode`). */
     precomposesUnicode(): Promise<boolean> {
         return readPrecomposesUnicode(this.executor);
+    }
+
+    /** The spelling Git reads for an on-disk path while it composes names. */
+    composedSpelling(relative: string): Promise<string> {
+        return readComposedSpelling(this.executor, relative);
     }
 
     /** Returns whether porcelain status reports any working-tree entry without loading numstat. */

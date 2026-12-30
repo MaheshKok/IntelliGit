@@ -339,7 +339,11 @@ async function addPathsToGitignore(
                     // Changes lists an untracked embedded repository as `name/`.
                     const relative = assertRepoRelativePath(selected.replace(/\/+$/, ""));
                     const stored = await storedSpelling(repoRoot, relative, listings);
-                    return compose ? stored.normalize("NFC") : stored;
+                    // Only Git knows which characters it composes, so a name NFC would change is
+                    // spelled the way Git lists it.
+                    return compose && stored !== stored.normalize("NFC")
+                        ? gitOps.composedSpelling(stored)
+                        : stored;
                 }),
             ),
         ),

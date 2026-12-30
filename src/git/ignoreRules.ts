@@ -197,6 +197,35 @@ export async function readPrecomposesUnicode(executor: GitExecutor): Promise<boo
     return readBooleanConfig(executor, "core.precomposeUnicode");
 }
 
+/**
+ * The spelling Git reads for an on-disk path while `core.precomposeUnicode` is on, taken from its
+ * own listing: it composes decomposed letters, but unlike `String.normalize("NFC")` it keeps
+ * characters such as U+FA10 or the Ångström sign U+212B as they are.
+ */
+export async function readComposedSpelling(
+    executor: GitExecutor,
+    relative: string,
+): Promise<string> {
+    const result = await executor.runBinary(
+        [
+            "--literal-pathspecs",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--directory",
+            "--",
+            relative,
+        ],
+        { maxOutputBytes: MAX_TRACKED_LISTING_BYTES },
+    );
+    const [listed] = result.stdout.toString("utf8").split("\0");
+    // `--directory` lists an empty folder too, so only a path that is gone lists nothing, and
+    // reading the selection reports that next.
+    if (!listed) return relative;
+    return listed.split("/").slice(0, relative.split("/").length).join("/");
+}
+
 /** Reads a boolean Git setting; an unset one reads as off, as Git reads it. */
 async function readBooleanConfig(executor: GitExecutor, key: string): Promise<boolean> {
     const result = await executor.runBinary(["config", "--type=bool", "--get", key], {

@@ -253,15 +253,29 @@ describe("Add to .gitignore", () => {
     );
 
     it.runIf(process.platform === "darwin").each([
-        { precompose: "false", stored: "cafe\u0301.md", opened: "café.md" },
-        { precompose: "false", stored: "cafe\u0301.md", opened: "Café.md" },
-        { precompose: "false", stored: "cafe\u0301.md", opened: "CAFÉ.md" },
-        { precompose: "false", stored: "e\u0301.log", opened: "É.LOG" },
-        { precompose: "true", stored: "é.log", opened: "É.LOG" },
-        { precompose: "false", stored: "ς.md", opened: "Σ.md" },
+        { precompose: "false", stored: "cafe\u0301.md", opened: "café.md", git: "cafe\u0301.md" },
+        { precompose: "false", stored: "cafe\u0301.md", opened: "Café.md", git: "cafe\u0301.md" },
+        { precompose: "false", stored: "cafe\u0301.md", opened: "CAFÉ.md", git: "cafe\u0301.md" },
+        { precompose: "false", stored: "e\u0301.log", opened: "É.LOG", git: "e\u0301.log" },
+        { precompose: "true", stored: "é.log", opened: "É.LOG", git: "é.log" },
+        { precompose: "false", stored: "ς.md", opened: "Σ.md", git: "ς.md" },
+        // Git composes decomposed letters only; NFC would also swap U+FA10 and U+212B for look-alikes.
+        {
+            precompose: "true",
+            stored: "\ufa10\u672c.pdf",
+            opened: "\ufa10\u672c.pdf",
+            git: "\ufa10\u672c.pdf",
+        },
+        { precompose: "true", stored: "10\u212b.csv", opened: "10\u212b.csv", git: "10\u212b.csv" },
+        {
+            precompose: "true",
+            stored: "\u0410\u0306.txt",
+            opened: "\u0410\u0306.txt",
+            git: "\u04d0.txt",
+        },
     ])(
-        "writes the name stored on disk, $stored, when $opened opens it and core.precomposeUnicode is $precompose",
-        async ({ precompose, stored, opened }) => {
+        "writes $git, the name Git reads for $stored on disk, when $opened opens it and core.precomposeUnicode is $precompose",
+        async ({ precompose, stored, opened, git }) => {
             const root = await repository();
             await new GitExecutor(root).run(["config", "core.precomposeUnicode", precompose]);
             await touch(root, stored);
@@ -270,10 +284,47 @@ describe("Add to .gitignore", () => {
 
             await addToGitignoreFromContext(new mocks.FileUri(path.join(root, opened)), value);
 
-            const listed = precompose === "true" ? stored.normalize("NFC") : stored;
-            expect(await read(path.join(root, ".gitignore"))).toBe(`/${listed}\n`);
+            expect(await read(path.join(root, ".gitignore"))).toBe(`/${git}\n`);
             const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
-            expect(status.split("\0")).not.toContain(`?? ${listed}`);
+            expect(status.split("\0")).not.toContain(`?? ${git}`);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "writes the composed name Git reads for a decomposed folder that holds files",
+        async () => {
+            const root = await repository();
+            await touch(root, "cafe\u0301/sub/notes.txt");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, "cafe\u0301")),
+                value,
+            );
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/café/\n");
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).toEqual(["?? .gitignore", ""]);
+        },
+    );
+
+    it.runIf(process.platform === "darwin")(
+        "ignores what later lands in a decomposed folder that was empty when it was added",
+        async () => {
+            const root = await repository();
+            await mkdir(path.join(root, "cafe\u0301"));
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, "cafe\u0301")),
+                value,
+            );
+            await touch(root, "cafe\u0301/later.txt");
+
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).toEqual(["?? .gitignore", ""]);
         },
     );
 
