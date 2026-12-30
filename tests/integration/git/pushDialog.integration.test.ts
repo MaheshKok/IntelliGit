@@ -495,6 +495,28 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main")).toBe(theirs);
     });
 
+    it("force-pushes the reviewed commit even when a ref is named like its object ID", async () => {
+        const older = git(mine, "rev-parse", "HEAD");
+        commit(mine, "a.txt", "published");
+        git(mine, "push", "-q");
+        const published = onServer("refs/heads/main");
+        git(mine, "commit", "-q", "--amend", "-m", "rewritten");
+        const tip = git(mine, "rev-parse", "HEAD");
+        // Git matches a push source against ref names before object IDs.
+        git(mine, "tag", tip, older);
+        await gitOps.pushToTarget({
+            branch: "main",
+            expectedOid: tip,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            trackingRef: "refs/remotes/origin/main",
+            tags: "none",
+            forceWithLease: { expectedOid: published },
+        });
+        expect(onServer("refs/heads/main"), "the reviewed commit, not the tag's").toBe(tip);
+    });
+
     it("pushes nothing once the branch moved past the reviewed tip", async () => {
         const reviewed = commit(mine, "a.txt", "reviewed");
         commit(mine, "b.txt", "added after review");
