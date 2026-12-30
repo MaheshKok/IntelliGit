@@ -9,10 +9,9 @@ const { listFiles: vsceListFiles, PackageManager } = require("@vscode/vsce");
 
 const DEFAULT_CWD = path.resolve(__dirname, "..");
 const MAX_COMPRESSED_BYTES = 3 * 1024 * 1024;
-// The complete 0.44.3 payload, including all static locales and the working-tree diff panel's
-// own webview bundle, measures 8.79 MiB (9,216,463 bytes). Checkout and Update and Compare with
-// Current add about 0.16 MiB more to the shared bundles.
-const MAX_UNCOMPRESSED_BYTES = 9.5 * 1024 * 1024;
+// With selection and folder history, the Push dialog and all static locales, the production
+// VSIX measures 9.52 MiB (9,977,605 bytes) unpacked.
+const MAX_UNCOMPRESSED_BYTES = 9.75 * 1024 * 1024;
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
 const REQUIRED_PAYLOAD = new Set([
     "package.json",

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.48.0] - 2026-12-27
+## [0.49.0] - 2026-12-30
 
 ### Added
 
@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
+
+## [0.48.1] - 2026-12-30
+
+### Fixed
+
+- **Cancel** in selection and folder history now stops the search at once, even while IntelliGit is still looking up the branch and tag names of the commits it found.
+- The history of selected lines now shows a change that only adds or removes the line break at the end of the file, instead of showing the two sides as identical.
+- A folder comparison that changed thousands of files now opens and scrolls quickly, and the arrow, Home and End keys still move through the whole list.
+
+## [0.48.0] - 2026-12-29
+
+### Added
+
+- Right-click selected lines and choose **IntelliGit → Show History for Selection** to see only the commits that changed them, following the lines through edits above them and through renames, with each commit's change to just those lines. Right-click a folder or the repository root in the Explorer and choose **Show Folder History** to list the commits that touched it, with their changed files. Long histories load page by page and **Cancel** stops the search.
 
 ## [0.47.1] - 2026-12-29
 
