@@ -144,6 +144,7 @@ export function parsePushDialogRequest(raw: unknown): PushDialogOutbound | undef
         case "ready":
         case "reload":
         case "cancel":
+        case "pushAsGit":
             return keys === "type" ? { type: value.type } : undefined;
         case "setTarget":
             return keys === "remote,remoteBranch,type" &&
@@ -314,6 +315,9 @@ class PushDialogPanel {
                     // be gone since, as after a fetch with --prune.
                     this.serverTip = undefined;
                     await this.reload();
+                    break;
+                case "pushAsGit":
+                    await this.pushAsGit();
                     break;
                 case "setTarget":
                     await this.setTarget(request.remote, request.remoteBranch);
@@ -616,6 +620,27 @@ class PushDialogPanel {
         await this.post({ type: "error", message: outcome.message });
     }
 
+    /** Git's own push, as the toolbar ran it, for push settings the dialog cannot show. */
+    private async pushAsGit(): Promise<void> {
+        const { gitOps, state } = this.session;
+        if (!state.gitPush?.checkedOut) return;
+        await this.post({ type: "pushing", pushing: true });
+        try {
+            await runWithNotificationProgress(vscode.l10n.t("Pushing..."), () => gitOps.push());
+        } catch (error) {
+            await this.post({ type: "pushing", pushing: false });
+            const message = vscode.l10n.t("Push failed: {message}", {
+                message: getErrorMessage(error),
+            });
+            detach(vscode.window.showErrorMessage(message));
+            await this.post({ type: "error", message });
+            return;
+        }
+        showTimedInformationMessage(vscode.l10n.t("Pushed successfully."));
+        this.panel.dispose();
+        await refreshAfterPush(this.session.refresh);
+    }
+
     /** The webview's view of the current revision. */
     private snapshot(): PushDialogState {
         const { repoRoot, state, force } = this.session;
@@ -632,6 +657,15 @@ class PushDialogPanel {
                 isNew: target.trackingOid === undefined,
             },
             ...(state.followTags ? { followTags: true } : {}),
+            ...(state.gitPush
+                ? {
+                      gitPush: {
+                          refs: [...state.gitPush.refs],
+                          ...(state.gitPush.error ? { error: state.gitPush.error } : {}),
+                          canPushAsGit: state.gitPush.checkedOut,
+                      },
+                  }
+                : {}),
             ...(state.upstream
                 ? { upstream: `${state.upstream.remote}/${state.upstream.remoteBranch}` }
                 : {}),
@@ -800,7 +834,7 @@ async function runDialogPush(
             error = error.pushError;
         }
         // Tags travel apart from the branch, so say which ones the server took or refused.
-        if (error instanceof PushRefsError && reportRefs(branch, error.reports)) {
+        if (error instanceof PushRefsError && reportRefs(branch, error)) {
             return { kind: "pushed" };
         }
         if (lease !== undefined && isStaleLeaseRejection(error)) {
@@ -813,6 +847,8 @@ async function runDialogPush(
         }
         if (
             lease === undefined &&
+            // A pull reads the fetch URL, not the push URL the push was refused at.
+            !target.pushesElsewhere &&
             isRebaseablePushRejection(error) &&
             (await pullRebaseIntegratesTarget(gitOps, state, target))
         ) {
@@ -877,7 +913,10 @@ async function offerRebaseAndPush(
  * Says which tags a failed push published or refused, and whether the branch landed everywhere,
  * in which case the push counts as pushed.
  */
-function reportRefs(branch: string, reports: readonly PushReport[]): boolean {
+function reportRefs(branch: string, error: PushRefsError): boolean {
+    const { reports } = error;
+    // A push URL that reported nothing failed; Git's own error says why.
+    if (reports.length < error.destinations) return false;
     const summary = pushSummary(branch, reports);
     if (!summary) return false;
     if (reports.every((report) => report.branch === "landed")) {

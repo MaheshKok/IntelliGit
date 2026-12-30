@@ -505,6 +505,16 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(state?.gitPush, "Git's own push is described").toBeDefined();
     });
 
+    it("notes several push refspecs even when Git names one ref for them", async () => {
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/heads/review");
+        git(mine, "config", "--add", "remote.origin.push", "refs/heads/gone*:refs/heads/x*");
+        const state = await gitOps.readPushBranchState("main");
+        expect(state?.gitPush?.refs, "control: Git names one ref").toEqual([
+            "refs/heads/main:refs/heads/review",
+        ]);
+        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
+    });
+
     it("lists the refs git push would update under several push refspecs", async () => {
         git(mine, "config", "remote.origin.push", "HEAD:refs/heads/review");
         git(mine, "config", "--add", "remote.origin.push", "refs/heads/main:refs/heads/release");
@@ -1340,13 +1350,14 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "main stays").toBe(before);
     });
 
-    it("refuses a push refspec destination that is no branch instead of pushing the upstream", async () => {
+    it("notes a push refspec destination that is no branch, and points at the upstream", async () => {
         commit(mine, "a.txt", "reviewed");
+        const before = onServer("refs/heads/main");
         git(mine, "config", "remote.origin.push", "refs/heads/main:refs/for/main");
-        await expect(
-            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
-        ).rejects.toThrow("refs/for/main");
-        expect(ui.panels, "no dialog opens").toEqual([]);
+        const { state } = await open();
+        expect(state.gitPush?.refs).toEqual(["refs/heads/main:refs/for/main"]);
+        expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
+        expect(onServer("refs/heads/main"), "opening pushes nothing").toBe(before);
     });
 
     for (const [key, value] of [
@@ -1368,15 +1379,16 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         });
     }
 
-    it("follows the remote's push refspec for a branch that tracks nothing", async () => {
+    it("notes the remote's push refspec for a branch that tracks nothing", async () => {
         git(mine, "branch", "--unset-upstream");
         commit(mine, "a.txt", "reviewed");
         const before = onServer("refs/heads/main");
         git(mine, "config", "remote.origin.push", "refs/heads/main:refs/for/main");
-        await expect(
-            openPushDialog({ gitOps, refresh: vi.fn(async () => undefined) }),
-            "a review destination is no branch the dialog can show",
-        ).rejects.toThrow("refs/for/main");
+        const { state } = await open();
+        expect(state.gitPush?.refs, "a review destination is no branch").toEqual([
+            "refs/heads/main:refs/for/main",
+        ]);
+        expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
         expect(onServer("refs/heads/main"), "main stays").toBe(before);
     });
 
@@ -1489,6 +1501,18 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(state.gitPush, "the dialog says what git push would do").toBeDefined();
         expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
         expect(onServer("refs/heads/review"), "git push creates nothing").toBe("");
+    });
+
+    it("offers no Git push for a branch that is not checked out, since Git's push sends HEAD", async () => {
+        git(mine, "branch", "work");
+        git(mine, "push", "-q", "-u", "origin", "work");
+        git(mine, "config", "remote.origin.push", "HEAD");
+        const before = onServer("refs/heads/main");
+        const { panel, state } = await open({ branch: "work" });
+        expect(state.gitPush).toMatchObject({ canPushAsGit: false });
+        await panel.receive({ type: "pushAsGit" });
+        expect(onServer("refs/heads/main"), "main stays").toBe(before);
+        expect(ui.infos).toEqual([]);
     });
 
     it("runs Git's own push from the notice, as the toolbar did", async () => {

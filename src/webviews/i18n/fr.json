@@ -739,5 +739,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Votre jeton Bitbucket Cloud ne peut pas arrêter les pipelines. Ajoutez la portée pipeline:write pour en arrêter un.",
     "commit.checks.tab.pipelineScopeHint": "Les étapes nécessitent la portée pipeline.",
     "commit.checks.tab.scopeHelpLink": "Comment ajouter la portée",
-    "pushDialog.countListed": "Envoie {total} commits, {listed} listés"
+    "pushDialog.countListed": "Envoie {total} commits, {listed} listés",
+    "pushDialog.gitPushRefs": "git push mettrait à jour {refs} ici.",
+    "pushDialog.gitPushNothing": "git push ne mettrait rien à jour ici.",
+    "pushDialog.gitPushFailed": "L’aperçu de git push a échoué : {error}.",
+    "pushDialog.gitPushOnly": "Cette boîte de dialogue pousse uniquement {branch} vers {target}.",
+    "pushDialog.pushAsGit": "Pousser comme Git"
 }

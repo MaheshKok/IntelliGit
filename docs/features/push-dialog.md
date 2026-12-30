@@ -51,21 +51,30 @@ The dialog shows:
   branch the remote has, without Force push or Push tags, unless the push also
   sets the branch's upstream.
 
-The dialog points where `git push` would: a remote's configured push refspecs
-win, and a push destination the dialog cannot show (a refspec to a ref that is
-not a branch, a repository path, or a remote that is not configured) makes it
-refuse to open, naming that destination, rather than choose another remote. A
-push remote of `.` and push refspecs with a negative refspec are refused too.
-A push refspec of `HEAD` (for the checked-out branch) or of the branch's own
-name points at the same-named branch, or at its full `refs/heads/`
-destination, as in `HEAD:refs/heads/release`. Any other refspec the push
-would follow, such as a short destination (`main:release`) that could name a
-tag on the server, or a negative refspec beside them, is refused rather than
-guessed. A branch whose upstream no
-fetch refspec maps, as in a single-branch clone, points at its configured
-`branch.<name>.merge`. An
-upstream the dialog cannot name, such as `origin/+topic`, is refused rather than
-replaced by another branch.
+The dialog points where `git push` would. A repository path, a remote that is
+not configured, or a push remote of `.` makes it refuse to open, naming that
+destination, rather than choose another remote. A branch without an upstream
+points at the same-named branch on the remote and sets the upstream with the
+push (the toolbar's Push used to hand such a branch to **Publish Branch**). A
+single push refspec of `HEAD` (for the checked-out branch) or of the branch's
+own name points at the same-named branch, or at its full `refs/heads/`
+destination, as in `HEAD:refs/heads/release`. A short destination such as
+`main:release` is resolved by Git itself, with
+`git push --no-verify --porcelain --dry-run`, and taken only when Git names
+exactly one `refs/heads/` branch for it.
+
+Push settings that send something other than this one branch get a notice
+instead, saying what a plain `git push` would update and that the dialog pushes
+only the listed branch to the listed target, which is then the upstream (or the
+same-named branch). That covers several push refspecs, a refspec to a ref that
+is not a branch (`HEAD:refs/for/main`), a short destination Git resolves to a
+tag, a negative refspec, a `HEAD` refspec for a branch that is not checked
+out, and `push.default=matching`. For the checked-out branch the notice offers
+**Push as Git would**, which runs a plain `git push` as the toolbar's Push did
+and reports Git's own result, without the dialog's server check. A branch whose
+upstream no fetch refspec maps, as in a single-branch clone, points at its
+configured `branch.<name>.merge`. An upstream the dialog cannot name, such as
+`origin/+topic`, is refused rather than replaced by another branch.
 
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing.
@@ -94,11 +103,12 @@ first pushes the submodules with `--recurse-submodules=only`, naming them as
 `git push` does (`HEAD` for a force push or a differently named server branch,
 where a detached submodule is refused; the branch otherwise), then the reviewed
 commit with `--recurse-submodules=check`, Git's own check that the submodule
-commits are on some remote. Under `only` it pushes the submodules the same way,
-then the reviewed commit too, which the click on Push asked for, and under
-`check` Git's own check refuses, as for `git push`. Errors read as for any
-push; a rejected fast-forward of the checked-out branch to its upstream offers
-**Rebase and Push**, which rebases onto the dialog's server branch only while
+commits are on some remote. Under `only`, which pushes the submodules alone,
+the dialog pushes nothing and says to push from a terminal, and under `check`
+Git's own check refuses, as for `git push`. Errors read as for any push; a
+rejected fast-forward of the checked-out branch to its upstream offers
+**Rebase and Push** when the remote pushes where it fetches (with a separate
+push URL a pull would read another server, so only the error shows), which rebases onto the dialog's server branch only while
 that branch is still checked out at the tip the dialog listed, checked under the
 same lock (a commit made meanwhile reloads the dialog instead), and from the
 branch menu waits for its turn behind earlier branch clicks. A rebase that
@@ -112,7 +122,9 @@ refuse others. When it does, the result names each part from Git's per-ref
 published and which were refused, as in "The server refused main. Tags
 published: v1.2, v1.3." A push that lands names the tags it published too, as
 in "Pushed main. Tags published: v1."; one where no tag moved says only "Pushed
-main". When several push URLs fared differently, each is named on its own line.
+main". When several push URLs fared differently, each is named on its own line,
+and a push URL that gave no report, such as one a pre-push hook declined,
+makes the push a failure that shows Git's error.
 
 Without a remote, Push hands over to **Publish Branch**.
 

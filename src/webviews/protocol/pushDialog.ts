@@ -37,6 +37,11 @@ export interface PushDialogState {
     revision: number;
     /** `push.followTags`: Push tags starts checked, following tags as `git push` would. */
     followTags?: boolean;
+    /**
+     * What a plain `git push` would update (`<source>:<destination>`), for push settings that send
+     * more than this branch; Push as Git would runs it when the branch is checked out.
+     */
+    gitPush?: { refs: string[]; error?: string; canPushAsGit: boolean };
     /** Increases when an entry point opens the dialog again; the options then start over. */
     session: number;
     /** Repository folder name. */
@@ -84,6 +89,8 @@ export type PushDialogOutbound =
     | { type: "ready" }
     | { type: "reload" }
     | { type: "cancel" }
+    /** Git's own push, for push settings the dialog cannot show as one branch. */
+    | { type: "pushAsGit" }
     | { type: "setTarget"; remote: string; remoteBranch: string }
     | { type: "loadMore"; revision: number }
     | { type: "selectCommit"; revision: number; hash: string }

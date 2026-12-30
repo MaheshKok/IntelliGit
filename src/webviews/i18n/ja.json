@@ -707,5 +707,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud トークンではパイプラインを停止できません。停止するには pipeline:write スコープを追加してください。",
     "commit.checks.tab.pipelineScopeHint": "ステップには pipeline スコープが必要です。",
     "commit.checks.tab.scopeHelpLink": "スコープを追加する方法",
-    "pushDialog.countListed": "{total} 件のコミットをプッシュします（{listed} 件を表示）"
+    "pushDialog.countListed": "{total} 件のコミットをプッシュします（{listed} 件を表示）",
+    "pushDialog.gitPushRefs": "git push はここで {refs} を更新します。",
+    "pushDialog.gitPushNothing": "git push はここで何も更新しません。",
+    "pushDialog.gitPushFailed": "git push のプレビューに失敗しました: {error}。",
+    "pushDialog.gitPushOnly": "このダイアログは {branch} を {target} にのみプッシュします。",
+    "pushDialog.pushAsGit": "Git と同じようにプッシュ"
 }

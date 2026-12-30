@@ -755,5 +755,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Twój token Bitbucket Cloud nie może zatrzymywać potoków. Dodaj zakres pipeline:write, aby zatrzymać potok.",
     "commit.checks.tab.pipelineScopeHint": "Kroki wymagają zakresu pipeline.",
     "commit.checks.tab.scopeHelpLink": "Jak dodać zakres",
-    "pushDialog.countListed": "Wypychane commity: {total}, wyświetlone: {listed}"
+    "pushDialog.countListed": "Wypychane commity: {total}, wyświetlone: {listed}",
+    "pushDialog.gitPushRefs": "git push zaktualizowałby tutaj {refs}.",
+    "pushDialog.gitPushNothing": "git push niczego by tutaj nie zaktualizował.",
+    "pushDialog.gitPushFailed": "Podgląd git push nie powiódł się: {error}.",
+    "pushDialog.gitPushOnly": "To okno wypycha tylko {branch} do {target}.",
+    "pushDialog.pushAsGit": "Wypchnij jak Git"
 }

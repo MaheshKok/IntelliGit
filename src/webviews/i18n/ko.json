@@ -707,5 +707,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud 토큰으로는 파이프라인을 중지할 수 없습니다. 중지하려면 pipeline:write 범위를 추가하세요.",
     "commit.checks.tab.pipelineScopeHint": "단계를 보려면 pipeline 범위가 필요합니다.",
     "commit.checks.tab.scopeHelpLink": "범위를 추가하는 방법",
-    "pushDialog.countListed": "커밋 {total}개를 푸시합니다({listed}개 표시됨)"
+    "pushDialog.countListed": "커밋 {total}개를 푸시합니다({listed}개 표시됨)",
+    "pushDialog.gitPushRefs": "git push는 여기서 {refs}을(를) 업데이트합니다.",
+    "pushDialog.gitPushNothing": "git push는 여기서 아무것도 업데이트하지 않습니다.",
+    "pushDialog.gitPushFailed": "git push 미리 보기에 실패했습니다: {error}.",
+    "pushDialog.gitPushOnly": "이 대화 상자는 {branch}만 {target}(으)로 푸시합니다.",
+    "pushDialog.pushAsGit": "Git처럼 푸시"
 }

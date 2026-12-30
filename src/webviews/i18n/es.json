@@ -739,5 +739,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Su token de Bitbucket Cloud no puede detener pipelines. Añada el ámbito pipeline:write para detener uno.",
     "commit.checks.tab.pipelineScopeHint": "Los pasos necesitan el ámbito pipeline.",
     "commit.checks.tab.scopeHelpLink": "Cómo añadir el ámbito",
-    "pushDialog.countListed": "Envía {total} commits, {listed} listados"
+    "pushDialog.countListed": "Envía {total} commits, {listed} listados",
+    "pushDialog.gitPushRefs": "git push actualizaría aquí {refs}.",
+    "pushDialog.gitPushNothing": "git push no actualizaría nada aquí.",
+    "pushDialog.gitPushFailed": "No se pudo previsualizar git push: {error}.",
+    "pushDialog.gitPushOnly": "Este diálogo solo envía {branch} a {target}.",
+    "pushDialog.pushAsGit": "Enviar como Git"
 }

@@ -707,5 +707,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "你的 Bitbucket Cloud 權杖無法停止管線。請新增 pipeline:write 範圍以停止管線。",
     "commit.checks.tab.pipelineScopeHint": "步驟需要 pipeline 範圍。",
     "commit.checks.tab.scopeHelpLink": "如何新增範圍",
-    "pushDialog.countListed": "推送 {total} 個提交，已列出 {listed} 個"
+    "pushDialog.countListed": "推送 {total} 個提交，已列出 {listed} 個",
+    "pushDialog.gitPushRefs": "git push 會在此更新 {refs}。",
+    "pushDialog.gitPushNothing": "git push 在此不會更新任何內容。",
+    "pushDialog.gitPushFailed": "預覽 git push 失敗：{error}。",
+    "pushDialog.gitPushOnly": "此對話方塊只會將 {branch} 推送到 {target}。",
+    "pushDialog.pushAsGit": "像 Git 一樣推送"
 }

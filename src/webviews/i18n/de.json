@@ -723,5 +723,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Ihr Bitbucket Cloud-Token kann keine Pipelines stoppen. Fügen Sie den Bereich pipeline:write hinzu, um eine zu stoppen.",
     "commit.checks.tab.pipelineScopeHint": "Schritte benötigen den Bereich pipeline.",
     "commit.checks.tab.scopeHelpLink": "So fügen Sie den Bereich hinzu",
-    "pushDialog.countListed": "Pusht {total} Commits, {listed} aufgelistet"
+    "pushDialog.countListed": "Pusht {total} Commits, {listed} aufgelistet",
+    "pushDialog.gitPushRefs": "git push würde hier {refs} aktualisieren.",
+    "pushDialog.gitPushNothing": "git push würde hier nichts aktualisieren.",
+    "pushDialog.gitPushFailed": "Die Vorschau von git push ist fehlgeschlagen: {error}.",
+    "pushDialog.gitPushOnly": "Dieser Dialog pusht nur {branch} nach {target}.",
+    "pushDialog.pushAsGit": "Wie Git pushen"
 }

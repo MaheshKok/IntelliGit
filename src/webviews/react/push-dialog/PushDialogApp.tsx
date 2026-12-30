@@ -82,6 +82,51 @@ const INITIAL_STATE: ViewState = {
     force: false,
 };
 
+/** The notice for push settings that send more than this branch, with Git's own push. */
+function GitPushNote({
+    state,
+    targetName,
+    busy,
+    onPush,
+}: {
+    state: PushDialogState | null;
+    targetName: string;
+    busy: boolean;
+    onPush: () => void;
+}): React.JSX.Element | null {
+    if (!state?.gitPush) return null;
+    return (
+        <div className="push-dialog__note" role="status">
+            <span>{gitPushNotice(state.gitPush, state.branch, targetName)}</span>
+            {state.gitPush.canPushAsGit && (
+                <button type="button" disabled={busy} onClick={onPush}>
+                    {t("pushDialog.pushAsGit")}
+                </button>
+            )}
+        </div>
+    );
+}
+
+/** Says what Git's own push would update, beside the one branch the dialog pushes. */
+function gitPushNotice(
+    gitPush: NonNullable<PushDialogState["gitPush"]>,
+    branch: string,
+    target: string,
+): string {
+    const only = t("pushDialog.gitPushOnly", { branch, target });
+    if (gitPush.error) return `${t("pushDialog.gitPushFailed", { error: gitPush.error })} ${only}`;
+    if (gitPush.refs.length === 0) return `${t("pushDialog.gitPushNothing")} ${only}`;
+    const refs = gitPush.refs
+        .map((ref) =>
+            ref
+                .split(":")
+                .map((name) => name.replace(/^refs\/heads\//, ""))
+                .join(" → "),
+        )
+        .join(", ");
+    return `${t("pushDialog.gitPushRefs", { refs })} ${only}`;
+}
+
 function reducer(view: ViewState, action: ViewAction): ViewState {
     switch (action.type) {
         case "state": {
@@ -702,6 +747,12 @@ export function PushDialogApp(): React.ReactElement {
                     {t("pushDialog.setUpstream", { branch: state.branch, target: targetName })}
                 </p>
             )}
+            <GitPushNote
+                state={state}
+                targetName={targetName}
+                busy={busy}
+                onPush={() => api.postMessage({ type: "pushAsGit" })}
+            />
             {view.error && (
                 <div className="push-dialog__error" role="alert">
                     <span>{view.error}</span>

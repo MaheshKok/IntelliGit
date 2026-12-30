@@ -707,5 +707,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "你的 Bitbucket Cloud 令牌无法停止流水线。请添加 pipeline:write 范围以停止流水线。",
     "commit.checks.tab.pipelineScopeHint": "步骤需要 pipeline 范围。",
     "commit.checks.tab.scopeHelpLink": "如何添加范围",
-    "pushDialog.countListed": "推送 {total} 个提交，已列出 {listed} 个"
+    "pushDialog.countListed": "推送 {total} 个提交，已列出 {listed} 个",
+    "pushDialog.gitPushRefs": "git push 将在此更新 {refs}。",
+    "pushDialog.gitPushNothing": "git push 在此不会更新任何内容。",
+    "pushDialog.gitPushFailed": "预览 git push 失败：{error}。",
+    "pushDialog.gitPushOnly": "此对话框仅将 {branch} 推送到 {target}。",
+    "pushDialog.pushAsGit": "像 Git 一样推送"
 }

@@ -755,5 +755,10 @@
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Ваш токен Bitbucket Cloud не может останавливать конвейеры. Добавьте область pipeline:write, чтобы остановить конвейер.",
     "commit.checks.tab.pipelineScopeHint": "Для шагов нужна область pipeline.",
     "commit.checks.tab.scopeHelpLink": "Как добавить область",
-    "pushDialog.countListed": "Будет отправлено коммитов: {total}, показано: {listed}"
+    "pushDialog.countListed": "Будет отправлено коммитов: {total}, показано: {listed}",
+    "pushDialog.gitPushRefs": "git push обновил бы здесь {refs}.",
+    "pushDialog.gitPushNothing": "git push ничего бы здесь не обновил.",
+    "pushDialog.gitPushFailed": "Не удалось просмотреть git push: {error}.",
+    "pushDialog.gitPushOnly": "Это окно отправляет только {branch} в {target}.",
+    "pushDialog.pushAsGit": "Отправить как Git"
 }
