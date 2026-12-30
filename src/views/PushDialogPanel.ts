@@ -559,7 +559,8 @@ class PushDialogPanel {
             ...(state.upstream
                 ? { upstream: `${state.upstream.remote}/${state.upstream.remoteBranch}` }
                 : {}),
-            setUpstream: state.upstream === undefined,
+            // A branch tracking a local branch keeps it; the push only adds a missing upstream.
+            setUpstream: state.upstream === undefined && !state.mapping.merges.has(state.branch),
             commits: this.commits.map(toDialogCommit),
             hasMore: this.hasMore,
             removed: this.removed.map(toDialogCommit),

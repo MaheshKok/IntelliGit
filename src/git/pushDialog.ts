@@ -253,6 +253,18 @@ export async function readPushTarget(
     assertValidBranchName(target.remoteBranch, "remote branch name");
     const { remote, remoteBranch } = target;
     const trackingRef = findTrackingRefOfServerBranch(mapping, remote, remoteBranch);
+    // A symbolic tracking ref, such as origin/HEAD in any spelling a case-insensitive disk
+    // accepts, would let the push's tracking update move the branch it points at.
+    if (
+        trackingRef &&
+        (
+            await executor.runBinary(["symbolic-ref", "-q", trackingRef], {
+                expectedExitCodes: [0, 1],
+            })
+        ).exitCode === 0
+    ) {
+        throw new Error(`${remote}/${remoteBranch} is a symbolic ref; push to its branch instead.`);
+    }
     const trackingOid = trackingRef
         ? await resolveCommitObjectId(executor, trackingRef)
         : undefined;
