@@ -53,7 +53,9 @@ The dialog shows:
 
 The dialog points where `git push` would. A repository path, a remote that is
 not configured, or a push remote of `.` makes it refuse to open, naming that
-destination, rather than choose another remote. A branch without an upstream
+destination, rather than choose another remote. Under `push.default=current`
+the dialog points at the same-named branch, as Git does, whatever the upstream
+is called. A branch without an upstream
 points at the same-named branch on the remote and sets the upstream with the
 push (the toolbar's Push used to hand such a branch to **Publish Branch**). A
 single push refspec of `HEAD` (for the checked-out branch) or of the branch's
@@ -73,7 +75,9 @@ out, and `push.default=matching`. For the checked-out branch the notice offers
 **Push as Git would**, which runs a plain `git push`, exactly what the notice
 describes, and reports Git's own result, without the dialog's server check. It
 runs only while the branch is still checked out at the commit the dialog listed
-(otherwise the dialog lists again), and refuses `push.recurseSubmodules=only`
+and Git would still update the same refs from the same commits (otherwise the
+dialog lists again). A preview where Git would force-update or delete a ref
+offers no button and says to push from a terminal. The button refuses `push.recurseSubmodules=only`
 as Push does. A wildcard push refspec also gets the notice when Git would send
 more than this branch. A branch whose
 upstream no fetch refspec maps, as in a single-branch clone, points at its
