@@ -459,6 +459,36 @@ describe("Add to .gitignore", () => {
         },
     );
 
+    // Both directions, so the old spelling sorts before and after the new one in the index.
+    it.runIf(process.platform === "darwin").each([
+        { old: "Été", renamed: "été" },
+        { old: "été", renamed: "Été" },
+    ])(
+        "follows every tracked spelling of a folder renamed from $old to $renamed, also after a file is staged under the new one",
+        async ({ old, renamed }) => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await touch(root, `${old}/notes.txt`);
+            await git.run(["add", `${old}/notes.txt`]);
+            await rename(path.join(root, old), path.join(root, "renaming"));
+            await rename(path.join(root, "renaming"), path.join(root, renamed));
+            await touch(root, `${renamed}/new.txt`);
+            await git.run(["add", `${renamed}/new.txt`]);
+            const { value } = deps(root);
+            mocks.showWarningMessage.mockResolvedValueOnce(undefined);
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, renamed, "notes.txt")),
+                value,
+            );
+
+            expect(mocks.showWarningMessage.mock.calls[0]?.[0]).toBe(
+                `${old}/notes.txt is tracked by Git, and an ignore rule won't untrack it.`,
+            );
+            expect(existsSync(path.join(root, ".gitignore"))).toBe(false);
+        },
+    );
+
     it.runIf(process.platform === "darwin")(
         "finds the old spelling of a renamed file among many tracked names in its folder",
         async () => {

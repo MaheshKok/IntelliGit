@@ -293,29 +293,33 @@ export async function findTrackedAliases(
         }
         return names;
     };
-    /** The tracked name in `folder` that is the same entry on disk as `onDisk`, if any. */
-    const sameEntryIn = async (folder: string, onDisk: string) => {
+    /** The tracked names in `folder` that are the same entry on disk as `onDisk`. */
+    const sameEntriesIn = async (folder: string, onDisk: string) => {
         // lstat keeps a link a link; bigint keeps a 64-bit Windows file id exact.
         const entry = await lstat(path.join(root, onDisk), { bigint: true });
+        const same: string[] = [];
         for (const name of await trackedNamesIn(folder)) {
             const other = await lstat(path.join(root, name), { bigint: true }).catch(
                 () => undefined,
             );
-            if (other?.ino === entry.ino && other.dev === entry.dev) return name;
+            if (other?.ino === entry.ino && other.dev === entry.dev) same.push(name);
         }
-        return undefined;
+        return same;
     };
     for (const selected of paths.filter((candidate) => /[^\x00-\x7f]/.test(candidate))) {
-        // One part at a time, so a folder renamed above the selection is followed too.
+        // One part at a time, following every tracked spelling of each folder on the way: a folder
+        // renamed in letter case can hold files under its old and its new name at once.
         const parts = selected.split("/");
-        let tracked: string | undefined = "";
-        for (let index = 0; index < parts.length && tracked !== undefined; index++) {
-            const exact: string = tracked ? `${tracked}/${parts[index]}` : parts[index];
-            tracked = (await trackedNamesIn(tracked)).includes(exact)
-                ? exact
-                : await sameEntryIn(tracked, parts.slice(0, index + 1).join("/"));
+        let spellings = [""];
+        for (let index = 0; index < parts.length && spellings.length > 0; index++) {
+            const onDisk = parts.slice(0, index + 1).join("/");
+            const found = await Promise.all(
+                spellings.map((folder) => sameEntriesIn(folder, onDisk)),
+            );
+            spellings = [...new Set(found.flat())];
         }
-        if (tracked !== undefined && tracked !== selected) aliases.set(selected, tracked);
+        const alias = spellings.find((spelling) => spelling !== selected);
+        if (alias !== undefined) aliases.set(selected, alias);
     }
     return aliases;
 }
