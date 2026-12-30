@@ -48,6 +48,11 @@ The dialog shows:
 - **Push** is off while there is nothing to send: no outgoing commits to a
   branch the remote has, without Force push or Push tags.
 
+The dialog points where `git push` would: a remote's configured push refspecs
+win, and a push destination the dialog cannot show (a refspec to a ref that is
+not a branch, a repository path, or a remote that is not configured) makes it
+refuse to open, naming that destination, rather than choose another remote.
+
 The push sends exactly the branch tip the dialog listed, by its commit ID: if
 the branch moved in the meantime, the dialog reloads instead of pushing. The
 dialog stays bound to the repository it was opened for, even when IntelliGit
@@ -58,10 +63,11 @@ whose remote-tracking ref is symbolic, such as `origin/HEAD`, is refused when
 the dialog reads it and again right before the push, also when a negative fetch
 refspec excludes it, since the push updates it anyway. Under
 `push.recurseSubmodules=on-demand` (or `submodule.recurse=true`) the dialog
-first pushes the submodules with `--recurse-submodules=only`, naming `HEAD`
-for the checked-out branch as `git push` does (a detached submodule is refused),
-then the reviewed commit with `--recurse-submodules=check`, which still refuses a
-pushed tag whose submodule commit the server lacks; under `only` it
+first pushes the submodules with `--recurse-submodules=only`, naming them as
+`git push` does (`HEAD` for a force push or a differently named server branch,
+where a detached submodule is refused; the branch otherwise), then the reviewed
+commit with `--recurse-submodules=check`, Git's own check that the submodule
+commits are on some remote; under `only` it
 pushes the submodules alone, and under `check` Git's own check refuses, as for
 `git push`. Errors read as for any
 push; a rejected fast-forward of the checked-out branch to its upstream offers

@@ -164,15 +164,14 @@ describe("readPushBranchState", () => {
         expect(state?.upstream).toBeUndefined();
     });
 
-    it("ignores an upstream on a remote that is not configured, and refuses invalid names", async () => {
+    // git push treats such a remote as a repository path and fails; the dialog must not pick origin.
+    it("refuses an upstream on a remote that is not configured, and invalid names", async () => {
         const { executor } = fakeExecutor({
             "for-each-ref": row(["refs/heads/main", OID, "gone", "refs/heads/main", "gone", ""]),
             remote: "origin\n",
             config: "",
         });
-        const state = await readPushBranchState(executor, "main");
-        expect(state?.upstream).toBeUndefined();
-        expect(state?.defaultTarget).toEqual({ remote: "origin", remoteBranch: "main" });
+        await expect(readPushBranchState(executor, "main")).rejects.toThrow("'gone'");
         await expect(readPushBranchState(executor, "-bad")).rejects.toThrow();
     });
 

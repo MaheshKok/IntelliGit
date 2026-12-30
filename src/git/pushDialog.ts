@@ -187,10 +187,19 @@ export async function readPushBranchState(
 ): Promise<PushBranchState | undefined> {
     assertValidBranchName(branch);
     const ref = `${HEADS}${branch}`;
-    const [refs, remoteList, mapping] = await Promise.all([
+    const readConfig = async (key: string): Promise<string[]> =>
+        (
+            await executor.runBinary(["config", "--get-all", key], { expectedExitCodes: [0, 1] })
+        ).stdout
+            .toString("utf8")
+            .split("\n")
+            .filter(Boolean);
+    const [refs, remoteList, mapping, branchPushRemote, pushDefault] = await Promise.all([
         executor.runBinary(["for-each-ref", `--format=${BRANCH_FORMAT}`, ref]),
         executor.runBinary(["remote"]),
         readBranchMappingConfig(executor),
+        readConfig(`branch.${branch}.pushRemote`),
+        readConfig("remote.pushDefault"),
     ]);
     // The pattern also matches refs below `ref`, so only the exact row counts.
     const row = refs.stdout
@@ -209,18 +218,32 @@ export async function readPushBranchState(
         .map((name) => name.trim())
         .filter(Boolean);
     const remotes = configured.filter(isValidRemoteName);
-    // A branch set to push to such a remote would otherwise point at another one without a word.
-    for (const remote of [upstreamRemote, pushRemote]) {
-        if (configured.includes(remote) && !remotes.includes(remote)) {
+    // A destination the branch is set to push to but the dialog cannot name, such as a remote
+    // name IntelliGit refuses, a repository path or a deleted remote, is refused: the dialog
+    // would otherwise point at another remote without a word.
+    const explicitPushRemote = branchPushRemote.at(-1) ?? pushDefault.at(-1) ?? "";
+    for (const remote of [upstreamRemote === "." ? "" : upstreamRemote, explicitPushRemote]) {
+        if (remote && !remotes.includes(remote)) {
             throw new Error(
-                `IntelliGit cannot push to the remote '${remote}' that ${branch} uses.`,
+                `IntelliGit cannot push to '${remote}', where ${branch} is set to push.`,
             );
         }
     }
     const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
+    const pushRefspecs = configuredPushRemote
+        ? await readConfig(`remote.${configuredPushRemote}.push`)
+        : [];
     let defaultTarget: PushServerBranch | undefined;
-    if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
+    if (pushRefspecs.length > 0) {
+        // `git push` follows the remote's push refspecs; the dialog points where they send it.
+        defaultTarget = toServerBranch(pushRemote, pushRef, remotes);
+        if (!defaultTarget) {
+            throw new Error(
+                `The push refspecs of ${pushRemote} send ${branch} to ${pushRef || "no branch"}, which the Push dialog cannot show.`,
+            );
+        }
+    } else if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
         defaultTarget = toServerBranch(pushRemote, pushRef, remotes) ?? {
             remote: configuredPushRemote,
             remoteBranch: branch,
@@ -652,7 +675,11 @@ export async function pushToTarget(
                     expectedExitCodes: [0, 1],
                 });
                 const branchRef = `${HEADS}${request.branch}`;
-                const source = head.trim() === branchRef ? "HEAD" : branchRef;
+                // As main's push did: `HEAD:<server branch>` for a force push or another server
+                // branch name, where Git refuses a submodule not on the same-named branch, and
+                // the branch for a plain push to the same name.
+                const named = request.forceWithLease || request.remoteBranch !== request.branch;
+                const source = named && head.trim() === branchRef ? "HEAD" : branchRef;
                 output = await run(buildSubmodulePushArguments(request, source));
             }
             // Under `only`, a plain `git push` leaves the superproject alone too. After the
