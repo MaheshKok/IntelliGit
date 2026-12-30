@@ -573,6 +573,8 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "fetch", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "pull", mutating: true, coveredBy: "pull" },
     { kind: "webview", id: "push", mutating: true, coveredBy: "push" },
+    // The Push dialog notice's plain `git push`; integration-tested, no e2e journey.
+    { kind: "webview", id: "pushAsGit", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "sync", mutating: true, notCovered: WEBVIEW_NOT_COVERED },
     { kind: "webview", id: "saveCommitDraft", mutating: false },
     // Visible-row line counts only; never writes. Runtime scenario: tests/e2e/changelistScale.spec.ts.
