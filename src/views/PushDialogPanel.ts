@@ -214,6 +214,8 @@ class PushDialogPanel {
     /** Increases when an entry point reopens the dialog; the webview then resets its options. */
     private sessionId = 0;
     private revision = 0;
+    /** Increases with each typed target, so an older target's check cannot replace a newer one. */
+    private targetRequests = 0;
     /** The target the user chose; `target` is what IntelliGit read for it. */
     private selected: PushServerBranch;
     private target: PushTargetState | undefined;
@@ -424,11 +426,19 @@ class PushDialogPanel {
             return;
         }
         // A target Git must not push to, such as a symbolic tracking ref, is refused before the
-        // current review is dropped, so typing the reviewed target back can still push it.
-        await this.session.gitOps.readPushTarget(this.session.state.mapping, {
-            remote,
-            remoteBranch,
-        });
+        // current review is dropped, so typing the reviewed target back can still push it. A
+        // target typed after this one wins, whichever check finishes first.
+        const request = ++this.targetRequests;
+        try {
+            await this.session.gitOps.readPushTarget(this.session.state.mapping, {
+                remote,
+                remoteBranch,
+            });
+        } catch (error) {
+            if (request !== this.targetRequests || this.disposed) return;
+            throw error;
+        }
+        if (request !== this.targetRequests || this.disposed) return;
         this.selected = { remote, remoteBranch };
         await this.load();
     }

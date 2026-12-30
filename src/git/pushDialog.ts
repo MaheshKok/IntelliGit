@@ -218,29 +218,26 @@ export async function readPushBranchState(
         .map((name) => name.trim())
         .filter(Boolean);
     const remotes = configured.filter(isValidRemoteName);
-    // A destination the branch is set to push to but the dialog cannot name, such as a remote
-    // name IntelliGit refuses, a repository path or a deleted remote, is refused: the dialog
-    // would otherwise point at another remote without a word.
-    const explicitPushRemote = branchPushRemote.at(-1) ?? pushDefault.at(-1) ?? "";
-    for (const remote of [upstreamRemote === "." ? "" : upstreamRemote, explicitPushRemote]) {
-        if (remote && !remotes.includes(remote)) {
-            throw new Error(
-                `IntelliGit cannot push to '${remote}', where ${branch} is set to push.`,
-            );
-        }
-    }
+    assertNamedPushRemotes(branch, remotes, [
+        // The raw setting: Git reports no upstream for a path or a missing remote, yet pushes there.
+        mapping.remotes.get(branch),
+        upstreamRemote,
+        branchPushRemote.at(-1) ?? pushDefault.at(-1),
+    ]);
     const upstream = toServerBranch(upstreamRemote, upstreamRef, remotes);
     const configuredPushRemote = remotes.includes(pushRemote) ? pushRemote : undefined;
-    const pushRefspecs = configuredPushRemote
-        ? await readConfig(`remote.${configuredPushRemote}.push`)
-        : [];
+    const fallbackRemote = remotes.includes("origin") ? "origin" : remotes[0];
+    // The remote the dialog points at below; Git names no push remote for a branch without an
+    // upstream, yet still applies that remote's push refspecs.
+    const targetRemote = configuredPushRemote ?? upstream?.remote ?? fallbackRemote;
+    const pushRefspecs = targetRemote ? await readConfig(`remote.${targetRemote}.push`) : [];
     let defaultTarget: PushServerBranch | undefined;
-    if (pushRefspecs.length > 0) {
+    if (targetRemote && pushRefspecs.length > 0) {
         // `git push` follows the remote's push refspecs; the dialog points where they send it.
-        defaultTarget = toServerBranch(pushRemote, pushRef, remotes);
+        defaultTarget = toServerBranch(targetRemote, pushRef, remotes);
         if (!defaultTarget) {
             throw new Error(
-                `The push refspecs of ${pushRemote} send ${branch} to ${pushRef || "no branch"}, which the Push dialog cannot show.`,
+                `The push refspecs of ${targetRemote} send ${branch} to ${pushRef || "no branch"}, which the Push dialog cannot show.`,
             );
         }
     } else if (upstream && configuredPushRemote && configuredPushRemote !== upstream.remote) {
@@ -251,8 +248,7 @@ export async function readPushBranchState(
     } else if (upstream) {
         defaultTarget = upstream;
     } else {
-        const remote = configuredPushRemote ?? (remotes.includes("origin") ? "origin" : remotes[0]);
-        if (remote) defaultTarget = { remote, remoteBranch: branch };
+        if (targetRemote) defaultTarget = { remote: targetRemote, remoteBranch: branch };
     }
     return {
         branch,
@@ -262,6 +258,25 @@ export async function readPushBranchState(
         ...(defaultTarget ? { defaultTarget } : {}),
         mapping,
     };
+}
+
+/**
+ * Refuses a destination the branch is set to push to but the dialog cannot name, such as a remote
+ * name IntelliGit refuses, a repository path or a deleted remote: the dialog would otherwise point
+ * at another remote without a word. `.`, the repository itself, is a local upstream.
+ */
+function assertNamedPushRemotes(
+    branch: string,
+    remotes: readonly string[],
+    configured: readonly (string | undefined)[],
+): void {
+    for (const remote of configured) {
+        if (remote && remote !== "." && !remotes.includes(remote)) {
+            throw new Error(
+                `IntelliGit cannot push to '${remote}', where ${branch} is set to push.`,
+            );
+        }
+    }
 }
 
 /** A configured remote and a `refs/heads/` ref on it, or `undefined`. */
