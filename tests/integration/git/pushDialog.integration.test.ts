@@ -464,6 +464,27 @@ describe("Push dialog Git reads, with real Git and a bare origin", () => {
         expect(target.trackingRef).toBe("refs/remotes/origin/team/topic");
         expect(target.trackingOid).toBe(onServer("refs/heads/team/topic"));
     });
+    it.each(["HEAD", "main"])(
+        "points at the same-named branch under remote.origin.push %s, as git push does",
+        async (refspec) => {
+            git(mine, "config", "remote.origin.push", refspec);
+            await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
+                defaultTarget: { remote: "origin", remoteBranch: "main" },
+            });
+        },
+    );
+
+    it("refuses an upstream branch the dialog cannot name rather than pointing at another", async () => {
+        git(mine, "config", "branch.main.merge", "refs/heads/+topic");
+        await expect(gitOps.readPushBranchState("main")).rejects.toThrow("refs/heads/+topic");
+    });
+
+    it("reads push.followTags for the tag option", async () => {
+        git(mine, "config", "push.followTags", "yes");
+        await expect(gitOps.readPushBranchState("main")).resolves.toMatchObject({
+            followTags: true,
+        });
+    });
 });
 
 describe("Push dialog pushes, with real Git and a bare origin", () => {
@@ -1112,15 +1133,16 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main"), "the reviewed commit is forced").toBe(tip);
     });
 
-    it("pushes only the submodule under push.recurseSubmodules=only, as git push does", async () => {
+    it("pushes the submodule, then the reviewed branch, under push.recurseSubmodules=only", async () => {
         const { subServer, subTip } = addUnpublishedSubmoduleCommit();
-        const before = onServer("refs/heads/main");
         git(mine, "config", "push.recurseSubmodules", "only");
         const { panel, state } = await open();
         await panel.receive(pushReviewed(state.revision));
         expect(ui.errors, "the push succeeds").toEqual([]);
         expect(git(subServer, "rev-parse", "main"), "the submodule commit is pushed").toBe(subTip);
-        expect(onServer("refs/heads/main"), "the superproject stays").toBe(before);
+        expect(onServer("refs/heads/main"), "the reviewed branch is pushed too").toBe(
+            git(mine, "rev-parse", "main"),
+        );
     });
 
     /** Whether the bare repository at `repo` has the object `oid`. */
@@ -1707,14 +1729,168 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(panel.disposed, "a landed branch closes the dialog").toBe(true);
     });
 
-    it("keeps the plain message when the branch and every tag land", async () => {
+    it("names the tags a push published when everything lands", async () => {
         const tip = commit(mine, "a.txt", "reviewed");
         git(mine, "tag", "v1", tip);
         const { panel, state } = await open();
         await panel.receive({ ...pushMain(state.revision), tags: "all" });
         expect(onServer("refs/tags/v1")).toBe(tip);
-        expect(ui.infos).toEqual(["Pushed main"]);
+        expect(ui.infos).toEqual(["Pushed main. Tags published: v1."]);
         expect([...ui.errors, ...ui.warnings]).toEqual([]);
+    });
+
+    it("keeps the plain message when no tag moves", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(ui.infos).toEqual(["Pushed main"]);
+    });
+
+    /** A bare copy of origin, for a push URL that differs from the fetch URL. */
+    function pushUrlRepository(name: string): string {
+        git(base, "clone", "-q", "--bare", origin, `${name}.git`);
+        return path.join(base, `${name}.git`);
+    }
+
+    const pushTopic = (revision: number) => ({ ...pushMain(revision), remoteBranch: "topic" });
+
+    it("checks the push URL, so a fetch repository that moved does not stop the push", async () => {
+        const pushed = pushUrlRepository("pushed");
+        git(mine, "remote", "set-url", "--push", "origin", pushed);
+        commit(collaborator, "theirs.txt", "only on the fetch repository");
+        git(collaborator, "push", "-q");
+        const tip = commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(git(pushed, "rev-parse", "main"), "the push URL has the commit").toBe(tip);
+        expect(ui.errors).toEqual([]);
+    });
+
+    it("lists against the push URL's branch when the dialog took it for new, and pushes on the next click", async () => {
+        const pushed = pushUrlRepository("pushed");
+        const base = git(mine, "rev-parse", "main");
+        git(pushed, "branch", "topic", "main");
+        git(mine, "remote", "set-url", "--push", "origin", pushed);
+        git(mine, "checkout", "-q", "-b", "topic");
+        const tip = commit(mine, "t.txt", "topic work");
+        const { panel, state } = await open({ branch: "topic" });
+        expect(state.target).toMatchObject({ remoteBranch: "topic", isNew: true });
+        await panel.receive(pushTopic(state.revision));
+        expect(git(pushed, "rev-parse", "topic"), "nothing is pushed on the first click").toBe(
+            base,
+        );
+        const listed = lastState(panel);
+        expect(listed.target.isNew, "listed against the server's branch").toBe(false);
+        expect(listed.commits.map((row) => row.subject)).toEqual(["topic work"]);
+        await panel.receive(pushTopic(listed.revision));
+        expect(git(pushed, "rev-parse", "topic")).toBe(tip);
+    });
+
+    it("pushes nothing when one of several push URLs has the branch elsewhere", async () => {
+        const first = pushUrlRepository("first");
+        const second = pushUrlRepository("second");
+        const before = git(first, "rev-parse", "main");
+        commit(collaborator, "theirs.txt", "only on the second push URL");
+        git(collaborator, "push", "-q", second, "HEAD:refs/heads/main");
+        git(mine, "remote", "set-url", "--push", "origin", first);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", second);
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(git(first, "rev-parse", "main"), "the first push URL is not pushed").toBe(before);
+    });
+
+    it("pushes nothing when a push URL cannot be read", async () => {
+        const first = pushUrlRepository("first");
+        const before = git(first, "rev-parse", "main");
+        git(mine, "remote", "set-url", "--push", "origin", first);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", path.join(base, "none.git"));
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(git(first, "rev-parse", "main"), "the readable push URL is not pushed").toBe(before);
+    });
+
+    it("lets a single-branch clone push to a branch the server has, once it is listed against it", async () => {
+        git(mine, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+        git(collaborator, "push", "-q", "origin", "main:refs/heads/topic");
+        git(mine, "checkout", "-q", "-b", "topic");
+        const tip = commit(mine, "t.txt", "topic work");
+        const { panel, state } = await open({ branch: "topic" });
+        await panel.receive(pushTopic(state.revision));
+        const listed = lastState(panel);
+        expect(listed.target.isNew, "listed against the server's branch").toBe(false);
+        await panel.receive(pushTopic(listed.revision));
+        expect(onServer("refs/heads/topic")).toBe(tip);
+    });
+
+    it("creates a branch the server deleted though its remote-tracking ref stayed", async () => {
+        git(mine, "checkout", "-q", "-b", "topic");
+        commit(mine, "t.txt", "topic work");
+        git(mine, "push", "-q", "origin", "topic");
+        git(collaborator, "push", "-q", "origin", "--delete", "topic");
+        git(mine, "fetch", "-q");
+        const tip = commit(mine, "t2.txt", "more topic work");
+        const { panel, state } = await open({ branch: "topic" });
+        await panel.receive(pushTopic(state.revision));
+        const listed = lastState(panel);
+        expect(listed.target.isNew, "listed as new, as the server has no such branch").toBe(true);
+        await panel.receive(pushTopic(listed.revision));
+        expect(onServer("refs/heads/topic")).toBe(tip);
+    });
+
+    it("says which push URL took or refused each tag when they differ", async () => {
+        const first = pushUrlRepository("first");
+        const second = pushUrlRepository("second");
+        git(collaborator, "tag", "v1");
+        git(collaborator, "push", "-q", second, "refs/tags/v1");
+        git(mine, "remote", "set-url", "--push", "origin", first);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", second);
+        const tip = commit(mine, "a.txt", "reviewed");
+        git(mine, "tag", "v1", tip);
+        const { panel, state } = await open();
+        await panel.receive({ ...pushMain(state.revision), tags: "all" });
+        expect(git(first, "rev-parse", "v1"), "control: the first push URL took the tag").toBe(tip);
+        expect(ui.warnings).toEqual([
+            `${first}: Pushed main. Tags published: v1.\n${second}: Pushed main. Tags refused: v1.`,
+        ]);
+    });
+
+    it("keeps a hook's output and Git's raw stdout out of a failed push's message", async () => {
+        commit(mine, "a.txt", "reviewed");
+        writeFileSync(
+            path.join(mine, ".git", "hooks", "pre-push"),
+            "#!/bin/sh\ngit push --no-verify --dry-run --porcelain origin HEAD:refs/heads/hook-only\necho hook-noise\nexit 1\n",
+            { mode: 0o755 },
+        );
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        const shown = ui.errors.join("\n");
+        expect(shown, "control: the push failed").toContain("Push failed");
+        expect(shown).not.toContain("hook-noise");
+        expect(shown).not.toContain("refs/heads/hook-only");
+    });
+
+    it("attaches Git's stdout to a failed push's error without listing it", async () => {
+        divergeFromServer();
+        const error = await pushAsReviewed({
+            branch: "main",
+            expectedOid: git(mine, "rev-parse", "main"),
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        } as PushToTargetRequest).catch((caught: unknown) => caught);
+        expect(error, "control: the push failed").toBeInstanceOf(Error);
+        const cause = (error as Error).cause ?? error;
+        expect(Object.keys(cause as object)).not.toContain("stdout");
+        expect(JSON.stringify(cause)).not.toContain("stdout");
+    });
+
+    it("defaults the tag option to push.followTags", async () => {
+        git(mine, "config", "push.followTags", "true");
+        const { state } = await open();
+        expect(state.followTags).toBe(true);
     });
 
     const pushMain = (revision: number) => ({

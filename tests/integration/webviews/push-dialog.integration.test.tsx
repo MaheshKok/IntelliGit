@@ -377,6 +377,11 @@ describe("Push dialog webview", () => {
         expect((byText("button", "Push") as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("checks Push tags at the start when push.followTags is set", () => {
+        send({ type: "state", state: dialogState({ followTags: true }) });
+        expect(byText("label", "Push tags").querySelector("input")!.checked).toBe(true);
+    });
+
     it("starts a reopened session with its own options and notes the new upstream", () => {
         send({ type: "state", state: dialogState() });
         check("Push tags");
