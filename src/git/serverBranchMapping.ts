@@ -166,6 +166,23 @@ export function findTrackingRefOfServerBranch(
     if (specs.some((spec) => spec.negative && matchRefPattern(spec.src, source) !== undefined)) {
         return undefined;
     }
+    return findPushedTrackingRef(config, remote, branch);
+}
+
+/**
+ * The remote-tracking ref a push to the server branch `branch` of `remote` updates: the first fetch
+ * refspec of that remote whose source matches. Git's push skips the negative refspecs that
+ * {@link findTrackingRefOfServerBranch} honours, so a branch fetch leaves alone still moves it.
+ */
+export function findPushedTrackingRef(
+    config: BranchMappingConfig,
+    remote: string,
+    branch: string,
+): string | undefined {
+    const source = `${HEADS}${branch}`;
+    const specs = (config.fetch.get(remote) ?? [])
+        .map(parseFetchRefspec)
+        .filter((spec) => spec !== undefined);
     for (const spec of specs) {
         if (spec.negative || spec.dst === undefined) continue;
         const part = matchRefPattern(spec.src, source);

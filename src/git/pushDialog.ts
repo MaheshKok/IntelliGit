@@ -9,7 +9,7 @@ import {
     isValidBranchName,
     isValidRemoteName,
 } from "../utils/gitRefs";
-import { readRangeLog, resolveCommitObjectId } from "./commitRange";
+import { readRangeLog } from "./commitRange";
 import type { GitExecutor } from "./executor";
 import {
     COMMIT_LOG_FORMAT,
@@ -19,6 +19,7 @@ import {
 } from "./parsers";
 import type { PushTagMode } from "./pushTypes";
 import {
+    findPushedTrackingRef,
     findServerBranchOfTrackingRef,
     findTrackingRefOfServerBranch,
     readBranchMappingConfig,
@@ -70,6 +71,8 @@ export interface PushTargetState extends PushServerBranch {
     readonly trackingRef?: string;
     /** The commit that ref pointed at when IntelliGit read it; absent when it does not exist. */
     readonly trackingOid?: string;
+    /** The remote-tracking ref the push itself updates, which skips negative fetch refspecs. */
+    readonly pushedTrackingRef?: string;
     /**
      * Without a tracking tip: every remote-tracking tip as it was read, so each page of outgoing
      * commits excludes the same commits even when a fetch moves a ref in between.
@@ -99,6 +102,8 @@ export interface PushToTargetRequest extends PushServerBranch {
     readonly setUpstream: boolean;
     /** The server branch's remote-tracking ref, which shows whether the push landed there. */
     readonly trackingRef?: string;
+    /** The remote-tracking ref the push updates; checked again under the lock for a symbolic ref. */
+    readonly pushedTrackingRef?: string;
     readonly tags: PushTagMode;
     /**
      * Overwrites the server branch, but only while it is still at `expectedOid`: the
@@ -146,13 +151,7 @@ export async function pullRebaseCheckedOut(
     return executor.runWithinMutationGate(async (run) => {
         if ((await run(["branch", "--show-current"])).trim() !== branch) return undefined;
         // A commit made while Rebase and Push was asked about was never reviewed.
-        const start = await run(
-            ["rev-parse", "--verify", "--quiet", `${HEADS}${branch}^{commit}`],
-            {
-                expectedExitCodes: [0, 1],
-            },
-        );
-        if (start.trim() !== reviewedOid) return undefined;
+        if ((await readExactRefCommit(run, `${HEADS}${branch}`)) !== reviewedOid) return undefined;
         // The server branch the push goes to, even if the branch's upstream changed meanwhile.
         // The full ref: a branch may be named like `refs/heads/other` itself.
         await run(["pull", "--rebase", target.remote, `${HEADS}${target.remoteBranch}`]);
@@ -163,8 +162,8 @@ export async function pullRebaseCheckedOut(
         });
         if (rebasedFrom.trim() !== reviewedOid) return undefined;
         // The rebased tip, read under the same lock: a commit made afterwards is not pushed.
-        const tip = (await run(["rev-parse", "--verify", `${HEADS}${branch}^{commit}`])).trim();
-        assertFullObjectId(tip);
+        const tip = await readExactRefCommit(run, `${HEADS}${branch}`);
+        if (!tip) return undefined;
         return tip;
     });
 }
@@ -253,28 +252,70 @@ export async function readPushTarget(
     assertValidBranchName(target.remoteBranch, "remote branch name");
     const { remote, remoteBranch } = target;
     const trackingRef = findTrackingRefOfServerBranch(mapping, remote, remoteBranch);
-    // A symbolic tracking ref, such as origin/HEAD in any spelling a case-insensitive disk
-    // accepts, would let the push's tracking update move the branch it points at.
-    if (
-        trackingRef &&
-        (
-            await executor.runBinary(["symbolic-ref", "-q", trackingRef], {
-                expectedExitCodes: [0, 1],
-            })
-        ).exitCode === 0
-    ) {
-        throw new Error(`${remote}/${remoteBranch} is a symbolic ref; push to its branch instead.`);
+    const pushedTrackingRef = findPushedTrackingRef(mapping, remote, remoteBranch);
+    const read = (args: string[]) => executor.run(args);
+    if (pushedTrackingRef) {
+        await assertNotSymbolicTrackingRef(
+            async (args, options) =>
+                (await executor.runBinary(args, options)).stdout.toString("utf8"),
+            target,
+            pushedTrackingRef,
+        );
     }
-    const trackingOid = trackingRef
-        ? await resolveCommitObjectId(executor, trackingRef)
-        : undefined;
-    if (trackingRef && trackingOid) return { remote, remoteBranch, trackingRef, trackingOid };
+    const pushed = pushedTrackingRef ? { pushedTrackingRef } : {};
+    const trackingOid = trackingRef ? await readExactRefCommit(read, trackingRef) : undefined;
+    if (trackingRef && trackingOid) {
+        return { remote, remoteBranch, trackingRef, trackingOid, ...pushed };
+    }
     // Only this remote's tips: a commit another remote has is still sent to this one.
     const remoteTips = await readRemoteTips(executor, (ref) => {
         const match = findServerBranchOfTrackingRef(mapping, ref);
         return match.kind === "found" && match.remote === remote;
     });
-    return { remote, remoteBranch, ...(trackingRef ? { trackingRef } : {}), remoteTips };
+    return { remote, remoteBranch, ...(trackingRef ? { trackingRef } : {}), ...pushed, remoteTips };
+}
+
+/**
+ * The commit a full ref name points at, read by exactly that name, or `undefined` when no such ref
+ * exists. `rev-parse` would fall back to a ref named like a missing one, such as a tag
+ * `refs/remotes/origin/x` or a branch `refs/heads/x` (stored as `refs/heads/refs/heads/x`).
+ */
+async function readExactRefCommit(
+    read: (args: string[]) => Promise<string>,
+    ref: string,
+): Promise<string | undefined> {
+    const output = await read([
+        "for-each-ref",
+        "--format=%(refname)%00%(objecttype)%00%(objectname)",
+        ref,
+    ]);
+    // The pattern also matches refs below `ref`, so only the exact row counts.
+    const row = output
+        .split("\n")
+        .map((line) => line.split("\0"))
+        .find((fields) => fields[0] === ref);
+    if (!row) return undefined;
+    if (row[1] !== "commit" || !FULL_OID.test(row[2] ?? "")) {
+        throw new Error(`${ref} does not point at a commit.`);
+    }
+    return row[2];
+}
+
+/**
+ * Refuses a symbolic remote-tracking ref, such as origin/HEAD in any spelling a case-insensitive
+ * disk accepts: the push's tracking update would move the branch it points at.
+ */
+async function assertNotSymbolicTrackingRef(
+    run: (args: string[], options: { expectedExitCodes: number[] }) => Promise<string>,
+    target: PushServerBranch,
+    ref: string,
+): Promise<void> {
+    const pointsAt = await run(["symbolic-ref", "-q", ref], { expectedExitCodes: [0, 1] });
+    if (pointsAt.trim()) {
+        throw new Error(
+            `${target.remote}/${target.remoteBranch} is a symbolic ref; push to its branch instead.`,
+        );
+    }
 }
 
 /** The distinct commits the remote-tracking refs point at, those `keep` accepts when given. */
@@ -461,25 +502,24 @@ export async function pushToTarget(
     assertValidBranchName(request.remoteBranch, "remote branch name");
     assertFullObjectId(request.expectedOid);
     if (request.forceWithLease) assertFullObjectId(request.forceWithLease.expectedOid);
-    if (request.trackingRef !== undefined && !/^refs\/[^\s\0]+$/.test(request.trackingRef)) {
-        throw new Error("Invalid remote-tracking ref for a push.");
+    for (const ref of [request.trackingRef, request.pushedTrackingRef]) {
+        if (ref !== undefined && !/^refs\/[^\s\0]+$/.test(ref)) {
+            throw new Error("Invalid remote-tracking ref for a push.");
+        }
     }
     const args = buildPushArguments(request);
     return executor.runWithinMutationGate(async (run) => {
-        const tip = await run(
-            ["rev-parse", "--verify", "--quiet", `${HEADS}${request.branch}^{commit}`],
-            { expectedExitCodes: [0, 1] },
-        );
-        if (tip.trim() !== request.expectedOid) throw new PushBranchMovedError(request.branch);
+        const tip = await readExactRefCommit(run, `${HEADS}${request.branch}`);
+        if (tip !== request.expectedOid) throw new PushBranchMovedError(request.branch);
+        // A symbolic ref can appear after the dialog read the target.
+        if (request.pushedTrackingRef) {
+            await assertNotSymbolicTrackingRef(run, request, request.pushedTrackingRef);
+        }
         // Whether the server branch now has the reviewed commit. A push can fail for a rejected
         // tag after the branch landed, or succeed without it under push.recurseSubmodules=only.
         const landed = async (pushed: boolean): Promise<boolean> => {
             if (!request.trackingRef) return pushed;
-            const tracked = await run(
-                ["rev-parse", "--verify", "--quiet", `${request.trackingRef}^{commit}`],
-                { expectedExitCodes: [0, 1] },
-            );
-            return tracked.trim() === request.expectedOid;
+            return (await readExactRefCommit(run, request.trackingRef)) === request.expectedOid;
         };
         // What `--set-upstream` would configure; an object ID source does not set it.
         const setUpstream = async (pushError?: unknown): Promise<void> => {

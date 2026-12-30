@@ -691,6 +691,7 @@ async function runDialogPush(
             remoteBranch: target.remoteBranch,
             setUpstream: state.upstream === undefined,
             ...(target.trackingRef ? { trackingRef: target.trackingRef } : {}),
+            ...(target.pushedTrackingRef ? { pushedTrackingRef: target.pushedTrackingRef } : {}),
             tags,
             ...(lease === undefined ? {} : { forceWithLease: { expectedOid: lease } }),
         });
