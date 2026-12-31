@@ -1780,18 +1780,59 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(ui.infos).toEqual([]);
     });
 
-    it("notes a mirror remote and pushes it as Git would, as the toolbar did", async () => {
+    // A mirror push always forces, so it goes to a terminal like any forced update.
+    it("notes a mirror remote and offers no Git push, since a mirror push forces", async () => {
         git(mine, "config", "remote.origin.mirror", "true");
-        const tip = commit(mine, "a.txt", "reviewed");
+        commit(mine, "a.txt", "reviewed");
         const { panel, state } = await open();
         expect(state.gitPush, "the dialog's own push cannot mirror").toMatchObject({
-            canPushAsGit: true,
+            forced: true,
+            canPushAsGit: false,
         });
-        expect(state.target).toMatchObject({ remote: "origin", remoteBranch: "main" });
         await panel.receive({ type: "pushAsGit", revision: state.revision });
-        expect(onServer("refs/heads/main")).toBe(tip);
-        expect(ui.infos).toContain("Pushed successfully.");
+        expect(ui.infos).toEqual([]);
     });
+
+    it("offers no Git push under a + push refspec, though the preview is a fast-forward", async () => {
+        git(mine, "config", "remote.origin.push", "+refs/heads/main:refs/heads/main");
+        git(mine, "config", "--add", "remote.origin.push", "HEAD:refs/heads/review");
+        commit(mine, "a.txt", "reviewed");
+        const before = onServer("refs/heads/main");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ forced: true, canPushAsGit: false });
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
+        expect(onServer("refs/heads/main"), "nothing may force over a peer").toBe(before);
+    });
+
+    it("pushes nothing from the notice when a + push refspec appears after it", async () => {
+        git(mine, "config", "remote.origin.push", "refs/heads/main:refs/heads/main");
+        git(mine, "config", "--add", "remote.origin.push", "HEAD:refs/heads/review");
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        git(mine, "config", "--unset-all", "remote.origin.push");
+        git(mine, "config", "remote.origin.push", "+refs/heads/main:refs/heads/main");
+        git(mine, "config", "--add", "remote.origin.push", "HEAD:refs/heads/review");
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
+        expect(onServer("refs/heads/review"), "nothing goes up").toBe("");
+        expect(panel.disposed).toBe(false);
+    });
+
+    it.each([
+        ["undone", () => git(mine, "reset", "-q", "--soft", "HEAD~")],
+        ["amended", () => git(mine, "commit", "-q", "--amend", "-m", "amended after the check")],
+    ])(
+        "reports no success when the listed commit is %s after the server check",
+        async (_name, change) => {
+            commit(mine, "a.txt", "reviewed");
+            const { panel, state } = await open();
+            const end = afterServerCheck(change);
+            await panel.receive(pushMain(state.revision)).finally(end);
+            expect([...ui.infos, ...ui.warnings], "no success is claimed").toEqual([]);
+            expect(ui.errors.join("\n")).toContain("changed after its commits were listed");
+            expect(panel.disposed, "the dialog lists again").toBe(false);
+        },
+    );
 
     it("runs Git's own push from the notice, as the toolbar did", async () => {
         const tip = commit(mine, "a.txt", "reviewed");
