@@ -296,8 +296,9 @@ async function unfinishedOperationCheck(
  * The selected commit must be reachable from `HEAD` and cannot be the initial commit. A merge after it
  * is refused, because the rebase would leave the merge out. Every check uses the position noted first,
  * so a branch switched meanwhile cannot mislead one. A confirmed drop rewrites that branch with
- * `git rebase --onto`, unless `HEAD` moved or the commit was pushed meanwhile; failures are surfaced
- * with recovery guidance and views refresh after the rebase attempt.
+ * `git rebase --onto`, unless `HEAD` moved or the commit was pushed meanwhile; failures are surfaced,
+ * with the advice to abort only when this drop left a stopped rebase, and views refresh after the
+ * rebase attempt.
  */
 export async function dropCommit(ctx: CommitActionContext): Promise<void> {
     const position = await readPosition((args) => ctx.executor.run(args));
@@ -333,6 +334,10 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         dropLabel,
     );
     if (confirm !== dropLabel) return;
+    const isRebasing = async (): Promise<boolean> =>
+        (await ctx.gitOps.deriveFor(ctx.repoRoot).getActiveOperation()) === "rebase";
+    // Aborting a rebase that this drop did not start would throw away the user's own work.
+    let startedHere = false;
     try {
         const refusal = await ctx.executor.runWithinMutationGate(async (run) => {
             const refused = await refusalNow(run, position, ctx.validatedHash, {
@@ -344,6 +349,7 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
             // Named, so that a branch checked out in a terminal right now is not rewritten instead.
             // `^0` is always the commit, never a branch named like its hash.
             const target = position.branch || `${position.head}^0`;
+            startedHere = !(await isRebasing());
             await run(["rebase", ...args, "--end-of-options", target]);
             return undefined;
         });
@@ -356,11 +362,14 @@ export async function dropCommit(ctx: CommitActionContext): Promise<void> {
         );
     } catch (err) {
         const message = getErrorMessage(err);
+        const canAbort = startedHere && (await isRebasing().catch(() => false));
         vscode.window.showErrorMessage(
-            vscode.l10n.t(
-                "Failed to drop commit: {message}. Run 'git rebase --abort' to recover.",
-                { message },
-            ),
+            canAbort
+                ? vscode.l10n.t(
+                      "Failed to drop commit: {message}. Run 'git rebase --abort' to recover.",
+                      { message },
+                  )
+                : vscode.l10n.t("Failed to drop commit: {message}", { message }),
         );
     } finally {
         await ctx.refreshAll();
