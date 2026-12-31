@@ -729,5 +729,5 @@
     "pushDialog.gitPushFailed": "Die Vorschau von git push ist fehlgeschlagen: {error}.",
     "pushDialog.gitPushOnly": "Dieser Dialog pusht nur {branch} nach {target}.",
     "pushDialog.pushAsGit": "Wie Git pushen",
-    "pushDialog.gitPushForced": "git push würde hier Refs erzwungen aktualisieren oder löschen; pushen Sie diese daher aus einem Terminal."
+    "pushDialog.gitPushForced": "git push kann hier Refs erzwungen aktualisieren oder löschen; pushen Sie diese daher aus einem Terminal."
 }

@@ -1131,5 +1131,6 @@
     "Tags published: {tags}.": "Tags publicadas: {tags}.",
     "Tags refused: {tags}.": "Tags recusadas: {tags}.",
     "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.": "{target} no servidor não está onde os commits foram listados. Eles foram listados novamente com base no servidor; revise-os e faça push novamente.",
-    "{destination}: {report}": "{destination}: {report}"
+    "{destination}: {report}": "{destination}: {report}",
+    "{branch} changed after its commits were listed, so the push did not send the commit shown. Review the commits and push again.": "{branch} mudou depois que seus commits foram listados, então o push não enviou o commit mostrado. Revise os commits e envie novamente."
 }

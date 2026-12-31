@@ -713,5 +713,5 @@
     "pushDialog.gitPushFailed": "預覽 git push 失敗：{error}。",
     "pushDialog.gitPushOnly": "此對話方塊只會將 {branch} 推送到 {target}。",
     "pushDialog.pushAsGit": "像 Git 一樣推送",
-    "pushDialog.gitPushForced": "git push 會在此強制更新或刪除參照，因此請從終端機推送它們。"
+    "pushDialog.gitPushForced": "git push 可能會在此強制更新或刪除參照，因此請從終端機推送它們。"
 }

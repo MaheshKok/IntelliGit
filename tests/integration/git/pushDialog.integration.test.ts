@@ -2191,6 +2191,20 @@ describe("Push dialog host, with real Git and a bare origin", () => {
 
     const pushTopic = (revision: number) => ({ ...pushMain(revision), remoteBranch: "topic" });
 
+    it("reports no success for a new server branch when the listed commit is undone after the check", async () => {
+        commit(mine, "a.txt", "reviewed");
+        const { panel } = await open();
+        await panel.receive({ type: "setTarget", remote: "origin", remoteBranch: "topic" });
+        const listed = lastState(panel);
+        expect(listed.target, "control: a new server branch").toMatchObject({
+            remoteBranch: "topic",
+        });
+        const end = afterServerCheck(() => git(mine, "reset", "-q", "--soft", "HEAD~"));
+        await panel.receive(pushTopic(listed.revision)).finally(end);
+        expect([...ui.infos, ...ui.warnings], "no success is claimed").toEqual([]);
+        expect(ui.errors.join("\n")).toContain("changed after its commits were listed");
+    });
+
     it("checks the push URL, so a fetch repository that moved does not stop the push", async () => {
         const pushed = pushUrlRepository("pushed");
         git(mine, "remote", "set-url", "--push", "origin", pushed);

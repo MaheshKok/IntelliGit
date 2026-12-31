@@ -1131,5 +1131,6 @@
     "Tags published: {tags}.": "公開されたタグ: {tags}。",
     "Tags refused: {tags}.": "拒否されたタグ: {tags}。",
     "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.": "サーバー上の {target} は、コミットを一覧表示した時点の位置にありません。サーバーに基づいて再度一覧表示しました。確認して、もう一度プッシュしてください。",
-    "{destination}: {report}": "{destination}: {report}"
+    "{destination}: {report}": "{destination}: {report}",
+    "{branch} changed after its commits were listed, so the push did not send the commit shown. Review the commits and push again.": "コミットの一覧表示後に {branch} が変更されたため、プッシュでは表示されたコミットが送信されませんでした。コミットを確認して再度プッシュしてください。"
 }

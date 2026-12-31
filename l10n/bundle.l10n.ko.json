@@ -1131,5 +1131,6 @@
     "Tags published: {tags}.": "게시된 태그: {tags}.",
     "Tags refused: {tags}.": "거부된 태그: {tags}.",
     "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.": "서버의 {target}이(가) 커밋을 나열한 기준 위치에 있지 않습니다. 서버 기준으로 다시 나열했습니다. 검토한 후 다시 푸시하세요.",
-    "{destination}: {report}": "{destination}: {report}"
+    "{destination}: {report}": "{destination}: {report}",
+    "{branch} changed after its commits were listed, so the push did not send the commit shown. Review the commits and push again.": "커밋 목록을 표시한 후 {branch}이(가) 변경되어, 푸시가 표시된 커밋을 보내지 않았습니다. 커밋을 검토하고 다시 푸시하세요."
 }

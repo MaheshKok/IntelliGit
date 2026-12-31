@@ -1131,5 +1131,6 @@
     "Tags published: {tags}.": "已发布的标签：{tags}。",
     "Tags refused: {tags}.": "被拒绝的标签：{tags}。",
     "{target} on the server is not where the commits were listed from. They are listed again against the server; review them and push again.": "服务器上的 {target} 不在列出提交时的位置。已根据服务器重新列出提交；请检查后重新推送。",
-    "{destination}: {report}": "{destination}：{report}"
+    "{destination}: {report}": "{destination}：{report}",
+    "{branch} changed after its commits were listed, so the push did not send the commit shown. Review the commits and push again.": "{branch} 在列出其提交后发生了变化，因此推送没有发送所显示的提交。请检查提交后重新推送。"
 }

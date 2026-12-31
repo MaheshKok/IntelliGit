@@ -1089,6 +1089,7 @@ export class GitOps {
         refs: readonly string[];
         sources: readonly string[];
         urls: readonly string[];
+        remote: string;
     }): Promise<string> {
         return pushAsGit(this.executor, reviewed);
     }

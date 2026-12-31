@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import type { GitOps } from "../git/operations";
 import {
     PushBranchMovedError,
+    PushedOtherCommitError,
     PushRefsError,
     readPushReports,
     PushServerMovedError,
@@ -210,7 +211,7 @@ interface PushDialogSession {
 /** The ways a push from the dialog ends. */
 type PushOutcome =
     | { kind: "pushed" }
-    | { kind: "moved" }
+    | { kind: "moved"; message?: string }
     | { kind: "serverMoved"; serverOid: string | undefined }
     | { kind: "rebased" }
     | { kind: "failed"; message: string };
@@ -593,7 +594,7 @@ class PushDialogPanel {
             return;
         }
         if (outcome.kind === "moved") {
-            await this.reload(targetChangedMessage());
+            await this.reload(outcome.message ?? targetChangedMessage());
             return;
         }
         if (outcome.kind === "rebased") {
@@ -643,6 +644,7 @@ class PushDialogPanel {
                     refs: gitPush.refs,
                     sources: gitPush.sources,
                     urls: gitPush.urls,
+                    remote: gitPush.remote,
                 }),
             );
         } catch (error) {
@@ -841,6 +843,14 @@ async function runDialogPush(
     } catch (caught) {
         let error = caught;
         if (error instanceof PushBranchMovedError) return { kind: "moved" };
+        if (error instanceof PushedOtherCommitError) {
+            const message = vscode.l10n.t(
+                "{branch} changed after its commits were listed, so the push did not send the commit shown. Review the commits and push again.",
+                { branch },
+            );
+            detach(vscode.window.showErrorMessage(message));
+            return { kind: "moved", message };
+        }
         if (error instanceof PushServerMovedError) {
             return { kind: "serverMoved", serverOid: error.serverOid };
         }

@@ -87,6 +87,8 @@ interface GitPushPreview {
     readonly sources: readonly string[];
     /** The URLs Git names as `To <url>`, so Git's own push goes where the notice was read. */
     readonly urls: readonly string[];
+    /** The remote the preview was read for, whose push settings the push checks again. */
+    readonly remote: string;
 }
 
 /** A push target and the remote-tracking tip IntelliGit read for it. */
@@ -241,6 +243,15 @@ export class PushServerMovedError extends Error {
     ) {
         super(`${target.remote}/${target.remoteBranch} changed on the server since it was read.`);
         this.name = "PushServerMovedError";
+    }
+}
+
+/** The push sent another commit than the dialog listed, or none: the branch changed meanwhile. */
+export class PushedOtherCommitError extends Error {
+    /** Names the branch that changed. */
+    constructor(readonly branch: string) {
+        super(`${branch} changed after its commits were listed, so the push did not send them.`);
+        this.name = "PushedOtherCommitError";
     }
 }
 
@@ -475,18 +486,40 @@ async function followPushSettings(
         checkedOut: boolean;
     },
 ): Promise<{ target: PushServerBranch } | { gitPush: GitPushPreview }> {
-    const { branch, remote, pushRefspecs, remotes, checkedOut } = settings;
-    if (settings.mirror) return { gitPush: await previewGitPush(executor, remote, checkedOut) };
+    const { remote, pushRefspecs, checkedOut } = settings;
+    // A mirror push, or a `+` refspec, forces whatever the dry run showed: a peer's push in
+    // between would be overwritten without the confirmation a force push needs.
+    if (settings.mirror || pushRefspecs.some((refspec) => refspec.startsWith("+"))) {
+        const preview = await previewGitPush(executor, remote, checkedOut);
+        if (settings.mirror) return { gitPush: { ...preview, forced: true } };
+        const target = singleTarget(settings, preview);
+        return target ? { target } : { gitPush: { ...preview, forced: true } };
+    }
     const resolved = pushRefspecs.length === 1 ? refspecTarget(settings) : undefined;
     if (resolved) return { target: resolved };
     // Git's own answer, as for a short destination that may name a tag on the server.
     const preview = await previewGitPush(executor, remote, checkedOut);
+    const target = singleTarget(settings, preview);
+    return target ? { target } : { gitPush: preview };
+}
+
+/** The one branch Git's dry run names, from this branch to a `refs/heads/` destination. */
+function singleTarget(
+    settings: {
+        branch: string;
+        remote: string;
+        pushRefspecs: readonly string[];
+        remotes: readonly string[];
+        checkedOut: boolean;
+    },
+    preview: GitPushPreview,
+): PushServerBranch | undefined {
+    const { branch, remote, pushRefspecs, remotes, checkedOut } = settings;
     const only = preview.refs.length === 1 && pushRefspecs.length <= 1 ? preview.refs[0] : "";
     const [source, destination = ""] = only.split(":");
-    const target = branchSources(branch, checkedOut).includes(source)
+    return branchSources(branch, checkedOut).includes(source)
         ? toServerBranch(remote, destination, remotes)
         : undefined;
-    return target ? { target } : { gitPush: preview };
 }
 
 /**
@@ -555,11 +588,19 @@ async function previewGitPush(
             checkedOut,
             sources,
             urls,
+            remote,
             ...(forced ? { forced } : {}),
             ...(error ? { error } : {}),
         };
     } catch (error) {
-        return { refs: [], checkedOut, sources: [], urls: [], error: getErrorMessage(error) };
+        return {
+            refs: [],
+            checkedOut,
+            sources: [],
+            urls: [],
+            remote,
+            error: getErrorMessage(error),
+        };
     }
 }
 
@@ -967,6 +1008,7 @@ export async function pushAsGit(
         readonly refs: readonly string[];
         readonly sources: readonly string[];
         readonly urls: readonly string[];
+        readonly remote: string;
     },
 ): Promise<string> {
     assertValidBranchName(reviewed.branch);
@@ -978,6 +1020,9 @@ export async function pushAsGit(
             throw new PushBranchMovedError(reviewed.branch);
         }
         if ((await readSubmodulePushMode(run)) === "only") throw new Error(SUBMODULES_ONLY);
+        if (await pushSettingsForce(run, reviewed.remote)) {
+            throw new PushBranchMovedError(reviewed.branch);
+        }
         const now = readDryRunRefs(
             await run(["push", "--no-verify", "--porcelain", "--dry-run"], {
                 expectedExitCodes: [0, 1],
@@ -1133,10 +1178,13 @@ export async function pushToTarget(
             // The reviewed branch follows, under `only` too, which the click on Push asked for.
             // After the submodule step, `check` still refuses a pushed tag whose submodule
             // commit the server lacks, and it needs no ref name.
-            output += await run(
+            const pushed = await run(
                 submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
             );
+            output += pushed;
+            await assertPushedReviewed(run, request, pushed);
         } catch (caught) {
+            await assertFailedPushSentReviewed(run, request, caught);
             const error = withPushReport(caught, request.remoteBranch, urls.length);
             if (
                 request.setUpstream &&
@@ -1175,6 +1223,70 @@ async function readServerTip(
         );
     }
     return onServer;
+}
+
+/**
+ * Refuses a push whose branch line in Git's porcelain report shows another commit than the one
+ * the dialog listed: `old..new` or `old...new` with another `new`, a new branch the local branch
+ * no longer points at the commit for, or "up to date" for a server that was not at the commit.
+ * Each happens when the branch is reset or amended between the check and the push.
+ *
+ * @throws PushedOtherCommitError then; a refused or missing branch line is left to the caller.
+ */
+async function assertPushedReviewed(
+    run: (args: string[], options?: { expectedExitCodes: number[] }) => Promise<string>,
+    request: PushToTargetRequest,
+    porcelain: string,
+): Promise<void> {
+    const destination = `${HEADS}${request.remoteBranch}`;
+    const lines = porcelain
+        .replace(ANSI_COLOR, "")
+        .split("\n")
+        .map((line) => line.split("\t"))
+        .filter(
+            ([flag, ref]) =>
+                flag?.length === 1 && flag !== "!" && ref?.split(":")[1] === destination,
+        );
+    let tip: string | undefined;
+    for (const [flag, , summary = ""] of lines) {
+        const pushedTo = /\.\.\.?([0-9a-f]+)/.exec(summary)?.[1];
+        let sent: boolean;
+        if (flag === "=") sent = request.serverOid === request.expectedOid;
+        else if (pushedTo) sent = request.expectedOid.startsWith(pushedTo);
+        else {
+            tip ??= await readExactRefCommit(run, `${HEADS}${request.branch}`);
+            sent = tip === request.expectedOid;
+        }
+        if (!sent) throw new PushedOtherCommitError(request.branch);
+    }
+}
+
+/** The same check on a push Git failed for another ref, such as a tag, but reported on. */
+async function assertFailedPushSentReviewed(
+    run: (args: string[], options?: { expectedExitCodes: number[] }) => Promise<string>,
+    request: PushToTargetRequest,
+    caught: unknown,
+): Promise<void> {
+    if (caught instanceof PushedOtherCommitError) throw caught;
+    const stdout = (caught as { stdout?: unknown } | undefined)?.stdout;
+    if (Buffer.isBuffer(stdout)) await assertPushedReviewed(run, request, stdout.toString("utf8"));
+}
+
+/** Whether the remote's push settings force: a `+` push refspec, or `remote.<name>.mirror`. */
+async function pushSettingsForce(
+    run: (args: string[], options?: { expectedExitCodes: number[] }) => Promise<string>,
+    remote: string,
+): Promise<boolean> {
+    assertValidRemoteName(remote);
+    const refspecs = await run(["config", "--get-all", `remote.${remote}.push`], {
+        expectedExitCodes: [0, 1],
+    });
+    const mirror = await run(["config", "--type=bool", "--get", `remote.${remote}.mirror`], {
+        expectedExitCodes: [0, 1],
+    });
+    return (
+        refspecs.split("\n").some((refspec) => refspec.startsWith("+")) || mirror.trim() === "true"
+    );
 }
 
 /** Whether Git refused a force-with-lease push because the server branch was not at the lease. */

@@ -745,5 +745,5 @@
     "pushDialog.gitPushFailed": "No se pudo previsualizar git push: {error}.",
     "pushDialog.gitPushOnly": "Este diálogo solo envía {branch} a {target}.",
     "pushDialog.pushAsGit": "Enviar como Git",
-    "pushDialog.gitPushForced": "git push forzaría la actualización o eliminaría refs aquí, así que envíalas desde una terminal."
+    "pushDialog.gitPushForced": "git push puede forzar la actualización o eliminar refs aquí, así que envíalas desde una terminal."
 }

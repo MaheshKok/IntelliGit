@@ -78,7 +78,8 @@ describes, and reports Git's own result, without the dialog's server check. It
 runs only while the branch is still checked out at the commit the dialog listed
 and Git would still update the same refs from the same commits (otherwise the
 dialog lists again). A preview where Git would force-update or delete a ref
-offers no button and says to push from a terminal. The button refuses `push.recurseSubmodules=only`
+offers no button and says to push from a terminal, as does a `+` push refspec
+or a mirror remote, which let Git force whatever the preview showed. The button refuses `push.recurseSubmodules=only`
 as Push does. A wildcard push refspec also gets the notice when Git would send
 more than this branch. A branch whose
 upstream no fetch refspec maps, as in a single-branch clone, points at its
@@ -89,7 +90,9 @@ The push sends the branch by its full name, as `git push` names it to
 pre-push hooks, right after checking that it is still at the tip the dialog
 listed: if the branch moved in the meantime, the dialog reloads instead of
 pushing. A plain push carries no lease, so Git's own fast-forward check
-refuses a branch rewritten after the check, as for `git push`.
+refuses a branch rewritten after the check, as for `git push`. Success is
+reported only when Git's report shows the branch landed at the listed commit;
+a branch reset or amended after the check gets an error and a new list.
 Right before pushing, it also reads the server branch with `git ls-remote`,
 using the push's own credentials, at every URL the push goes to
 (`git remote get-url --push --all`, which also lists every `url` of a remote

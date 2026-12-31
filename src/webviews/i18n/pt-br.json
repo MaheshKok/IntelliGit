@@ -745,5 +745,5 @@
     "pushDialog.gitPushFailed": "Falha ao pré-visualizar o git push: {error}.",
     "pushDialog.gitPushOnly": "Esta caixa de diálogo envia apenas {branch} para {target}.",
     "pushDialog.pushAsGit": "Enviar como o Git",
-    "pushDialog.gitPushForced": "git push forçaria a atualização ou excluiria refs aqui, então envie-as de um terminal."
+    "pushDialog.gitPushForced": "git push pode forçar a atualização ou excluir refs aqui, então envie-as de um terminal."
 }

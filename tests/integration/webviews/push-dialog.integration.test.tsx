@@ -421,7 +421,7 @@ describe("Push dialog webview", () => {
             }),
         });
         expect(document.body.textContent).toContain(
-            "git push would force-update or delete refs here, so push those from a terminal.",
+            "git push may force-update or delete refs here, so push those from a terminal.",
         );
         expect(document.body.textContent).not.toContain("Push as Git would");
     });
