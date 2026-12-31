@@ -85,6 +85,8 @@ interface GitPushPreview {
     readonly forced?: boolean;
     /** The commit each ref's source names, in order, so Git's own push sends what was shown. */
     readonly sources: readonly string[];
+    /** The URLs Git names as `To <url>`, so Git's own push goes where the notice was read. */
+    readonly urls: readonly string[];
 }
 
 /** A push target and the remote-tracking tip IntelliGit read for it. */
@@ -541,7 +543,7 @@ async function previewGitPush(
             ["push", "--no-verify", "--porcelain", "--dry-run", "--end-of-options", remote],
             { expectedExitCodes: [0, 1] },
         );
-        const { refs, forced } = readDryRunRefs(result.stdout.toString("utf8"));
+        const { refs, forced, urls } = readDryRunRefs(result.stdout.toString("utf8"));
         const sources = await readSourceCommits(
             async (args) => (await executor.runBinary(args)).stdout.toString("utf8"),
             refs,
@@ -552,23 +554,25 @@ async function previewGitPush(
             refs,
             checkedOut,
             sources,
+            urls,
             ...(forced ? { forced } : {}),
             ...(error ? { error } : {}),
         };
     } catch (error) {
-        return { refs: [], checkedOut, sources: [], error: getErrorMessage(error) };
+        return { refs: [], checkedOut, sources: [], urls: [], error: getErrorMessage(error) };
     }
 }
 
 /** The refs `git push --porcelain --dry-run` names, and whether it would force or delete one. */
-function readDryRunRefs(stdout: string): { refs: string[]; forced: boolean } {
-    const lines = stdout
-        .split("\n")
+function readDryRunRefs(stdout: string): { refs: string[]; forced: boolean; urls: string[] } {
+    const text = stdout.split("\n");
+    const lines = text
         .map((line) => line.split("\t"))
         .filter((fields) => fields.length >= 2 && fields[0]?.length === 1);
     return {
         refs: lines.map((fields) => fields[1] ?? ""),
         forced: lines.some(([flag]) => flag === "+" || flag === "-"),
+        urls: text.filter((line) => line.startsWith("To ")),
     };
 }
 
@@ -945,36 +949,6 @@ async function readSubmodulePushMode(
     return mode === "on-demand" || mode === "only" ? mode : undefined;
 }
 
-/**
- * Pins a plain push to the server tip the check just read, when that tip is behind the reviewed
- * commit: a server rewound in between then refuses the push, rather than taking back commits the
- * dialog never listed. The lease cannot force anything there, since the push is a fast-forward of
- * that tip; a tip the commit does not contain is left to Git's own fast-forward refusal.
- */
-async function pinServerTip(
-    run: (args: string[], options?: { expectedExitCodes: number[] }) => Promise<string>,
-    request: PushToTargetRequest,
-    args: string[],
-): Promise<string[]> {
-    const tip = request.serverOid;
-    if (request.forceWithLease || !tip) return args;
-    const base = await run(["merge-base", tip, request.expectedOid], { expectedExitCodes: [0, 1] });
-    if (withoutLineEnd(base) !== tip) return args;
-    const end = args.indexOf("--end-of-options");
-    return [
-        ...args.slice(0, end),
-        `--force-with-lease=${HEADS}${request.remoteBranch}:${tip}`,
-        ...args.slice(end),
-    ];
-}
-
-/** Git refused a leased ref because the server moved: `[rejected] (stale info)`. */
-function isStaleLease(caught: unknown): boolean {
-    const stdout = (caught as { stdout?: unknown } | undefined)?.stdout;
-    const text = Buffer.isBuffer(stdout) ? stdout.toString("utf8") : "";
-    return /^!\t[^\t\n]*\t\[rejected\] \(stale info\)$/m.test(text);
-}
-
 const SUBMODULES_ONLY =
     "push.recurseSubmodules is set to only, which pushes the submodules alone. Push from a terminal.";
 
@@ -992,6 +966,7 @@ export async function pushAsGit(
         readonly oid: string;
         readonly refs: readonly string[];
         readonly sources: readonly string[];
+        readonly urls: readonly string[];
     },
 ): Promise<string> {
     assertValidBranchName(reviewed.branch);
@@ -1012,6 +987,7 @@ export async function pushAsGit(
         if (
             now.forced ||
             now.refs.join("\n") !== reviewed.refs.join("\n") ||
+            now.urls.join("\n") !== reviewed.urls.join("\n") ||
             sources.join("\n") !== reviewed.sources.join("\n")
         ) {
             throw new PushBranchMovedError(reviewed.branch);
@@ -1157,15 +1133,10 @@ export async function pushToTarget(
             // The reviewed branch follows, under `only` too, which the click on Push asked for.
             // After the submodule step, `check` still refuses a pushed tag whose submodule
             // commit the server lacks, and it needs no ref name.
-            const pinned = await pinServerTip(run, request, args);
             output += await run(
-                submodules ? ["push", "--recurse-submodules=check", ...pinned.slice(1)] : pinned,
+                submodules ? ["push", "--recurse-submodules=check", ...args.slice(1)] : args,
             );
         } catch (caught) {
-            // The pinned tip moved after the check: list again rather than report a rejection.
-            if (!request.forceWithLease && isStaleLease(caught)) {
-                throw new PushBranchMovedError(request.branch);
-            }
             const error = withPushReport(caught, request.remoteBranch, urls.length);
             if (
                 request.setUpstream &&

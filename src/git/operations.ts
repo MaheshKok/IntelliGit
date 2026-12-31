@@ -1088,6 +1088,7 @@ export class GitOps {
         oid: string;
         refs: readonly string[];
         sources: readonly string[];
+        urls: readonly string[];
     }): Promise<string> {
         return pushAsGit(this.executor, reviewed);
     }

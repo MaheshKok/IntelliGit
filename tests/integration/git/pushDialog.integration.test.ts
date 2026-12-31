@@ -713,8 +713,8 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         })
             .catch((failure: unknown) => failure)
             .finally(end);
-        expect(error, "Git refuses the non-fast-forward").toBeInstanceOf(Error);
         expect(onServer("refs/heads/main"), "the server keeps its history").toBe(published);
+        expect(error, "Git refuses the non-fast-forward").toBeInstanceOf(Error);
     });
 
     it("passes no --force-with-lease on a push that is not a force push", async () => {

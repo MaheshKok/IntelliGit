@@ -88,9 +88,8 @@ configured `branch.<name>.merge`. An upstream the dialog cannot name, such as
 The push sends the branch by its full name, as `git push` names it to
 pre-push hooks, right after checking that it is still at the tip the dialog
 listed: if the branch moved in the meantime, the dialog reloads instead of
-pushing. A plain push also leases the server tip it checked, so a server
-branch rewound in between refuses the push instead of taking back commits the
-dialog never listed.
+pushing. A plain push carries no lease, so Git's own fast-forward check
+refuses a branch rewritten after the check, as for `git push`.
 Right before pushing, it also reads the server branch with `git ls-remote`,
 using the push's own credentials, at every URL the push goes to
 (`git remote get-url --push --all`, which also lists every `url` of a remote

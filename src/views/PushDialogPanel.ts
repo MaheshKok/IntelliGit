@@ -642,6 +642,7 @@ class PushDialogPanel {
                     oid: state.oid,
                     refs: gitPush.refs,
                     sources: gitPush.sources,
+                    urls: gitPush.urls,
                 }),
             );
         } catch (error) {
