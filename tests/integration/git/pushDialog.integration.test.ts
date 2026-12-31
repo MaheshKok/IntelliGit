@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS } from "../../helpers/platformCapabilities";
 import { removeScratchDirectoriesSync } from "../../helpers/scratchDirectories";
 
 const ui = vi.hoisted(() => ({
@@ -1977,32 +1978,36 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         ).not.toContain("branch.topic.merge=");
     });
 
-    it("pushes from the repository it was asked for, though a sibling's path differs only by a trailing space", async () => {
-        const repos = ["proj", "proj "].map((name) => {
-            const server = path.join(base, `${name}.git`);
-            const work = path.join(base, name);
-            git(base, "init", "-q", "--bare", "-b", "main", server);
-            git(base, "clone", "-q", server, work);
-            commit(work, "base.txt", "base");
-            git(work, "push", "-q", "origin", "HEAD:main");
-            return { server, work, tip: commit(work, "own.txt", `${name} work`) };
-        });
-        const [sibling, asked] = repos;
-        const askedOps = new GitOps(new GitExecutor(asked.work, undefined, gitEnv));
-        await openPushDialog({ gitOps: askedOps, refresh: vi.fn(async () => undefined) });
-        const panel = ui.panels.at(-1)!;
-        await panel.receive({ type: "ready" });
-        const state = lastState(panel);
-        expect(
-            state.commits.map((row) => row.hash),
-            "the asked repository's commit",
-        ).toEqual([asked.tip]);
-        await panel.receive(pushReviewed(state.revision));
-        expect(git(asked.server, "rev-parse", "main")).toBe(asked.tip);
-        expect(git(sibling.server, "rev-parse", "main"), "the sibling's server stays").not.toBe(
-            sibling.tip,
-        );
-    });
+    // Win32 resolves both folder names to the same directory.
+    it.skipIf(!FILENAMES_MAY_CONTAIN_RESERVED_CHARACTERS)(
+        "pushes from the repository it was asked for, though a sibling's path differs only by a trailing space",
+        async () => {
+            const repos = ["proj", "proj "].map((name) => {
+                const server = path.join(base, `${name}.git`);
+                const work = path.join(base, name);
+                git(base, "init", "-q", "--bare", "-b", "main", server);
+                git(base, "clone", "-q", server, work);
+                commit(work, "base.txt", "base");
+                git(work, "push", "-q", "origin", "HEAD:main");
+                return { server, work, tip: commit(work, "own.txt", `${name} work`) };
+            });
+            const [sibling, asked] = repos;
+            const askedOps = new GitOps(new GitExecutor(asked.work, undefined, gitEnv));
+            await openPushDialog({ gitOps: askedOps, refresh: vi.fn(async () => undefined) });
+            const panel = ui.panels.at(-1)!;
+            await panel.receive({ type: "ready" });
+            const state = lastState(panel);
+            expect(
+                state.commits.map((row) => row.hash),
+                "the asked repository's commit",
+            ).toEqual([asked.tip]);
+            await panel.receive(pushReviewed(state.revision));
+            expect(git(asked.server, "rev-parse", "main")).toBe(asked.tip);
+            expect(git(sibling.server, "rev-parse", "main"), "the sibling's server stays").not.toBe(
+                sibling.tip,
+            );
+        },
+    );
 
     it("sets the upstream of a branch the server already has, with nothing to send", async () => {
         git(mine, "branch", "--unset-upstream");
@@ -2558,18 +2563,23 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         const { panel, state } = await open();
         // Another Git client commits while the pull fetches: the remote's upload-pack runs it.
         const uploadPack = path.join(base, "upload-pack.sh");
+        // Git for Windows also runs this command through sh.
+        const shellPath = (file: string) =>
+            `'${file.split(path.sep).join("/").replaceAll("'", "'\\''")}'`;
         writeFileSync(
             uploadPack,
             [
                 "#!/bin/sh",
                 "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE",
-                `cd '${mine}' && git commit -q --allow-empty -m 'committed during the pull' >/dev/null 2>&1`,
+                `git -C ${shellPath(mine)} commit -q --allow-empty -m 'committed during the pull' || exit 1`,
                 'exec git-upload-pack "$@"',
                 "",
             ].join("\n"),
             { mode: 0o755 },
         );
-        git(mine, "config", "remote.origin.uploadpack", uploadPack);
+        // The push's earlier ls-remote also uses upload-pack. Only intercept the pull.
+        ui.onQuestion = () =>
+            git(mine, "config", "remote.origin.uploadpack", `sh ${shellPath(uploadPack)}`);
         ui.answer = "Rebase and Push";
         await panel.receive({
             type: "push",

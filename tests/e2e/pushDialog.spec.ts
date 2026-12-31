@@ -130,10 +130,13 @@ test.describe("Push dialog", () => {
                 await expect(confirmation).toContainText(lease.slice(0, 8));
                 await confirmation.getByRole("button", { name: "Force Push", exact: true }).click();
 
-                await expect(page.locator(".notifications-toasts")).toContainText(
-                    "origin/main moved on the server since IntelliGit read it",
+                // The preflight sees the collaborator's unfetched commit before Git can push.
+                await expect(dialog.getByRole("alert")).toContainText(
+                    `The server has origin/main at ${originBefore.slice(0, 8)}, a commit this repository does not have. Fetch it, then push again.`,
                 );
-                await expect(dialog.getByRole("alert")).toContainText("not force-pushed");
+                await expect(
+                    dialog.getByRole("button", { name: "Force Push…", exact: true }),
+                ).toBeDisabled();
                 await page.screenshot({ path: testInfo.outputPath("push-dialog-stale-lease.png") });
                 expect(await git(originRoot, env, ["rev-parse", MAIN_REF])).toBe(originBefore);
             });
