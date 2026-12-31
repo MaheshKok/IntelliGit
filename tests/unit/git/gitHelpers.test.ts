@@ -504,6 +504,24 @@ describe("resolveTrackedRemoteBranch", () => {
         expect(result).toBeNull();
     });
 
+    it("keeps a slash in the remote's name (#569)", () => {
+        const branch = makeBranch({ name: "work", upstream: "team/sub/topic", remote: "team/sub" });
+        const remoteBranch = makeBranch({
+            name: "team/sub/work",
+            isRemote: true,
+            remote: "team/sub",
+        });
+
+        expect(resolveTrackedRemoteBranch(branch, [])).toEqual({
+            remote: "team/sub",
+            remoteBranch: "topic",
+        });
+        expect(resolveTrackedRemoteBranch(makeBranch({ name: "work" }), [remoteBranch])).toEqual({
+            remote: "team/sub",
+            remoteBranch: "work",
+        });
+    });
+
     it("returns null for unsafe upstream remote or branch names", () => {
         expect(
             resolveTrackedRemoteBranch(makeBranch({ upstream: "--receive-pack/main" }), []),

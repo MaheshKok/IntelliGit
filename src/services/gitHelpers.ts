@@ -26,6 +26,7 @@ import {
     assertValidRemoteName,
     isValidBranchName as isValidBranchNameValue,
     isValidRemoteName,
+    remoteOfBranchName,
 } from "../utils/gitRefs";
 
 /**
@@ -121,8 +122,8 @@ export function resolveTrackedRemoteBranch(
     currentBranches: Branch[],
 ): { remote: string; remoteBranch: string } | null {
     if (branch.upstream && branch.upstream.includes("/")) {
-        const [remote, ...rest] = branch.upstream.split("/");
-        const remoteBranch = rest.join("/");
+        const remote = remoteOfBranchName(branch.upstream, branch.remote ? [branch.remote] : []);
+        const remoteBranch = branch.upstream.slice(remote.length + 1);
         if (isValidRemoteName(remote) && isValidBranchNameValue(remoteBranch)) {
             return { remote, remoteBranch };
         }
@@ -141,8 +142,9 @@ export function resolveTrackedRemoteBranch(
         (b) => b.isRemote && b.name.endsWith(`/${branch.name}`),
     );
     if (suffixMatches.length === 1) {
-        const [remote, ...rest] = suffixMatches[0].name.split("/");
-        const remoteBranch = rest.join("/");
+        const [match] = suffixMatches;
+        const remote = remoteOfBranchName(match.name, match.remote ? [match.remote] : []);
+        const remoteBranch = match.name.slice(remote.length + 1);
         if (isValidRemoteName(remote) && isValidBranchNameValue(remoteBranch)) {
             return { remote, remoteBranch };
         }

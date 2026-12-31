@@ -566,6 +566,7 @@ describe("GitOps", () => {
             const calls = (executor.run as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
             expect(calls).toEqual([
                 ["rev-parse", "--abbrev-ref", "@{upstream}"],
+                ["remote"],
                 ["ls-remote", "--exit-code", "origin"],
                 ["commit", "-m", "msg"],
                 ["rev-parse", "--abbrev-ref", "HEAD"],
@@ -595,7 +596,8 @@ describe("GitOps", () => {
                 ["ls-remote", "--exit-code", "origin"],
                 { expectedExitCodes: [0, 2] },
             );
-            expect(executor.run).toHaveBeenCalledTimes(1);
+            // Only the reads of the upstream and the remotes ran: nothing was committed.
+            expect(executor.run).toHaveBeenCalledTimes(2);
         });
 
         it("does not commit when the upstream remote repository is unavailable", async () => {

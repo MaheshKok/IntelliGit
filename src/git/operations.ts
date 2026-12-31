@@ -115,6 +115,7 @@ import {
     assertValidRemoteName,
     isValidBranchName,
     isValidRemoteName,
+    remoteOfBranchName,
 } from "../utils/gitRefs";
 import {
     assertListedGitPath,
@@ -361,8 +362,8 @@ function collectDefaultBranchRefs(rows: BranchRow[]): DefaultBranchRefs {
 }
 
 /** Extracts a valid remote name from a remote branch name or local branch upstream. */
-function getRemoteName(ref: string | undefined): string | undefined {
-    const remote = ref?.split("/")[0];
+function getRemoteName(ref: string | undefined, remotes: readonly string[]): string | undefined {
+    const remote = ref && remoteOfBranchName(ref, remotes);
     return remote && isValidRemoteName(remote) ? remote : undefined;
 }
 
@@ -419,7 +420,11 @@ function upstreamName(ref: string, shortName: string): string {
 }
 
 /** Builds one public branch record or discards symbolic and invalid branch rows. */
-function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefined {
+function toBranch(
+    row: BranchRow,
+    defaults: DefaultBranchRefs,
+    remotes: readonly string[],
+): Branch | undefined {
     const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw, upstreamShort] =
         row;
     const name = branchShortName(refname) ?? shortName;
@@ -427,7 +432,7 @@ function toBranch(row: BranchRow, defaults: DefaultBranchRefs): Branch | undefin
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");
-    const remote = getRemoteName(isRemote ? name : upstream);
+    const remote = getRemoteName(isRemote ? name : upstream, remotes);
     if (isRemote && !remote) return undefined;
 
     const trimmedCommitterDate = committerDateRaw?.trim();
@@ -934,15 +939,14 @@ export class GitOps {
      * come from Git's upstream tracking text when available.
      */
     async getBranches(): Promise<Branch[]> {
-        const result = await this.executor.run([
-            "branch",
-            "-a",
-            `--format=${BRANCH_ROW_FORMAT.join("\t")}`,
+        const [result, remotes] = await Promise.all([
+            this.executor.run(["branch", "-a", `--format=${BRANCH_ROW_FORMAT.join("\t")}`]),
+            this.getRemotes(),
         ]);
         const rows = parseBranchRows(result);
         const defaults = collectDefaultBranchRefs(rows);
         return rows
-            .map((row) => toBranch(row, defaults))
+            .map((row) => toBranch(row, defaults, remotes))
             .filter((branch): branch is Branch => !!branch);
     }
 
@@ -2032,7 +2036,7 @@ export class GitOps {
             return;
         }
         if (!upstream || !upstream.includes("/")) return;
-        const remote = upstream.split("/")[0];
+        const remote = remoteOfBranchName(upstream, await this.getRemotes());
         if (!remote) return;
         assertValidRemoteName(remote);
         let lsRemoteResult;
@@ -2093,10 +2097,9 @@ export class GitOps {
             const upstream = (await this.executor.run(["rev-parse", "--abbrev-ref", "@{upstream}"]))
                 .trim()
                 .split("\n")[0];
-            const slashIndex = upstream.indexOf("/");
-            if (slashIndex <= 0) return null;
-            const remote = upstream.slice(0, slashIndex);
-            const remoteBranch = upstream.slice(slashIndex + 1);
+            if (upstream.indexOf("/") <= 0) return null;
+            const remote = remoteOfBranchName(upstream, await this.getRemotes());
+            const remoteBranch = upstream.slice(remote.length + 1);
             assertValidRemoteName(remote);
             assertValidBranchName(remoteBranch, "remote branch name");
             return { localBranch, remote, remoteBranch };

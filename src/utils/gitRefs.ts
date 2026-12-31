@@ -58,7 +58,19 @@ export function isValidRemoteName(value: string): boolean {
     if (value.startsWith("-") || value.startsWith(".") || value.endsWith(".")) return false;
     if (value.includes("..")) return false;
     if (containsControlChars(value)) return false;
-    return /^[A-Za-z0-9._-]+$/.test(value);
+    // Git allows a slash in a remote name, such as `team/sub`, but no empty or hidden part.
+    if (value.split("/").some((part) => !part || part.startsWith("."))) return false;
+    return /^[A-Za-z0-9._/-]+$/.test(value);
+}
+
+/**
+ * The remote that a remote branch name such as `team/sub/topic` belongs to. Git allows a slash in a
+ * remote name, so this is the longest of `remotes` that the name starts with, and only when none
+ * does, the part before the first slash.
+ */
+export function remoteOfBranchName(name: string, remotes: readonly string[]): string {
+    const matches = remotes.filter((remote) => name.startsWith(`${remote}/`));
+    return matches.sort((a, b) => b.length - a.length)[0] ?? name.split("/")[0];
 }
 
 /**

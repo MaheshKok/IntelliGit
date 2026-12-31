@@ -148,7 +148,7 @@ describe("Manage Remotes host boundary", () => {
             name: "new",
             url: "../new.git",
         });
-        await panel.receive({ type: "add", name: "bad/name", url: "../new.git" });
+        await panel.receive({ type: "add", name: "bad/../name", url: "../new.git" });
         await panel.receive({ type: "add", name: "valid\n", url: "../new.git" });
         await panel.receive({ type: "add", name: "valid", url: "\n" });
         expect(ops.addRemote).not.toHaveBeenCalled();

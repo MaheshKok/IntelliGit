@@ -412,3 +412,61 @@ describe("A remote with Git's default fetch setting, with real Git (#592)", () =
         expect(git(mine, "rev-parse", "main")).toBe(tip);
     });
 });
+
+describe("A remote with a slash in its name, with real Git (#569)", () => {
+    beforeEach(() => {
+        clones("+refs/heads/*:refs/remotes/origin/*");
+        git(mine, "remote", "add", "team/sub", origin);
+        git(mine, "fetch", "-q", "team/sub");
+    });
+
+    /** The user's clone as the extension reads it. */
+    const gitOps = (): GitOps => new GitOps(new GitExecutor(mine, undefined, gitEnv));
+
+    /** Checks out `local`, tracking `topic` on the remote `team/sub`, with one new commit. */
+    function workOnTopic(local: string): string {
+        git(mine, "checkout", "-q", "--no-track", "-b", local, "team/sub/topic");
+        git(mine, "config", `branch.${local}.remote`, "team/sub");
+        git(mine, "config", `branch.${local}.merge`, "refs/heads/topic");
+        return commit(mine, "work.txt", `work on ${local}`);
+    }
+
+    it("lists the remote's branches under its own name", async () => {
+        const { row } = await branchCommands();
+
+        expect(row("team/sub/topic", true).remote).toBe("team/sub");
+    });
+
+    it("deletes the branch on that remote", async () => {
+        const team = onServer("team/topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.deleteBranch", { branch: row("team/sub/topic", true) });
+
+        expect(ui.errors).toEqual([]);
+        expect(ui.questions).toEqual(["Delete branch team/sub/topic?"]);
+        expect(onServer("topic")).toBe("");
+        expect(onServer("team/topic")).toBe(team);
+    });
+
+    it("Commit and Push pushes the checked-out branch to that remote", async () => {
+        workOnTopic("topic");
+        writeFileSync(path.join(mine, "more.txt"), "more\n");
+        git(mine, "add", "--", "more.txt");
+
+        await gitOps().commitAndPush("more work");
+
+        expect(onServer("topic")).toBe(git(mine, "rev-parse", "HEAD"));
+    });
+
+    it("Push sends a branch named differently to that remote, not to a remote 'team'", async () => {
+        git(base, "init", "-q", "--bare", "team.git");
+        git(mine, "remote", "add", "team", path.join(base, "team.git"));
+        const tip = workOnTopic("work");
+
+        await gitOps().push();
+
+        expect(git(path.join(base, "team.git"), "for-each-ref")).toBe("");
+        expect(onServer("topic")).toBe(tip);
+    });
+});
