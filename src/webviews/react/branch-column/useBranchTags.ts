@@ -42,10 +42,14 @@ interface BranchTagsRequest {
  */
 export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsRequest): {
     answer: BranchTagsAnswer | null;
+    /** Whether `answer` is for the search shown now, not one still kept from an earlier search. */
+    answersFilter: boolean;
     runAction: (action: TagAction, tag: TagRow, seenCurrentBranch: string) => void;
 } {
     const [answer, setAnswer] = useState<BranchTagsAnswer | null>(null);
+    const [answeredFilter, setAnsweredFilter] = useState<string | null>(null);
     const newest = useRef<number | null>(null);
+    const newestFilter = useRef(filter);
 
     useEffect(() => {
         const onMessage = (event: MessageEvent<unknown>): void => {
@@ -59,6 +63,7 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
                 ...(data.failed ? { failed: true as const } : {}),
                 ...(data.truncated ? { truncated: true as const } : {}),
             });
+            setAnsweredFilter(newestFilter.current);
         };
         window.addEventListener("message", onMessage);
         return () => window.removeEventListener("message", onMessage);
@@ -73,6 +78,7 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
         if (!open || searchTooLong) return;
         const requestId = ++lastRequestId;
         newest.current = requestId;
+        newestFilter.current = filter;
         getVsCodeApi<TagsOutbound>().postMessage({ type: "requestTags", requestId, filter, limit });
     }, [open, filter, limit, refreshKey, searchTooLong]);
 
@@ -95,6 +101,7 @@ export function useBranchTags({ open, filter, limit, refreshKey }: BranchTagsReq
         answer: searchTooLong
             ? { tags: [], matched: 0, total: answer?.total ?? 0, ...(repoKey && { repoKey }) }
             : answer,
+        answersFilter: searchTooLong || answeredFilter === filter,
         runAction,
     };
 }

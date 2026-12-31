@@ -958,7 +958,7 @@ function registerTagCommands(deps: RepositoryCommandsDeps, queueFor: ClickQueue)
             if (typeof root !== "string" || !root || !deps.isKnownRepositoryRoot(root)) {
                 throw new Error(
                     vscode.l10n.t(
-                        "The requested repository is no longer available. Select it again before running branch actions.",
+                        "The requested repository is no longer available. Select it again before running tag actions.",
                     ),
                 );
             }

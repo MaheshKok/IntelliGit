@@ -177,6 +177,41 @@ describe("BranchColumn Tags section", () => {
         unmount(root, container);
     });
 
+    it("claims no match only once the open Tags section has read that none matches", () => {
+        const { root, container } = renderColumn();
+        const search = container.querySelector<HTMLInputElement>("input")!;
+        act(() => {
+            const setValue = Object.getOwnPropertyDescriptor(
+                HTMLInputElement.prototype,
+                "value",
+            )!.set!;
+            setValue.call(search, "zz");
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(container.textContent, "the tags are still being read").not.toContain(
+            "No matching branches",
+        );
+        answer({ tags: [], matched: 0, total: 0, failed: true });
+        expect(container.textContent, "the tags could not be read").not.toContain(
+            "No matching branches",
+        );
+        answer({ tags: [], matched: 0, total: 4 });
+        expect(container.textContent).toContain("No matching branches");
+        act(() => {
+            const setValue = Object.getOwnPropertyDescriptor(
+                HTMLInputElement.prototype,
+                "value",
+            )!.set!;
+            setValue.call(search, "z");
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(
+            container.textContent,
+            "the answer kept from the last search is not this search's",
+        ).not.toContain("No matching branches");
+        unmount(root, container);
+    });
+
     it("asks for the next window with Show More, and starts over for another search", () => {
         const { root, container } = renderColumn();
         answer({ tags: TAGS.slice(0, 2), matched: 5, total: 9 });

@@ -2195,6 +2195,65 @@ describe("tag actions, with real Git and a bare origin", () => {
         expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
     });
 
+    it("shows Delete failed when reading the remote's settings fails", async () => {
+        git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+        const executor = new GitExecutor(mine, undefined, gitEnv);
+        const runBinary = executor.runBinary.bind(executor);
+        vi.spyOn(executor, "runBinary").mockImplementation((args, options) =>
+            args.includes("^remote\\.")
+                ? Promise.reject(new Error("config broke"))
+                : runBinary(args, options),
+        );
+        await expect(
+            runTagAction({ ...deps(), executor }, { action: "deleteTagOnServer", tagName: "v1.0" }),
+            "the failure is shown, not thrown",
+        ).resolves.toBeUndefined();
+        expect(ui.errors).toEqual(["Delete failed: config broke"]);
+        expect(refIn(origin, "refs/tags/v1.0")).toBe(first);
+    });
+
+    it.each([
+        ["moves", () => git(mine, "tag", "-f", "v1.0", second)],
+        ["is deleted", () => git(mine, "tag", "-d", "v1.0")],
+    ])(
+        "refuses Delete on Server when the local tag %s while its question is open",
+        async (_, change) => {
+            git(mine, "push", "-q", "origin", "refs/tags/v1.0");
+            ui.whileAsking = change;
+            ui.answers = ["Delete on Server"];
+            await run("deleteTagOnServer", "v1.0");
+            expect(ui.errors).toEqual([
+                "Tag v1.0 moved since you chose it. Refresh the repository and try again.",
+            ]);
+            expect(refIn(origin, "refs/tags/v1.0"), "the server keeps its tag").toBe(first);
+        },
+    );
+
+    it("deletes and restores a local tag inside the repository's mutation gate", async () => {
+        const executor = new GitExecutor(mine, undefined, gitEnv);
+        const gate = executor.runWithinMutationGate.bind(executor);
+        const gated: string[][] = [];
+        vi.spyOn(executor, "runWithinMutationGate").mockImplementation((operation) =>
+            gate((run) =>
+                operation((args, options) => {
+                    gated.push(args);
+                    return run(args, options);
+                }),
+            ),
+        );
+        ui.answers = ["Delete"];
+        ui.noteAnswer = "Restore";
+        await runTagAction({ ...deps(), executor }, { action: "deleteTag", tagName: "v1.0" });
+        await followUp();
+        expect(
+            gated
+                .filter((args) => args[0] === "update-ref")
+                .map((args) => (args.includes("-d") ? "delete" : "restore")),
+            "both ref updates hold the gate",
+        ).toEqual(["delete", "restore"]);
+        expect(refIn(mine, "refs/tags/v1.0")).toBe(first);
+    });
+
     it.each(["checkoutTag", "pushTag", "deleteTag"] as const)(
         "refuses %s when the tag was moved after its row was shown",
         async (action) => {

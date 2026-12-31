@@ -290,6 +290,22 @@ describe("BranchTagListController", () => {
             expect(git.readTagRef).toHaveBeenCalledTimes(1);
         });
 
+        it("looks again when the refs change during its lookup", async () => {
+            const { controller, git, setTags } = harness([tag("v1")]);
+            git.readTagRef.mockImplementationOnce(async () => {
+                // Read before the change, as Git would have answered.
+                const answer = tag("v1");
+                setTags([]);
+                controller.branchesChanged();
+                return answer;
+            });
+            await expect(
+                controller.isTagHistoryFilter("refs/tags/v1"),
+                "the answer read before the change is stale",
+            ).resolves.toBe(false);
+            expect(git.readTagRef).toHaveBeenCalledTimes(2);
+        });
+
         it("is no tag filter for a branch name or an invalid ref", async () => {
             const { controller, git } = harness([tag("v1")]);
             await expect(controller.isTagHistoryFilter("v1")).resolves.toBe(false);

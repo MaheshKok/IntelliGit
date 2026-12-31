@@ -132,7 +132,12 @@ export class BranchTagListController {
             return this.cache.list.tags.some((tag) => tag.name === name);
         }
         try {
-            return (await this.host.git().readTagRef(name, this.reads.signal)) !== undefined;
+            const version = this.refsVersion;
+            const found = await this.host.git().readTagRef(name, this.reads.signal);
+            // Refs that changed during the lookup may have changed this answer too.
+            return version === this.refsVersion
+                ? found !== undefined
+                : await this.isTagHistoryFilter(filter);
         } catch (error) {
             logGitOpsWarning("Looking up the tag the Git log is filtered by failed", error);
             return true;

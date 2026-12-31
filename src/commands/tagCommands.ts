@@ -299,13 +299,9 @@ async function deleteTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     try {
         // The old value makes Git refuse when the tag was moved since it was looked up, and
         // --no-deref deletes a symbolic tag itself, never the branch it names.
-        await deps.executor.run([
-            "update-ref",
-            "--no-deref",
-            "-d",
-            tagRef(tag.name),
-            tag.objectHash,
-        ]);
+        await deps.executor.runWithinMutationGate((run) =>
+            run(["update-ref", "--no-deref", "-d", tagRef(tag.name), tag.objectHash]),
+        );
     } catch (err) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Delete failed: {message}", { message: getErrorMessage(err) }),
@@ -865,7 +861,9 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     try {
         // An empty old value makes Git refuse when a tag of that name exists again, also a
         // symbolic one, which --no-deref keeps from writing the ref it names.
-        await deps.executor.run(["update-ref", "--no-deref", tagRef(tag.name), tag.objectHash, ""]);
+        await deps.executor.runWithinMutationGate((run) =>
+            run(["update-ref", "--no-deref", tagRef(tag.name), tag.objectHash, ""]),
+        );
     } catch (err) {
         vscode.window.showErrorMessage(
             vscode.l10n.t("Restore failed: {message}", { message: getErrorMessage(err) }),
@@ -874,6 +872,23 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
     }
     showTimedInformationMessage(vscode.l10n.t("Restored {branch}", { branch: tag.name }));
     await refreshAfterTagChange(deps);
+}
+
+/** Delete on Server, with every failure shown, a failed read before the question too. */
+async function deleteTagOnServer(
+    deps: TagCommandDeps,
+    tag: GitTagRef,
+    afterLocalDelete = false,
+): Promise<void> {
+    try {
+        await deleteOnServer(deps, tag, afterLocalDelete);
+    } catch (err) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Delete failed: {message}", {
+                message: withoutSecrets(getErrorMessage(err)),
+            }),
+        );
+    }
 }
 
 /**
@@ -886,7 +901,7 @@ async function restoreTag(deps: TagCommandDeps, tag: GitTagRef): Promise<void> {
  * and an address that is this repository is refused. `afterLocalDelete` is set on the note after
  * a local delete, which refuses once the tag is back.
  */
-async function deleteTagOnServer(
+async function deleteOnServer(
     deps: TagCommandDeps,
     tag: GitTagRef,
     afterLocalDelete = false,
@@ -978,116 +993,111 @@ async function deleteTagOnServer(
     let temporary: string;
     do temporary = `intelligit-delete-${randomBytes(8).toString("hex")}`;
     while (names.includes(temporary));
-    try {
-        const outcomes = await runWithNotificationProgress(
-            vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
-            () =>
-                deps.executor.runWithinMutationGate(async (run) => {
-                    if (afterLocalDelete && (await localObject(run, ref))) return backHere;
-                    // The gate's runner keeps the repository the action started in; so does every push.
-                    // Only Git's line end: a folder name may end in a space or carriage return.
-                    const root = (await run(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-                    const commonDir = (
-                        await run(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-                    ).replace(/\n$/, "");
-                    const own = await stat(commonDir, { bigint: true });
-                    // Read once, and only for an address that opens a repository on this machine.
-                    let storesRead: Promise<Set<string> | undefined> | undefined;
-                    const stores = () =>
-                        (storesRead ??= run(["rev-parse", "--absolute-git-dir"]).then((gitDir) =>
-                            refStores(
-                                [commonDir, gitDir.replace(/\n$/, "")],
-                                // Objects are never refs, and a repository can hold very many.
-                                path.join(commonDir, "objects"),
-                            ),
-                        ));
-                    let borrowedRead: Promise<Set<string> | undefined> | undefined;
-                    const borrowed = () => (borrowedRead ??= borrowedObjects(run));
-                    // Git's own list, rewritten as a push to the remote rewrites it.
-                    const listed = await run(["remote", "get-url", "--push", "--all", remote]);
-                    // One address a line, so a line break inside one would split it.
-                    const urls = settings.filter(([key]) => key === "url" || key === "pushurl");
-                    if (listed.includes("\r") || urls.some(([, value]) => value.includes("\n"))) {
-                        return vscode.l10n.t(
-                            "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.",
-                            { remote },
-                        );
-                    }
-                    const addresses = listed.split("\n").slice(0, -1);
-                    const rules = await run(
-                        ["config", "--null", "--get-regexp", "^url\\..*\\.insteadof$"],
-                        { expectedExitCodes: [0, 1] },
+    const outcomes = await runWithNotificationProgress(
+        vscode.l10n.t("Deleting tag {tag} on {remote}...", { tag: name, remote }),
+        () =>
+            deps.executor.runWithinMutationGate(async (run) => {
+                if (afterLocalDelete && (await localObject(run, ref))) return backHere;
+                // The question was open for a while; the tag must still be the one it named.
+                const moved = afterLocalDelete ? undefined : await tagMovedRefusal(run, tag);
+                if (moved) return moved;
+                // The gate's runner keeps the repository the action started in; so does every push.
+                // Only Git's line end: a folder name may end in a space or carriage return.
+                const root = (await run(["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+                const commonDir = (
+                    await run(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                ).replace(/\n$/, "");
+                const own = await stat(commonDir, { bigint: true });
+                // Read once, and only for an address that opens a repository on this machine.
+                let storesRead: Promise<Set<string> | undefined> | undefined;
+                const stores = () =>
+                    (storesRead ??= run(["rev-parse", "--absolute-git-dir"]).then((gitDir) =>
+                        refStores(
+                            [commonDir, gitDir.replace(/\n$/, "")],
+                            // Objects are never refs, and a repository can hold very many.
+                            path.join(commonDir, "objects"),
+                        ),
+                    ));
+                let borrowedRead: Promise<Set<string> | undefined> | undefined;
+                const borrowed = () => (borrowedRead ??= borrowedObjects(run));
+                // Git's own list, rewritten as a push to the remote rewrites it.
+                const listed = await run(["remote", "get-url", "--push", "--all", remote]);
+                // One address a line, so a line break inside one would split it.
+                const urls = settings.filter(([key]) => key === "url" || key === "pushurl");
+                if (listed.includes("\r") || urls.some(([, value]) => value.includes("\n"))) {
+                    return vscode.l10n.t(
+                        "An address of {remote} has a line break, so IntelliGit cannot tell its addresses apart. Nothing was deleted.",
+                        { remote },
                     );
-                    const rewritten = new Set(
-                        rules
-                            .split("\0")
-                            .filter((entry) => entry.includes("\n"))
-                            .map((entry) => entry.slice(entry.indexOf("\n") + 1)),
+                }
+                const addresses = listed.split("\n").slice(0, -1);
+                const rules = await run(
+                    ["config", "--null", "--get-regexp", "^url\\..*\\.insteadof$"],
+                    { expectedExitCodes: [0, 1] },
+                );
+                const rewritten = new Set(
+                    rules
+                        .split("\0")
+                        .filter((entry) => entry.includes("\n"))
+                        .map((entry) => entry.slice(entry.indexOf("\n") + 1)),
+                );
+                const others = settings.filter(([key]) => key !== "url" && key !== "pushurl");
+                const done: AddressOutcome[] = [];
+                // One address at a time: a push to several stops at the first it cannot reach.
+                for (const address of addresses) {
+                    done.push(
+                        await deleteAtAddress(deps.executor, {
+                            root,
+                            own,
+                            stores,
+                            borrowed,
+                            ref,
+                            object: tag.objectHash,
+                            temporary,
+                            settings: others,
+                            address,
+                            rewritten,
+                        }),
                     );
-                    const others = settings.filter(([key]) => key !== "url" && key !== "pushurl");
-                    const done: AddressOutcome[] = [];
-                    // One address at a time: a push to several stops at the first it cannot reach.
-                    for (const address of addresses) {
-                        done.push(
-                            await deleteAtAddress(deps.executor, {
-                                root,
-                                own,
-                                stores,
-                                borrowed,
-                                ref,
-                                object: tag.objectHash,
-                                temporary,
-                                settings: others,
-                                address,
-                                rewritten,
-                            }),
-                        );
-                    }
-                    return done;
-                }),
-        );
-        if (typeof outcomes === "string") {
-            vscode.window.showErrorMessage(outcomes);
-            return;
-        }
-        const deleted = outcomes
-            .filter((outcome) => outcome.deleted)
-            .map((outcome) => addressWithoutSecrets(outcome.address))
-            .join(", ");
-        const kept = outcomes
-            .filter((outcome) => !outcome.deleted)
-            .map((outcome) =>
-                withoutSecrets(
-                    `${outcome.address}: ${outcome.reason}`,
-                    outcomes.map((each) => each.address),
-                ),
-            )
-            .join("\n");
-        if (!kept) {
-            showTimedInformationMessage(
-                vscode.l10n.t("Deleted tag {tag} on {remote} at {deleted}.", {
-                    tag: name,
-                    remote,
-                    deleted,
-                }),
-            );
-        } else if (!deleted) {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t("Delete failed: {message}", { message: kept }),
-            );
-        } else {
-            vscode.window.showErrorMessage(
-                vscode.l10n.t(
-                    "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
-                    { tag: name, deleted, remote, message: kept },
-                ),
-            );
-        }
-    } catch (err) {
-        vscode.window.showErrorMessage(
-            vscode.l10n.t("Delete failed: {message}", {
-                message: withoutSecrets(getErrorMessage(err)),
+                }
+                return done;
             }),
+    );
+    if (typeof outcomes === "string") {
+        vscode.window.showErrorMessage(outcomes);
+        return;
+    }
+    const deleted = outcomes
+        .filter((outcome) => outcome.deleted)
+        .map((outcome) => addressWithoutSecrets(outcome.address))
+        .join(", ");
+    const kept = outcomes
+        .filter((outcome) => !outcome.deleted)
+        .map((outcome) =>
+            withoutSecrets(
+                `${outcome.address}: ${outcome.reason}`,
+                outcomes.map((each) => each.address),
+            ),
+        )
+        .join("\n");
+    if (!kept) {
+        showTimedInformationMessage(
+            vscode.l10n.t("Deleted tag {tag} on {remote} at {deleted}.", {
+                tag: name,
+                remote,
+                deleted,
+            }),
+        );
+    } else if (!deleted) {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t("Delete failed: {message}", { message: kept }),
+        );
+    } else {
+        vscode.window.showErrorMessage(
+            vscode.l10n.t(
+                "Deleted tag {tag} at {deleted}, but not at every address of {remote}: {message}",
+                { tag: name, deleted, remote, message: kept },
+            ),
         );
     }
 }

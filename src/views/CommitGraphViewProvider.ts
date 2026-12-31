@@ -757,12 +757,13 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
             } catch (err) {
                 const message = getErrorMessage(err);
                 const label =
-                    msg.type === "branchAction" ||
-                    msg.type === "deleteBranches" ||
-                    msg.type === "tagAction" ||
-                    msg.type === "worktreeAction"
-                        ? "Branch action error: {message}"
-                        : "Commit graph error: {message}";
+                    msg.type === "tagAction"
+                        ? "Tag action error: {message}"
+                        : msg.type === "branchAction" ||
+                            msg.type === "deleteBranches" ||
+                            msg.type === "worktreeAction"
+                          ? "Branch action error: {message}"
+                          : "Commit graph error: {message}";
                 vscode.window.showErrorMessage(vscode.l10n.t(label, { message }));
                 this.postToWebview({ type: "error", message });
             }

@@ -233,7 +233,13 @@ describe("CommitGraphViewProvider Tags section", () => {
                 { action: "pushTag", tagName: FIXTURE_REFS.tag, seenCurrentBranch: "main" },
             ]);
             expect(messagesOf(posted, "error")).toHaveLength(2);
-            expect(showErrorMessage).toHaveBeenCalledTimes(2);
+            expect(
+                showErrorMessage.mock.calls.map(([message]) => message),
+                "a refused tag action is named as one",
+            ).toEqual([
+                expect.stringMatching(/^Tag action error: /),
+                expect.stringMatching(/^Tag action error: /),
+            ]);
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();

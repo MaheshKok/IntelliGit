@@ -59,7 +59,10 @@ export interface BranchColumnSectionsProps {
     onOpenWorktreeContextMenuFromRow: (row: HTMLElement, worktree: GitWorktree) => void;
     /** The Tags section, laid out after the remote branches. */
     tagSection?: React.ReactNode;
-    /** Whether the open Tags section lists a tag the search matches. */
+    /**
+     * Whether the open Tags section may list a tag the search matches: it does, or its answer to
+     * this search has not arrived or failed.
+     */
     tagsMatch?: boolean;
 }
 

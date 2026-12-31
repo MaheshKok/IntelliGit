@@ -460,7 +460,11 @@ export function BranchColumn({
     const tagsOpen = expandedSections.has("tags");
     // `branches` changes whenever the host sends the branch lists again, which is when tags may
     // have changed too, so the open section asks for them again then.
-    const { answer: tagAnswer, runAction: runTagAction } = useBranchTags({
+    const {
+        answer: tagAnswer,
+        answersFilter: tagsAnswerSearch,
+        runAction: runTagAction,
+    } = useBranchTags({
         open: tagsOpen,
         filter: filterNeedle,
         limit: tagLimit,
@@ -557,7 +561,10 @@ export function BranchColumn({
                 onWorktreeAction={onWorktreeAction}
                 onWorktreeContextMenu={handleWorktreeContextMenu}
                 onOpenWorktreeContextMenuFromRow={openWorktreeContextMenuFromRow}
-                tagsMatch={tagsOpen && (tagAnswer?.matched ?? 0) > 0}
+                tagsMatch={
+                    tagsOpen &&
+                    !(tagsAnswerSearch && tagAnswer && !tagAnswer.failed && tagAnswer.matched === 0)
+                }
                 tagSection={
                     <TagSection
                         expanded={tagsOpen}

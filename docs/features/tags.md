@@ -5,11 +5,16 @@ below the remote branches, as in the branches pane of JetBrains IDEs. It lists
 the repository's local tags, newest first, grouped by their slash prefixes like
 branches (`release/1.0` sits in a `release` folder). The branch search filters
 the tags too. Hovering a tag says whether it is annotated or lightweight and
-which commit it points to.
+what it points to.
 
 Clicking a tag shows its history in the log, like clicking a branch; the filter
 bar then reads "Tag: v1.0". When the tag is deleted, the log shows every branch
 again.
+
+Most tags point at a commit, but a tag can also point at a tree or a blob. Such
+a tag is listed too, but it has no history to show, and its menu offers only
+Push Tag and Delete: Checkout, New Branch, Show Diff with Working Tree and Merge
+need a commit.
 
 Right-clicking a tag opens its menu in JetBrains order:
 
@@ -130,12 +135,16 @@ branches only.
 ## How it stays fast
 
 - Nothing is read while the Tags section is closed, which is its default.
-- When it opens, one `git for-each-ref refs/tags/` reads every tag with its
-  target commit; Git sorts them by date. That list answers every later request
-  (searching, Show More, a reloaded view) until the branch lists are read again,
-  which is when tags may have changed.
-- The webview receives one window of 200 matching tags at a time and **Show
-  More** asks for the next one, so a repository with thousands of tags never
-  sends or renders them all.
+- When it opens, one `git for-each-ref refs/tags/` reads the tags with their
+  targets; Git sorts them by date. IntelliGit reads at most 4 MiB of that
+  output: in a repository with more tags than fit, the section lists only the
+  newest and says so, and the older tags are missing from it and from its
+  search. That list answers every later request (searching, Show More, a
+  reloaded view) until the branch lists are read again, which is when tags may
+  have changed.
+- The webview first receives up to 200 matching tags; **Show More** grows the
+  visible list by 200, so each later answer resends the tags already shown. It
+  renders more tags only when you ask for more, so a repository with thousands
+  of tags never sends or renders them all at once.
 - While the log is filtered by a tag, each refresh looks that one tag up, unless
   the open section already has the list.
