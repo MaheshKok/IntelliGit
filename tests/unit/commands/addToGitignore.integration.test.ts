@@ -360,10 +360,7 @@ describe("Add to .gitignore", () => {
             pickLabel(".gitignore");
             fsMock.zeroFileIds = true;
             try {
-                await addToGitignoreFromContext(
-                    new mocks.FileUri(path.join(root, "É.LOG")),
-                    value,
-                );
+                await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "É.LOG")), value);
             } finally {
                 fsMock.zeroFileIds = false;
             }
@@ -371,6 +368,27 @@ describe("Add to .gitignore", () => {
             // With no reliable id no listed name can be proved to be the same entry, so the
             // editor's spelling is written as given instead of a look-alike from the listing.
             expect(await read(path.join(root, ".gitignore"))).toBe("/É.LOG\n");
+        },
+    );
+
+    // The Windows cases above need a Windows runner. A macOS volume is case-insensitive too, so
+    // reporting win32 here runs the same lookup on every developer's machine.
+    it.runIf(process.platform === "darwin")(
+        "looks up the stored spelling of a case alias when the platform is Windows",
+        async () => {
+            const root = await repository();
+            await touch(root, "é.log");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+            const platform = process.platform;
+            Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+            try {
+                await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "É.LOG")), value);
+            } finally {
+                Object.defineProperty(process, "platform", { value: platform, configurable: true });
+            }
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/é.log\n");
         },
     );
 
