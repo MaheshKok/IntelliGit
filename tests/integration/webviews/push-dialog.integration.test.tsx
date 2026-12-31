@@ -259,6 +259,33 @@ describe("Push dialog webview", () => {
         expect((byText("button", "Pushing…") as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it("keeps the shown files while a push runs, by mouse and keyboard, and after it fails", () => {
+        send({ type: "state", state: dialogState() });
+        act(() => byText(".push-dialog__subject", "Second change").click());
+        send({
+            type: "files",
+            revision: 1,
+            hash: HASH_A,
+            files: [{ path: "src/second.ts", status: "M" }],
+            truncated: false,
+        });
+        send({ type: "pushing", pushing: true });
+
+        act(() => byText(".push-dialog__subject", "First change").click());
+        const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
+        act(() =>
+            list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })),
+        );
+        send({ type: "pushing", pushing: false });
+
+        expect(
+            posted("selectCommit").map((message) => message.hash),
+            "no selection is sent while the host ignores it",
+        ).toEqual([HASH_A]);
+        const files = document.querySelector('[data-testid="push-dialog-files"]')!;
+        expect(files.textContent, "the selected commit's files stay listed").toContain("second.ts");
+    });
+
     it("turns Push into Force Push… with the lease hint, and never forces a new branch", () => {
         send({ type: "state", state: dialogState() });
         check("Force push");

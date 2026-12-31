@@ -60,6 +60,7 @@ async function drop(
     await dropCommit({
         validatedHash,
         short: validatedHash.slice(0, 8),
+        repoRoot: repo,
         executor,
         gitOps: new GitOps(executor),
         refreshAll,
@@ -131,6 +132,22 @@ describe("Drop Commit (#550)", () => {
         expect(branch(), "HEAD left the branch").toBe("main");
         expect(git("rev-parse", "HEAD")).toBe(before);
         expect(git("status", "--porcelain")).toBe("");
+    });
+
+    it("does not advise aborting a rebase that was already running", async () => {
+        git("switch", "-q", "-c", "topic", "main~2");
+        commit("my four", "four.txt");
+        expect(() => git("rebase", "main")).toThrow("could not apply");
+        writeFileSync(path.join(repo, "four.txt"), "solved\n");
+        git("add", "four.txt");
+
+        const told = await drop("main~1");
+
+        expect(told).toContain("Failed to drop commit:");
+        expect(told, "aborting would lose the solved conflict").not.toContain(
+            "Run 'git rebase --abort' to recover.",
+        );
+        expect(git("show", ":four.txt")).toBe("solved");
     });
 
     it("moves only HEAD when no branch is checked out", async () => {
@@ -396,6 +413,7 @@ describe("Drop Commit (#550)", () => {
         const told = await drop("main~1");
 
         expect(told).toContain("Failed to drop commit:");
+        expect(told, "nothing is left to abort").not.toContain("Run 'git rebase --abort'");
         expect(told).not.toContain("Dropped");
         expect(subjects("main")).toEqual(["four", "three", "two", "one"]);
         expect(branch(), "HEAD left the branch").toBe("main");

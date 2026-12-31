@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-31
+
+### Fixed
+
+- When **Drop Commit** cannot start, for example because of unsaved changes, the message now shows only what Git said. It suggests `git rebase --abort` only when the drop itself stopped halfway, so following the advice no longer cancels a rebase of your own.
+
+## [0.51.1] - 2026-12-31
+
+### Fixed
+
+- **Commit and Push** now always opens the Push dialog for the branch you committed on, even if another branch gets checked out while the views refresh.
+- While a push runs, clicking or arrowing to another commit in the Push dialog no longer clears its file list, so a failed push no longer leaves the files stuck on "Loading…".
+
 ## [0.51.0] - 2026-12-31
 
 ### Added

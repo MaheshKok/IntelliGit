@@ -493,6 +493,7 @@
     "Drop": "Drop",
     "Drop commit {short} from current branch history?": "Drop commit {short} from current branch history?",
     "Dropped {short} from history.": "Dropped {short} from history.",
+    "Failed to drop commit: {message}": "Failed to drop commit: {message}",
     "Failed to drop commit: {message}. Run 'git rebase --abort' to recover.": "Failed to drop commit: {message}. Run 'git rebase --abort' to recover.",
     "Opened interactive rebase from {short}.": "Opened interactive rebase from {short}.",
     "Checked out {branch}": "Checked out {branch}",

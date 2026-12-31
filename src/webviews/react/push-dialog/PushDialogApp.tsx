@@ -664,11 +664,12 @@ export function PushDialogApp(): React.ReactElement {
 
     const select = useCallback(
         (hash: string) => {
-            if (revision === undefined) return;
+            // The host ignores selectCommit while it pushes, so nothing would load the files.
+            if (revision === undefined || pushing) return;
             dispatch({ type: "select", hash });
             api.postMessage({ type: "selectCommit", revision, hash });
         },
-        [api, revision],
+        [api, pushing, revision],
     );
     const loadMore = useCallback(() => {
         if (revision === undefined) return;

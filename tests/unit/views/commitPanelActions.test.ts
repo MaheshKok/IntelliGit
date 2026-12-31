@@ -118,6 +118,7 @@ function makeGitOps(upstream?: string): GitOps {
         stashClear: vi.fn(async () => ""),
         getConflictFilesDetailed: vi.fn(async () => []),
         getRepositoryRoot: vi.fn(async () => "/repo-b"),
+        readCheckedOutBranch: vi.fn(async (): Promise<string | undefined> => "main"),
     } as unknown as GitOps;
 }
 
@@ -610,6 +611,36 @@ describe("runGitOperationFromPanel", () => {
         expect(gitOps.push).not.toHaveBeenCalled();
         expect(deps.refreshData).toHaveBeenCalledOnce();
         expect(deps.postCommitted).toHaveBeenCalledOnce();
+    });
+
+    it("Commit and Push reviews the committed branch when a checkout lands during the refresh", async () => {
+        const gitOps = makeGitOps("origin/main");
+        const deps = makeDeps(gitOps);
+        vi.mocked(gitOps.readCheckedOutBranch).mockResolvedValue("feature");
+        vi.mocked(deps.refreshData).mockImplementationOnce(async () => {
+            vi.mocked(gitOps.readCheckedOutBranch).mockResolvedValue("other");
+        });
+
+        await commitAndPushFromPanel(deps, "feat: review", false);
+
+        expect(pushDialog.open).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ branch: "feature" }),
+        );
+    });
+
+    it("Commit and Push still refreshes and opens the Push dialog when the branch cannot be read", async () => {
+        const gitOps = makeGitOps("origin/main");
+        const deps = makeDeps(gitOps);
+        vi.mocked(gitOps.readCheckedOutBranch).mockRejectedValueOnce(new Error("git busy"));
+
+        await expect(
+            commitAndPushFromPanel(deps, "feat: review", false),
+            "Commit and Push does not fail on the read",
+        ).resolves.toBeUndefined();
+
+        expect(deps.refreshData, "the views refresh after the commit").toHaveBeenCalledOnce();
+        const options = pushDialog.open.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+        expect(options && "branch" in options, "the dialog reads the branch itself").toBe(false);
     });
 
     it("Commit and Push still opens the Push dialog when the views cannot refresh", async () => {
