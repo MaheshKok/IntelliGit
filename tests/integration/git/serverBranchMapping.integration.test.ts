@@ -412,3 +412,136 @@ describe("A remote with Git's default fetch setting, with real Git (#592)", () =
         expect(git(mine, "rev-parse", "main")).toBe(tip);
     });
 });
+
+describe("A remote with a slash in its name, with real Git (#569)", () => {
+    beforeEach(() => {
+        clones("+refs/heads/*:refs/remotes/origin/*");
+        git(mine, "remote", "add", "team/sub", origin);
+        git(mine, "fetch", "-q", "team/sub");
+    });
+
+    /** The user's clone as the extension reads it. */
+    const gitOps = (): GitOps => new GitOps(new GitExecutor(mine, undefined, gitEnv));
+
+    /** Checks out `local`, tracking `topic` on the remote `team/sub`, with one new commit. */
+    function workOnTopic(local: string): string {
+        git(mine, "checkout", "-q", "--no-track", "-b", local, "team/sub/topic");
+        git(mine, "config", `branch.${local}.remote`, "team/sub");
+        git(mine, "config", `branch.${local}.merge`, "refs/heads/topic");
+        return commit(mine, "work.txt", `work on ${local}`);
+    }
+
+    /** Adds a remote `team` beside `team/sub`, through config: newer Git refuses `remote add` here. */
+    function addTeamRemote(): string {
+        const team = path.join(base, "team.git");
+        git(base, "init", "-q", "--bare", "team.git");
+        git(mine, "config", "remote.team.url", team);
+        git(mine, "config", "remote.team.fetch", "+refs/heads/*:refs/remotes/team/*");
+        return team;
+    }
+
+    it("lists the remote's branches under its own name", async () => {
+        const { row } = await branchCommands();
+
+        expect(row("team/sub/topic", true).remote).toBe("team/sub");
+    });
+
+    it("deletes the branch on that remote", async () => {
+        const team = onServer("team/topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.deleteBranch", { branch: row("team/sub/topic", true) });
+
+        expect(ui.errors).toEqual([]);
+        expect(ui.questions).toEqual(["Delete branch team/sub/topic?"]);
+        expect(onServer("topic")).toBe("");
+        expect(onServer("team/topic")).toBe(team);
+    });
+
+    it.each(["intelligit.checkout", "intelligit.checkoutAndUpdate"])(
+        "%s makes the local branch topic that tracks team/sub/topic",
+        async (id) => {
+            const { run, row } = await branchCommands();
+
+            await run(id, { branch: row("team/sub/topic", true) });
+
+            expect(ui.errors).toEqual([]);
+            expect(git(mine, "branch", "--show-current")).toBe("topic");
+            expect(git(mine, "rev-parse", "--symbolic-full-name", "topic@{upstream}")).toBe(
+                "refs/remotes/team/sub/topic",
+            );
+        },
+    );
+
+    /** A local topic beside the row team/sub/topic, tracking `merge` on `remote`. */
+    function localTopicTracking(remote: string, merge: string): void {
+        git(mine, "branch", "-q", "--no-track", "topic", "team/sub/topic");
+        git(mine, "config", "branch.topic.remote", remote);
+        git(mine, "config", "branch.topic.merge", merge);
+    }
+
+    it("Checkout and Update refuses a local topic that tracks sub/topic on 'team', not the row's branch", async () => {
+        const team = addTeamRemote();
+        git(mine, "push", "-q", team, "main:refs/heads/sub/topic");
+        localTopicTracking("team", "refs/heads/sub/topic");
+        const before = git(mine, "rev-parse", "topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.checkoutAndUpdate", { branch: row("team/sub/topic", true) });
+
+        expect([...ui.errors, ...ui.warnings]).toEqual([
+            "The local branch 'topic' tracks another branch, not team/sub/topic. Use New Branch from team/sub/topic instead.",
+        ]);
+        expect(git(mine, "branch", "--show-current")).toBe("main");
+        expect(git(mine, "rev-parse", "topic")).toBe(before);
+    });
+
+    it("Checkout and Update brings a local topic that tracks topic on 'team/sub', beside 'team'", async () => {
+        addTeamRemote();
+        localTopicTracking("team/sub", "refs/heads/topic");
+        const tip = authorPushes("topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.checkoutAndUpdate", { branch: row("team/sub/topic", true) });
+
+        expect(ui.errors).toEqual([]);
+        expect(git(mine, "branch", "--show-current")).toBe("topic");
+        expect(git(mine, "rev-parse", "topic")).toBe(tip);
+    });
+
+    it("Commit and Push pushes the checked-out branch to that remote", async () => {
+        workOnTopic("topic");
+        writeFileSync(path.join(mine, "more.txt"), "more\n");
+        git(mine, "add", "--", "more.txt");
+
+        await gitOps().commitAndPush("more work");
+
+        expect(onServer("topic")).toBe(git(mine, "rev-parse", "HEAD"));
+    });
+
+    it("Push sends a branch named differently to that remote, not to a remote 'team'", async () => {
+        const team = addTeamRemote();
+        const tip = workOnTopic("work");
+
+        await gitOps().push();
+
+        expect(git(team, "for-each-ref")).toBe("");
+        expect(onServer("topic")).toBe(tip);
+    });
+
+    it("Push sends a branch that tracks sub/topic on 'team' to 'team', though its upstream reads team/sub/topic", async () => {
+        const team = addTeamRemote();
+        git(mine, "checkout", "-q", "--no-track", "-b", "work", "team/sub/topic");
+        git(mine, "config", "branch.work.remote", "team");
+        git(mine, "config", "branch.work.merge", "refs/heads/sub/topic");
+        const tip = commit(mine, "work.txt", "work for team");
+        const plain = onServer("topic");
+        const { row } = await branchCommands();
+
+        await gitOps().push();
+
+        expect(row("work", false)).toMatchObject({ upstream: "team/sub/topic", remote: "team" });
+        expect(onServer("topic"), "nothing went to team/sub").toBe(plain);
+        expect(git(team, "rev-parse", "refs/heads/sub/topic")).toBe(tip);
+    });
+});

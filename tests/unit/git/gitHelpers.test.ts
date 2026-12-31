@@ -161,6 +161,10 @@ describe("getLocalNameFromRemote", () => {
     it("preserves slashes in branch name", () => {
         expect(getLocalNameFromRemote("origin/feature/my-branch")).toBe("feature/my-branch");
     });
+
+    it("strips the row's own remote when its name has a slash (#569)", () => {
+        expect(getLocalNameFromRemote("team/sub/topic", "team/sub")).toBe("topic");
+    });
 });
 
 describe("checkoutBranch", () => {
@@ -502,6 +506,24 @@ describe("resolveTrackedRemoteBranch", () => {
         const branch = makeBranch({ name: "feature" });
         const result = resolveTrackedRemoteBranch(branch, []);
         expect(result).toBeNull();
+    });
+
+    it("keeps a slash in the remote's name (#569)", () => {
+        const branch = makeBranch({ name: "work", upstream: "team/sub/topic", remote: "team/sub" });
+        const remoteBranch = makeBranch({
+            name: "team/sub/work",
+            isRemote: true,
+            remote: "team/sub",
+        });
+
+        expect(resolveTrackedRemoteBranch(branch, [])).toEqual({
+            remote: "team/sub",
+            remoteBranch: "topic",
+        });
+        expect(resolveTrackedRemoteBranch(makeBranch({ name: "work" }), [remoteBranch])).toEqual({
+            remote: "team/sub",
+            remoteBranch: "work",
+        });
     });
 
     it("returns null for unsafe upstream remote or branch names", () => {

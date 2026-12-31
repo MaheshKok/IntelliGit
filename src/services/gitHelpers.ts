@@ -26,6 +26,7 @@ import {
     assertValidRemoteName,
     isValidBranchName as isValidBranchNameValue,
     isValidRemoteName,
+    remoteOfBranchName,
 } from "../utils/gitRefs";
 
 /**
@@ -79,12 +80,16 @@ export function isHashMatch(a: string, b: string): boolean {
 }
 
 /**
- * Strips the remote prefix from a slash-separated remote branch name.
+ * Strips the remote prefix from a slash-separated remote branch name: the row's own remote, which
+ * can contain a slash itself, as in `team/sub/topic`, or else everything up to the first slash.
  *
  * Callers should validate the resulting branch name before passing it to Git;
  * this helper only handles the display and tracking-name transformation.
  */
-export function getLocalNameFromRemote(remoteBranchName: string): string {
+export function getLocalNameFromRemote(remoteBranchName: string, remote?: string): string {
+    if (remote && remoteBranchName.startsWith(`${remote}/`)) {
+        return remoteBranchName.slice(remote.length + 1);
+    }
     return remoteBranchName.split("/").slice(1).join("/");
 }
 
@@ -121,8 +126,8 @@ export function resolveTrackedRemoteBranch(
     currentBranches: Branch[],
 ): { remote: string; remoteBranch: string } | null {
     if (branch.upstream && branch.upstream.includes("/")) {
-        const [remote, ...rest] = branch.upstream.split("/");
-        const remoteBranch = rest.join("/");
+        const remote = remoteOfBranchName(branch.upstream, branch.remote ? [branch.remote] : []);
+        const remoteBranch = branch.upstream.slice(remote.length + 1);
         if (isValidRemoteName(remote) && isValidBranchNameValue(remoteBranch)) {
             return { remote, remoteBranch };
         }
@@ -141,8 +146,9 @@ export function resolveTrackedRemoteBranch(
         (b) => b.isRemote && b.name.endsWith(`/${branch.name}`),
     );
     if (suffixMatches.length === 1) {
-        const [remote, ...rest] = suffixMatches[0].name.split("/");
-        const remoteBranch = rest.join("/");
+        const [match] = suffixMatches;
+        const remote = remoteOfBranchName(match.name, match.remote ? [match.remote] : []);
+        const remoteBranch = match.name.slice(remote.length + 1);
         if (isValidRemoteName(remote) && isValidBranchNameValue(remoteBranch)) {
             return { remote, remoteBranch };
         }
@@ -502,7 +508,7 @@ export async function checkoutBranch(
         return { kind: "checkedOut", branch: branch.name };
     }
 
-    const localName = getLocalNameFromRemote(branch.name);
+    const localName = getLocalNameFromRemote(branch.name, branch.remote);
     assertValidBranchName(branch.name, "remote branch name");
     assertValidBranchName(localName, "local branch name");
     const existingLocal = currentBranches.find((b) => !b.isRemote && b.name === localName);
@@ -545,7 +551,8 @@ export async function checkoutBranch(
         } finally {
             await removeTrackingProbe(run, probe, noHooks);
         }
-        await run(["checkout", "--track", branchRevision(branch)]);
+        // Named, since Git would take everything after the first slash, `sub/topic` for `team/sub/topic`.
+        await run(["checkout", "--track", "-b", localName, branchRevision(branch)]);
     });
     return { kind: "checkedOut", branch: localName };
 }

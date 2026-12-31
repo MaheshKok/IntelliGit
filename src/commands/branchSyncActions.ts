@@ -136,13 +136,16 @@ export function planCheckoutAndUpdate(
     config: BranchMappingConfig,
 ): CheckoutUpdatePlan {
     if (!selected.isRemote) return planLocal(selected, branches, currentName, config);
-    const localName = getLocalNameFromRemote(selected.name);
+    const localName = getLocalNameFromRemote(selected.name, selected.remote);
     const local = branches.find((candidate) => !candidate.isRemote && candidate.name === localName);
     if (!local) {
         const upstream = toRemoteTarget(resolveServerBranch(selected.name, config), selected.name);
         return "message" in upstream ? upstream : { kind: "create", remoteRow: selected, upstream };
     }
-    if (local.upstream !== selected.name) {
+    // With remotes `team` and `team/sub`, a branch that tracks `sub/topic` on `team` has the
+    // upstream `team/sub/topic` too, so the remotes must also match.
+    const tracksAnotherRemote = local.remote !== undefined && local.remote !== selected.remote;
+    if (local.upstream !== selected.name || tracksAnotherRemote) {
         return {
             kind: "refused",
             message: vscode.l10n.t(
@@ -372,7 +375,7 @@ async function createAndCheckout(
     deps: BranchSyncDeps,
     plan: Extract<CheckoutUpdatePlan, { kind: "create" }>,
 ): Promise<void> {
-    const branch = getLocalNameFromRemote(plan.remoteRow.name);
+    const branch = getLocalNameFromRemote(plan.remoteRow.name, plan.remoteRow.remote);
     const outcome = await withCheckoutProgress(
         branch,
         async (): Promise<

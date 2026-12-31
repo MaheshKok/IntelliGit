@@ -440,7 +440,7 @@ describe("tag actions, with real Git and a bare origin", () => {
 
     it("asks which remote whenever there are several, even if only one has a name it can pass", async () => {
         git(base, "init", "-q", "--bare", "-b", "main", "team.git");
-        git(mine, "remote", "add", "team/private", path.join(base, "team.git"));
+        git(mine, "remote", "add", "team+private", path.join(base, "team.git"));
         await run("pushTag", "v1.0");
         expect(ui.picks, "two remotes exist, so Push must ask instead of choosing").toEqual([
             { items: ["origin"], placeHolder: "Push tag v1.0 to which remote?" },

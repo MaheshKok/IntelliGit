@@ -94,7 +94,9 @@ function getWorktreeDefaults(
     branch: Branch,
     forceNewBranch: boolean,
 ): { folder: string; branch: string } {
-    const baseBranch = branch.isRemote ? getLocalNameFromRemote(branch.name) : branch.name;
+    const baseBranch = branch.isRemote
+        ? getLocalNameFromRemote(branch.name, branch.remote)
+        : branch.name;
     const defaultBranch = forceNewBranch ? `${baseBranch}-worktree` : baseBranch;
     return { folder: defaultBranch.replace(/^.*\//, "") || "worktree", branch: defaultBranch };
 }
@@ -141,7 +143,9 @@ async function promptCreateWorktreeOptions(
     });
     if (!branchName) return undefined;
 
-    const selectedBranchName = branch.isRemote ? getLocalNameFromRemote(branch.name) : branch.name;
+    const selectedBranchName = branch.isRemote
+        ? getLocalNameFromRemote(branch.name, branch.remote)
+        : branch.name;
     return {
         path: path.join(parentFolder, folderName),
         branch,

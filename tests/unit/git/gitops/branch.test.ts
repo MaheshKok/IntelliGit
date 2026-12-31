@@ -165,6 +165,7 @@ describe("GitOps", () => {
             expect(calls).toEqual([
                 ["rev-parse", "--abbrev-ref", "HEAD"],
                 ["rev-parse", "--abbrev-ref", "@{upstream}"],
+                ["config", "--get", "--", "branch.master.remote"],
                 ["push", "origin", "HEAD:main"],
             ]);
         });

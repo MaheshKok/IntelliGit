@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.4] - 2026-12-31
+
+### Fixed
+
+- A remote with a slash in its name, such as `team/sub`, now works like any other remote. Its branches are listed under its own name, **Checkout** of `team/sub/topic` makes the local branch `topic`, and **Push**, **Commit and Push**, **Push All up to Here** and deleting one of its branches on the server now go to that remote. Before, Checkout made `sub/topic`, and the others failed or went to a remote named `team`.
+
 ## [0.51.3] - 2026-12-31
 
 ### Fixed

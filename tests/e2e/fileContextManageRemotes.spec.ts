@@ -143,7 +143,7 @@ test("Explorer, editor tab, and editor content mutate clicked B while selected A
                 await page.screenshot({ path: testInfo.outputPath("manage-remotes-table.png") });
                 await frame.getByRole("button", { name: "Add remote" }).click();
                 await page.screenshot({ path: testInfo.outputPath("define-remote-form.png") });
-                await frame.getByLabel("Name").fill("bad/name");
+                await frame.getByLabel("Name").fill("bad/../name");
                 await frame.getByLabel("URL").fill("../bad.git");
                 await expect(frame.getByRole("button", { name: "Save" })).toBeDisabled();
                 await page.keyboard.press("Escape");
