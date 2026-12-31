@@ -1179,10 +1179,18 @@ async function refreshAfterRemoteOperation(deps: PanelOperationDeps): Promise<vo
     deps.fireWorkingTreeChanged();
 }
 
-/** Opens the Push dialog for the checked-out branch; Publish takes over without a remote. */
-async function openPushDialogFromPanel(deps: PanelOperationDeps, force: boolean): Promise<void> {
+/**
+ * Opens the Push dialog for `branch`, or the checked-out branch when omitted; Publish takes over
+ * without a remote.
+ */
+async function openPushDialogFromPanel(
+    deps: PanelOperationDeps,
+    force: boolean,
+    branch?: string,
+): Promise<void> {
     await openPushDialog({
         gitOps: deps.gitOps,
+        ...(branch === undefined ? {} : { branch }),
         force,
         refresh: () => refreshAfterRemoteOperation(deps),
         publish: async () => {
@@ -1209,13 +1217,16 @@ export async function pushAfterCommitFromPanel(
         await runRemoteOperationFromPanel(deps, "push");
         return;
     }
+    // Read before the refresh, so a checkout that lands meanwhile cannot change what is reviewed.
+    // A failed read leaves the dialog to read the checked-out branch itself.
+    const committedBranch = await deps.gitOps.readCheckedOutBranch().catch(() => undefined);
     if (!committedViewsRefreshed) {
         // The commit landed; a view that cannot refresh must not cost the Push dialog.
         await refreshAfterRemoteOperation(deps).catch((error: unknown) =>
             logGitOpsWarning("Refreshing the views after Commit failed", error),
         );
     }
-    await openPushDialogFromPanel(deps, false);
+    await openPushDialogFromPanel(deps, false, committedBranch);
 }
 
 /**
