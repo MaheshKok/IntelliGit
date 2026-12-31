@@ -858,6 +858,7 @@ function makeGitOpsMock(repositoryRoot = "/repo") {
         fetch: vi.fn(async () => "ok"),
         pullRebase: vi.fn(async () => "ok"),
         push: vi.fn(async () => "ok"),
+        readCheckedOutBranch: vi.fn(async (): Promise<string | undefined> => "main"),
         getLastCommitMessage: vi.fn(async () => "last message"),
         getAmendBranchCommits: vi.fn(async () => [
             {
