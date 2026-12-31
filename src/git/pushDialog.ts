@@ -1227,8 +1227,8 @@ async function readServerTip(
 
 /**
  * Refuses a push whose branch line in Git's porcelain report shows another commit than the one
- * the dialog listed: `old..new` or `old...new` with another `new`, a new branch the local branch
- * no longer points at the commit for, or "up to date" for a server that was not at the commit.
+ * the dialog listed: `old..new` or `old...new` with another `new`, or a new branch or "up to
+ * date" while the local branch no longer points at the commit.
  * Each happens when the branch is reset or amended between the check and the push.
  *
  * @throws PushedOtherCommitError then; a refused or missing branch line is left to the caller.
@@ -1251,8 +1251,9 @@ async function assertPushedReviewed(
     for (const [flag, , summary = ""] of lines) {
         const pushedTo = /\.\.\.?([0-9a-f]+)/.exec(summary)?.[1];
         let sent: boolean;
-        if (flag === "=") sent = request.serverOid === request.expectedOid;
-        else if (pushedTo) sent = request.expectedOid.startsWith(pushedTo);
+        // "Up to date" and a new branch name no commit: the branch, still at the listed commit
+        // under the gate, says what the server now has.
+        if (flag !== "=" && pushedTo) sent = request.expectedOid.startsWith(pushedTo);
         else {
             tip ??= await readExactRefCommit(run, `${HEADS}${request.branch}`);
             sent = tip === request.expectedOid;
