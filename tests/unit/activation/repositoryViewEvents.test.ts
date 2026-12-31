@@ -46,6 +46,7 @@ import type { CommitGraphViewProvider } from "../../../src/views/CommitGraphView
 import type { CommitInfoViewProvider } from "../../../src/views/CommitInfoViewProvider";
 import type { CommitPanelViewProvider } from "../../../src/views/CommitPanelViewProvider";
 import type { RefreshService } from "../../../src/views/RefreshService";
+import type { TagActionRequest } from "../../../src/webviews/protocol/tags";
 import type { Branch, CommitDetail } from "../../../src/types";
 
 beforeEach(() => {
@@ -156,6 +157,7 @@ describe("registerRepositoryViewEvents commit-file-diff wiring (spec 3.7)", () =
             onCommitSelected: fakeEmitter<string>().event,
             onBranchFilterChanged: fakeEmitter<string | null>().event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -266,16 +268,19 @@ function wireTwoGraphs() {
     const pendingDetails = new Map<string, (detail: CommitDetail) => void>();
     const fakeGraph = () => {
         const commitSelected = fakeEmitter<string>();
+        const tagAction = fakeEmitter<TagActionRequest>();
         const changesRequested = fakeEmitter<CommitChangesRequest>();
         const branchFilter = fakeEmitter<string | null>();
         return {
             commitSelected,
+            tagAction,
             changesRequested,
             branchFilter,
             onCommitSelected: commitSelected.event,
             onCommitChangesRequested: changesRequested.event,
             onBranchFilterChanged: branchFilter.event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: tagAction.event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -506,6 +511,7 @@ describe("registerRepositoryViewEvents branch actions", () => {
             onCommitSelected: fakeEmitter<string>().event,
             onBranchFilterChanged: fakeEmitter<string | null>().event,
             onBranchAction: fakeEmitter<unknown>().event,
+            onTagAction: fakeEmitter<unknown>().event,
             onCommitAction: fakeEmitter<unknown>().event,
             onRebaseDialogSubmit: fakeEmitter<unknown>().event,
             onRebaseDialogCancel: fakeEmitter<unknown>().event,
@@ -593,5 +599,48 @@ describe("registerRepositoryViewEvents branch actions", () => {
             ],
             ["intelligit.deleteBranches", { branches: [remote], repositoryRoot: "/repo" }],
         ]);
+    });
+});
+
+describe("registerRepositoryViewEvents tag actions", () => {
+    it("sends a tag action from either graph to the tag command with the active repository", async () => {
+        const { commitGraph, sidebarGraph } = wireTwoGraphs();
+
+        commitGraph.tagAction.fire({ action: "deleteTag", tagName: "v1.0" });
+        sidebarGraph.tagAction.fire({
+            action: "mergeTagIntoCurrent",
+            tagName: "release/v2",
+            seenCurrentBranch: "main",
+        });
+        await Promise.resolve();
+
+        // The command checks the repository and looks the tag up in Git again.
+        expect(vscodeMock.commands.executeCommand.mock.calls).toEqual([
+            [
+                "intelligit.tagAction",
+                { action: "deleteTag", tagName: "v1.0", repositoryRoot: "/repo" },
+            ],
+            [
+                "intelligit.tagAction",
+                {
+                    action: "mergeTagIntoCurrent",
+                    tagName: "release/v2",
+                    seenCurrentBranch: "main",
+                    repositoryRoot: "/repo",
+                },
+            ],
+        ]);
+    });
+
+    it("reports a failed tag command instead of leaving the promise unhandled", async () => {
+        const { commitGraph } = wireTwoGraphs();
+        vscodeMock.commands.executeCommand.mockRejectedValueOnce(new Error("repository gone"));
+
+        commitGraph.tagAction.fire({ action: "pushTag", tagName: "v1.0" });
+        await vi.waitFor(() =>
+            expect(vscodeMock.window.showErrorMessage).toHaveBeenCalledWith(
+                "Tag action failed: repository gone",
+            ),
+        );
     });
 });

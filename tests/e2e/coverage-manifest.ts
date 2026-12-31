@@ -687,6 +687,15 @@ const WEBVIEW_ENTRIES = [
     { kind: "webview", id: "requestCompareFiles", mutating: false },
     { kind: "webview", id: "requestCompareFileStats", mutating: false },
     { kind: "webview", id: "openCompareFile", mutating: false },
+    // Read-only branch tree section. Runtime scenario: tests/e2e/branchTags.spec.ts.
+    { kind: "webview", id: "requestTags", mutating: false },
+    {
+        kind: "webview",
+        id: "tagAction",
+        mutating: true,
+        // Checkout, push, delete and delete on the server from the Tags section's menu.
+        coveredBySpec: "tests/e2e/branchTags.spec.ts",
+    },
     // Read-only history view. Runtime scenario: tests/e2e/gitLogFilters.spec.ts.
     { kind: "webview", id: "setLogFilters", mutating: false },
     { kind: "webview", id: "requestLogAuthors", mutating: false },

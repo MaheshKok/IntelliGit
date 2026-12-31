@@ -47,6 +47,7 @@ import type {
     CommitFileStatsMessage,
     CompareVersionsOutbound,
 } from "./commitChanges";
+import type { TagsInbound, TagsOutbound } from "./tags";
 import type { LogFiltersInbound, LogFiltersOutbound } from "./logFilters";
 
 // Re-exported so the rebase dialog can share the host's todo vocabulary without importing from
@@ -348,6 +349,7 @@ export type CommitGraphOutbound =
     | CommitCompareOutbound
     | CompareVersionsOutbound
     | CommitChangesPaneOutbound
+    | TagsOutbound
     | LogFiltersOutbound;
 
 /** How the user answered the review card. `later` is the only non-terminal outcome. */
@@ -545,4 +547,5 @@ export type CommitGraphInbound =
     | OpenChecksTabMessage
     | CommitCompareInbound
     | CommitFileStatsMessage
+    | TagsInbound
     | LogFiltersInbound;

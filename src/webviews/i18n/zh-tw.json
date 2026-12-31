@@ -145,6 +145,7 @@
     "commit.menu.newTag": "新標籤…",
     "commit.scope.branch": "分支：{branch}",
     "commit.scope.allBranches": "分支：所有分支",
+    "commit.scope.tag": "標籤：{tag}",
     "commit.compare.label": "在 {selected} 中但不在 {current} 中的提交",
     "commit.compare.count": {
         "other": "{count} 個提交"
@@ -232,6 +233,14 @@
     "branch.menu.rebaseOnto": "將 {current} 變基到 {selected}",
     "branch.menu.mergeInto": "將 {selected} 合併到 {current}",
     "branch.menu.delete": "刪除",
+    "branch.menu.pushTag": "推送標籤",
+    "branch.menu.deleteOnServer": "在伺服器上刪除",
+    "branch.tags.loading": "正在載入標籤…",
+    "branch.tags.empty": "沒有標籤",
+    "branch.tags.failed": "無法讀取標籤",
+    "branch.tags.showMore": "顯示更多（{shown}/{total}）",
+    "branch.tag.annotated": "{hash} 上的附註標籤",
+    "branch.tag.lightweight": "{hash} 上的輕量標籤",
     "worktreeDiff.workingTree": "工作樹",
     "worktreeDiff.direction": "{left} → {right}",
     "worktreeDiff.swap": "交換兩側",
@@ -717,5 +726,8 @@
     "pushDialog.gitPushFailed": "預覽 git push 失敗：{error}。",
     "pushDialog.gitPushOnly": "此對話方塊只會將 {branch} 推送到 {target}。",
     "pushDialog.pushAsGit": "像 Git 一樣推送",
-    "pushDialog.gitPushForced": "git push 可能會在此強制更新或刪除參照，因此請從終端機推送它們。"
+    "pushDialog.gitPushForced": "git push 可能會在此強制更新或刪除參照，因此請從終端機推送它們。",
+    "branch.tag.noCommit": "{hash} 上的標籤，它不是提交",
+    "branch.tags.truncated": "只能列出最新的 {count} 個標籤",
+    "branch.tags.searchForMore": "搜尋以尋找其餘 {count} 個標籤"
 }

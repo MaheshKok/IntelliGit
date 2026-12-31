@@ -27,6 +27,7 @@ import { CommitListRows } from "./commit-list/CommitListRows";
 import { CompareBanner, compareViewIds } from "./commit-list/CompareBanner";
 import type { CommitCompareFilesRequest, CommitCompareView } from "../protocol/commitCompare";
 import { CompareFilesView } from "./commit-list/CompareFilesView";
+import { tagOfHistoryFilter } from "../protocol/tags";
 import type { CommitLogFilters } from "../protocol/logFilters";
 import { LogFilterBar } from "./commit-list/LogFilterBar";
 import {
@@ -87,6 +88,15 @@ export function canCherryPickFromBranchScope(
     currentBranchName?: string | null,
 ): boolean {
     return selectedBranch !== null && (!currentBranchName || selectedBranch !== currentBranchName);
+}
+
+/** The scope label over the list: the tag or branch the list shows, or every branch. */
+function branchScopeLabelFor(selectedBranch: string | null): string {
+    const tag = tagOfHistoryFilter(selectedBranch);
+    if (tag !== undefined) return t("commit.scope.tag", { tag });
+    return selectedBranch
+        ? t("commit.scope.branch", { branch: selectedBranch })
+        : t("commit.scope.allBranches");
 }
 
 /**
@@ -1013,9 +1023,7 @@ export function CommitList({
         [onRequestCommitChecks, requestedCommitHashes],
     );
 
-    const branchScopeLabel = selectedBranch
-        ? t("commit.scope.branch", { branch: selectedBranch })
-        : t("commit.scope.allBranches");
+    const branchScopeLabel = branchScopeLabelFor(selectedBranch);
     const canCherryPickFromSelectedScope = canCherryPickListedRows(
         compare,
         selectedBranch,

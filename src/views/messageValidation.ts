@@ -20,6 +20,12 @@ import type {
 /** A validated `openCommitFileDiff` request, as the diff handlers receive it. */
 export type CommitFileDiffRequest = Omit<OpenCommitFileDiffMessage, "type">;
 import {
+    isTagAction,
+    MAX_TAG_FILTER_LENGTH,
+    MAX_TAG_WINDOW,
+    type TagActionRequest,
+} from "../webviews/protocol/tags";
+import {
     LOG_DATE_PRESETS,
     MAX_LOG_FILTER_AUTHOR_LENGTH,
     MAX_LOG_FILTER_AUTHORS,
@@ -117,6 +123,59 @@ export function readBranchSelection(value: unknown, field: string): BranchSelect
             : { isRemote: assertBoolean(row.isRemote, `${field}.isRemote`) }),
         ...(seenHash === undefined ? {} : { seenHash }),
     };
+}
+
+/** A validated `requestTags` message: which window of which filtered tag list to send back. */
+export interface TagListRequest {
+    requestId: number;
+    filter: string;
+    limit: number;
+}
+
+/**
+ * Validates a `requestTags` webview message: a numeric request ID, filter text no longer than the
+ * host filters by, and a whole window size between 1 and {@link MAX_TAG_WINDOW}.
+ */
+export function readTagListRequest(msg: Readonly<Record<string, unknown>>): TagListRequest {
+    const requestId = assertNumber(msg.requestId, "requestId");
+    const filter = assertString(msg.filter, "filter");
+    if (filter.length > MAX_TAG_FILTER_LENGTH) {
+        throw new Error(`Expected at most ${MAX_TAG_FILTER_LENGTH} characters for 'filter'.`);
+    }
+    const limit = assertNumber(msg.limit, "limit");
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_TAG_WINDOW) {
+        throw new Error(`Expected a whole number from 1 to ${MAX_TAG_WINDOW} for 'limit'.`);
+    }
+    return { requestId, filter, limit };
+}
+
+/**
+ * Validates a `tagAction` webview message: a known action, a valid tag name and, when the menu
+ * sent it, the current branch it named. Whether the tag still exists is checked by the command,
+ * right before it runs Git.
+ */
+export function readTagActionRequest(msg: Readonly<Record<string, unknown>>): TagActionRequest {
+    const action = assertString(msg.action, "action");
+    if (!isTagAction(action)) {
+        throw new Error("Invalid tag action received from webview.");
+    }
+    return {
+        action,
+        tagName: assertValidBranchName(assertString(msg.tagName, "tagName"), "tag name"),
+        ...(msg.seenCurrentBranch === undefined
+            ? {}
+            : { seenCurrentBranch: assertString(msg.seenCurrentBranch, "seenCurrentBranch") }),
+        ...(msg.seenObjectHash === undefined
+            ? {}
+            : { seenObjectHash: readShownObjectId(msg.seenObjectHash) }),
+    };
+}
+
+/** The whole object ID a tag row showed: 40 characters, or 64 in a SHA-256 repository. */
+function readShownObjectId(value: unknown): string {
+    const id = assertString(value, "seenObjectHash").toLowerCase();
+    if (!isFullObjectId(id)) throw new Error("Invalid object ID for 'seenObjectHash'.");
+    return id;
 }
 
 /**

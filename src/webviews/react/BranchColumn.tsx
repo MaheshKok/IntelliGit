@@ -1,6 +1,6 @@
 // Renders a branch tree inside the commit graph webview panel, to the left of the graph.
-// Shows HEAD, local branches grouped by prefix, and remote branches grouped by remote.
-// Clicking a branch filters the graph. Right-click shows context menu with git actions.
+// Shows HEAD, local branches grouped by prefix, remote branches grouped by remote, and tags.
+// Clicking a branch or tag filters the graph. Right-click shows context menu with git actions.
 
 import React, { useMemo, useCallback, useEffect, useReducer } from "react";
 import type { Branch, GitWorktree, ThemeFolderIconMap, ThemeTreeIcon } from "../../types";
@@ -14,10 +14,12 @@ import {
     type BranchRef,
     type WorktreeAction,
 } from "../protocol/commitGraphTypes";
+import { MAX_TAG_WINDOW, TAG_WINDOW_SIZE } from "../protocol/tags";
 import { ContextMenu } from "./shared/components/ContextMenu";
 import {
     getBranchMenuItems,
     getBulkBranchMenuItems,
+    getTagMenuItems,
     getWorktreeMenuItems,
     parseUpstreamBranchAction,
 } from "./branch-column/menu";
@@ -29,6 +31,10 @@ import {
 } from "./branch-column/treeModel";
 import { BranchColumnSections } from "./branch-column/BranchColumnSections";
 import { BranchSearchBar } from "./branch-column/components/BranchSearchBar";
+import { TagSection } from "./branch-column/components/TagSection";
+import { useBranchTags } from "./branch-column/useBranchTags";
+import { useTagRowHandlers, type TagContextMenuState } from "./branch-column/useTagRowHandlers";
+import { computeAnchorPosition } from "./branch-column/menuAnchor";
 import { getVsCodeApi } from "./shared/vscodeApi";
 import { useBranchRowKeyboard } from "./branch-column/useBranchRowKeyboard";
 import { BRANCH_ROW_CLASS_CSS, PANEL_STYLE } from "./branch-column/styles";
@@ -92,8 +98,11 @@ interface BranchColumnState {
     expandedFolders: Set<string>;
     contextMenu: BranchContextMenuState | null;
     worktreeContextMenu: WorktreeContextMenuState | null;
+    tagContextMenu: TagContextMenuState | null;
     /** `branchKey`s of the command/ctrl-selected rows. */
     selectedBranchKeys: Set<string>;
+    /** How many matching tags the Tags section shows; Show More adds a window. */
+    tagLimit: number;
 }
 
 type BranchColumnAction =
@@ -104,6 +113,8 @@ type BranchColumnAction =
     | { type: "clearSelectedBranches" }
     | { type: "openBranchContextMenu"; menu: BranchContextMenuState }
     | { type: "openWorktreeContextMenu"; menu: WorktreeContextMenuState }
+    | { type: "openTagContextMenu"; menu: TagContextMenuState }
+    | { type: "showMoreTags" }
     | { type: "closeContextMenu" };
 
 function toggleSetValue(values: Set<string>, key: string): Set<string> {
@@ -125,7 +136,9 @@ function createInitialBranchColumnState(): BranchColumnState {
         expandedFolders: new Set(persistedState?.expandedFolders ?? []),
         contextMenu: null,
         worktreeContextMenu: null,
+        tagContextMenu: null,
         selectedBranchKeys: new Set(),
+        tagLimit: TAG_WINDOW_SIZE,
     };
 }
 
@@ -135,7 +148,8 @@ function branchColumnReducer(
 ): BranchColumnState {
     switch (action.type) {
         case "setBranchFilter":
-            return { ...state, branchFilter: action.value };
+            // Another search starts from the first window of tags again.
+            return { ...state, branchFilter: action.value, tagLimit: TAG_WINDOW_SIZE };
         case "toggleSection":
             return {
                 ...state,
@@ -154,11 +168,34 @@ function branchColumnReducer(
         case "clearSelectedBranches":
             return { ...state, selectedBranchKeys: new Set() };
         case "openBranchContextMenu":
-            return { ...state, contextMenu: action.menu, worktreeContextMenu: null };
+            return {
+                ...state,
+                contextMenu: action.menu,
+                worktreeContextMenu: null,
+                tagContextMenu: null,
+            };
         case "openWorktreeContextMenu":
-            return { ...state, contextMenu: null, worktreeContextMenu: action.menu };
+            return {
+                ...state,
+                contextMenu: null,
+                worktreeContextMenu: action.menu,
+                tagContextMenu: null,
+            };
+        case "openTagContextMenu":
+            return {
+                ...state,
+                contextMenu: null,
+                worktreeContextMenu: null,
+                tagContextMenu: action.menu,
+            };
+        case "showMoreTags":
+            // The host shows at most MAX_TAG_WINDOW tags, and refuses a larger window.
+            return {
+                ...state,
+                tagLimit: Math.min(state.tagLimit + TAG_WINDOW_SIZE, MAX_TAG_WINDOW),
+            };
         case "closeContextMenu":
-            return { ...state, contextMenu: null, worktreeContextMenu: null };
+            return { ...state, contextMenu: null, worktreeContextMenu: null, tagContextMenu: null };
         default: {
             const exhaustive: never = action;
             return exhaustive;
@@ -195,22 +232,6 @@ function persistBranchColumnState(state: BranchColumnPersistState): void {
     }
 }
 
-function getIconAnchorX(row: HTMLElement): number {
-    const rowRect = row.getBoundingClientRect();
-    const firstIcon = row.querySelector("[data-branch-icon], svg, img");
-    return firstIcon ? firstIcon.getBoundingClientRect().right + 2 : rowRect.left + 20;
-}
-
-function computeAnchorPosition(
-    row: HTMLElement,
-    minimumX: number,
-): { anchorX: number; anchorY: number } {
-    const rowRect = row.getBoundingClientRect();
-    const anchorX = Math.max(getIconAnchorX(row), minimumX);
-    const anchorY = rowRect.top + 1;
-    return { anchorX, anchorY };
-}
-
 /**
  * Renders the branch sidebar, grouping local and remote branches while persisting
  * filter text and expanded folders in VS Code webview state.
@@ -239,7 +260,9 @@ export function BranchColumn({
         expandedFolders,
         contextMenu,
         worktreeContextMenu,
+        tagContextMenu,
         selectedBranchKeys,
+        tagLimit,
     } = state;
 
     const filterNeedle = branchFilter.trim().toLowerCase();
@@ -432,8 +455,45 @@ export function BranchColumn({
         [contextMenu, getUpstream, runBranchAction, onCompareWithCurrent, onDeleteBranches],
     );
 
+    const menuOpen =
+        contextMenu !== null || worktreeContextMenu !== null || tagContextMenu !== null;
+    const tagsOpen = expandedSections.has("tags");
+    // `branches` changes whenever the host sends the branch lists again, which is when tags may
+    // have changed too, so the open section asks for them again then.
+    const {
+        answer: tagAnswer,
+        answersFilter: tagsAnswerSearch,
+        runAction: runTagAction,
+    } = useBranchTags({
+        open: tagsOpen,
+        filter: filterNeedle,
+        limit: tagLimit,
+        refreshKey: branches,
+    });
+
+    const selectTagHistory = useCallback(
+        (filter: string): void => {
+            dispatch({ type: "clearSelectedBranches" });
+            onSelectBranch(filter);
+        },
+        [onSelectBranch],
+    );
+    const openTagContextMenu = useCallback((menu: TagContextMenuState): void => {
+        dispatch({ type: "openTagContextMenu", menu });
+    }, []);
+    const { handleSelectTag, handleTagContextMenu, handleTagKeyDown, handleTagContextMenuAction } =
+        useTagRowHandlers({
+            menuOpen,
+            currentBranchName,
+            seenCurrentBranch,
+            menuTag: tagContextMenu?.tag,
+            onSelectTag: selectTagHistory,
+            openTagContextMenu,
+            runTagAction,
+        });
+
     const handlePanelKeyDown = useBranchRowKeyboard({
-        menuOpen: contextMenu !== null || worktreeContextMenu !== null,
+        menuOpen,
         branchesByKey,
         currentBranchName,
         getBulkBranches,
@@ -501,6 +561,28 @@ export function BranchColumn({
                 onWorktreeAction={onWorktreeAction}
                 onWorktreeContextMenu={handleWorktreeContextMenu}
                 onOpenWorktreeContextMenuFromRow={openWorktreeContextMenuFromRow}
+                tagsMatch={
+                    tagsOpen &&
+                    !(tagsAnswerSearch && tagAnswer && !tagAnswer.failed && tagAnswer.matched === 0)
+                }
+                tagSection={
+                    <TagSection
+                        expanded={tagsOpen}
+                        onToggle={() => toggleSection("tags")}
+                        answer={tagAnswer}
+                        onShowMore={() => dispatch({ type: "showMoreTags" })}
+                        selectedBranch={selectedBranch}
+                        expandedFolders={expandedFolders}
+                        filterNeedle={filterNeedle}
+                        onToggleFolder={toggleFolder}
+                        onSelectTag={handleSelectTag}
+                        onTagContextMenu={handleTagContextMenu}
+                        onTagKeyDown={handleTagKeyDown}
+                        folderIcon={folderIcon}
+                        folderExpandedIcon={folderExpandedIcon}
+                        folderIconsByName={folderIconsByName}
+                    />
+                }
             />
 
             {contextMenu && (
@@ -518,6 +600,17 @@ export function BranchColumn({
                     minWidth={310}
                     focusFirstItem={contextMenu.fromKeyboard}
                     onSelect={handleContextMenuAction}
+                    onClose={closeContextMenu}
+                />
+            )}
+            {tagContextMenu && (
+                <ContextMenu
+                    x={tagContextMenu.x}
+                    y={tagContextMenu.y}
+                    items={getTagMenuItems(tagContextMenu.tag, currentBranchName)}
+                    minWidth={260}
+                    focusFirstItem={tagContextMenu.fromKeyboard}
+                    onSelect={handleTagContextMenuAction}
                     onClose={closeContextMenu}
                 />
             )}
