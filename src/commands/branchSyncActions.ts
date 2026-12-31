@@ -142,7 +142,10 @@ export function planCheckoutAndUpdate(
         const upstream = toRemoteTarget(resolveServerBranch(selected.name, config), selected.name);
         return "message" in upstream ? upstream : { kind: "create", remoteRow: selected, upstream };
     }
-    if (local.upstream !== selected.name) {
+    // With remotes `team` and `team/sub`, a branch that tracks `sub/topic` on `team` has the
+    // upstream `team/sub/topic` too, so the remotes must also match.
+    const tracksAnotherRemote = local.remote !== undefined && local.remote !== selected.remote;
+    if (local.upstream !== selected.name || tracksAnotherRemote) {
         return {
             kind: "refused",
             message: vscode.l10n.t(

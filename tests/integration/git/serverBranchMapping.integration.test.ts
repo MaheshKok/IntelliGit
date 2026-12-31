@@ -473,6 +473,42 @@ describe("A remote with a slash in its name, with real Git (#569)", () => {
         },
     );
 
+    /** A local topic beside the row team/sub/topic, tracking `merge` on `remote`. */
+    function localTopicTracking(remote: string, merge: string): void {
+        git(mine, "branch", "-q", "--no-track", "topic", "team/sub/topic");
+        git(mine, "config", "branch.topic.remote", remote);
+        git(mine, "config", "branch.topic.merge", merge);
+    }
+
+    it("Checkout and Update refuses a local topic that tracks sub/topic on 'team', not the row's branch", async () => {
+        const team = addTeamRemote();
+        git(mine, "push", "-q", team, "main:refs/heads/sub/topic");
+        localTopicTracking("team", "refs/heads/sub/topic");
+        const before = git(mine, "rev-parse", "topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.checkoutAndUpdate", { branch: row("team/sub/topic", true) });
+
+        expect([...ui.errors, ...ui.warnings]).toEqual([
+            "The local branch 'topic' tracks another branch, not team/sub/topic. Use New Branch from team/sub/topic instead.",
+        ]);
+        expect(git(mine, "branch", "--show-current")).toBe("main");
+        expect(git(mine, "rev-parse", "topic")).toBe(before);
+    });
+
+    it("Checkout and Update brings a local topic that tracks topic on 'team/sub', beside 'team'", async () => {
+        addTeamRemote();
+        localTopicTracking("team/sub", "refs/heads/topic");
+        const tip = authorPushes("topic");
+        const { run, row } = await branchCommands();
+
+        await run("intelligit.checkoutAndUpdate", { branch: row("team/sub/topic", true) });
+
+        expect(ui.errors).toEqual([]);
+        expect(git(mine, "branch", "--show-current")).toBe("topic");
+        expect(git(mine, "rev-parse", "topic")).toBe(tip);
+    });
+
     it("Commit and Push pushes the checked-out branch to that remote", async () => {
         workOnTopic("topic");
         writeFileSync(path.join(mine, "more.txt"), "more\n");
