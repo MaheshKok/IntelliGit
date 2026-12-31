@@ -2191,6 +2191,29 @@ describe("Push dialog host, with real Git and a bare origin", () => {
 
     const pushTopic = (revision: number) => ({ ...pushMain(revision), remoteBranch: "topic" });
 
+    it("reports success when another client pushed the same commit after the check", async () => {
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        const end = afterServerCheck(() =>
+            git(mine, "push", "-q", origin, `${reviewed}:refs/heads/main`),
+        );
+        await panel.receive(pushMain(state.revision)).finally(end);
+        expect(ui.errors, "an up-to-date push of the listed commit is no failure").toEqual([]);
+        expect(ui.infos.join("\n")).toContain("Pushed main");
+        expect(onServer("refs/heads/main")).toBe(reviewed);
+    });
+
+    it("reports success when two push URLs name the same repository", async () => {
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        git(mine, "remote", "set-url", "--push", "origin", origin);
+        git(mine, "remote", "set-url", "--add", "--push", "origin", origin);
+        const { panel, state } = await open();
+        await panel.receive(pushMain(state.revision));
+        expect(ui.errors, "the second URL is up to date with the first").toEqual([]);
+        expect(ui.infos.join("\n")).toContain("Pushed main");
+        expect(onServer("refs/heads/main")).toBe(reviewed);
+    });
+
     it("reports no success for a new server branch when the listed commit is undone after the check", async () => {
         commit(mine, "a.txt", "reviewed");
         const { panel } = await open();
