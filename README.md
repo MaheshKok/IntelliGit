@@ -103,6 +103,17 @@ branch, Push tags (current branch or all) and Force push, which always uses
 without an upstream starts tracking its target. See
 [Push Dialog](docs/features/push-dialog.md).
 
+### Ignore Files
+
+Right-click unversioned files or folders in the Changes panel, or use the
+Explorer's IntelliGit menu, and choose **Add to .gitignore**: pick the root
+`.gitignore`, the `.gitignore` in the file's folder, or `.git/info/exclude`, and
+IntelliGit appends an anchored, escaped rule without duplicating it. A tracked
+file is explained rather than untracked. **View Options → Ignored Files** shows
+an optional, collapsed Ignored Files group that reads ignored paths only when
+opened, with ignored folders as single rows. See
+[Ignore Files](docs/features/ignore-files.md).
+
 ### Shelf Workflow
 
 <p align="center">

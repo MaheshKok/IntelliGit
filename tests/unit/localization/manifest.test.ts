@@ -195,6 +195,47 @@ describe("extension manifest", () => {
         expect(paletteItem?.when).toBe("false");
     });
 
+    it("contributes Add to .gitignore for unversioned rows and folders, and open/reveal for ignored rows", () => {
+        const manifest = JSON.parse(
+            readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
+        ) as ExtensionManifest;
+        const commands = manifest.contributes?.commands ?? [];
+        const contextMenu = manifest.contributes?.menus?.["webview/context"] ?? [];
+        const commandPalette = manifest.contributes?.menus?.commandPalette ?? [];
+        const itemFor = (command: string) => contextMenu.find((entry) => entry.command === command);
+        const ignoreCommands = [
+            "intelligit.fileAddToGitignore",
+            "intelligit.ignoredFileOpen",
+            "intelligit.ignoredFileReveal",
+        ];
+
+        for (const command of ignoreCommands) {
+            expect(commands.some((entry) => entry.command === command)).toBe(true);
+            expect(commandPalette.find((entry) => entry.command === command)?.when).toBe("false");
+            expect(itemFor(command)?.when).toContain("webviewId == 'intelligit.commitPanel'");
+            expect(itemFor(command)?.when).toContain("webviewId == 'intelligit.undocked'");
+        }
+        expect(itemFor("intelligit.fileAddToGitignore")?.when).toContain(
+            "(webviewSection == 'file' && webviewUnversionedFile == true) || webviewSection == 'unversionedFolder'",
+        );
+        expect(itemFor("intelligit.ignoredFileOpen")?.when).toContain(
+            "webviewSection == 'ignoredFile' && !webviewIgnoredDirectory",
+        );
+        expect(itemFor("intelligit.ignoredFileReveal")?.when).toContain(
+            "webviewSection == 'ignoredFile'",
+        );
+        // Ignored rows never offer anything that would commit, roll back or shelve them.
+        for (const entry of contextMenu) {
+            if (entry.when?.includes("'ignoredFile'"))
+                expect(ignoreCommands).toContain(entry.command);
+        }
+        expect(manifest.contributes?.menus?.["intelligit.fileContext"]).toContainEqual({
+            command: "intelligit.fileAddToGitignore",
+            when: "resourceScheme == file",
+            group: "0_commit@3",
+        });
+    });
+
     it("contributes graph git actions to the native sidebar view title", () => {
         const manifest = JSON.parse(
             readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
@@ -723,6 +764,11 @@ describe("extension manifest", () => {
             group: "2_history@1",
         });
         expect(manifest.contributes?.menus?.["intelligit.folderContext"]).toEqual([
+            {
+                command: "intelligit.fileAddToGitignore",
+                when: "resourceScheme == file",
+                group: "0_commit@3",
+            },
             {
                 command: "intelligit.showFolderHistory",
                 when: "resourceScheme == file",

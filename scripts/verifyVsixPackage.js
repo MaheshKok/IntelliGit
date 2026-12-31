@@ -9,8 +9,8 @@ const { listFiles: vsceListFiles, PackageManager } = require("@vscode/vsce");
 
 const DEFAULT_CWD = path.resolve(__dirname, "..");
 const MAX_COMPRESSED_BYTES = 3 * 1024 * 1024;
-// With selection and folder history, the Push dialog and all static locales, the production
-// VSIX measures 9.52 MiB (9,977,605 bytes) unpacked.
+// With the Push dialog added to 0.49.0, the production VSIX measures 9.59 MiB
+// (10,058,162 bytes) unpacked, including all static locales.
 const MAX_UNCOMPRESSED_BYTES = 9.75 * 1024 * 1024;
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 2 * 1024 * 1024;
 const REQUIRED_PAYLOAD = new Set([

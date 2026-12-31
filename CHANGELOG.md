@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.49.0] - 2026-12-30
+## [0.51.0] - 2026-12-31
 
 ### Added
 
@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
+
+## [0.49.0] - 2026-12-30
+
+### Added
+
+- **Add to .gitignore** on unversioned files and folders in the Changes panel and in the Explorer's IntelliGit menu asks for the root `.gitignore`, the folder's `.gitignore` or `.git/info/exclude`, writes an anchored, escaped rule only once, and explains instead of untracking when a file is already tracked.
+
+### Changed
+
+- The **Ignored Files** view option shows a collapsed Ignored Files group that reads ignored paths only when opened, with ignored folders as single rows (up to 1,000). Ordinary refreshes no longer list every file inside ignored folders.
 
 ## [0.48.1] - 2026-12-30
 

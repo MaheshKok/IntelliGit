@@ -61,6 +61,8 @@ export interface CommitTabProps {
     rebaseControl?: CommitPanelRebaseControl;
     groupByDir: boolean;
     showIgnoredFiles: boolean;
+    /** Changes on each repository selection, so an open Ignored Files group lists again. */
+    repositorySelection?: number;
     onToggleGroupBy: () => void;
     onToggleShowIgnoredFiles: () => void;
     catalogGeneration: number;
@@ -74,6 +76,8 @@ export interface CommitTabProps {
 interface CommitTabState {
     expandAllSignal: number;
     collapseAllSignal: number;
+    /** Counts toolbar refreshes, so an expanded Ignored Files group reads again with them. */
+    refreshSignal: number;
     isRefreshFeedbackActive: boolean;
     shelfMenuPosition: { x: number; y: number } | null;
     isShelveDialogOpen: boolean;
@@ -83,6 +87,7 @@ interface CommitTabState {
 type CommitTabAction =
     | { type: "expandAll" }
     | { type: "collapseAll" }
+    | { type: "refreshRequested" }
     | { type: "setRefreshFeedback"; value: boolean }
     | { type: "setShelfMenuPosition"; value: CommitTabState["shelfMenuPosition"] }
     | { type: "setShelveDialogOpen"; value: boolean }
@@ -91,6 +96,7 @@ type CommitTabAction =
 const INITIAL_STATE: CommitTabState = {
     expandAllSignal: 0,
     collapseAllSignal: 0,
+    refreshSignal: 0,
     isRefreshFeedbackActive: false,
     shelfMenuPosition: null,
     isShelveDialogOpen: false,
@@ -104,6 +110,8 @@ function commitTabReducer(state: CommitTabState, action: CommitTabAction): Commi
             return { ...state, expandAllSignal: state.expandAllSignal + 1 };
         case "collapseAll":
             return { ...state, collapseAllSignal: state.collapseAllSignal + 1 };
+        case "refreshRequested":
+            return { ...state, refreshSignal: state.refreshSignal + 1 };
         case "setRefreshFeedback":
             return { ...state, isRefreshFeedbackActive: action.value };
         case "setShelfMenuPosition":
@@ -119,6 +127,7 @@ function commitTabReducer(state: CommitTabState, action: CommitTabAction): Commi
 export interface CommitTabController {
     expandAllSignal: number;
     collapseAllSignal: number;
+    refreshSignal: number;
     hasMergeConflicts: boolean;
     activeOperation: CommitPanelActiveOperation;
     rebaseControl?: CommitPanelRebaseControl;
@@ -195,6 +204,7 @@ export function useCommitTabController(props: CommitTabProps): CommitTabControll
 
     const handleRefresh = useCallback((): void => {
         showRefreshFeedback();
+        dispatch({ type: "refreshRequested" });
         vscode.postMessage({ type: "refresh", ...(repositoryRoot ? { repositoryRoot } : {}) });
     }, [repositoryRoot, showRefreshFeedback, vscode]);
     const handleRollback = useCallback((): void => {

@@ -54,7 +54,6 @@ function Tree({ files, checkedPaths }: { files: WorkingFile[]; checkedPaths: Set
                 repositoryRoot="/repo"
                 files={files}
                 groupByDir={false}
-                showIgnoredFiles={false}
                 checkedPaths={checkedPaths}
                 onToggleFile={ignore}
                 onToggleFolder={ignore}
