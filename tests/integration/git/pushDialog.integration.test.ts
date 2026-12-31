@@ -674,7 +674,9 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/main")).toBe(rewritten);
     });
 
-    it("pushes nothing it did not list when the server rewinds after the check", async () => {
+    // Known limit, as plain `git push` and main's toolbar: a server rewound after the check takes
+    // the commits back as a fast-forward, since a lease would also force a rebased branch.
+    it("restores a server rewound after the check, as git push does", async () => {
         const published = commit(mine, "p.txt", "previously published");
         git(mine, "push", "-q");
         const rewound = git(mine, "rev-parse", `${published}^`);
@@ -689,12 +691,58 @@ describe("Push dialog pushes, with real Git and a bare origin", () => {
             remoteBranch: "main",
             setUpstream: false,
             tags: "none",
+        }).finally(end);
+        expect(onServer("refs/heads/main")).toBe(reviewed);
+    });
+
+    it("refuses a non-fast-forward when the branch is rebased after the server check", async () => {
+        const published = commit(mine, "p.txt", "published");
+        git(mine, "push", "-q");
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        const end = afterServerCheck(() => {
+            git(mine, "reset", "-q", "--hard", `${published}^`);
+            commit(mine, "b.txt", "rebased by another tool");
+        });
+        const error = await pushAsReviewed({
+            branch: "main",
+            expectedOid: reviewed,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
         })
-            .catch(() => undefined)
+            .catch((failure: unknown) => failure)
             .finally(end);
-        expect(onServer("refs/heads/main"), "the listed commits only sat on the checked tip").toBe(
-            rewound,
-        );
+        expect(error, "Git refuses the non-fast-forward").toBeInstanceOf(Error);
+        expect(onServer("refs/heads/main"), "the server keeps its history").toBe(published);
+    });
+
+    it("passes no --force-with-lease on a push that is not a force push", async () => {
+        commit(mine, "p.txt", "published");
+        git(mine, "push", "-q");
+        const reviewed = commit(mine, "a.txt", "reviewed");
+        const pushes: string[][] = [];
+        const original = GitExecutor.prototype.runWithinMutationGate;
+        const spy = vi
+            .spyOn(GitExecutor.prototype, "runWithinMutationGate")
+            .mockImplementation(function (this: GitExecutor, operation) {
+                return original.call(this, (run) =>
+                    operation(async (args, options) => {
+                        if (args[0] === "push") pushes.push(args);
+                        return run(args, options);
+                    }),
+                );
+            } as typeof original);
+        await pushAsReviewed({
+            branch: "main",
+            expectedOid: reviewed,
+            remote: "origin",
+            remoteBranch: "main",
+            setUpstream: false,
+            tags: "none",
+        }).finally(() => spy.mockRestore());
+        expect(pushes, "control: the push ran").not.toEqual([]);
+        expect(pushes.flat().filter((arg) => arg.startsWith("--force-with-lease"))).toEqual([]);
     });
 
     it("names the pushed branch to a pre-push hook, as git push does", async () => {
@@ -1640,6 +1688,22 @@ describe("Push dialog host, with real Git and a bare origin", () => {
         expect(onServer("refs/heads/published/main"), "nothing goes up").toBe("");
         expect(onServer("refs/heads/published/private")).toBe("");
         expect(onServer("refs/heads/published/feature")).toBe("");
+        expect(panel.disposed).toBe(false);
+    });
+
+    it("pushes nothing from the notice when the push remote changed after it", async () => {
+        const elsewhere = pushUrlRepository("elsewhere");
+        git(mine, "remote", "add", "elsewhere", elsewhere);
+        git(mine, "config", "remote.origin.push", "HEAD:refs/for/main");
+        git(mine, "config", "remote.elsewhere.push", "HEAD:refs/for/main");
+        commit(mine, "a.txt", "reviewed");
+        const { panel, state } = await open();
+        expect(state.gitPush).toMatchObject({ canPushAsGit: true });
+        git(mine, "config", "branch.main.pushRemote", "elsewhere");
+        await panel.receive({ type: "pushAsGit", revision: state.revision });
+        expect(git(elsewhere, "for-each-ref", "refs/for"), "nothing goes to another remote").toBe(
+            "",
+        );
         expect(panel.disposed).toBe(false);
     });
 
