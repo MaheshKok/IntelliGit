@@ -66,6 +66,27 @@ vi.mock("../../../src/utils/notifications", () => ({
     showTimedWarningMessage: vi.fn(),
 }));
 
+// A file system that reports no file id answers every bigint lstat with a zero device and inode.
+// The flag stays off for every other test, which keeps the real implementation.
+const fsMock = vi.hoisted(() => ({ zeroFileIds: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:fs/promises")>();
+    const lstat = (async (
+        filePath: Parameters<typeof actual.lstat>[0],
+        options?: Parameters<typeof actual.lstat>[1],
+    ) =>
+        fsMock.zeroFileIds && options?.bigint
+            ? {
+                  dev: 0n,
+                  ino: 0n,
+                  isDirectory: () => false,
+                  isFile: () => true,
+                  isSymbolicLink: () => false,
+              }
+            : actual.lstat(filePath, options)) as unknown as typeof actual.lstat;
+    return { ...actual, lstat };
+});
+
 import { addToGitignoreFromContext, openIgnoredPath } from "../../../src/commands/ignoreCommands";
 
 const directories: string[] = [];
@@ -287,6 +308,90 @@ describe("Add to .gitignore", () => {
             expect(await read(path.join(root, ".gitignore"))).toBe(`/${git}\n`);
             const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
             expect(status.split("\0")).not.toContain(`?? ${git}`);
+        },
+    );
+
+    // A case-insensitive volume opens a file under any letter case of its stored name, but Git
+    // matches ignore rules against the stored name and folds ASCII case only while
+    // core.ignoreCase is on, so a rule written for the spelling an editor hands over misses the
+    // file and the final check cannot see it.
+    it.runIf(process.platform === "win32")(
+        "writes the stored spelling when the editor opens a non-ASCII case alias of the file",
+        async () => {
+            const root = await repository();
+            await touch(root, "é.log");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "É.LOG")), value);
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/é.log\n");
+            const status = await new GitExecutor(root).run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain("?? é.log");
+            expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it.runIf(process.platform === "win32")(
+        "writes the stored spelling for an ASCII case alias when core.ignoreCase is off",
+        async () => {
+            const root = await repository();
+            const git = new GitExecutor(root);
+            await git.run(["config", "core.ignoreCase", "false"]);
+            await touch(root, "Kept.LOG");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(new mocks.FileUri(path.join(root, "kept.log")), value);
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/Kept.LOG\n");
+            const status = await git.run(["status", "--porcelain=v1", "-z"]);
+            expect(status.split("\0")).not.toContain("?? Kept.LOG");
+            expect(mocks.showWarningMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it.runIf(process.platform === "darwin" || process.platform === "win32")(
+        "keeps the name given when the file system reports no device or inode id",
+        async () => {
+            const root = await repository();
+            await touch(root, "é.log");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+            fsMock.zeroFileIds = true;
+            try {
+                await addToGitignoreFromContext(
+                    new mocks.FileUri(path.join(root, "É.LOG")),
+                    value,
+                );
+            } finally {
+                fsMock.zeroFileIds = false;
+            }
+
+            // With no reliable id no listed name can be proved to be the same entry, so the
+            // editor's spelling is written as given instead of a look-alike from the listing.
+            expect(await read(path.join(root, ".gitignore"))).toBe("/É.LOG\n");
+        },
+    );
+
+    it.runIf(process.platform === "win32")(
+        "warns when an overriding rule keeps the stored spelling un-ignored",
+        async () => {
+            const root = await repository();
+            await touch(root, "pkg/é.log");
+            await writeFile(path.join(root, "pkg/.gitignore"), "!é.log\n");
+            const { value } = deps(root);
+            pickLabel(".gitignore");
+
+            await addToGitignoreFromContext(
+                new mocks.FileUri(path.join(root, "pkg", "É.LOG")),
+                value,
+            );
+
+            expect(await read(path.join(root, ".gitignore"))).toBe("/pkg/é.log\n");
+            expect(mocks.showWarningMessage).toHaveBeenCalledWith(
+                "pkg/é.log is still not ignored: another ignore rule, such as a ! line in a deeper .gitignore, overrides the new one.",
+            );
         },
     );
 
