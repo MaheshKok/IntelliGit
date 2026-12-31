@@ -40,6 +40,8 @@ interface Props {
      * learn that.
      */
     hasFiles: boolean;
+    /** Whether Collapse All has anything to close; `hasFiles` when unset. */
+    canCollapse?: boolean;
     onExpandAll: () => void;
     onCollapseAll: () => void;
     showAbortMerge: boolean;
@@ -75,6 +77,7 @@ export function Toolbar({
     onOpenShelfMenu,
     onShowDiff,
     hasFiles,
+    canCollapse = hasFiles,
     onExpandAll,
     onCollapseAll,
     showAbortMerge,
@@ -207,7 +210,7 @@ export function Toolbar({
             <ToolbarIconButton
                 label={t("common.collapseAll")}
                 onClick={onCollapseAll}
-                disabled={!hasFiles}
+                disabled={!canCollapse}
                 color={TOOLBAR_ICON_ACCENTS.expandCollapse}
                 icon={
                     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>

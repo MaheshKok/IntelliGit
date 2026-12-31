@@ -396,15 +396,25 @@ function App(): React.ReactElement {
             return true;
         }
     });
-    const [showIgnoredFiles, setShowIgnoredFiles] = useState<boolean>(() => {
+    // Per repository root, as the Commit panel saves it.
+    const [showIgnoredFilesByRepository, setShowIgnoredFilesByRepository] = useState<
+        Record<string, unknown>
+    >(() => {
         try {
-            const saved = vscode.getState?.();
-            return saved?.showIgnoredFiles === true;
+            const saved: unknown = vscode.getState?.()?.showIgnoredFilesByRepository;
+            return saved && typeof saved === "object" && !Array.isArray(saved)
+                ? (saved as Record<string, unknown>)
+                : {};
         } catch {
-            return false;
+            return {};
         }
     });
-    const showIgnoredFilesPostedRef = useRef(false);
+    // The host keeps the last selection after its repository is removed; that one lists nothing.
+    const selectedRepositoryOffered =
+        selectedRepositoryRoot !== null &&
+        repositories.some((repository) => repository.root === selectedRepositoryRoot);
+    const showIgnoredFiles =
+        selectedRepositoryOffered && showIgnoredFilesByRepository[selectedRepositoryRoot] === true;
 
     const [commitPanelPosition, setCommitPanelPosition] = useState<"left" | "right">(
         () => getSettings().commitWindowPosition,
@@ -539,15 +549,8 @@ function App(): React.ReactElement {
     // --- Persist commit-panel view options ---
     useEffect(() => {
         const prev = vscode.getState?.() ?? {};
-        vscode.setState({ ...prev, groupByDir, showIgnoredFiles });
-    }, [groupByDir, showIgnoredFiles]);
-
-    useEffect(() => {
-        const shouldPost = showIgnoredFilesPostedRef.current || showIgnoredFiles;
-        showIgnoredFilesPostedRef.current = true;
-        if (!shouldPost) return;
-        vscode.postMessage({ type: "setShowIgnoredFiles", showIgnoredFiles });
-    }, [showIgnoredFiles]);
+        vscode.setState({ ...prev, groupByDir, showIgnoredFilesByRepository });
+    }, [groupByDir, showIgnoredFilesByRepository]);
 
     // --- Amend auto-fetch ---
     useEffect(() => {
@@ -604,8 +607,12 @@ function App(): React.ReactElement {
     }, []);
 
     const onToggleShowIgnoredFiles = useCallback(() => {
-        setShowIgnoredFiles((show) => !show);
-    }, []);
+        if (!selectedRepositoryOffered) return;
+        setShowIgnoredFilesByRepository((byRepository) => ({
+            ...byRepository,
+            [selectedRepositoryRoot]: byRepository[selectedRepositoryRoot] !== true,
+        }));
+    }, [selectedRepositoryOffered, selectedRepositoryRoot]);
 
     // --- Render ---
     return (

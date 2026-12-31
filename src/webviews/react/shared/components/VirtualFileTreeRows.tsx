@@ -106,8 +106,25 @@ export function VirtualFileTreeRows<F extends TreeRowFile>({
             typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
         observer?.observe(parent);
         observer?.observe(element);
+        // Content above the rows can shrink, grow or mount later without the scroller scrolling.
+        for (const child of Array.from(parent.children)) observer?.observe(child);
+        const children = observer
+            ? new MutationObserver((records) => {
+                  for (const { addedNodes, removedNodes } of records) {
+                      addedNodes.forEach(
+                          (node) => node instanceof Element && observer.observe(node),
+                      );
+                      removedNodes.forEach(
+                          (node) => node instanceof Element && observer.unobserve(node),
+                      );
+                  }
+                  schedule();
+              })
+            : undefined;
+        children?.observe(parent, { childList: true });
         return () => {
             parent.removeEventListener("scroll", schedule);
+            children?.disconnect();
             observer?.disconnect();
             if (frame) cancelAnimationFrame(frame);
         };

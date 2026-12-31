@@ -141,6 +141,14 @@ function handleRepositoriesMessage(
         context.graphDispatch({ type: "resetRepository" });
         context.cpDispatch({ type: "RESET_REPOSITORY" });
     }
+    // A switch that keeps the root, such as removing the last repository, still stops the
+    // Ignored Files listing, so an open group must ask again.
+    if (data.repositorySwitch !== undefined) {
+        context.cpDispatch({
+            type: "REPOSITORY_SWITCHED",
+            repositorySwitch: data.repositorySwitch,
+        });
+    }
 }
 
 /** Selects the commit and shows the Checks tab, for the selected repository only. */

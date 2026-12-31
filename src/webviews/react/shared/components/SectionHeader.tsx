@@ -30,6 +30,7 @@ interface SectionDragState {
 interface CommitPanelSectionHeaderProps {
     variant?: "commit-panel";
     label: string;
+    /** Omitted while a lazily read section does not know its size yet. */
     count?: number;
     stats?: SectionStats;
     isOpen?: boolean;
@@ -105,7 +106,7 @@ export const COMMIT_PANEL_SECTION_HEADER_BG = "var(--intelligit-pycharm-header)"
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- These controls share one heading and event surface by design.
 function CommitPanelSectionHeader({
     label,
-    count = 0,
+    count,
     stats,
     isOpen = false,
     onToggleOpen,
@@ -168,15 +169,17 @@ function CommitPanelSectionHeader({
                     />
                 ) : null}
                 <Box as="span">{label}</Box>
-                <Box
-                    as="span"
-                    color="var(--intelligit-pycharm-muted)"
-                    opacity={0.88}
-                    fontWeight="normal"
-                    fontSize="11px"
-                >
-                    {t("common.fileCount", { count })}
-                </Box>
+                {count === undefined ? null : (
+                    <Box
+                        as="span"
+                        color="var(--intelligit-pycharm-muted)"
+                        opacity={0.88}
+                        fontWeight="normal"
+                        fontSize="11px"
+                    >
+                        {t("common.fileCount", { count })}
+                    </Box>
+                )}
                 <SectionStatsText stats={stats} />
             </Flex>
         </SectionHeading>

@@ -161,6 +161,17 @@ import {
     readWorkingFileStats,
     readWorkingFileStatsBasis,
 } from "./workingFileStats";
+import {
+    findIgnoredPaths,
+    findRuleMatchedPaths,
+    findTrackedAliases,
+    findTrackedPaths,
+    listIgnoredEntries,
+    readComposedSpellings,
+    readInfoExcludePath,
+    readPrecomposesUnicode,
+    type IgnoredListing,
+} from "./ignoreRules";
 import { applyPatchTextToRepo } from "./patchApplication";
 import { EMPTY_TREE_HASH } from "../utils/constants";
 import {
@@ -1278,15 +1289,12 @@ export class GitOps {
      * Reads porcelain working-tree status and augments staged and unstaged entries with numstat data.
      *
      * Status parsing uses NUL-delimited output for paths, and numstat failures produce warnings rather
-     * than blocking the status view. Ignored files are included only when callers opt in because Git
-     * can return large ignored directories.
+     * than blocking the status view. Ignored files never enter this snapshot: with `-uall` Git would
+     * list every file of an ignored folder, so the Ignored Files group reads them separately
+     * through `listIgnoredFiles` and only while it is expanded.
      */
-    async getStatus(
-        options: { includeIgnored?: boolean; withStats?: boolean | "lazy" } = {},
-    ): Promise<WorkingFile[]> {
-        const statusArgs = ["status", "--porcelain=v1", "-z", "-uall"];
-        if (options.includeIgnored) statusArgs.push("--ignored");
-        const result = await this.executor.run(statusArgs);
+    async getStatus(options: { withStats?: boolean | "lazy" } = {}): Promise<WorkingFile[]> {
+        const result = await this.executor.run(["status", "--porcelain=v1", "-z", "-uall"]);
         const files = parseWorkingTreeStatus(result);
         // Callers that only need the changed-file set (e.g. collapsed multi-repository
         // row counts) pass `withStats: false` to skip the two numstat subprocesses,
@@ -1354,6 +1362,46 @@ export class GitOps {
     /** Reads what staged and unstaged counts depend on besides each file: the index and HEAD. */
     getWorkingFileStatsBasis(): Promise<{ indexPath: string; head: string }> {
         return readWorkingFileStatsBasis(this.executor);
+    }
+
+    /** Lists ignored paths for the Ignored Files group, which reads them only while expanded. */
+    listIgnoredFiles(signal?: AbortSignal): Promise<IgnoredListing> {
+        return listIgnoredEntries(this.executor, signal);
+    }
+
+    /** Returns the given paths that are, or contain, files in the index. */
+    findTrackedPaths(paths: readonly string[]): Promise<string[]> {
+        return findTrackedPaths(this.executor, paths);
+    }
+
+    /** Maps given paths to the index spelling of the same entry when only non-ASCII case differs. */
+    findTrackedAliases(root: string, paths: readonly string[]): Promise<Map<string, string>> {
+        return findTrackedAliases(this.executor, root, paths);
+    }
+
+    /** Returns the given paths an ignore rule already covers. */
+    findIgnoredPaths(paths: readonly string[]): Promise<string[]> {
+        return findIgnoredPaths(this.executor, paths);
+    }
+
+    /** Returns the given paths an ignore rule now ignores, whether or not they are tracked. */
+    findRuleMatchedPaths(paths: readonly string[]): Promise<string[]> {
+        return findRuleMatchedPaths(this.executor, paths);
+    }
+
+    /** Resolves this repository's `info/exclude` file against its root. */
+    getInfoExcludePath(root: string): Promise<string> {
+        return readInfoExcludePath(this.executor, root);
+    }
+
+    /** Whether Git composes on-disk names before matching them (macOS `core.precomposeUnicode`). */
+    precomposesUnicode(): Promise<boolean> {
+        return readPrecomposesUnicode(this.executor);
+    }
+
+    /** The spelling Git reads for each on-disk path while it composes names. */
+    composedSpellings(paths: readonly string[]): Promise<Map<string, string>> {
+        return readComposedSpellings(this.executor, paths);
     }
 
     /** Returns whether porcelain status reports any working-tree entry without loading numstat. */
