@@ -5,6 +5,7 @@
 import * as vscode from "vscode";
 import { GitExecutor } from "../git/executor";
 import { GitOps } from "../git/operations";
+import { tagRef } from "../git/tags";
 import {
     MAX_WORKING_TREE_DIFF_STATS_PATHS,
     combineWithWorkingTree,
@@ -42,6 +43,8 @@ interface BranchWorkingTreeDiffTarget {
     readonly name: string;
     /** Full ref the panel re-resolves on every refresh. */
     readonly ref: string;
+    /** A tag from the Tags section rather than a branch, which only changes what errors say. */
+    readonly isTag?: boolean;
 }
 
 /** Inputs captured before the panel opens. */
@@ -67,6 +70,19 @@ export function openBranchWorkingTreeDiff(
             name: branch.name,
             ref: `${branch.isRemote ? "refs/remotes" : "refs/heads"}/${branch.name}`,
         },
+    });
+}
+
+/** Opens the comparison for a tag from the Tags section, by its full ref `refs/tags/<name>`. */
+export function openTagWorkingTreeDiff(
+    extensionUri: vscode.Uri,
+    repoRoot: string,
+    tagName: string,
+): Promise<void> {
+    return BranchWorkingTreeDiffPanel.open({
+        extensionUri,
+        repoRoot,
+        branch: { name: tagName, ref: tagRef(tagName), isTag: true },
     });
 }
 
@@ -302,9 +318,13 @@ export class BranchWorkingTreeDiffPanel {
         const oid = result.stdout.toString("utf8").trim();
         if (result.exitCode !== 0 || !oid)
             throw new Error(
-                vscode.l10n.t("Branch {branch} no longer exists.", {
-                    branch: this.options.branch.name,
-                }),
+                this.options.branch.isTag
+                    ? vscode.l10n.t("Tag {tag} no longer exists.", {
+                          tag: this.options.branch.name,
+                      })
+                    : vscode.l10n.t("Branch {branch} no longer exists.", {
+                          branch: this.options.branch.name,
+                      }),
             );
         return oid;
     }

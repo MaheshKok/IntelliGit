@@ -12,6 +12,7 @@ import type {
 import type { CommitGraphInbound } from "./commitGraphTypes";
 import type { CommitCompareOutbound } from "./commitCompare";
 import type { CommitChangesPaneOutbound, CompareVersionsOutbound } from "./commitChanges";
+import type { TagsOutbound } from "./tags";
 import type { LogFiltersOutbound } from "./logFilters";
 import type {
     CancelCiBisectMessage,
@@ -254,6 +255,7 @@ type GraphOutbound =
           /** Repository whose rows the comparison request came from. */
           repositoryRoot: string;
       })
+    | TagsOutbound
     | LogFiltersOutbound
     | {
           /** Command requesting the controller to return IntelliGit to docked views. */

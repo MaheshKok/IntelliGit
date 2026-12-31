@@ -96,7 +96,8 @@ test("Compare with Current lists the changed files, swaps them and opens a file'
         await workbench.runCommand("IntelliGit: Show Git Log");
         const view = new IntelliGitView(page);
         const frame = await view.revealPanel();
-        await workbench.runCommand("View: Toggle Maximized Panel");
+        // On macOS the newly opened graph can swallow the command palette shortcut.
+        await page.getByRole("button", { name: "Maximize Panel", exact: true }).click();
         await compareWithMain(frame);
         const banner = frame.getByTestId("commit-compare-banner");
         await expect(banner).toHaveAttribute("data-compare-view", "log");

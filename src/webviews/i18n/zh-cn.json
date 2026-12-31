@@ -145,6 +145,7 @@
     "commit.menu.newTag": "新标签…",
     "commit.scope.branch": "分支：{branch}",
     "commit.scope.allBranches": "分支：所有分支",
+    "commit.scope.tag": "标签：{tag}",
     "commit.compare.label": "在 {selected} 中但不在 {current} 中的提交",
     "commit.compare.count": {
         "other": "{count} 个提交"
@@ -232,6 +233,14 @@
     "branch.menu.rebaseOnto": "将 {current} 变基到 {selected}",
     "branch.menu.mergeInto": "将 {selected} 合并到 {current}",
     "branch.menu.delete": "删除",
+    "branch.menu.pushTag": "推送标签",
+    "branch.menu.deleteOnServer": "在服务器上删除",
+    "branch.tags.loading": "正在加载标签…",
+    "branch.tags.empty": "没有标签",
+    "branch.tags.failed": "无法读取标签",
+    "branch.tags.showMore": "显示更多（{shown}/{total}）",
+    "branch.tag.annotated": "{hash} 上的附注标签",
+    "branch.tag.lightweight": "{hash} 上的轻量标签",
     "worktreeDiff.workingTree": "工作树",
     "worktreeDiff.direction": "{left} → {right}",
     "worktreeDiff.swap": "交换两侧",
@@ -684,5 +693,8 @@
     "commit.menu.findCiBreak": "查找 CI 出错的位置",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "你的 Bitbucket Cloud 令牌无法停止流水线。请添加 pipeline:write 范围以停止流水线。",
     "commit.checks.tab.pipelineScopeHint": "步骤需要 pipeline 范围。",
-    "commit.checks.tab.scopeHelpLink": "如何添加范围"
+    "commit.checks.tab.scopeHelpLink": "如何添加范围",
+    "branch.tag.noCommit": "{hash} 上的标签，它不是提交",
+    "branch.tags.truncated": "只能列出最新的 {count} 个标签",
+    "branch.tags.searchForMore": "搜索以查找其余 {count} 个标签"
 }

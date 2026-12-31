@@ -1,6 +1,6 @@
 // Renders the static branch sidebar sections after BranchColumn derives tree state.
 // The parent keeps reducer state, persistence, and context-menu command wiring.
-// This component only lays out current, local, remote, worktree, and empty-filter rows.
+// This component only lays out current, local, remote, tag, worktree, and empty-filter rows.
 
 import React from "react";
 import type { Branch, GitWorktree, ThemeFolderIconMap, ThemeTreeIcon } from "../../../types";
@@ -57,6 +57,13 @@ export interface BranchColumnSectionsProps {
     onWorktreeAction?: (action: WorktreeAction, path: string) => void;
     onWorktreeContextMenu: (event: React.MouseEvent, worktree: GitWorktree) => void;
     onOpenWorktreeContextMenuFromRow: (row: HTMLElement, worktree: GitWorktree) => void;
+    /** The Tags section, laid out after the remote branches. */
+    tagSection?: React.ReactNode;
+    /**
+     * Whether the open Tags section may list a tag the search matches: it does, or its answer to
+     * this search has not arrived or failed.
+     */
+    tagsMatch?: boolean;
 }
 
 /** Renders current, local, remote, worktree, and no-match branch sections. */
@@ -87,6 +94,8 @@ export function BranchColumnSections({
     onWorktreeAction,
     onWorktreeContextMenu,
     onOpenWorktreeContextMenuFromRow,
+    tagSection,
+    tagsMatch = false,
 }: BranchColumnSectionsProps): React.ReactElement {
     return (
         <>
@@ -215,6 +224,8 @@ export function BranchColumnSections({
                 </>
             )}
 
+            {tagSection}
+
             {worktrees.length > 0 && (
                 <>
                     <BranchSectionHeader
@@ -243,6 +254,7 @@ export function BranchColumnSections({
                 locals.length === 0 &&
                 remotes.length === 0 &&
                 filteredWorktrees.length === 0 &&
+                !tagsMatch &&
                 !current && <div style={NO_MATCH_STYLE}>{t("branch.noMatches")}</div>}
         </>
     );

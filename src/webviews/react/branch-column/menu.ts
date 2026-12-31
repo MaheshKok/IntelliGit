@@ -8,6 +8,7 @@ import {
     type WorktreeAction,
 } from "../../protocol/commitGraphTypes";
 import type { MenuItem } from "../shared/components/ContextMenu";
+import type { TagAction, TagRow } from "../../protocol/tags";
 import { t } from "../shared/i18n";
 import { isMacWebview } from "../shared/platform";
 import { resolveIconColor } from "../shared/settings";
@@ -28,6 +29,8 @@ type MenuEntry<A extends string> = Omit<MenuItem, "action" | "children"> & {
 type BranchMenuItem = MenuEntry<BranchMenuAction | typeof TRACKED_BRANCH_ACTION | "deleteBranches">;
 /** Worktree menu entry type that allows separators without widening executable actions. */
 type WorktreeMenuItem = Omit<MenuItem, "action"> & { action: WorktreeAction | SeparatorAction };
+/** Tag menu entry type that allows separators without widening executable actions. */
+type TagMenuItem = MenuEntry<TagAction>;
 
 const UPSTREAM_ACTION_PREFIX = "upstream:";
 
@@ -205,6 +208,57 @@ export function getWorktreeMenuItems(worktree: GitWorktree): WorktreeMenuItem[] 
         items.push({ label: t("worktree.menu.move"), action: "move" });
     }
     return items;
+}
+
+/**
+ * Builds the context-menu model for one tag row, in the order JetBrains IDEs use for a tag:
+ * checkout, compare, merge, push, delete. Delete removes the local tag; Delete on Server removes
+ * it on a remote. Labels are localized while action IDs stay aligned with `TagAction`, which the
+ * host validates before it runs anything.
+ */
+export function getTagMenuItems(
+    tag: Pick<TagRow, "name" | "targetType">,
+    currentBranchName: string,
+    isMac: boolean = isMacWebview,
+): TagMenuItem[] {
+    const selected = quoted(tag.name);
+    const current = quoted(currentBranchName);
+    // A tag of a tree or a blob names no commit to check out, compare or merge.
+    const commitGroups: TagMenuItem[][] = tag.targetType
+        ? []
+        : [
+              [
+                  { label: t("branch.menu.checkout"), action: "checkoutTag" },
+                  {
+                      label: t("branch.menu.newBranchFrom", { branch: selected }),
+                      action: "newBranchFromTag",
+                  },
+              ],
+              [
+                  {
+                      label: t("branch.menu.showDiffWithWorkingTree"),
+                      action: "showTagDiffWithWorkingTree",
+                  },
+              ],
+              [
+                  {
+                      label: t("branch.menu.mergeInto", { selected, current }),
+                      action: "mergeTagIntoCurrent",
+                  },
+              ],
+          ];
+    return composeGroups<TagAction>([
+        ...commitGroups,
+        [{ label: t("branch.menu.pushTag"), action: "pushTag", icon: pushBranchIcon() }],
+        [
+            {
+                label: t("branch.menu.delete"),
+                action: "deleteTag",
+                ...branchShortcut("deleteBranch", isMac),
+            },
+            { label: t("branch.menu.deleteOnServer"), action: "deleteTagOnServer" },
+        ],
+    ]);
 }
 
 /**

@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { ChangelistStore } from "../changes/changelistStore";
 import { promptAndOpenWorktree } from "../commands/branchCommands";
 import { handleCommitContextAction } from "../commands/commitCommands";
+import { TAG_ACTION_COMMAND } from "../commands/tagCommands";
 import { GitExecutor } from "../git/executor";
 import { RepositoryMutationCoordinator } from "../git/mutationCoordinator";
 import { GitOps } from "../git/operations";
@@ -1293,6 +1294,21 @@ export async function activateRepositoryMode(
                     .then(undefined, (error) => {
                         vscode.window.showErrorMessage(
                             vscode.l10n.t("Branch action failed: {message}", {
+                                message: getErrorMessage(error),
+                            }),
+                        );
+                    });
+            }),
+            undocked.onTagAction((request) => {
+                // The command looks the tag up in Git again and reports a missing one.
+                void vscode.commands
+                    .executeCommand(TAG_ACTION_COMMAND, {
+                        ...request,
+                        repositoryRoot: getUndockedSelectedRepositoryRoot(),
+                    })
+                    .then(undefined, (error) => {
+                        vscode.window.showErrorMessage(
+                            vscode.l10n.t("Tag action failed: {message}", {
                                 message: getErrorMessage(error),
                             }),
                         );

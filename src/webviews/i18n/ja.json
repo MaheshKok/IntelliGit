@@ -145,6 +145,7 @@
     "commit.menu.newTag": "新しいタグ…",
     "commit.scope.branch": "ブランチ: {branch}",
     "commit.scope.allBranches": "ブランチ: すべてのブランチ",
+    "commit.scope.tag": "タグ: {tag}",
     "commit.compare.label": "{selected} にあり {current} にないコミット",
     "commit.compare.count": {
         "other": "{count} 件のコミット"
@@ -232,6 +233,14 @@
     "branch.menu.rebaseOnto": "{current} を {selected} にリベースします。",
     "branch.menu.mergeInto": "{selected} を {current} にマージします。",
     "branch.menu.delete": "消去",
+    "branch.menu.pushTag": "タグをプッシュ",
+    "branch.menu.deleteOnServer": "サーバー上で削除",
+    "branch.tags.loading": "タグを読み込んでいます…",
+    "branch.tags.empty": "タグはありません",
+    "branch.tags.failed": "タグを読み取れませんでした",
+    "branch.tags.showMore": "さらに表示 ({shown}/{total})",
+    "branch.tag.annotated": "{hash} の注釈付きタグ",
+    "branch.tag.lightweight": "{hash} の軽量タグ",
     "worktreeDiff.workingTree": "ワーキングツリー",
     "worktreeDiff.direction": "{left} → {right}",
     "worktreeDiff.swap": "左右を入れ替え",
@@ -684,5 +693,8 @@
     "commit.menu.findCiBreak": "CI が壊れた箇所を探す",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Bitbucket Cloud トークンではパイプラインを停止できません。停止するには pipeline:write スコープを追加してください。",
     "commit.checks.tab.pipelineScopeHint": "ステップには pipeline スコープが必要です。",
-    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法"
+    "commit.checks.tab.scopeHelpLink": "スコープを追加する方法",
+    "branch.tag.noCommit": "コミットではない {hash} のタグ",
+    "branch.tags.truncated": "一覧に表示できるのは最新の {count} 個のタグだけです",
+    "branch.tags.searchForMore": "残りの {count} 個のタグは検索で探してください"
 }

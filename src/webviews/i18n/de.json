@@ -146,6 +146,7 @@
     "commit.menu.newTag": "Neuer Tag…",
     "commit.scope.branch": "Branch: {branch}",
     "commit.scope.allBranches": "Branch: Alle Branches",
+    "commit.scope.tag": "Tag: {tag}",
     "commit.compare.label": "Commits in {selected}, die nicht in {current} sind",
     "commit.compare.count": {
         "one": "{count} Commit",
@@ -236,6 +237,14 @@
     "branch.menu.rebaseOnto": "{current} auf {selected} rebasen",
     "branch.menu.mergeInto": "Zusammenführen von {selected} in {current}",
     "branch.menu.delete": "Löschen",
+    "branch.menu.pushTag": "Tag pushen",
+    "branch.menu.deleteOnServer": "Auf dem Server löschen",
+    "branch.tags.loading": "Tags werden geladen…",
+    "branch.tags.empty": "Keine Tags",
+    "branch.tags.failed": "Tags konnten nicht gelesen werden",
+    "branch.tags.showMore": "Mehr anzeigen ({shown} von {total})",
+    "branch.tag.annotated": "Annotiertes Tag auf {hash}",
+    "branch.tag.lightweight": "Leichtgewichtiges Tag auf {hash}",
     "worktreeDiff.workingTree": "Arbeitsverzeichnis",
     "worktreeDiff.direction": "{left} → {right}",
     "worktreeDiff.swap": "Seiten tauschen",
@@ -700,5 +709,8 @@
     "commit.menu.findCiBreak": "Finden, wo CI fehlschlug",
     "commit.checks.tab.writeScopeHelpBitbucketCloud": "Ihr Bitbucket Cloud-Token kann keine Pipelines stoppen. Fügen Sie den Bereich pipeline:write hinzu, um eine zu stoppen.",
     "commit.checks.tab.pipelineScopeHint": "Schritte benötigen den Bereich pipeline.",
-    "commit.checks.tab.scopeHelpLink": "So fügen Sie den Bereich hinzu"
+    "commit.checks.tab.scopeHelpLink": "So fügen Sie den Bereich hinzu",
+    "branch.tag.noCommit": "Tag auf {hash}, das kein Commit ist",
+    "branch.tags.truncated": "Nur die neuesten {count} Tags können aufgelistet werden",
+    "branch.tags.searchForMore": "Suchen Sie, um die übrigen {count} Tags zu finden"
 }
