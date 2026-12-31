@@ -52,20 +52,25 @@ async function readSelection(repoRoot: string, relativePath: string): Promise<Ig
 
 /**
  * The name as stored on disk, one part at a time from each folder's listing, so a link stays a
- * link. A macOS volume opens `é.log` as `É.LOG` and a decomposed `café.md` by its composed name,
- * but Git matches rules against the stored name. The stored entry is the one with the same device
- * and inode, so no case or Unicode rule of the volume is guessed.
+ * link. A case-insensitive volume opens `é.log` as `É.LOG`, and a macOS volume also opens a
+ * decomposed `café.md` by its composed name, but Git matches rules against the stored name. The
+ * stored entry is the one with the same device and inode, so no case or Unicode rule of the
+ * volume is guessed.
  */
 async function storedSpelling(
     repoRoot: string,
     relative: string,
     listings: Map<string, Promise<string[]>>,
 ): Promise<string> {
-    // Elsewhere a name that differs in case or Unicode form is a different file.
-    if (process.platform !== "darwin") return relative;
+    // On a case-sensitive file system a name that differs in case or Unicode form is a different
+    // file, and the name given is the one Git lists.
+    if (process.platform !== "darwin" && process.platform !== "win32") return relative;
     const fileId = async (file: string) => {
         const entry = await lstat(file, { bigint: true }).catch(() => undefined);
-        return entry && `${entry.dev}:${entry.ino}`;
+        // A file system that reports no id (a zero device or inode) can never prove that two
+        // names are the same entry, so the name given stands.
+        if (!entry || entry.dev === 0n || entry.ino === 0n) return undefined;
+        return `${entry.dev}:${entry.ino}`;
     };
     const parts: string[] = [];
     for (const part of relative.split("/")) {
