@@ -431,6 +431,15 @@ describe("A remote with a slash in its name, with real Git (#569)", () => {
         return commit(mine, "work.txt", `work on ${local}`);
     }
 
+    /** Adds a remote `team` beside `team/sub`, through config: newer Git refuses `remote add` here. */
+    function addTeamRemote(): string {
+        const team = path.join(base, "team.git");
+        git(base, "init", "-q", "--bare", "team.git");
+        git(mine, "config", "remote.team.url", team);
+        git(mine, "config", "remote.team.fetch", "+refs/heads/*:refs/remotes/team/*");
+        return team;
+    }
+
     it("lists the remote's branches under its own name", async () => {
         const { row } = await branchCommands();
 
@@ -449,6 +458,21 @@ describe("A remote with a slash in its name, with real Git (#569)", () => {
         expect(onServer("team/topic")).toBe(team);
     });
 
+    it.each(["intelligit.checkout", "intelligit.checkoutAndUpdate"])(
+        "%s makes the local branch topic that tracks team/sub/topic",
+        async (id) => {
+            const { run, row } = await branchCommands();
+
+            await run(id, { branch: row("team/sub/topic", true) });
+
+            expect(ui.errors).toEqual([]);
+            expect(git(mine, "branch", "--show-current")).toBe("topic");
+            expect(git(mine, "rev-parse", "--symbolic-full-name", "topic@{upstream}")).toBe(
+                "refs/remotes/team/sub/topic",
+            );
+        },
+    );
+
     it("Commit and Push pushes the checked-out branch to that remote", async () => {
         workOnTopic("topic");
         writeFileSync(path.join(mine, "more.txt"), "more\n");
@@ -460,13 +484,28 @@ describe("A remote with a slash in its name, with real Git (#569)", () => {
     });
 
     it("Push sends a branch named differently to that remote, not to a remote 'team'", async () => {
-        git(base, "init", "-q", "--bare", "team.git");
-        git(mine, "remote", "add", "team", path.join(base, "team.git"));
+        const team = addTeamRemote();
         const tip = workOnTopic("work");
 
         await gitOps().push();
 
-        expect(git(path.join(base, "team.git"), "for-each-ref")).toBe("");
+        expect(git(team, "for-each-ref")).toBe("");
         expect(onServer("topic")).toBe(tip);
+    });
+
+    it("Push sends a branch that tracks sub/topic on 'team' to 'team', though its upstream reads team/sub/topic", async () => {
+        const team = addTeamRemote();
+        git(mine, "checkout", "-q", "--no-track", "-b", "work", "team/sub/topic");
+        git(mine, "config", "branch.work.remote", "team");
+        git(mine, "config", "branch.work.merge", "refs/heads/sub/topic");
+        const tip = commit(mine, "work.txt", "work for team");
+        const plain = onServer("topic");
+        const { row } = await branchCommands();
+
+        await gitOps().push();
+
+        expect(row("work", false)).toMatchObject({ upstream: "team/sub/topic", remote: "team" });
+        expect(onServer("topic"), "nothing went to team/sub").toBe(plain);
+        expect(git(team, "rev-parse", "refs/heads/sub/topic")).toBe(tip);
     });
 });

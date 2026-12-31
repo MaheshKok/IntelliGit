@@ -201,6 +201,7 @@ type BranchRow = [
     symref: string,
     committerDateRaw: string,
     upstreamShort: string,
+    upstreamRemote: string,
 ];
 
 type BranchRowFormat = [
@@ -213,6 +214,7 @@ type BranchRowFormat = [
     symref: "%(symref:short)",
     committerDateRaw: "%(committerdate:unix)",
     upstreamShort: "%(upstream:short)",
+    upstreamRemote: "%(upstream:remotename)",
 ];
 
 /** The whole-index Git operation currently controlling continue and abort behavior. */
@@ -228,6 +230,7 @@ const BRANCH_ROW_FORMAT: BranchRowFormat = [
     "%(symref:short)",
     "%(committerdate:unix)",
     "%(upstream:short)",
+    "%(upstream:remotename)",
 ];
 
 type DefaultBranchRefs = {
@@ -309,6 +312,7 @@ function parseBranchRows(result: string): BranchRow[] {
                 symref = "",
                 committerDateRaw = "",
                 upstreamShort = "",
+                upstreamRemote = "",
             ] = line.split("\t");
             return [
                 refname,
@@ -320,6 +324,7 @@ function parseBranchRows(result: string): BranchRow[] {
                 symref,
                 committerDateRaw,
                 upstreamShort,
+                upstreamRemote,
             ];
         });
 }
@@ -425,14 +430,28 @@ function toBranch(
     defaults: DefaultBranchRefs,
     remotes: readonly string[],
 ): Branch | undefined {
-    const [refname, shortName, hash, upstreamRef, track, head, , committerDateRaw, upstreamShort] =
-        row;
+    const [
+        refname,
+        shortName,
+        hash,
+        upstreamRef,
+        track,
+        head,
+        ,
+        committerDateRaw,
+        upstreamShort,
+        upstreamRemote,
+    ] = row;
     const name = branchShortName(refname) ?? shortName;
     const upstream = upstreamName(upstreamRef, upstreamShort);
     if (refname.endsWith("/HEAD") || !isValidBranchName(name)) return undefined;
 
     const isRemote = refname.startsWith("refs/remotes/");
-    const remote = getRemoteName(isRemote ? name : upstream, remotes);
+    // An upstream such as `team/sub/topic` can be `topic` on `team/sub` or `sub/topic` on `team`;
+    // only the remote that the branch's own setting names tells which.
+    const remote = isRemote
+        ? getRemoteName(name, remotes)
+        : getRemoteName(upstream, upstreamRemote ? [upstreamRemote] : []);
     if (isRemote && !remote) return undefined;
 
     const trimmedCommitterDate = committerDateRaw?.trim();
@@ -2036,7 +2055,8 @@ export class GitOps {
             return;
         }
         if (!upstream || !upstream.includes("/")) return;
-        const remote = remoteOfBranchName(upstream, await this.getRemotes());
+        const tracked = await this.readTrackedRemote(await this.resolveCurrentBranchNameForPush());
+        const remote = remoteOfBranchName(upstream, tracked);
         if (!remote) return;
         assertValidRemoteName(remote);
         let lsRemoteResult;
@@ -2072,6 +2092,25 @@ export class GitOps {
             return null;
         }
     }
+    /**
+     * The remote that a local branch's `branch.<name>.remote` setting names, as a list for
+     * {@link remoteOfBranchName}: an upstream such as `team/sub/topic` can be `topic` on `team/sub`
+     * or `sub/topic` on `team`, and only this setting tells which.
+     */
+    private async readTrackedRemote(localBranch: string | null): Promise<string[]> {
+        if (!localBranch) return [];
+        try {
+            const remote = await this.executor.run([
+                "config",
+                "--get",
+                "--",
+                `branch.${localBranch}.remote`,
+            ]);
+            return remote.trim() ? [remote.trim()] : [];
+        } catch {
+            return [];
+        }
+    }
     /** Resolves the first configured remote name for upstream-push fallback prompts. */
     private async resolveDefaultRemoteNameForPush(): Promise<string | null> {
         try {
@@ -2098,7 +2137,7 @@ export class GitOps {
                 .trim()
                 .split("\n")[0];
             if (upstream.indexOf("/") <= 0) return null;
-            const remote = remoteOfBranchName(upstream, await this.getRemotes());
+            const remote = remoteOfBranchName(upstream, await this.readTrackedRemote(localBranch));
             const remoteBranch = upstream.slice(remote.length + 1);
             assertValidRemoteName(remote);
             assertValidBranchName(remoteBranch, "remote branch name");

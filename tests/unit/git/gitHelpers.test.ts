@@ -161,6 +161,10 @@ describe("getLocalNameFromRemote", () => {
     it("preserves slashes in branch name", () => {
         expect(getLocalNameFromRemote("origin/feature/my-branch")).toBe("feature/my-branch");
     });
+
+    it("strips the row's own remote when its name has a slash (#569)", () => {
+        expect(getLocalNameFromRemote("team/sub/topic", "team/sub")).toBe("topic");
+    });
 });
 
 describe("checkoutBranch", () => {

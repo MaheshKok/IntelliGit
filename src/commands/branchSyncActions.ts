@@ -136,7 +136,7 @@ export function planCheckoutAndUpdate(
     config: BranchMappingConfig,
 ): CheckoutUpdatePlan {
     if (!selected.isRemote) return planLocal(selected, branches, currentName, config);
-    const localName = getLocalNameFromRemote(selected.name);
+    const localName = getLocalNameFromRemote(selected.name, selected.remote);
     const local = branches.find((candidate) => !candidate.isRemote && candidate.name === localName);
     if (!local) {
         const upstream = toRemoteTarget(resolveServerBranch(selected.name, config), selected.name);
@@ -372,7 +372,7 @@ async function createAndCheckout(
     deps: BranchSyncDeps,
     plan: Extract<CheckoutUpdatePlan, { kind: "create" }>,
 ): Promise<void> {
-    const branch = getLocalNameFromRemote(plan.remoteRow.name);
+    const branch = getLocalNameFromRemote(plan.remoteRow.name, plan.remoteRow.remote);
     const outcome = await withCheckoutProgress(
         branch,
         async (): Promise<

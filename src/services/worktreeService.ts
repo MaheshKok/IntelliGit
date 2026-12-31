@@ -117,7 +117,8 @@ export class WorktreeService implements vscode.Disposable {
 
         if (opts.branch?.isRemote) {
             assertValidBranchName(opts.branch.name, "remote branch name");
-            const localName = opts.newBranch ?? getLocalNameFromRemote(opts.branch.name);
+            const localName =
+                opts.newBranch ?? getLocalNameFromRemote(opts.branch.name, opts.branch.remote);
             assertValidBranchName(localName, "local branch name");
             // Worktree must exist before upstream config and optional file copy run.
             // react-doctor-disable-next-line react-doctor/async-parallel
