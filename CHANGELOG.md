@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-31
+
+### Added
+
+- **Push**, **Push…** (⇧⌘K on a branch row), **Force Push…** and **Commit and Push** open a **Push dialog** that lists the outgoing commits and the files of the selected one, with an editable remote and remote branch, **Push tags** (current branch or all) and a **Force push** option that always uses `--force-with-lease` bound to the server commit read right before the push. Before its own push the dialog reads the server branch at every push URL; if it moved since the commits were listed, nothing is pushed and the list is refreshed, and success is reported only when the listed commit landed. The new setting `intelligit.commitAndPush.showPushDialog` turns the dialog off for Commit and Push.
+
+### Changed
+
+- Push no longer runs straight away from the toolbar, the file menu or the branch menu; it opens the Push dialog. Sync still pushes directly.
+- Push settings that make `git push` send more or other refs than the one branch (several or `+` push refspecs, `push.default=matching`, a mirror remote) show a notice of what `git push` would update. Where it would not force, **Push as Git would** runs a plain `git push` after checking that nothing changed; otherwise push those refs from a terminal.
+
 ## [0.50.0] - 2026-12-31
 
 ### Added

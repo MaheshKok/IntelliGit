@@ -339,6 +339,12 @@ test.describe("installed VSIX package smoke", () => {
                 .getByTestId("commit-panel-tab-row")
                 .getByRole("button", { name: "Push", exact: true })
                 .click();
+            // Push opens the Push dialog; its Push sends the branch.
+            const pushDialog = await intelliGitView.revealPushDialog();
+            await expect(
+                pushDialog.getByTestId("push-dialog-commits").getByRole("option"),
+            ).toHaveText([/Commit from the tab/]);
+            await pushDialog.getByRole("button", { name: "Push", exact: true }).click();
             await expectLastCommit(remotePath);
             console.log(
                 "[package smoke] installed IntelliGit tab commits and pushes a ticked file",

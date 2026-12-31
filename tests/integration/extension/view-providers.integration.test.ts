@@ -366,6 +366,7 @@ const vscodeMock = {
                 if (key === "workbench.sideBar.location") return "left";
                 if (key === "commitChecks.hosts") return commitChecksConfiguration.hostMap;
                 if (key === "clearLastCommit") return commitChecksConfiguration.clearLastCommit;
+                if (key === "commitAndPush.showPushDialog") return pushDialogState.showAfterCommit;
                 return undefined;
             }),
         })),
@@ -465,6 +466,13 @@ const makeBranchesForRoot = vi.hoisted(() => (root: string) => [
 ]);
 
 vi.mock("vscode", () => vscodeMock);
+// Commit and Push tests here cover the direct push behind `commitAndPush.showPushDialog: false`;
+// the Push dialog has suites of its own, so these see only what a toolbar Push hands it.
+const pushDialogState = vi.hoisted(() => ({
+    showAfterCommit: false,
+    open: vi.fn(async (_options: unknown) => undefined),
+}));
+vi.mock("../../../src/views/PushDialogPanel", () => ({ openPushDialog: pushDialogState.open }));
 vi.mock("../../../src/diff/editableDiffOpener", () => ({
     openEditableDiff: openEditableDiffMock,
 }));
@@ -3885,8 +3893,38 @@ describe("view providers integration", () => {
             expect(postMessageSpy).toHaveBeenCalledWith(
                 expect.objectContaining({ type: "committed", repositoryRoot: repoA }),
             );
-            expect(gitOps.push).toHaveBeenCalledOnce();
+            expect(pushDialogState.open).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ gitOps, force: false }),
+            );
             provider.dispose();
+        });
+
+        it("Commit and Push from the tab commits, then opens the Push dialog for that repository", async () => {
+            pushDialogState.showAfterCommit = true;
+            try {
+                const { provider, host, gitOps } = await openTab([repositories[0]]);
+                pushDialogState.open.mockClear();
+
+                await host.handleMessage({
+                    type: "commitSelected",
+                    repositoryRoot: repoA,
+                    message: "feat: review first",
+                    amend: false,
+                    push: true,
+                    paths: ["src/a.ts"],
+                });
+
+                expect(postMessageSpy).toHaveBeenCalledWith(
+                    expect.objectContaining({ type: "committed", repositoryRoot: repoA }),
+                );
+                expect(gitOps.push).not.toHaveBeenCalled();
+                expect(pushDialogState.open).toHaveBeenCalledExactlyOnceWith(
+                    expect.objectContaining({ gitOps, force: false }),
+                );
+                provider.dispose();
+            } finally {
+                pushDialogState.showAfterCommit = false;
+            }
         });
 
         it("neither shows nor touches a message an old version saved under the small letter", async () => {
@@ -8545,7 +8583,16 @@ describe("view providers integration", () => {
         executeCommand.mockClear();
         runPublishBranchFlowSpy.mockClear();
 
+        pushDialogState.open.mockClear();
         await webview.send({ type: "push", repositoryRoot: "/repo-b" });
+        expect(pushDialogState.open).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ gitOps: repoBGitOps, force: false }),
+        );
+        // Without a remote the dialog hands over to Publish, which must stay on runtime B.
+        const [[dialog]] = pushDialogState.open.mock.calls as unknown as [
+            [{ publish: () => Promise<void> }],
+        ];
+        await dialog.publish();
 
         expect(repoBGitOps.hasAnyCommits).toHaveBeenCalled();
         expect(repoBGitOps.getBranches).toHaveBeenCalled();

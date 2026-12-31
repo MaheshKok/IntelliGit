@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     showInformationMessage: vi.fn(),
     showWarningMessage: vi.fn(),
     executeCommand: vi.fn(),
+    openPushDialog: vi.fn(async (_options: unknown) => undefined),
 }));
 
 vi.mock("vscode", () => {
@@ -41,6 +42,8 @@ vi.mock("../../../src/utils/notifications", () => ({
     showTimedInformationMessage: vi.fn(),
     showTimedWarningMessage: vi.fn(),
 }));
+
+vi.mock("../../../src/views/PushDialogPanel", () => ({ openPushDialog: mocks.openPushDialog }));
 
 import { createBranchCommands } from "../../../src/commands/branchCommands";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
@@ -431,163 +434,30 @@ describe("Delete Branch's Delete Anyway", () => {
     });
 });
 
-// Push stays out of the click queue (#548), but the Rebase and Push it offers after a rejected push
-// changes the repository, so it takes a turn, and refuses once another branch is checked out.
+// Push stays out of the click queue (#548): it opens the Push dialog. The Rebase and Push the dialog
+// offers after a rejected push changes the repository, so it takes a turn there; the dialog checks
+// the branch under the same lock as the rebase.
 describe("Push's Rebase and Push", () => {
-    const current = { ...TOPIC, isCurrent: true, upstream: "origin/topic" };
-    const rejection = new Error(
-        "failed to push some refs. Updates were rejected because the remote contains work (fetch first).",
-    );
-    /**
-     * Pushes `branch` while `head()` is checked out; the first push is rejected. `gate`, when
-     * given, is the repository lock other Git work holds.
-     */
-    function startPush(
-        head: () => string,
-        options: {
-            inClickOrder?: (run: () => Promise<void>) => Promise<void>;
-            gate?: RepositoryMutationCoordinator;
-            branch?: Branch;
-            /** Runs each time the branch is read. */
-            onHeadRead?: () => void;
-        } = {},
-    ) {
-        let pushes = 0;
-        /** The branch checked out at each `pull --rebase`. */
-        const rebased: string[] = [];
-        const handler = startHandler("intelligit.pushBranch", {
-            payload: { branch: options.branch ?? current },
-            inClickOrder: options.inClickOrder,
-            git: async (args) => {
-                if (args[0] === "push" && pushes++ === 0) throw rejection;
-                if (args[0] === "branch" && args[1] === "--show-current") {
-                    options.onHeadRead?.();
-                    return `${head()}\n`;
-                }
-                if (args[0] === "pull" && args[1] === "--rebase") rebased.push(head());
-                return git(args);
-            },
-            gate: options.gate,
+    it("opens the Push dialog with the repository's click turn for its Rebase and Push", async () => {
+        const order: string[] = [];
+        const inClickOrder = vi.fn(async (run: () => Promise<void>) => {
+            order.push("turn");
+            await run();
         });
-        return { ...handler, rebased, pushes: () => pushes };
-    }
+        await startHandler("intelligit.pushBranch", {
+            payload: { branch: { ...TOPIC, isCurrent: true, upstream: "origin/topic" } },
+            inClickOrder,
+        }).settled;
 
-    it("rebases and pushes only when its turn in the click queue comes", async () => {
-        const queue = new RepositoryMutationCoordinator();
-        const inClickOrder = (run: () => Promise<void>) => queue.run("repo", run);
-        let releaseEarlierClick!: () => void;
-        const earlierClick = queue.run(
-            "repo",
-            () =>
-                new Promise<void>((resolve) => {
-                    releaseEarlierClick = resolve;
-                }),
-        );
-        const { settled, rebased, pushes } = startPush(() => "topic", { inClickOrder });
-
-        await vi.waitFor(() =>
-            expect(mocks.showWarningMessage).toHaveBeenCalledWith(
-                expect.stringContaining("Push rejected"),
-                { modal: true },
-                "Rebase and Push",
-            ),
-        );
-        await nextTimerTurn();
-        expect(rebased, "Rebase and Push must wait for the click ahead").toEqual([]);
-        releaseEarlierClick();
-        await earlierClick;
-        await settled;
-
-        expect(rebased).toEqual(["topic"]);
-        expect(pushes(), "the push is retried after the rebase").toBe(2);
-    });
-
-    it("does not rebase a branch a checkout holding the repository lock switches to", async () => {
-        const gate = new RepositoryMutationCoordinator();
-        let head = "topic";
-        let finishCheckout!: () => void;
-        let checkoutB: Promise<void> | undefined;
-        // While the user answers the rejected push, a file's New Branch starts checking out B. It
-        // takes the lock, not a turn in the click queue.
-        mocks.showWarningMessage.mockImplementationOnce(async () => {
-            checkoutB = gate.run(
-                "gate",
-                () =>
-                    new Promise<void>((resolve) => {
-                        finishCheckout = () => {
-                            head = "b";
-                            resolve();
-                        };
-                    }),
-            );
-            return "Rebase and Push";
+        expect(inClickOrder, "Push itself does not wait for a turn").not.toHaveBeenCalled();
+        const [options] = mocks.openPushDialog.mock.calls[0] as [
+            { branch: string; inTurn: (run: () => Promise<void>) => Promise<void> },
+        ];
+        expect(options.branch).toBe("topic");
+        await options.inTurn(async () => {
+            order.push("rebase and push");
         });
-        const { settled, rebased, pushes } = startPush(() => head, { gate });
-
-        await vi.waitFor(() => expect(checkoutB, "control: B's checkout started").toBeDefined());
-        await nextTimerTurn();
-        finishCheckout();
-        await checkoutB;
-        await settled;
-
-        expect(rebased, "Rebase and Push must not rebase B").toEqual([]);
-        expect(pushes(), "nothing is pushed again").toBe(1);
-        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
-            "Rebase and push failed: 'b' is checked out now, not 'topic' as the menu showed, so nothing was changed.",
-        );
-    });
-
-    it("rebases before a checkout that asks for the lock while it reads the branch", async () => {
-        const gate = new RepositoryMutationCoordinator();
-        let head = "topic";
-        let checkoutB: Promise<void> | undefined;
-        const { settled, rebased, pushes } = startPush(() => head, {
-            gate,
-            onHeadRead: () => {
-                checkoutB ??= gate.run("gate", async () => {
-                    head = "b";
-                });
-            },
-        });
-        await settled;
-        await checkoutB;
-
-        expect(rebased, "the rebase must run before the checkout that waited for it").toEqual([
-            "topic",
-        ]);
-        expect(pushes()).toBe(2);
-    });
-
-    it("rebases a branch whose name holds refs/heads/", async () => {
-        const nested = {
-            ...current,
-            name: "x/refs/heads/foo",
-            upstream: "origin/x/refs/heads/foo",
-        };
-        const { settled, rebased, pushes } = startPush(() => nested.name, { branch: nested });
-        await settled;
-
-        expect(rebased).toEqual(["x/refs/heads/foo"]);
-        expect(pushes()).toBe(2);
-    });
-
-    it("leaves no rejection unhandled when its refusal toast fails", async () => {
-        mocks.showErrorMessage.mockRejectedValue(new Error("toast broke"));
-        const unhandled = await unhandledRejectionsDuring(async () => {
-            await startPush(() => "main").settled;
-        });
-        expect(unhandled, "no rejection may be left unhandled").toEqual([]);
-    });
-
-    it("refuses and changes nothing once another branch is checked out", async () => {
-        const { settled, rebased, pushes } = startPush(() => "main");
-        await settled;
-
-        expect(rebased, "another branch must not be rebased").toEqual([]);
-        expect(pushes(), "nothing is pushed again").toBe(1);
-        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
-            "Rebase and push failed: 'main' is checked out now, not 'topic' as the menu showed, so nothing was changed.",
-        );
+        expect(order).toEqual(["turn", "rebase and push"]);
     });
 });
 

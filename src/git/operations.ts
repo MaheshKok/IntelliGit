@@ -38,6 +38,25 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readEmptyTreeOid } from "./emptyTree";
 import {
+    pushAsGit,
+    pushToTarget,
+    pullRebaseCheckedOut,
+    readCheckedOutBranch,
+    readOutgoingCommits,
+    readRemovedCommits,
+    readPushBranchState,
+    readPushCommitFiles,
+    readPushTarget,
+    type OutgoingCommitPage,
+    type PushBranchState,
+    type PushCommitFiles,
+    type PushServerBranch,
+    type PushTargetState,
+    type PushToTargetRequest,
+    type RemovedCommits,
+} from "./pushDialog";
+import type { BranchMappingConfig } from "./serverBranchMapping";
+import {
     readCommitGraphState,
     readCommitsByObjectId,
     readRangeLog,
@@ -1019,6 +1038,80 @@ export class GitOps {
     /** Reads the listed commits in the listed order. */
     getCommitsByObjectId(ids: readonly string[], signal?: AbortSignal): Promise<Commit[]> {
         return readCommitsByObjectId(this.executor, ids, signal);
+    }
+    /** Reads the checked-out local branch, `undefined` for a detached HEAD. */
+    readCheckedOutBranch(): Promise<string | undefined> {
+        return readCheckedOutBranch(this.executor);
+    }
+    /**
+     * Rebases `branch` onto `target` only while it is checked out at `reviewedOid`, checked under
+     * the same lock.
+     */
+    pullRebaseCheckedOut(
+        branch: string,
+        target: PushServerBranch,
+        reviewedOid: string,
+    ): Promise<string | undefined> {
+        return pullRebaseCheckedOut(this.executor, branch, target, reviewedOid);
+    }
+    /** Reads what the Push dialog shows about a local branch; `undefined` when it has no commit. */
+    readPushBranchState(branch: string): Promise<PushBranchState | undefined> {
+        return readPushBranchState(this.executor, branch);
+    }
+    /** Resolves a push target's remote-tracking tip through the remote's fetch refspecs. */
+    readPushTarget(
+        mapping: BranchMappingConfig,
+        target: PushServerBranch,
+        serverTip?: { readonly oid: string | undefined },
+    ): Promise<PushTargetState> {
+        return readPushTarget(this.executor, mapping, target, serverTip);
+    }
+    /** Reads one page of the commits a push of `branchOid` would send. */
+    readOutgoingCommits(
+        branchOid: string,
+        trackingOid: string | undefined,
+        skip: number,
+        options?: { pageSize?: number; signal?: AbortSignal; remoteTips?: readonly string[] },
+    ): Promise<OutgoingCommitPage> {
+        return readOutgoingCommits(this.executor, branchOid, trackingOid, skip, options);
+    }
+    /** Lists, up to one page, the commits a force push would remove from the server branch. */
+    readRemovedCommits(
+        branchOid: string,
+        trackingOid: string,
+        signal?: AbortSignal,
+    ): Promise<RemovedCommits> {
+        return readRemovedCommits(this.executor, branchOid, trackingOid, signal);
+    }
+    /** Lists the files one outgoing commit changes against its first parent. */
+    readPushCommitFiles(
+        commit: Pick<Commit, "hash" | "parentHashes">,
+        signal?: AbortSignal,
+    ): Promise<PushCommitFiles> {
+        return readPushCommitFiles(this.executor, commit, signal);
+    }
+    /**
+     * The repository root exactly as Git reports it, without its line end. Unlike
+     * {@link getRepositoryRoot}, it keeps a trailing space or no-break space, which a sibling
+     * directory's name can lack.
+     */
+    async getExactRepositoryRoot(): Promise<string> {
+        return (await this.executor.run(["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, "");
+    }
+    /** Pushes a branch to a target while it still points at the commit the user reviewed. */
+    pushToTarget(request: PushToTargetRequest): Promise<string> {
+        return pushToTarget(this.executor, request);
+    }
+    /** Runs a plain `git push` while the branch is checked out at the commit the user reviewed. */
+    pushAsGit(reviewed: {
+        branch: string;
+        oid: string;
+        refs: readonly string[];
+        sources: readonly string[];
+        urls: readonly string[];
+        remote: string;
+    }): Promise<string> {
+        return pushAsGit(this.executor, reviewed);
     }
     /** Lists the commits unique to each side of `left...right` in one walk. */
     getSymmetricDifference(

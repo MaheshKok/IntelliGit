@@ -84,6 +84,7 @@
     "configuration.commitChecks.ciCdFilter.markdownDescription": "Переопределяет, какие имена проверок считаются CI/CD для индикатора (только GitHub и GitLab). Укажите регулярное выражение (сопоставляется с именем и описанием каждой проверки без учета регистра); оставьте пустым, чтобы использовать встроенный шаблон. Боты для ревью кода всегда исключаются независимо от этого значения. Изменения вступают в силу после перезагрузки окна.",
     "command.openInVsCodeMergeEditor": "Open in VS Code Merge Editor",
     "configuration.clearLastCommit.markdownDescription": "Очищает черновик сообщения коммита после успешного локального коммита. Отключите этот параметр, чтобы сохранить черновик на панели коммитов.",
+    "configuration.commitAndPush.showPushDialog.markdownDescription": "Открывает диалог отправки после **Commit and Push**, чтобы проверить исходящие коммиты, цель и параметры отправки, как в IDE JetBrains. Отключите, чтобы отправлять текущую ветку сразу после коммита.",
     "configuration.reviewPrompt.enabled.description": "Запрашивать оценку в маркетплейсе после некоторого времени использования IntelliGit. Отключите, чтобы запрос никогда не появлялся.",
     "command.showReviewPrompt": "Показать запрос на отзыв",
     "command.resetReviewPrompt": "Сбросить состояние запроса на оценку",

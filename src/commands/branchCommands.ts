@@ -8,7 +8,7 @@ import { runMergeCommand } from "./mergeCommand";
 import { runCheckoutAndUpdate, runPullIntoCurrent, type BranchSyncDeps } from "./branchSyncActions";
 import { currentBranchRefusal, rejectWhenCurrentBranchChanged } from "./seenCurrentBranch";
 import { GitExecutor } from "../git/executor";
-import { GitOps, UpstreamPushDeclinedError } from "../git/operations";
+import { GitOps } from "../git/operations";
 import { branchRevision } from "../git/branchRefs";
 import { readBranchMappingConfig, type BranchMappingConfig } from "../git/serverBranchMapping";
 import type { Branch } from "../types";
@@ -28,8 +28,6 @@ import {
     getLocalNameFromRemote,
     getLocalBranchMergeStatusForDelete,
     isValidBranchName,
-    promptRebaseAfterPushRejection,
-    resolveRemoteName,
     resolveServerBranch,
     resolveTrackedRemoteBranch,
     resolveTrackedServerBranch,
@@ -38,6 +36,7 @@ import {
 } from "../services/gitHelpers";
 import { assertValidBranchName, assertValidRemoteName } from "../utils/gitRefs";
 import { pullFromPanel } from "../views/commitPanelActions";
+import { openPushDialog } from "../views/PushDialogPanel";
 import type { ChangelistStore } from "../changes/changelistStore";
 import { rejectWhenChangelistOperationUnfinished } from "./operationFence";
 
@@ -1124,97 +1123,42 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                 const branch = item.branch;
                 if (!branch || branch.isRemote) return;
                 if (!validateBranchArg(branch.name)) return;
-                const tracked = resolveTrackedRemoteBranch(branch, getCurrentBranches());
-                if (!tracked && branch.isCurrent) {
-                    await (deps.publishBranch?.() ??
-                        vscode.commands.executeCommand("intelligit.publishBranch"));
-                    return;
-                }
-                const fallbackRemote = !tracked
-                    ? await resolveRemoteName(branch, executor)
-                    : undefined;
-                const fallbackRemoteName = fallbackRemote ?? "";
-                if (!tracked && !fallbackRemoteName) {
-                    vscode.window.showWarningMessage(
-                        vscode.l10n.t(
-                            "No remote is configured for branch '{branch}'. Publish the branch before pushing it.",
-                            { branch: branch.name },
-                        ),
-                    );
-                    return;
-                }
-                /** Pushes the selected branch through the right upstream or publish flow. */
-                const pushBranch = async (): Promise<void> => {
-                    if (tracked) {
-                        assertValidRemoteName(tracked.remote);
-                        assertValidBranchName(tracked.remoteBranch, "remote branch name");
-                    }
-                    if (branch.isCurrent) {
-                        if (tracked) {
-                            await executor.run([
-                                "push",
-                                tracked.remote,
-                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
-                            ]);
-                        } else {
-                            await gitOps.push();
-                        }
-                    } else {
-                        if (tracked) {
-                            await executor.run([
-                                "push",
-                                tracked.remote,
-                                `${branchRevision(branch)}:${tracked.remoteBranch}`,
-                            ]);
-                        } else {
-                            const remoteName = assertValidRemoteName(fallbackRemoteName);
-                            await executor.run(["push", "-u", remoteName, branchRevision(branch)]);
-                        }
-                    }
-                };
                 try {
-                    await runWithNotificationProgress(
-                        vscode.l10n.t("Pushing {branch}...", { branch: branch.name }),
-                        async () => {
-                            await pushBranch();
-                        },
-                    );
-                    showTimedInformationMessage(
-                        vscode.l10n.t("Pushed {branch}", { branch: branch.name }),
-                    );
-                    await refreshRepository();
+                    // The dialog reads the branch, its upstream and the remotes itself, and
+                    // pushes with `--set-upstream` when the branch has no upstream yet.
+                    await openPushDialog({
+                        gitOps,
+                        branch: branch.name,
+                        refresh: refreshRepository,
+                        // Push itself stays out of the click queue; its Rebase and Push waits
+                        // for its turn there (#548).
+                        inTurn: inClickOrder,
+                        ...(branch.isCurrent
+                            ? {
+                                  publish: async () => {
+                                      // Publish works on the checked-out branch, which must still
+                                      // be the one this menu was opened for.
+                                      if (
+                                          await rejectWhenCurrentBranchChanged(
+                                              executor,
+                                              branch.name,
+                                          )
+                                      )
+                                          return;
+                                      await (deps.publishBranch?.() ??
+                                          vscode.commands.executeCommand(
+                                              "intelligit.publishBranch",
+                                          ));
+                                  },
+                              }
+                            : {}),
+                    });
                 } catch (err) {
-                    if (err instanceof UpstreamPushDeclinedError) return;
-                    if (
-                        branch.isCurrent &&
-                        (await promptRebaseAfterPushRejection(err, gitOps, pushBranch, {
-                            inTurn: inClickOrder,
-                            // Push is not in the click queue, so something done meanwhile may
-                            // have checked out another branch. The check and the rebase share
-                            // one lock turn, so nothing can check one out between them (#548).
-                            rebase: async () => {
-                                const refusal = await executor.runWithinMutationGate(
-                                    async (run) => {
-                                        const refused = await currentBranchRefusal(
-                                            run,
-                                            branch.name,
-                                        );
-                                        if (refused) return refused;
-                                        await run(["pull", "--rebase"]);
-                                        return undefined;
-                                    },
-                                );
-                                if (refusal) throw new Error(refusal);
-                            },
-                        }))
-                    ) {
-                        await refreshRepository();
-                        return;
-                    }
-                    const msg = getErrorMessage(err);
                     detach(
                         vscode.window.showErrorMessage(
-                            vscode.l10n.t("Push failed: {message}", { message: msg }),
+                            vscode.l10n.t("Push failed: {message}", {
+                                message: getErrorMessage(err),
+                            }),
                         ),
                     );
                 }
