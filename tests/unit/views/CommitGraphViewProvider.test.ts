@@ -80,6 +80,8 @@ import { GitOps } from "../../../src/git/operations";
 import { CredentialStore } from "../../../src/services/commitChecks/credentialStore";
 import { normalizeCommitChecksSettings } from "../../../src/services/commitChecks/settingsConfig";
 import { CommitGraphViewProvider } from "../../../src/views/CommitGraphViewProvider";
+import { IconThemeService } from "../../../src/views/shared/IconThemeService";
+import type { CommitCompareInbound } from "../../../src/webviews/protocol/commitCompare";
 import type { CommitDetail } from "../../../src/types";
 import { FIXTURE_REFS, seedFixtureTemplate, type FixtureTemplate } from "../../fixtures/repo/seed";
 import { createScratchWorkspaces } from "../fixtures/scratchWorkspaces";
@@ -1725,6 +1727,123 @@ describe("CommitGraphViewProvider Compare with Current", () => {
         } finally {
             showErrorMessage.mockRestore();
             provider.dispose();
+        }
+    });
+
+    /**
+     * File icons that name the icon theme they were drawn from, and a theme change as VS Code
+     * makes one: the setting changes and every configuration listener hears of it. Install it
+     * before the view opens, so the view's listeners are among those it reaches.
+     */
+    function fakeIconTheme() {
+        const theme = { name: "old" };
+        const decorate = vi
+            .spyOn(IconThemeService.prototype, "decorateFilePaths")
+            .mockImplementation(async (items) =>
+                items.map((item) => ({ ...item, icon: { glyph: theme.name } })),
+            );
+        const listeners: ((event: vscode.ConfigurationChangeEvent) => unknown)[] = [];
+        const subscribe = vi
+            .spyOn(vscodeRuntime.workspace, "onDidChangeConfiguration")
+            .mockImplementation((listener) => {
+                listeners.push(listener);
+                return { dispose(): void {} };
+            });
+        return {
+            change(name: string): void {
+                theme.name = name;
+                const event = {
+                    affectsConfiguration: (section: string) => section === "workbench.iconTheme",
+                };
+                for (const listener of listeners) listener(event);
+            },
+            restore(): void {
+                decorate.mockRestore();
+                subscribe.mockRestore();
+            },
+        };
+    }
+
+    /** Waits until the Files tab's latest list is of `direction` and its file icons of `theme`. */
+    async function expectFilesTabIcons(
+        posted: () => readonly unknown[],
+        direction: "selected" | "current",
+        theme: string,
+    ): Promise<void> {
+        await vi.waitFor(() => {
+            const last = posted()
+                .filter((message) => isRecord(message) && message.type === "setCompareFiles")
+                .at(-1) as Extract<CommitCompareInbound, { type: "setCompareFiles" }> | undefined;
+            expect(last?.direction).toBe(direction);
+            const files = last?.files;
+            if (files?.kind !== "listed") throw new Error("the Files tab lists nothing yet");
+            expect(files.files.length).toBeGreaterThan(0);
+            const themes = files.files.map((file) =>
+                file.iconIndex === undefined ? undefined : files.icons[file.iconIndex]?.glyph,
+            );
+            expect(new Set(themes)).toEqual(new Set([theme]));
+        });
+    }
+
+    /**
+     * Lists both sides in the Files tab, changes the icon theme with the selected side shown, and
+     * expects the new theme's icons on the shown list and then on the other, cached one.
+     */
+    async function expectNewIconsAfterThemeChange(
+        send: (message: unknown) => Promise<void>,
+        posted: () => readonly unknown[],
+        iconTheme: ReturnType<typeof fakeIconTheme>,
+    ): Promise<void> {
+        await send({
+            type: "compareWithCurrent",
+            branchName: FIXTURE_REFS.feature,
+            isRemote: false,
+        });
+        await send({ type: "showCompareView", view: "files" });
+        await send({ type: "requestCompareFiles" });
+        await expectFilesTabIcons(posted, "selected", "old");
+        await send({ type: "swapCompare" });
+        await expectFilesTabIcons(posted, "current", "old");
+        await send({ type: "swapCompare" });
+        await expectFilesTabIcons(posted, "selected", "old");
+
+        iconTheme.change("new");
+        await expectFilesTabIcons(posted, "selected", "new");
+        await send({ type: "swapCompare" });
+        await expectFilesTabIcons(posted, "current", "new");
+    }
+
+    it("shows the new icon theme's file icons in the Git log's Files tab (#650)", async () => {
+        const iconTheme = fakeIconTheme();
+        const { provider, posted, receiveMessage } = await resolveCardGraph();
+        try {
+            await expectNewIconsAfterThemeChange(receiveMessage, () => posted, iconTheme);
+        } finally {
+            provider.dispose();
+            iconTheme.restore();
+        }
+    });
+
+    it("shows the new icon theme's file icons in the IntelliGit tab's Files tab (#650)", async () => {
+        const iconTheme = fakeIconTheme();
+        const gitOps = new GitOps(
+            new GitExecutor(workspace.root, undefined, toGitEnvironment(workspace.env)),
+        );
+        const { provider, panel, posted } = openUndockedTab(gitOps);
+        try {
+            provider.setBranches(await gitOps.getBranches());
+            await expectNewIconsAfterThemeChange(
+                (message) =>
+                    panel.receiveMessage({
+                        ...(message as object),
+                        repositoryRoot: workspace.root,
+                    }),
+                posted,
+                iconTheme,
+            );
+        } finally {
+            provider.dispose();
+            iconTheme.restore();
         }
     });
 

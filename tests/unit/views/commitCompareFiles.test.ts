@@ -12,6 +12,7 @@ import type { CompareFileEntry, CompareFileList } from "../../../src/git/compare
 import {
     CommitCompareFiles,
     type CommitCompareFilesGit,
+    type CompareFilesIconTheme,
     type CompareFilesSubject,
 } from "../../../src/views/commitCompareFiles";
 import type { RevisionPairFileDiff } from "../../../src/services/diffService";
@@ -97,6 +98,7 @@ function setup(
         ),
         [CURRENT]: listOf(entry("main-only.txt", { status: "A" })),
     },
+    iconTheme?: CompareFilesIconTheme,
 ) {
     const { git, facade } = createGit(lists);
     const posted: CommitCompareInbound[] = [];
@@ -117,6 +119,7 @@ function setup(
         subject: () => subject,
         openDiff,
         log,
+        ...(iconTheme && { iconTheme: () => iconTheme }),
     });
     return {
         files,
@@ -366,6 +369,43 @@ describe("CommitCompareFiles", () => {
         files.request();
         expect(last().generation).toBe(generation);
         expect(git.getCompareFiles).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the latest icon theme's icons when an earlier theme change finishes last", async () => {
+        const theme = { name: "old" };
+        const held: Deferred<void>[] = [];
+        const iconTheme = {
+            initIconThemeData: async () => undefined,
+            decorateFilePaths: async <T extends { path: string }>(items: T[]) => {
+                const name = theme.name;
+                const hold = deferred<void>();
+                if (name !== "old") {
+                    held.push(hold);
+                    await hold.promise;
+                }
+                return items.map((item) => ({ ...item, icon: { glyph: name } }));
+            },
+            getFolderIconsByPaths: async () => ({}),
+            getThemeData: () => ({ folderIcons: {}, iconFonts: [] }),
+        } as unknown as CompareFilesIconTheme;
+        const { files, last } = setup(undefined, iconTheme);
+        const glyphs = () => listed(last().files).icons.map((icon) => icon.glyph);
+        files.setOpen(true);
+        files.request();
+        await flush();
+        expect(glyphs()).toEqual(["old"]);
+
+        theme.name = "previewed";
+        const earlier = files.iconThemeChanged();
+        await flush();
+        theme.name = "picked";
+        const later = files.iconThemeChanged();
+        await flush();
+        held[1].resolve();
+        await later;
+        held[0].resolve();
+        await earlier;
+        expect(glyphs()).toEqual(["picked"]);
     });
 
     it("shows a failed read as an error of that list", async () => {

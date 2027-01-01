@@ -1617,11 +1617,12 @@ export class CommitGraphViewProvider implements vscode.WebviewViewProvider, Revi
     }
 
     /**
-     * Refreshes icon theme data and re-sends branch and commit detail decorations.
+     * Refreshes icon theme data and re-sends branch, compared file and commit detail decorations.
      */
     private async refreshThemeData(): Promise<void> {
         await this.iconTheme.initIconThemeData();
         await this.sendBranches();
+        await this.compare.iconThemeChanged();
         const selectedCommitDetail = this.selectedCommitDetail;
         if (selectedCommitDetail) {
             const requestId = ++this.commitDetailSeq;

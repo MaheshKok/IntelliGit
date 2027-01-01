@@ -105,7 +105,8 @@ interface ListedRead extends CompareFileList {
     readonly base: string;
     readonly tip: string;
     readonly byPath: ReadonlyMap<string, CompareFileEntry>;
-    readonly icons: ListIcons;
+    /** Drawn from the icon theme in use, and drawn again when it changes. */
+    icons: ListIcons;
     /** Line counts read so far, by path. */
     readonly stats: Map<string, CompareFileStat>;
 }
@@ -153,6 +154,8 @@ export class CommitCompareFiles {
     private statsRunning = false;
     /** Counts file opens, so only the latest one opens its diff. */
     private openRequests = 0;
+    /** Counts icon theme changes, so only the latest one's icons are kept. */
+    private iconThemeChanges = 0;
 
     /** Creates a closed Files view; nothing is read until it opens and asks. */
     constructor(private readonly options: CommitCompareFilesOptions) {}
@@ -197,6 +200,19 @@ export class CommitCompareFiles {
         this.setOpen(false);
         this.stopReads();
         this.shown = undefined;
+    }
+
+    /** The icon theme changed: cached lists take its icons, and an open Files view shows them. */
+    async iconThemeChanged(): Promise<void> {
+        const change = ++this.iconThemeChanges;
+        const listed = [...this.reads.values()].filter((read) => read.kind === "listed");
+        const icons = await Promise.all(listed.map((read) => this.indexIcons(read.files)));
+        if (change !== this.iconThemeChanges) return;
+        listed.forEach((read, index) => {
+            read.icons = icons[index];
+        });
+        const shown = this.shown?.read;
+        if (this.open && shown?.kind === "listed" && listed.includes(shown)) this.repost();
     }
 
     /** Closes and forgets every list, for a repository switch. */
