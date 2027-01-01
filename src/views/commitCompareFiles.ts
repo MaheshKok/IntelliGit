@@ -384,7 +384,7 @@ export class CommitCompareFiles {
         const tip = subject.direction === "selected" ? tips.selected : tips.current;
         // A side that is behind has changed nothing since the base, which is its own tip.
         const list = base === tip ? NO_FILES : await git.getCompareFiles(base, tip, signal);
-        const icons = await this.indexIcons(list.files);
+        const icons = await this.listIcons(list.files);
         return {
             kind: "listed",
             key,
@@ -413,6 +413,13 @@ export class CommitCompareFiles {
             this.mergeBases.delete(this.mergeBases.keys().next().value as string);
         }
         return base;
+    }
+
+    /** Icons for a list not cached yet, drawn again if the theme changed while they were drawn. */
+    private async listIcons(files: readonly CompareFileEntry[]): Promise<ListIcons> {
+        const change = this.iconThemeChanges;
+        const icons = await this.indexIcons(files);
+        return change === this.iconThemeChanges ? icons : this.listIcons(files);
     }
 
     /** File and folder icons of the listed paths, each distinct icon once. */
