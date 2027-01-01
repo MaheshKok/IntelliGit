@@ -620,6 +620,7 @@
     "Delete tracked branch failed: {message}": "Delete tracked branch failed: {message}",
     "Deleted tracked branch {remote}/{remoteBranch}": "Deleted tracked branch {remote}/{remoteBranch}",
     "Deleted: {branch}": "Deleted: {branch}",
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Deleted: {branch}. Restore is not available, because its commit could not be read.",
     "Deleting tracked branch {remote}/{remoteBranch}...": "Deleting tracked branch {remote}/{remoteBranch}...",
     "Enter a commit hash, tag, or ref for {path}": "Enter a commit hash, tag, or ref for {path}",
     "Failed to create repository: {message}": "Failed to create repository: {message}",

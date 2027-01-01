@@ -2705,7 +2705,7 @@ describe("Deleting a branch on the server (#563)", () => {
         expect(git(mine, "rev-parse", "refs/heads/extra")).toBe(ofExtra);
     });
 
-    it("Restore refuses when the deleted commit could not be read (#564)", async () => {
+    it("does not offer Restore when the deleted commit could not be read (#586)", async () => {
         const { mine, views } = await viewsOnMine("intelligit.commitGraph");
         const run = GitExecutor.prototype.runBinary;
         vi.spyOn(GitExecutor.prototype, "runBinary").mockImplementation(function (
@@ -2717,12 +2717,19 @@ describe("Deleting a branch on the server (#563)", () => {
                 return Promise.reject(new Error("cannot read"));
             return run.call(this, args, ...rest);
         });
-        press("Restore");
+        const offers: string[][] = [];
+        host.reply = async (message, buttons) => (offers.push([message, ...buttons]), "");
         await views[0].send(rowClick(views[0], "branchAction", "deleteBranch", mine));
 
-        expect(await told()).toBe(
-            "error: Cannot restore 'develop': missing or invalid commit hash.",
-        );
+        await vi.waitFor(() => expect(offers, "nothing was offered").not.toEqual([]), {
+            timeout: LONGEST_WAIT_MS,
+        });
+        expect(offers).toEqual([
+            [
+                "Deleted: develop. Restore is not available, because its commit could not be read.",
+                "Delete Tracked Branch",
+            ],
+        ]);
         expect(stateOf(mine).refs, "the delete did not run").not.toContain("refs/heads/develop ");
     });
 
