@@ -1201,5 +1201,6 @@
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "ここではリモートのアドレスに応じて設定が読み込まれます（includeIf.hasconfig:remote.*.url）。Git がプッシュ時にこれを有効にする可能性があるため、IntelliGit は削除先を確認できません。何も削除していません。",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "このリポジトリはそこのリポジトリからオブジェクトを借りています。タグがなくなるとそれらが削除される可能性があるため、そこには何もプッシュしていません。",
     "Failed to drop commit: {message}": "コミットの削除に失敗しました: {message}",
-    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "削除済み: {branch}。コミットを読み取れなかったため、復元できません。"
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "削除済み: {branch}。コミットを読み取れなかったため、復元できません。",
+    "Delete succeeded, but refresh failed: {message}": "削除は成功しましたが、更新に失敗しました: {message}"
 }

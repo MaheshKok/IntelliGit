@@ -1201,5 +1201,6 @@
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "Hier wird Konfiguration abhängig von der Adresse eines Remotes eingebunden (includeIf.hasconfig:remote.*.url), was Git für den Push aktivieren kann. Daher kann IntelliGit nicht prüfen, wohin ein Löschen geht. Es wurde nichts gelöscht.",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "dieses Repository leiht sich Objekte vom dortigen Repository, das sie entfernen kann, sobald sein Tag weg ist; daher wurde dort nichts gepusht.",
     "Failed to drop commit: {message}": "Fehler beim Löschen des Commits: {message}",
-    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Gelöscht: {branch}. Wiederherstellen ist nicht möglich, weil der Commit nicht gelesen werden konnte."
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Gelöscht: {branch}. Wiederherstellen ist nicht möglich, weil der Commit nicht gelesen werden konnte.",
+    "Delete succeeded, but refresh failed: {message}": "Löschen erfolgreich, aber die Aktualisierung ist fehlgeschlagen: {message}"
 }

@@ -1201,5 +1201,6 @@
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "Tutaj konfiguracja jest dołączana zależnie od adresu zdalnego repozytorium (includeIf.hasconfig:remote.*.url), co Git może włączyć przy wypychaniu, więc IntelliGit nie może sprawdzić, dokąd trafi usunięcie. Nic nie zostało usunięte.",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "to repozytorium pożycza obiekty z tamtego repozytorium, które może je usunąć po zniknięciu jego tagu, więc nic tam nie zostało wypchnięte.",
     "Failed to drop commit: {message}": "Nie udało się usunąć zatwierdzenia: {message}",
-    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Usunięto: {branch}. Przywracanie jest niedostępne, ponieważ nie udało się odczytać jego commita."
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Usunięto: {branch}. Przywracanie jest niedostępne, ponieważ nie udało się odczytać jego commita.",
+    "Delete succeeded, but refresh failed: {message}": "Usuwanie powiodło się, ale odświeżanie nie powiodło się: {message}"
 }

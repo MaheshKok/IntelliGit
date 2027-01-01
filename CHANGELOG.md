@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.6] - 2027-01-01
+
+### Fixed
+
+- When **Delete Branch** or **Delete Branches** removes a branch but the views then fail to refresh, IntelliGit now says that the delete worked and only the refresh failed. The **Deleted** message still offers **Restore**, and Delete Branches still tells you how many branches it deleted. Before, it said "Delete failed" although the branch was gone, and Restore was not offered.
+
 ## [0.51.5] - 2027-01-01
 
 ### Fixed

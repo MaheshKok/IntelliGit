@@ -47,6 +47,7 @@ vi.mock("../../../src/views/PushDialogPanel", () => ({ openPushDialog: mocks.ope
 
 import { createBranchCommands } from "../../../src/commands/branchCommands";
 import { RepositoryMutationCoordinator } from "../../../src/git/mutationCoordinator";
+import { showTimedInformationMessage } from "../../../src/utils/notifications";
 
 const TOPIC: Branch = {
     name: "topic",
@@ -430,7 +431,70 @@ describe("Delete Branch's Delete Anyway", () => {
             run.mock.calls.filter(([args]) => args[0] === "branch" && args[1] === "-D"),
             "a failed refresh must not force-delete anything",
         ).toEqual([]);
-        expect(mocks.showErrorMessage).toHaveBeenCalledWith(`Delete failed: ${unmerged}`);
+        expect(mocks.showErrorMessage).toHaveBeenCalledWith(
+            `Delete succeeded, but refresh failed: ${unmerged}`,
+        );
+    });
+});
+
+// #649: once Git has deleted the branch, a refresh that fails is only a failed refresh. The
+// Deleted message still offers Restore, and no message says the delete failed.
+describe("Delete Branch when the refresh after the delete fails (#649)", () => {
+    const refresh = async () => {
+        throw new Error("index.lock exists");
+    };
+    const RELOAD_FAILED = "Delete succeeded, but refresh failed: index.lock exists";
+    const errors = () => mocks.showErrorMessage.mock.calls.map(([message]) => message);
+
+    it("Delete Branch still offers Restore", async () => {
+        mocks.showInformationMessage.mockReturnValue(new Promise(() => undefined));
+
+        await startHandler("intelligit.deleteBranch", { refresh }).settled;
+
+        expect(mocks.showInformationMessage).toHaveBeenCalledWith("Deleted: topic", "Restore");
+        expect(errors()).toEqual([RELOAD_FAILED]);
+    });
+
+    it("Delete Branch on a server row says only that the refresh failed", async () => {
+        const server = { ...TOPIC, name: "origin/topic", isRemote: true, seenHash: TOPIC.hash };
+
+        await startHandler("intelligit.deleteBranch", { refresh, payload: { branch: server } })
+            .settled;
+
+        expect(showTimedInformationMessage).toHaveBeenCalledWith("Deleted origin/topic");
+        expect(errors()).toEqual([RELOAD_FAILED]);
+    });
+
+    it("Delete Branches says how many it deleted", async () => {
+        mocks.showInformationMessage.mockReturnValue(new Promise(() => undefined));
+
+        await startHandler("intelligit.deleteBranches", {
+            refresh,
+            payload: { branches: [TOPIC] },
+        }).settled;
+
+        expect(showTimedInformationMessage).toHaveBeenCalledWith("Deleted 1 branch(es).");
+        expect(errors()).toEqual([RELOAD_FAILED]);
+    });
+
+    it("Delete Branches still says which branch it could not delete", async () => {
+        mocks.showInformationMessage.mockReturnValue(new Promise(() => undefined));
+        const other = { ...TOPIC, name: "other" };
+
+        await startHandler("intelligit.deleteBranches", {
+            refresh,
+            branches: [TOPIC, other],
+            payload: { branches: [TOPIC, other] },
+            git: async (args) => {
+                if (args[0] === "branch" && args[2] === "other") throw new Error("ref locked");
+                return git(args);
+            },
+        }).settled;
+
+        expect(errors()).toEqual([
+            RELOAD_FAILED,
+            "partially deleted 1 branch(es), but failed to delete other: ref locked",
+        ]);
     });
 });
 
