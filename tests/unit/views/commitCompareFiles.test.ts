@@ -429,6 +429,24 @@ describe("CommitCompareFiles", () => {
         expect(listed(last().files).icons.map((icon) => icon.glyph)).toEqual(["new"]);
     });
 
+    it("gives a loading list the new icons wherever the theme change lands before it is shown", async () => {
+        for (let ticks = 0; ticks < 12; ticks += 1) {
+            const { theme, held, iconTheme } = fakeIconTheme((name) => name === "old");
+            const { files, last } = setup(undefined, iconTheme);
+            files.setOpen(true);
+            files.request();
+            await flush();
+            held[0].resolve();
+            // Each step lets the read go one microtask further before the theme changes.
+            for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+            theme.name = "new";
+            await files.iconThemeChanged();
+            await flush();
+            const glyphs = listed(last().files).icons.map((icon) => icon.glyph);
+            expect({ ticks, glyphs }).toEqual({ ticks, glyphs: ["new"] });
+        }
+    });
+
     it("shows a failed read as an error of that list", async () => {
         const { files, git, last } = setup();
         git.getCompareFiles.mockRejectedValueOnce(new Error("fatal: bad object"));

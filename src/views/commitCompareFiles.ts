@@ -107,6 +107,8 @@ interface ListedRead extends CompareFileList {
     readonly byPath: ReadonlyMap<string, CompareFileEntry>;
     /** Drawn from the icon theme in use, and drawn again when it changes. */
     icons: ListIcons;
+    /** The icon theme change `icons` were drawn after. */
+    iconThemeChange: number;
     /** Line counts read so far, by path. */
     readonly stats: Map<string, CompareFileStat>;
 }
@@ -210,6 +212,7 @@ export class CommitCompareFiles {
         if (change !== this.iconThemeChanges) return;
         listed.forEach((read, index) => {
             read.icons = icons[index];
+            read.iconThemeChange = change;
         });
         const shown = this.shown?.read;
         if (this.open && shown?.kind === "listed" && listed.includes(shown)) this.repost();
@@ -346,6 +349,12 @@ export class CommitCompareFiles {
             this.pending = undefined;
             this.remember(read);
             this.show(subject.direction, { read });
+            // A theme change that began while this list loaded could not see it.
+            if (read.kind === "listed" && read.iconThemeChange !== this.iconThemeChanges) {
+                this.iconThemeChanged().catch((error: unknown) =>
+                    (this.options.log ?? logGitOpsWarning)("Comparison file icons failed", error),
+                );
+            }
         } catch (error) {
             if (pending !== this.pending) return;
             this.pending = undefined;
@@ -384,7 +393,8 @@ export class CommitCompareFiles {
         const tip = subject.direction === "selected" ? tips.selected : tips.current;
         // A side that is behind has changed nothing since the base, which is its own tip.
         const list = base === tip ? NO_FILES : await git.getCompareFiles(base, tip, signal);
-        const icons = await this.listIcons(list.files);
+        const iconThemeChange = this.iconThemeChanges;
+        const icons = await this.indexIcons(list.files);
         return {
             kind: "listed",
             key,
@@ -393,6 +403,7 @@ export class CommitCompareFiles {
             ...list,
             byPath: new Map(list.files.map((entry) => [entry.path, entry])),
             icons,
+            iconThemeChange,
             stats: new Map(),
         };
     }
@@ -413,13 +424,6 @@ export class CommitCompareFiles {
             this.mergeBases.delete(this.mergeBases.keys().next().value as string);
         }
         return base;
-    }
-
-    /** Icons for a list not cached yet, drawn again if the theme changed while they were drawn. */
-    private async listIcons(files: readonly CompareFileEntry[]): Promise<ListIcons> {
-        const change = this.iconThemeChanges;
-        const icons = await this.indexIcons(files);
-        return change === this.iconThemeChanges ? icons : this.listIcons(files);
     }
 
     /** File and folder icons of the listed paths, each distinct icon once. */
