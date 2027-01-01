@@ -641,6 +641,11 @@ export class CommitCompareController {
         this.files.stopReads();
     }
 
+    /** Shows the Files view's lists with the icon theme the webview now uses. */
+    iconThemeChanged(): Promise<void> {
+        return this.files.iconThemeChanged();
+    }
+
     /** Re-posts an open comparison to a webview that just reloaded. */
     repost(): void {
         if (this.session.isActive) this.post(true);

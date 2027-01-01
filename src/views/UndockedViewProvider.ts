@@ -2740,13 +2740,14 @@ export class UndockedViewProvider {
         });
     }
     /**
-     * Reloads icon theme metadata and re-sends branch/detail decoration to the webview.
+     * Reloads icon theme metadata and re-sends branch/compared file/detail decoration to the webview.
      */
     private async refreshThemeData(): Promise<void> {
         // Theme refresh must complete before branch/detail decorations are recalculated.
         // react-doctor-disable-next-line react-doctor/async-defer-await
         await this.iconTheme.initIconThemeData();
         await this.sendBranches();
+        await this.compare.iconThemeChanged();
         if (!this.selectedCommitDetail) {
             this.postCommitDetailState();
             return;

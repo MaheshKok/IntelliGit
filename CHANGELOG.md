@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.7] - 2027-01-01
+
+### Fixed
+
+- The **Files** tab of **Compare with Current** now shows the new file icons when you change the file icon theme. Before, it kept the old theme's icons until the compared branches moved or you switched repository.
+
 ## [0.51.6] - 2027-01-01
 
 ### Fixed

@@ -105,7 +105,10 @@ interface ListedRead extends CompareFileList {
     readonly base: string;
     readonly tip: string;
     readonly byPath: ReadonlyMap<string, CompareFileEntry>;
-    readonly icons: ListIcons;
+    /** Drawn from the icon theme in use, and drawn again when it changes. */
+    icons: ListIcons;
+    /** The icon theme change `icons` were drawn after. */
+    iconThemeChange: number;
     /** Line counts read so far, by path. */
     readonly stats: Map<string, CompareFileStat>;
 }
@@ -153,6 +156,8 @@ export class CommitCompareFiles {
     private statsRunning = false;
     /** Counts file opens, so only the latest one opens its diff. */
     private openRequests = 0;
+    /** Counts icon theme changes, so only the latest one's icons are kept. */
+    private iconThemeChanges = 0;
 
     /** Creates a closed Files view; nothing is read until it opens and asks. */
     constructor(private readonly options: CommitCompareFilesOptions) {}
@@ -197,6 +202,20 @@ export class CommitCompareFiles {
         this.setOpen(false);
         this.stopReads();
         this.shown = undefined;
+    }
+
+    /** The icon theme changed: cached lists take its icons, and an open Files view shows them. */
+    async iconThemeChanged(): Promise<void> {
+        const change = ++this.iconThemeChanges;
+        const listed = [...this.reads.values()].filter((read) => read.kind === "listed");
+        const icons = await Promise.all(listed.map((read) => this.indexIcons(read.files)));
+        if (change !== this.iconThemeChanges) return;
+        listed.forEach((read, index) => {
+            read.icons = icons[index];
+            read.iconThemeChange = change;
+        });
+        const shown = this.shown?.read;
+        if (this.open && shown?.kind === "listed" && listed.includes(shown)) this.repost();
     }
 
     /** Closes and forgets every list, for a repository switch. */
@@ -330,6 +349,12 @@ export class CommitCompareFiles {
             this.pending = undefined;
             this.remember(read);
             this.show(subject.direction, { read });
+            // A theme change that began while this list loaded could not see it.
+            if (read.kind === "listed" && read.iconThemeChange !== this.iconThemeChanges) {
+                this.iconThemeChanged().catch((error: unknown) =>
+                    (this.options.log ?? logGitOpsWarning)("Comparison file icons failed", error),
+                );
+            }
         } catch (error) {
             if (pending !== this.pending) return;
             this.pending = undefined;
@@ -368,6 +393,7 @@ export class CommitCompareFiles {
         const tip = subject.direction === "selected" ? tips.selected : tips.current;
         // A side that is behind has changed nothing since the base, which is its own tip.
         const list = base === tip ? NO_FILES : await git.getCompareFiles(base, tip, signal);
+        const iconThemeChange = this.iconThemeChanges;
         const icons = await this.indexIcons(list.files);
         return {
             kind: "listed",
@@ -377,6 +403,7 @@ export class CommitCompareFiles {
             ...list,
             byPath: new Map(list.files.map((entry) => [entry.path, entry])),
             icons,
+            iconThemeChange,
             stats: new Map(),
         };
     }
