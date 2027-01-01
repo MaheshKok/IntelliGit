@@ -1200,5 +1200,6 @@
     "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "執行 VS Code 的環境中設定了 GIT_CONFIG，因此 IntelliGit 讀取的設定可能與 Git 推送時使用的設定不同。未刪除任何內容。",
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "此處的設定依遠端位址納入（includeIf.hasconfig:remote.*.url），Git 推送時可能啟用它，因此 IntelliGit 無法檢查刪除會作用到哪裡。未刪除任何內容。",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "此存放庫從那裡的存放庫借用物件，其標籤刪除後那些物件可能被移除，因此未向那裡推送任何內容。",
-    "Failed to drop commit: {message}": "刪除提交失敗：{message}"
+    "Failed to drop commit: {message}": "刪除提交失敗：{message}",
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "已刪除：{branch}。無法恢復，因為無法讀取其提交。"
 }

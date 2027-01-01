@@ -753,11 +753,19 @@ export async function showDeletedBranchActions(
     const restoreLabel = vscode.l10n.t("Restore");
     const deleteTrackedLabel = vscode.l10n.t("Delete Tracked Branch");
     const tracked = resolveTrackedRemoteBranch(branch, getCurrentBranches());
+    const restorable = FULL_HASH.test(branch.hash);
     // The server delete is leased on the commit the user saw; a branch selected by name saw none.
-    const buttons =
-        tracked && branch.seenHash ? [restoreLabel, deleteTrackedLabel] : [restoreLabel];
+    const buttons = [
+        ...(restorable ? [restoreLabel] : []),
+        ...(tracked && branch.seenHash ? [deleteTrackedLabel] : []),
+    ];
     const action = await vscode.window.showInformationMessage(
-        vscode.l10n.t("Deleted: {branch}", { branch: branch.name }),
+        restorable
+            ? vscode.l10n.t("Deleted: {branch}", { branch: branch.name })
+            : vscode.l10n.t(
+                  "Deleted: {branch}. Restore is not available, because its commit could not be read.",
+                  { branch: branch.name },
+              ),
         ...buttons,
     );
     if (action !== restoreLabel && action !== deleteTrackedLabel) return;

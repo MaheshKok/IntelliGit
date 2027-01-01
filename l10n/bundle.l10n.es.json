@@ -1200,5 +1200,6 @@
     "GIT_CONFIG is set where VS Code runs, so the config IntelliGit reads may differ from the config Git pushes with. Nothing was deleted.": "GIT_CONFIG está definido donde se ejecuta VS Code, así que la configuración que lee IntelliGit puede diferir de la que Git usa al enviar. No se eliminó nada.",
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "Aquí se incluye configuración según la dirección de un remoto (includeIf.hasconfig:remote.*.url), que Git puede activar para el envío, así que IntelliGit no puede comprobar adónde va una eliminación. No se eliminó nada.",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "este repositorio toma prestados objetos del repositorio de allí, que puede eliminarlos cuando su etiqueta desaparezca, así que no se envió nada allí.",
-    "Failed to drop commit: {message}": "No se pudo eliminar la confirmación: {message}"
+    "Failed to drop commit: {message}": "No se pudo eliminar la confirmación: {message}",
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "Eliminado: {branch}. Restaurar no está disponible porque no se pudo leer su commit."
 }

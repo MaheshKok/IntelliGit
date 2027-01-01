@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.5] - 2027-01-01
+
+### Fixed
+
+- After you delete a local branch, the **Deleted** message no longer offers **Restore** when IntelliGit could not read the branch's last commit. It now says that Restore is not available. Before, the button was offered anyway and only said that it could not restore the branch once you clicked it.
+
 ## [0.51.4] - 2026-12-31
 
 ### Fixed
