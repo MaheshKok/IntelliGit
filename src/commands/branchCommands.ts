@@ -551,6 +551,21 @@ async function readDeleteTarget(
     }
 }
 
+/** Refreshes after a delete that worked, so a failed refresh is not reported as a failed delete (#649). */
+async function refreshAfterDelete(refresh: () => Promise<void>): Promise<void> {
+    try {
+        await refresh();
+    } catch (error) {
+        detach(
+            vscode.window.showErrorMessage(
+                vscode.l10n.t("Delete succeeded, but refresh failed: {message}", {
+                    message: getErrorMessage(error),
+                }),
+            ),
+        );
+    }
+}
+
 /** Deletes the confirmed server branch through Git progress UI and refreshes branch state afterward. */
 async function deleteRemoteBranch(
     branch: Branch,
@@ -573,7 +588,7 @@ async function deleteRemoteBranch(
             remoteBranch: target.remoteBranch,
         }),
     );
-    await refresh();
+    await refreshAfterDelete(refresh);
 }
 
 /**
@@ -600,7 +615,7 @@ async function deleteLocalBranch(
         if (!forceDelete && isBranchNotFullyMergedError(error)) return "unmerged";
         throw error;
     }
-    await refresh();
+    await refreshAfterDelete(refresh);
     offerDeletedBranchActions(
         { ...branch, hash },
         getCurrentBranches,
@@ -1331,7 +1346,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         } catch (err) {
                             const msg = getErrorMessage(err);
                             if (deleted.length > 0) {
-                                await refreshRepository();
+                                await refreshAfterDelete(refreshRepository);
                             }
                             const message =
                                 deleted.length > 0
@@ -1352,7 +1367,7 @@ export function createBranchCommands(deps: BranchCommandDeps): BranchCommandEntr
                         }
                     }
 
-                    await refreshRepository();
+                    await refreshAfterDelete(refreshRepository);
                     showTimedInformationMessage(
                         vscode.l10n.t("Deleted {count} branch(es).", { count: deleted.length }),
                     );

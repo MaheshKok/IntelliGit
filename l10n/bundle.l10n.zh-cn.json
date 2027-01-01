@@ -1201,5 +1201,6 @@
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "此处的配置按远程地址包含（includeIf.hasconfig:remote.*.url），Git 推送时可能启用它，因此 IntelliGit 无法检查删除会作用到哪里。未删除任何内容。",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "此仓库从那里的仓库借用对象，其标签删除后那些对象可能被移除，因此未向那里推送任何内容。",
     "Failed to drop commit: {message}": "删除提交失败：{message}",
-    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "已删除：{branch}。无法恢复，因为无法读取其提交。"
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "已删除：{branch}。无法恢复，因为无法读取其提交。",
+    "Delete succeeded, but refresh failed: {message}": "删除成功，但刷新失败：{message}"
 }

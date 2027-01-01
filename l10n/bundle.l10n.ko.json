@@ -1201,5 +1201,6 @@
     "Config here is included by a remote's address (includeIf.hasconfig:remote.*.url), which Git may switch on for the push, so IntelliGit cannot check where a delete goes. Nothing was deleted.": "여기서는 원격 주소에 따라 설정이 포함됩니다(includeIf.hasconfig:remote.*.url). Git이 푸시할 때 이를 켤 수 있어 IntelliGit이 삭제 대상을 확인할 수 없습니다. 아무것도 삭제하지 않았습니다.",
     "this repository borrows objects from the repository there, which may remove them once its tag is gone, so nothing was pushed there.": "이 저장소는 그곳의 저장소에서 객체를 빌려 쓰고 있으며, 태그가 사라지면 그 객체가 제거될 수 있으므로 그곳에 아무것도 푸시하지 않았습니다.",
     "Failed to drop commit: {message}": "커밋을 삭제하는 데 실패했습니다: {message}",
-    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "삭제됨: {branch}. 커밋을 읽을 수 없어 복원할 수 없습니다."
+    "Deleted: {branch}. Restore is not available, because its commit could not be read.": "삭제됨: {branch}. 커밋을 읽을 수 없어 복원할 수 없습니다.",
+    "Delete succeeded, but refresh failed: {message}": "삭제는 성공했지만 새로 고치지 못했습니다: {message}"
 }
