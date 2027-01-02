@@ -120,7 +120,9 @@ export function reconcileRanges(
     );
     const source = historical?.snapshot ?? old;
     // Assignments made after a snapshot was recorded outrank that snapshot's restored owners.
-    const owners = historical ? { ...historical.lines, ...previous.lines } : previous.lines;
+    const owners = historical
+        ? overlayCurrentOwners(historical, old, previous.lines, fallback)
+        : previous.lines;
     const { lines, ids, ambiguous } = matchRanges(source, next, owners, fallback, active);
     if (ambiguous) return refused(previous, next);
     return {
@@ -136,6 +138,32 @@ export function reconcileRanges(
         ),
         selections: mapSelections(previous, next, historical ? new Map() : ids),
     };
+}
+
+/**
+ * Translates current ownership into a historical snapshot's fingerprint keys because a diff
+ * block's fingerprint changes when surrounding lines are added or removed.
+ */
+function overlayCurrentOwners(
+    historical: NonNullable<HydratedChangeOwnership["history"]>[number],
+    current: RangeSnapshot,
+    currentLines: Readonly<Record<string, string>>,
+    fallback: string,
+): Record<string, string> {
+    const owners: Record<string, string> = { ...historical.lines };
+    const baseMap = mapLines(current.baseLines, historical.snapshot.baseLines);
+    const workMap = mapLines(current.workingLines, historical.snapshot.workingLines);
+    const currentByKey = new Map<string, RangeSnapshot["anchors"][number]>();
+    for (const anchor of current.anchors) {
+        const line = (anchor.kind === "add" ? workMap : baseMap).get(anchor.line);
+        if (line !== undefined) currentByKey.set(`${anchor.kind}:${line}`, anchor);
+    }
+    for (const anchor of historical.snapshot.anchors) {
+        const match = currentByKey.get(`${anchor.kind}:${anchor.line}`);
+        if (match && match.hash === anchor.hash)
+            owners[anchor.fingerprint] = currentLines[match.fingerprint] ?? fallback;
+    }
+    return owners;
 }
 
 /** Match exact anchors first, then resolve only single-owner insertion gaps. */

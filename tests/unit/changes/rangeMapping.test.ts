@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { changeFingerprint as hash } from "../../../src/changes/parseDiff";
+import { changeFingerprint as hash, parseChangeDiff } from "../../../src/changes/parseDiff";
 import {
     mapLines,
+    rangeSnapshot,
     reconcileRanges,
     type HydratedChangeOwnership,
 } from "../../../src/changes/rangeMapping";
@@ -182,10 +183,37 @@ describe("range ownership based on content and context", () => {
 });
 
 describe("reconcile order when returning to an earlier version of the file", () => {
+    function parsedSnapshot(baseLines: string[], workingLines: string[]): RangeSnapshot {
+        const baseText = baseLines.length ? `${baseLines.join("\n")}\n` : "";
+        const workingText = workingLines.length ? `${workingLines.join("\n")}\n` : "";
+        const header =
+            baseLines.length === 0 && workingLines.length === 0
+                ? ""
+                : `@@ -${baseLines.length ? 1 : 0},${baseLines.length} +${workingLines.length ? 1 : 0},${workingLines.length} @@\n`;
+        const diff =
+            header +
+            baseLines.map((line) => `-${line}\n`).join("") +
+            workingLines.map((line) => `+${line}\n`).join("");
+        const blocks = parseChangeDiff(diff, baseText, workingText);
+        return rangeSnapshot({
+            view: {
+                snapshotId: "snapshot",
+                path: "file.txt",
+                side: "working",
+                base: baseText,
+                blocks,
+            },
+            working: workingText,
+            contentId: hash(JSON.stringify([baseText, workingText])),
+            head: "a".repeat(40),
+            indexHash: hash("index"),
+        });
+    }
+
     function tracked() {
-        const ab = snapshot([], ["a", "b"], [0, 1]);
+        const ab = parsedSnapshot([], ["a", "b"]);
         const first = reconcileRanges(undefined, ab, "A", "A");
-        const abcd = snapshot([], ["a", "b", "c", "d"], [0, 1, 2, 3]);
+        const abcd = parsedSnapshot([], ["a", "b", "c", "d"]);
         const previous = reconcileRanges(first, abcd, "A", "A");
         return { ab, abcd, previous };
     }
@@ -200,6 +228,13 @@ describe("reconcile order when returning to an earlier version of the file", () 
             (entry) => entry.kind === "add" && entry.line === line,
         )!;
         state.lines[anchor.fingerprint] = list;
+    }
+
+    function unassign(state: HydratedChangeOwnership, current: RangeSnapshot, line: number) {
+        const anchor = current.anchors.find(
+            (entry) => entry.kind === "add" && entry.line === line,
+        )!;
+        delete state.lines[anchor.fingerprint];
     }
 
     it("keeps a later assignment when reverting to an earlier version", () => {
@@ -219,16 +254,50 @@ describe("reconcile order when returning to an earlier version of the file", () 
         expect(owner(forward, abcd, 1)).toBe("B");
     });
 
+    it("keeps a later assignment when growing back to an expanded version", () => {
+        const { ab, abcd, previous } = tracked();
+        const shrunk = reconcileRanges(previous, ab, "A", "C");
+        assign(shrunk, ab, 1, "B");
+        const expanded = reconcileRanges(shrunk, abcd, "A", "C");
+        expect(expanded.stale).toBe(false);
+        expect(owner(expanded, abcd, 1)).toBe("B");
+    });
+
+    it("keeps a move back to the default list when reverting to an earlier version", () => {
+        const ab = parsedSnapshot([], ["a", "b"]);
+        const first = reconcileRanges(undefined, ab, "A", "A");
+        assign(first, ab, 1, "B");
+        const abcd = parsedSnapshot([], ["a", "b", "c", "d"]);
+        const previous = reconcileRanges(first, abcd, "A", "A");
+        expect(owner(previous, abcd, 1)).toBe("B");
+        // Default-list ownership is omitted from `lines`.
+        unassign(previous, abcd, 1);
+        const back = reconcileRanges(previous, ab, "A", "C");
+        expect(back.stale).toBe(false);
+        expect(owner(back, ab, 1)).toBe("A");
+    });
+
     it("restores snapshot owners for untouched lines while later assignments win", () => {
-        const ab = snapshot([], ["a", "b"], [0, 1]);
+        const ab = parsedSnapshot([], ["a", "b"]);
         const first = reconcileRanges(undefined, ab, "A", "A");
         assign(first, ab, 0, "B");
-        const abcd = snapshot([], ["a", "b", "c", "d"], [0, 1, 2, 3]);
+        const abcd = parsedSnapshot([], ["a", "b", "c", "d"]);
         const previous = reconcileRanges(first, abcd, "A", "A");
         assign(previous, abcd, 1, "C");
         const back = reconcileRanges(previous, ab, "A", "C");
         expect(back.stale).toBe(false);
         expect(owner(back, ab, 0)).toBe("B");
         expect(owner(back, ab, 1)).toBe("C");
+    });
+
+    it("retains a snapshot owner for a line absent from the current version", () => {
+        const ab = parsedSnapshot([], ["a", "b"]);
+        const first = reconcileRanges(undefined, ab, "A", "A");
+        assign(first, ab, 1, "B");
+        const onlyA = parsedSnapshot([], ["a"]);
+        const previous = reconcileRanges(first, onlyA, "A", "A");
+        const back = reconcileRanges(previous, ab, "A", "C");
+        expect(back.stale).toBe(false);
+        expect(owner(back, ab, 1)).toBe("B");
     });
 });
