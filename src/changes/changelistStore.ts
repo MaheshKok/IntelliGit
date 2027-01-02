@@ -2076,6 +2076,7 @@ export class ChangelistStore {
         paths: readonly string[],
         epoch?: number,
         observed?: ReadonlyMap<string, string>,
+        renames?: ReadonlyMap<string, string>,
     ): Promise<ChangelistState> {
         this.admitObserver(root, epoch);
         if (paths.length > MAX_FILES) throw new Error("Too many changelist files.");
@@ -2086,6 +2087,21 @@ export class ChangelistStore {
             undefined,
             (state) => {
                 const current = new Set(safe);
+                // A rename's source owner is read before the prune below deletes it: the
+                // destination keeps the source's whole-file owner instead of joining the active
+                // list, so a rename never moves another list's file into the active list.
+                const inherited = new Map<string, string>();
+                if (renames)
+                    for (const [file, source] of renames) {
+                        const safeFile = assertRepoRelativePath(file);
+                        const safeSource = assertRepoRelativePath(source);
+                        if (
+                            current.has(safeFile) &&
+                            !current.has(safeSource) &&
+                            Object.hasOwn(state.files, safeSource)
+                        )
+                            inherited.set(safeFile, state.files[safeSource]);
+                    }
                 for (const file of Object.keys(state.files)) {
                     const change = state.changes[file];
                     const consumed =
@@ -2102,7 +2118,8 @@ export class ChangelistStore {
                     }
                 }
                 for (const file of safe) {
-                    if (!Object.hasOwn(state.files, file)) state.files[file] = state.activeId;
+                    if (!Object.hasOwn(state.files, file))
+                        state.files[file] = inherited.get(file) ?? state.activeId;
                 }
             },
             false,

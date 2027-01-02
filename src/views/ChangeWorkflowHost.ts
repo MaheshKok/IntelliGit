@@ -154,6 +154,8 @@ type ShownIntent = keyof typeof SHOWN_INTENTS;
 interface Observation {
     readonly paths: readonly string[];
     readonly epoch: number;
+    /** Rename destinations mapped to their source paths from the status observation. */
+    readonly renames?: ReadonlyMap<string, string>;
     owners?: ReadonlyMap<string, string>;
 }
 
@@ -339,10 +341,15 @@ export class ChangeWorkflowHost {
         // The scan opens each modified file in turn, which takes minutes in large repositories,
         // so new files are listed first. Commits and targeted operations keep their own
         // content, revision and hold fences; the second pass prunes what the scan consumed.
-        const membership = this.busyDuring(() =>
-            this.store.reconcileFiles(this.deps.root, paths, epoch),
+        const renames = new Map(
+            files
+                .filter((file) => file.sourcePath !== undefined)
+                .map((file) => [file.path, file.sourcePath as string]),
         );
-        const latest: Observation = { paths, epoch };
+        const membership = this.busyDuring(() =>
+            this.store.reconcileFiles(this.deps.root, paths, epoch, undefined, renames),
+        );
+        const latest: Observation = { paths, epoch, renames };
         this.latest = latest;
         // The state this write returned, not the store's: a later write is not this observation.
         latest.owners = new Map(Object.entries((await membership).files));
@@ -359,10 +366,16 @@ export class ChangeWorkflowHost {
         if (this.prune?.scan === scan) return;
         const done = scan
             .then(async () => {
-                const { paths, epoch, owners } = this.latest!;
+                const { paths, epoch, owners, renames } = this.latest!;
                 // Before the newest refresh's own membership lands, nothing it saw can be pruned.
                 await this.busyDuring(() =>
-                    this.store.reconcileFiles(this.deps.root, paths, epoch, owners ?? new Map()),
+                    this.store.reconcileFiles(
+                        this.deps.root,
+                        paths,
+                        epoch,
+                        owners ?? new Map(),
+                        renames,
+                    ),
                 );
             })
             .catch((error: unknown) => this.retryAfterRefusal(error))
@@ -1812,6 +1825,9 @@ export class ChangeWorkflowHost {
                         (state.files[name] !== undefined && state.files[name] !== id) ||
                         Object.values(state.changes[name]?.lines ?? {}).some(
                             (owner) => owner !== id,
+                        ) ||
+                        (state.changes[name]?.history ?? []).some((entry) =>
+                            Object.values(entry.lines).some((owner) => owner !== id),
                         ),
                 ),
             )

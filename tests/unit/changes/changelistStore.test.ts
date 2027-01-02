@@ -221,6 +221,62 @@ describe("worktree changelist metadata", () => {
         );
     });
 
+    it("keeps a renamed file's whole-file owner instead of joining the active list", async () => {
+        const store = new ChangelistStore();
+        let state = await store.create("/one", 0, "Other");
+        const other = state.lists.find((list) => list.name === "Other")!.id;
+        state = await store.reconcileFiles("/one", ["file.txt"]);
+        state = await store.moveFiles("/one", state.revision, other, ["file.txt"]);
+        state = await store.reconcileFiles(
+            "/one",
+            ["renamed.txt"],
+            undefined,
+            undefined,
+            new Map([["renamed.txt", "file.txt"]]),
+        );
+        expect(state.files["renamed.txt"], "the rename keeps its owning list").toBe(other);
+        expect(state.files["file.txt"], "the source path is pruned").toBeUndefined();
+    });
+
+    it("assigns a rename destination to the active list when its source was active-owned or unknown", async () => {
+        const store = new ChangelistStore();
+        let state = await store.reconcileFiles("/one", ["active.txt"]);
+        const active = state.activeId;
+        state = await store.reconcileFiles(
+            "/one",
+            ["renamed-active.txt", "renamed-new.txt"],
+            undefined,
+            undefined,
+            new Map([
+                ["renamed-active.txt", "active.txt"],
+                ["renamed-new.txt", "never-seen.txt"],
+            ]),
+        );
+        expect(state.files["renamed-active.txt"]).toBe(active);
+        expect(state.files["renamed-new.txt"]).toBe(active);
+    });
+
+    it("preserves rename ownership with un-normalized paths (backslashes and leading ./)", async () => {
+        const store = new ChangelistStore();
+        let state = await store.create("/one", 0, "Other");
+        const other = state.lists.find((list) => list.name === "Other")!.id;
+        state = await store.reconcileFiles("/one", ["dir/file.ts"]);
+        state = await store.moveFiles("/one", state.revision, other, ["dir/file.ts"]);
+        // Simulate un-normalized rename paths: backslash in destination, leading ./ in source
+        state = await store.reconcileFiles(
+            "/one",
+            ["dir\\renamed.ts"],
+            undefined,
+            undefined,
+            new Map([["dir\\renamed.ts", "./dir/file.ts"]]),
+        );
+        expect(
+            state.files["dir/renamed.ts"],
+            "rename with backslash normalizes and keeps owner",
+        ).toBe(other);
+        expect(state.files["dir/file.ts"], "original path is pruned").toBeUndefined();
+    });
+
     it("marks per-line ownership stale after content changes and requires explicit review", async () => {
         const store = new ChangelistStore();
         let state = await store.reconcileFiles("/one", ["one.txt"]);
