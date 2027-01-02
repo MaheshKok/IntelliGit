@@ -119,7 +119,8 @@ export function reconcileRanges(
         (entry) => entry.snapshot.contentId === next.contentId,
     );
     const source = historical?.snapshot ?? old;
-    const owners = historical?.lines ?? previous.lines;
+    // Assignments made after a snapshot was recorded outrank that snapshot's restored owners.
+    const owners = historical ? { ...historical.lines, ...previous.lines } : previous.lines;
     const { lines, ids, ambiguous } = matchRanges(source, next, owners, fallback, active);
     if (ambiguous) return refused(previous, next);
     return {

@@ -180,3 +180,48 @@ describe("range ownership based on content and context", () => {
         }
     });
 });
+
+describe("reconcile order when returning to an earlier version of the file", () => {
+    function tracked() {
+        const ab = snapshot([], ["a", "b"], [0, 1]);
+        const first = reconcileRanges(undefined, ab, "A", "A");
+        const abcd = snapshot([], ["a", "b", "c", "d"], [0, 1, 2, 3]);
+        const previous = reconcileRanges(first, abcd, "A", "A");
+        return { ab, abcd, previous };
+    }
+
+    function assign(state: HydratedChangeOwnership, current: RangeSnapshot, line: number, list: string) {
+        const anchor = current.anchors.find((entry) => entry.kind === "add" && entry.line === line)!;
+        state.lines[anchor.fingerprint] = list;
+    }
+
+    it("keeps a later assignment when reverting to an earlier version", () => {
+        const { ab, abcd, previous } = tracked();
+        assign(previous, abcd, 1, "B");
+        const back = reconcileRanges(previous, ab, "A", "C");
+        expect(back.stale).toBe(false);
+        expect(owner(back, ab, 1)).toBe("B");
+    });
+
+    it("keeps the later assignment when going forward again after a revert", () => {
+        const { ab, abcd, previous } = tracked();
+        assign(previous, abcd, 1, "B");
+        const back = reconcileRanges(previous, ab, "A", "C");
+        const forward = reconcileRanges(back, abcd, "A", "C");
+        expect(forward.stale).toBe(false);
+        expect(owner(forward, abcd, 1)).toBe("B");
+    });
+
+    it("restores snapshot owners for untouched lines while later assignments win", () => {
+        const ab = snapshot([], ["a", "b"], [0, 1]);
+        const first = reconcileRanges(undefined, ab, "A", "A");
+        assign(first, ab, 0, "B");
+        const abcd = snapshot([], ["a", "b", "c", "d"], [0, 1, 2, 3]);
+        const previous = reconcileRanges(first, abcd, "A", "A");
+        assign(previous, abcd, 1, "C");
+        const back = reconcileRanges(previous, ab, "A", "C");
+        expect(back.stale).toBe(false);
+        expect(owner(back, ab, 0)).toBe("B");
+        expect(owner(back, ab, 1)).toBe("C");
+    });
+});
