@@ -176,6 +176,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
     vi.restoreAllMocks();
+    vi.mocked(vscode.window.showWarningMessage).mockReset().mockResolvedValue(undefined);
     (vscode.workspace.textDocuments as vscode.TextDocument[]).length = 0;
     host?.dispose();
     for (const panel of getCreatedWebviewPanels()) panel.dispose();
@@ -2010,6 +2011,74 @@ describe("root-bound selected-change host", () => {
             expect(git(["rev-parse", "HEAD"])).toBe(head);
         },
     );
+
+    it("clears the history-only refusal after moving the whole file to the active list", async () => {
+        const created = await store.create(root, store.get(root).revision, "Other");
+        const otherId = created.lists.find((list) => list.name === "Other")!.id;
+        const ownership = store.get(root).changes["file.txt"];
+        const view = await new PartialChanges(new GitExecutor(root), root).open("file.txt");
+        const fingerprints = view.blocks.flatMap((block) =>
+            block.lines.filter((line) => line.kind !== "context").map((line) => line.fingerprint),
+        );
+        await store.assignChanges(
+            root,
+            created.revision,
+            "file.txt",
+            ownership.contentId,
+            otherId,
+            fingerprints,
+            new Set(fingerprints),
+        );
+        await writeFile(path.join(root, "file.txt"), base);
+        await host.reconcile(await gitOps.getStatus({ withStats: false }));
+        await host.settled();
+        git(["rm", "-f", "file.txt"]);
+        await host.reconcile(await gitOps.getStatus({ withStats: false }));
+        await host.settled();
+        const stale = store.get(root);
+        expect(stale.changes["file.txt"].stale).toBe(true);
+        const moved = await store.moveFiles(root, stale.revision, stale.activeId, ["file.txt"]);
+        expect(
+            moved.changes["file.txt"].history?.some((entry) =>
+                Object.values(entry.lines).some((owner) => owner !== stale.activeId),
+            ),
+        ).toBe(false);
+        vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce(
+            "Commit Whole Files" as never,
+        );
+        await host.handle({
+            type: "commitChangelist",
+            repositoryRoot: root,
+            revision: moved.revision,
+            listId: moved.activeId,
+            paths: ["file.txt"],
+            message: "commit moved stale delete",
+        });
+        expect(vscode.window.showWarningMessage).toHaveBeenCalled();
+        expect(git(["rev-parse", "HEAD"])).not.toBe(baselineHead);
+    });
+
+    it("keeps another list's ownership when a plain mv is refreshed before git add", async () => {
+        const { rename } = await import("node:fs/promises");
+        await writeFile(path.join(root, "clean.txt"), "clean content\n");
+        git(["add", "clean.txt"]);
+        git(["commit", "-qm", "clean file"]);
+        await store.reconcileFiles(root, ["clean.txt"]);
+        const created = await store.create(root, store.get(root).revision, "Other");
+        const otherId = created.lists.find((list) => list.name === "Other")!.id;
+        await store.moveFiles(root, created.revision, otherId, ["clean.txt"]);
+        // Plain rename without git mv: first refresh sees D clean.txt and ?? renamed.txt.
+        await rename(path.join(root, "clean.txt"), path.join(root, "renamed.txt"));
+        await host.reconcile(await gitOps.getStatus({ withStats: false }));
+        await host.settled();
+        expect(store.get(root).files["renamed.txt"]).toBe(store.get(root).activeId);
+        // Staging makes Git report R clean.txt -> renamed.txt; the auto-assigned owner is replaced.
+        git(["add", "-A", "clean.txt", "renamed.txt"]);
+        await host.reconcile(await gitOps.getStatus({ withStats: false }));
+        await host.settled();
+        expect(store.get(root).files["renamed.txt"]).toBe(otherId);
+        expect(store.get(root).files["clean.txt"]).toBeUndefined();
+    });
 
     it("preserves Git and stale metadata when whole-file review is cancelled", async () => {
         git(["rm", "-f", "file.txt"]);

@@ -256,13 +256,14 @@ describe("worktree changelist metadata", () => {
         expect(state.files["renamed-new.txt"]).toBe(active);
     });
 
-    it("preserves rename ownership with un-normalized paths (backslashes and leading ./)", async () => {
+    it("preserves rename ownership with un-normalized paths (leading ./ and platform backslash rules)", async () => {
         const store = new ChangelistStore();
         let state = await store.create("/one", 0, "Other");
         const other = state.lists.find((list) => list.name === "Other")!.id;
         state = await store.reconcileFiles("/one", ["dir/file.ts"]);
         state = await store.moveFiles("/one", state.revision, other, ["dir/file.ts"]);
-        // Simulate un-normalized rename paths: backslash in destination, leading ./ in source
+        const expectedDestination =
+            process.platform === "win32" ? "dir/renamed.ts" : "dir\\renamed.ts";
         state = await store.reconcileFiles(
             "/one",
             ["dir\\renamed.ts"],
@@ -271,10 +272,81 @@ describe("worktree changelist metadata", () => {
             new Map([["dir\\renamed.ts", "./dir/file.ts"]]),
         );
         expect(
-            state.files["dir/renamed.ts"],
-            "rename with backslash normalizes and keeps owner",
+            state.files[expectedDestination],
+            "leading ./ source normalizes on all platforms and destination follows native path rules",
         ).toBe(other);
         expect(state.files["dir/file.ts"], "original path is pruned").toBeUndefined();
+    });
+
+    it("ignores unrecorded newline-containing rename sources without rejecting reconciliation", async () => {
+        const store = new ChangelistStore();
+        const state = await store.reconcileFiles(
+            "/one",
+            ["renamed.txt"],
+            undefined,
+            undefined,
+            new Map([["renamed.txt", "line1\nline2.txt"]]),
+        );
+        expect(state.files["renamed.txt"]).toBe(state.activeId);
+        await expect(
+            store.reconcileFiles(
+                "/one",
+                ["renamed.txt"],
+                undefined,
+                undefined,
+                new Map([["renamed.txt", "a\n/../escape.txt"]]),
+            ),
+        ).rejects.toThrow("Rejected path escaping repo root");
+    });
+
+    it("replaces an auto-assigned owner when a plain mv is later detected as a rename", async () => {
+        const values = new Map<string, unknown>();
+        const storage = {
+            get: <T>(key: string) => values.get(key) as T | undefined,
+            update: async (key: string, value: unknown) => {
+                values.set(key, structuredClone(value));
+            },
+        };
+        const store = new ChangelistStore(storage);
+        let state = await store.create("/one", 0, "Other");
+        const other = state.lists.find((list) => list.name === "Other")!.id;
+        state = await store.reconcileFiles("/one", ["file.txt"]);
+        state = await store.moveFiles("/one", state.revision, other, ["file.txt"]);
+        // Refresh between plain mv and git add: Git reports both D old and ?? new with no sourcePath.
+        state = await store.reconcileFiles("/one", ["file.txt", "renamed.txt"]);
+        expect(state.files["renamed.txt"]).toBe(state.activeId);
+        expect(store.view("/one").autoFiles).toBeUndefined();
+        // Reload from storage to confirm automatic tracking survives a restart.
+        const reloaded = new ChangelistStore(storage);
+        state = await reloaded.reconcileFiles(
+            "/one",
+            ["renamed.txt"],
+            undefined,
+            undefined,
+            new Map([["renamed.txt", "file.txt"]]),
+        );
+        expect(state.files["renamed.txt"], "later rename detection keeps source list").toBe(other);
+        expect(state.files["file.txt"]).toBeUndefined();
+        expect(state.autoFiles).toBeUndefined();
+    });
+
+    it("preserves a deliberate move of an auto-assigned destination when a rename is later detected", async () => {
+        const store = new ChangelistStore();
+        let state = await store.create("/one", 0, "Other");
+        const other = state.lists.find((list) => list.name === "Other")!.id;
+        state = await store.reconcileFiles("/one", ["file.txt"]);
+        state = await store.moveFiles("/one", state.revision, other, ["file.txt"]);
+        state = await store.reconcileFiles("/one", ["file.txt", "renamed.txt"]);
+        // Explicitly move the destination even to the same active list.
+        state = await store.moveFiles("/one", state.revision, state.activeId, ["renamed.txt"]);
+        state = await store.reconcileFiles(
+            "/one",
+            ["renamed.txt"],
+            undefined,
+            undefined,
+            new Map([["renamed.txt", "file.txt"]]),
+        );
+        expect(state.files["renamed.txt"]).toBe(state.activeId);
     });
 
     it("marks per-line ownership stale after content changes and requires explicit review", async () => {

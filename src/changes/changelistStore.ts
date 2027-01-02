@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { changeFingerprint } from "./parseDiff";
-import { assertRepoRelativePath } from "../utils/repoRelativePath";
+import { assertListedRepoRelativePath, assertRepoRelativePath } from "../utils/repoRelativePath";
 import type { ChangelistTarget } from "../webviews/protocol/changelists";
 import type {
     ChangelistState,
@@ -631,8 +631,10 @@ function publishFileOwner(
     publication: OwnershipPublication,
     destinationId: string,
 ): HydratedChangeOwnership {
-    if (publication.whole) state.files[file] = destinationId;
-    else state.files[file] ??= state.activeId;
+    if (publication.whole) {
+        state.files[file] = destinationId;
+        removeAutoFiles(state, [file]);
+    } else state.files[file] ??= state.activeId;
     const owner = state.files[file];
     // Like reconcileRanges, keep only lines owned apart from the file; any stored line owner shows
     // the file as Partial.
@@ -647,13 +649,15 @@ function publishWholeFileOwners(
     entries: NonNullable<TargetOperationEvidence["wholeFileAttribution"]>,
     destinationId: string,
 ): void {
-    for (const file of entries.flatMap((entry) =>
+    const paths = entries.flatMap((entry) =>
         entry.sourcePath ? [entry.path, entry.sourcePath] : [entry.path],
-    )) {
+    );
+    for (const file of paths) {
         state.files[file] = destinationId;
         // Validated to own no live change; a consumed record's history must not reassign lines later.
         delete state.changes[file];
     }
+    removeAutoFiles(state, paths);
 }
 
 /** Serialized, revisioned worktree metadata shared by docked and undocked providers. */
@@ -936,6 +940,7 @@ export class ChangelistStore {
             state.targetOperationSummary = summarizeTargetOperation(state.pendingTargetOperation);
         delete state.pendingTargetOperation;
         delete state.targetOperationReceipts;
+        delete state.autoFiles;
         return state;
     }
 
@@ -2087,21 +2092,8 @@ export class ChangelistStore {
             undefined,
             (state) => {
                 const current = new Set(safe);
-                // A rename's source owner is read before the prune below deletes it: the
-                // destination keeps the source's whole-file owner instead of joining the active
-                // list, so a rename never moves another list's file into the active list.
-                const inherited = new Map<string, string>();
-                if (renames)
-                    for (const [file, source] of renames) {
-                        const safeFile = assertRepoRelativePath(file);
-                        const safeSource = assertRepoRelativePath(source);
-                        if (
-                            current.has(safeFile) &&
-                            !current.has(safeSource) &&
-                            Object.hasOwn(state.files, safeSource)
-                        )
-                            inherited.set(safeFile, state.files[safeSource]);
-                    }
+                const auto = new Set(state.autoFiles ?? []);
+                const inherited = inheritedRenameOwners(renames, current, state.files);
                 for (const file of Object.keys(state.files)) {
                     const change = state.changes[file];
                     const consumed =
@@ -2115,12 +2107,10 @@ export class ChangelistStore {
                     ) {
                         delete state.files[file];
                         delete state.changes[file];
+                        auto.delete(file);
                     }
                 }
-                for (const file of safe) {
-                    if (!Object.hasOwn(state.files, file))
-                        state.files[file] = inherited.get(file) ?? state.activeId;
-                }
+                assignReconciledFiles(state, safe, inherited, auto);
             },
             false,
         );
@@ -2983,11 +2973,7 @@ function parseState(
         )
             return undefined;
         if (!validRedirects(state.removedScopes, ids)) return undefined;
-        if (Object.keys(state.files).length > MAX_FILES) return undefined;
-        for (const [file, id] of Object.entries(state.files)) {
-            assertRepoRelativePath(file);
-            if (!ids.has(id)) return undefined;
-        }
+        if (!validFileOwners(state, ids)) return undefined;
         const changes: Record<string, ChangeOwnership | HydratedChangeOwnership> = state.changes;
         for (const [file, ownership] of Object.entries(changes)) {
             assertRepoRelativePath(file);
@@ -3189,7 +3175,111 @@ function moveWholeFiles(
         if (source !== undefined && source !== "all" && state.files[file] !== source)
             throw new ChangelistRevisionError();
         state.files[file] = id;
+        // Explicit whole-file ownership clears automatic tracking and historical line overrides so
+        // a later rename cannot overwrite the move and stale delete/rename checks agree with it.
+        removeAutoFiles(state, [file]);
+        if (ownership?.history?.length) {
+            ownership.history = ownership.history.map((entry) => ({
+                ...entry,
+                lines: {},
+            }));
+        }
     }
+}
+
+/** Validates the file-owner map and optional host-only automatic-assignment list. */
+function validFileOwners(
+    state: ChangelistState | HydratedChangelistState,
+    ids: ReadonlySet<string>,
+): boolean {
+    if (Object.keys(state.files).length > MAX_FILES) return false;
+    for (const [file, id] of Object.entries(state.files)) {
+        assertRepoRelativePath(file);
+        if (!ids.has(id)) return false;
+    }
+    return validAutoFiles(state.autoFiles);
+}
+
+/** Rejects malformed or escaping paths in the host-only automatic-assignment list. */
+function validAutoFiles(value: unknown): boolean {
+    if (value === undefined) return true;
+    if (!Array.isArray(value) || value.length > MAX_FILES) return false;
+    for (const file of value) {
+        if (typeof file !== "string") return false;
+        assertRepoRelativePath(file);
+    }
+    return true;
+}
+
+/**
+ * Reads each rename's source owner before pruning deletes it, so the destination keeps its
+ * source's whole-file owner instead of joining the active list.
+ */
+function inheritedRenameOwners(
+    renames: ReadonlyMap<string, string> | undefined,
+    current: ReadonlySet<string>,
+    files: Readonly<Record<string, string>>,
+): Map<string, string> {
+    const inherited = new Map<string, string>();
+    if (!renames) return inherited;
+    for (const [file, source] of renames) {
+        const safeFile = assertRepoRelativePath(file);
+        // Git-listed rename sources may contain newlines that cannot be stored in metadata keys;
+        // validate them by Git's rules without rejecting the refresh.
+        const safeSource = /[\r\n]/.test(source)
+            ? assertListedRepoRelativePath(source)
+            : assertRepoRelativePath(source);
+        if (current.has(safeFile) && !current.has(safeSource) && Object.hasOwn(files, safeSource))
+            inherited.set(safeFile, files[safeSource]);
+    }
+    return inherited;
+}
+
+/** Applies inherited or automatic active-list ownership and persists the automatic-file set. */
+function assignReconciledFiles(
+    state: ChangelistState,
+    safe: readonly string[],
+    inherited: ReadonlyMap<string, string>,
+    auto: Set<string>,
+): void {
+    for (const file of safe) {
+        const inheritedOwner = inherited.get(file);
+        if (!Object.hasOwn(state.files, file)) {
+            if (inheritedOwner !== undefined) state.files[file] = inheritedOwner;
+            else {
+                state.files[file] = state.activeId;
+                auto.add(file);
+            }
+        } else if (
+            inheritedOwner !== undefined &&
+            auto.has(file) &&
+            !hasLiveOwnership(state.changes[file])
+        ) {
+            // A plain mv refreshed before git add auto-assigned the destination; replace only
+            // that automatic owner once Git reports the rename, keeping explicit user moves.
+            state.files[file] = inheritedOwner;
+            auto.delete(file);
+        }
+    }
+    if (auto.size) state.autoFiles = [...auto];
+    else delete state.autoFiles;
+}
+
+/** True when a change record holds live line ownership or explicit selections. */
+function hasLiveOwnership(change: ChangeOwnership | undefined): boolean {
+    return (
+        change !== undefined &&
+        (!ownsNoLiveChange(change) || Object.keys(change.selections ?? {}).length > 0)
+    );
+}
+
+/** Removes paths from the host-only automatic-assignment tracker when ownership becomes explicit. */
+function removeAutoFiles(state: ChangelistState, paths: readonly string[]): void {
+    if (!state.autoFiles?.length) return;
+    const removed = new Set(paths);
+    const next = state.autoFiles.filter((file) => !removed.has(file));
+    if (next.length) state.autoFiles = next;
+    else delete state.autoFiles;
 }
 
 /** Keep recent deleted view scopes pointed at surviving lists, including chained deletions. */

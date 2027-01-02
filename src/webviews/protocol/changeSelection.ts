@@ -111,6 +111,8 @@ export interface ChangelistState {
     pendingTargetOperation?: TargetOperationRecord;
     /** Host-only terminal replay refusals retained by explicit recovery policy. */
     targetOperationReceipts?: Record<string, TargetOperationReceipt>;
+    /** Host-only files assigned automatically by reconciliation; cleared on explicit moves. */
+    autoFiles?: string[];
     /** Browser-safe routing state derived from the pending record. */
     targetOperationSummary?: TargetOperationSummary;
 }
