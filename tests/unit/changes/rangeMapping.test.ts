@@ -190,8 +190,15 @@ describe("reconcile order when returning to an earlier version of the file", () 
         return { ab, abcd, previous };
     }
 
-    function assign(state: HydratedChangeOwnership, current: RangeSnapshot, line: number, list: string) {
-        const anchor = current.anchors.find((entry) => entry.kind === "add" && entry.line === line)!;
+    function assign(
+        state: HydratedChangeOwnership,
+        current: RangeSnapshot,
+        line: number,
+        list: string,
+    ) {
+        const anchor = current.anchors.find(
+            (entry) => entry.kind === "add" && entry.line === line,
+        )!;
         state.lines[anchor.fingerprint] = list;
     }
 
